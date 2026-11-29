@@ -284,6 +284,12 @@ std::string appliedName(const std::string& name, const std::vector<Type>& argume
     return result;
 }
 
+std::size_t classMemberLimit(const Declaration& declaration) {
+    if (!declaration.generatedJsonImports.empty())
+        return jsonCodecMemberLimit;
+    return authoredMemberLimit;
+}
+
 std::vector<std::reference_wrapper<Field>> fieldsAndConstants(Declaration& declaration) {
     std::vector<std::reference_wrapper<Field>> members;
     members.reserve(declaration.fields.size() + declaration.constants.size());
@@ -971,7 +977,7 @@ public:
                 fail("internal generic method owner was lost", 0);
             for (auto& method : methods)
                 found->methods.push_back(std::move(method));
-            if (found->fields.size() + found->constants.size() + found->methods.size() > 256) {
+            if (found->fields.size() + found->constants.size() + found->methods.size() > classMemberLimit(*found)) {
                 DiagnosticOriginScope origin(found->originPath);
                 fail("closed class member limit exceeded", found->offset, found->module);
             }
@@ -1150,7 +1156,7 @@ private:
                     [&](const Declaration& declaration) { return declaration.name == ancestor; });
                 members += base->fields.size() + base->constants.size() + base->methods.size();
             }
-            if (members > 256) {
+            if (members > classMemberLimit(owner)) {
                 DiagnosticOriginScope origin(owner.originPath);
                 fail("closed class inherited member limit exceeded", owner.offset, owner.module);
             }
@@ -1249,7 +1255,7 @@ private:
                     fail("class inheritance metadata expansion limit exceeded", owner.offset, owner.module);
                 identityBytes += ancestor.size();
             }
-            if (members > 256)
+            if (members > classMemberLimit(owner))
                 fail("class inherited member limit exceeded", owner.offset, owner.module);
             states[owner.name] = 2;
         };

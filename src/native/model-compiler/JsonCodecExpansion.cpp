@@ -74,6 +74,8 @@ public:
     CodecSource(const Declaration& record, const JsonRecordResolver& resolveRecord)
         : record_(record), resolveRecord_(resolveRecord) {
         rootShape_ = addRecord(record);
+        if (shapes_.size() > jsonCodecShapeLimit)
+            fail(record, record.offset, "generated JSON codec shape limit exceeded");
     }
 
     std::vector<std::string> imports() const { return {imports_.begin(), imports_.end()}; }
@@ -374,7 +376,7 @@ Program expandJsonCodec(const Declaration& record, const JsonRecordResolver& res
         throw diagnostic;
     }
     sourceBytes += source.size();
-    auto result = parse(source, true, 32, true);
+    auto result = parseGeneratedJsonCodec(source);
     auto& codec = result.declarations.front();
     codec.offset = record.offset;
     codec.module = record.module;

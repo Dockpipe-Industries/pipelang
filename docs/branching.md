@@ -8,13 +8,11 @@ live rules or checks have run.
 Dependabot version-update pull requests target `dev` weekly. Security-update pull
 requests follow GitHub's default-branch behavior and may target `master` regardless
 of `target-branch`; coordinate and qualify them through the protected release flow.
-The catalog monitors actual Go modules, Actions, Terraform and Docker recipes.
-Flatpak metadata named `package.json` is not an npm dependency manifest.
+Dependabot monitors GitHub Actions dependencies.
 
-CodeQL reports `CodeQL (Go)` and `CodeQL (Actions)` on standard public Ubuntu
-runners. Go analysis uses the repository's Dockpipe build workflow. The catalog
-requires the exact externally published Dockpipe SDK locks and never substitutes
-a sibling source checkout. Missing/unpublished artifacts fail that check clearly.
+CodeQL reports `CodeQL (C/C++)` and `CodeQL (Actions)` on GitHub-hosted Ubuntu
+runners. The workflow uses CodeQL's no-build mode to analyze C/C++ sources and
+GitHub Actions workflows.
 
 Linux CI reports `test`; the implemented Windows job reports `test-windows`
 and invokes its dedicated Dockpipe workflow through a checksum-pinned Windows

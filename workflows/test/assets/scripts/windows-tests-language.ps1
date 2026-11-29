@@ -3,17 +3,8 @@ Invoke-Unit 'cxx-resource-profile-contracts' $tools.cmake @(
     "-DOUTPUT_ROOT=$(Join-Path $proof 'compile-resource-profile-contracts')",
     "-DCXX_COMPILER=$($tools.cxx)", '-DGENERATOR=Ninja',
     '-P', (Join-Path $script:SourceRoot 'tests/compile-resource-profile/Contracts.cmake'))
-$suitesText = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_COMPAT_SUITES')
-if (!$suitesText) {
-    $suitesText = 'protocol fundamentals iteration async-composition failure-cleanup'
-}
-$suites = $suitesText.Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-$allowed = @('protocol', 'fundamentals', 'iteration', 'async-composition', 'failure-cleanup', 'none')
 $oracle = Join-Path $build 'sdk-tools/pipelang-model-compat-tests.exe'
 foreach ($suite in $suites) {
-    if ($allowed -notcontains $suite) {
-        throw "Unknown native compatibility suite: $suite"
-    }
     if ($suite -eq 'none') {
         continue
     }

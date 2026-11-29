@@ -8,6 +8,20 @@ case "$test_shard" in
     all|language|extended|projects|compiler|libraries-runtime) ;;
     *) echo "Unknown native test shard: $test_shard" >&2; exit 1 ;;
 esac
+compat_suites=${PIPELANG_NATIVE_COMPAT_SUITES:-protocol fundamentals iteration async-composition failure-cleanup}
+runtime_selection=${PIPELANG_NATIVE_RUNTIME_SELECTION:-all}
+set -f
+for suite in $compat_suites; do
+    case "$suite" in
+        protocol|fundamentals|iteration|async-composition|failure-cleanup|none) ;;
+        *) echo "Unknown native compatibility suite: $suite" >&2; exit 1 ;;
+    esac
+done
+set +f
+case "$runtime_selection" in
+    all|none) ;;
+    *) echo "Unknown native runtime selection: $runtime_selection" >&2; exit 1 ;;
+esac
 runtime_linkage=${PIPELANG_NATIVE_RUNTIME_LINKAGE-header-only}
 case "$runtime_linkage" in
     header-only) ;;
@@ -46,8 +60,8 @@ if [ "${1:-}" != --inside ]; then
         --estate "$PIPELANG_NATIVE_COMPAT_PROOF" --timeout 7200 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_COMPAT_PROOF="$PIPELANG_NATIVE_COMPAT_PROOF" \
-        PIPELANG_NATIVE_COMPAT_SUITES="${PIPELANG_NATIVE_COMPAT_SUITES:-protocol fundamentals iteration async-composition failure-cleanup}" \
-        PIPELANG_NATIVE_RUNTIME_SELECTION="${PIPELANG_NATIVE_RUNTIME_SELECTION:-all}" \
+        PIPELANG_NATIVE_COMPAT_SUITES="$compat_suites" \
+        PIPELANG_NATIVE_RUNTIME_SELECTION="$runtime_selection" \
         PIPELANG_NATIVE_TEST_SHARD="$test_shard" \
         PIPELANG_NATIVE_RUNTIME_LINKAGE="$runtime_linkage" \
         PIPELANG_NATIVE_FIXTURE_SELECTION="${PIPELANG_NATIVE_FIXTURE_SELECTION-all}" \

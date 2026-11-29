@@ -5,15 +5,13 @@ unit cxx-resource-profile-contracts "$PIPELANG_CMAKE" \
     "-DCXX_COMPILER=$PIPELANG_CXX" '-DGENERATOR=Unix Makefiles' \
     -P "$PWD/tests/compile-resource-profile/Contracts.cmake"
 oracle="$build/sdk-tools/pipelang-model-compat-tests"
-for suite in $PIPELANG_NATIVE_COMPAT_SUITES; do
-    case "$suite" in
-        protocol|fundamentals|iteration|async-composition|failure-cleanup) ;;
-        none) continue ;;
-        *) echo 'Unknown native compatibility suite' >&2; exit 1 ;;
-    esac
+for suite in $compat_suites; do
+    if [ "$suite" = none ]; then
+        continue
+    fi
     unit "$suite-generate" "$oracle" --suite "$suite" --compiler "$sdk/bin/pipelang-modelc" --source-root "$PWD" --output "$proof/$suite"
 done
-for suite in $PIPELANG_NATIVE_COMPAT_SUITES; do
+for suite in $compat_suites; do
     case "$suite" in
         protocol)
             compile_fixture semantics tests/native-models/semantics.cpp "$proof/protocol"
@@ -35,6 +33,6 @@ for suite in $PIPELANG_NATIVE_COMPAT_SUITES; do
         failure-cleanup) compile_fixture failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
     esac
 done
-case " $PIPELANG_NATIVE_COMPAT_SUITES " in
+case " $compat_suites " in
     *" fundamentals "*) unit numeric-guards "$build/sdk-tools/pipelang-extended-tests" --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp" ;;
 esac

@@ -89,7 +89,7 @@ case " $fixture_selection " in
         done
         ;;
 esac
-case "$PIPELANG_NATIVE_RUNTIME_SELECTION" in
+case "$runtime_selection" in
     all)
         for fixture in extended_collections parallel_runtime concurrent_runtime synchronization_runtime lazy_task_scope synchronous_host_scope initialization_budget_runtime execution_segments_runtime object_runtime object_transaction bounded_calls_runtime async_finally_runtime; do
             compile_fixture "$fixture" "tests/native-models/$fixture.cpp" "$sdk/include"
@@ -97,5 +97,4 @@ case "$PIPELANG_NATIVE_RUNTIME_SELECTION" in
         compile_fixture async_finally_storage_runtime tests/native-models/AsyncFinallyStorageTests.cpp "$sdk/include"
         ;;
     none) ;;
-    *) echo 'Unknown native runtime selection' >&2; exit 1 ;;
 esac

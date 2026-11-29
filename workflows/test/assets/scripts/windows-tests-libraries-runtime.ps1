@@ -57,10 +57,6 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'testing
         Invoke-Unit "testing-async-library-$testingMode-run" (Join-Path $testingBuild 'testing_async_contracts.exe') @()
     }
 }
-$runtimeSelection = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_RUNTIME_SELECTION')
-if (!$runtimeSelection) {
-    $runtimeSelection = 'all'
-}
 if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_library') {
     $script:executedFixtures += 'json_library'
     foreach ($jsonMode in @('normal', 'sanitizer')) {
@@ -104,6 +100,4 @@ if ($runtimeSelection -eq 'all') {
         Compile-SelectedFixture $fixture (Join-Path $script:SourceRoot "tests/native-models/$fixture.cpp") (Join-Path $sdk 'include') $sdk $tools
     }
     Compile-SelectedFixture 'async_finally_storage_runtime' (Join-Path $script:SourceRoot 'tests/native-models/AsyncFinallyStorageTests.cpp') (Join-Path $sdk 'include') $sdk $tools
-} elseif ($runtimeSelection -ne 'none') {
-    throw "Unknown native runtime selection: $runtimeSelection"
 }

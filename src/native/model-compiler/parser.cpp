@@ -124,6 +124,14 @@ public:
             }
             Declaration declaration;
             declaration.offset = current().start;
+            if (projectSyntax_ && take("json")) {
+                expect("(");
+                declaration.jsonNaming = identifier();
+                if (declaration.jsonNaming != "identity" && declaration.jsonNaming != "snake_case")
+                    fail("expected JSON naming policy identity or snake_case");
+                expect(")");
+                declaration.offset = current().start;
+            }
             declaration.modelDeclared = projectSyntax_ && take("model");
             declaration.sourceInterface = take("source");
             declaration.kind = current().literal;
@@ -131,6 +139,8 @@ public:
                 declaration.kind != "Enum" && declaration.kind != "Interface")
                 fail("expected Class, Record, Enum or Interface");
             advance();
+            if (!declaration.jsonNaming.empty() && declaration.kind != "Record")
+                fail("json modifier requires Record");
             if (declaration.modelDeclared && declaration.kind != "Class")
                 fail("model modifier requires Class");
             if (declaration.sourceInterface && declaration.kind != "Interface")
@@ -388,11 +398,21 @@ private:
                 fail("generic fields are not supported");
             if (staticMethod || pure || asynchronous || virtualMethod || overrideMethod || method.constructor || declaration.kind == "Interface")
                 fail("invalid field declaration");
+            std::optional<std::string> jsonWireName;
+            if (!declaration.jsonNaming.empty() && take("json")) {
+                expect("(");
+                if (current().kind != "text")
+                    fail("expected a JSON wire-name string");
+                jsonWireName = current().literal;
+                advance();
+                expect(")");
+            }
             Expr initializer;
             if (take("="))
                 initializer = expression();
             expect(";");
             declaration.fields.push_back({method.result, method.name, visible, offset, initializer, protectedMember, {}});
+            declaration.fields.back().jsonWireName = std::move(jsonWireName);
             return;
         }
         if (!is(")")) {

@@ -309,6 +309,9 @@ public:
         return true;
     }
     bool number_integer(number_integer_t value) override {
+        // The lexer classifies signed tokens (including -0) before conversion.
+        if (document_.limits.unsignedDecimalIntegers)
+            refuse("json.integer_syntax");
         number(std::to_string(value));
         return true;
     }
@@ -317,6 +320,8 @@ public:
         return true;
     }
     bool number_float(number_float_t value, const string_t& text) override {
+        if (document_.limits.unsignedDecimalIntegers)
+            refuse("json.integer_syntax");
         if (!std::isfinite(value))
             refuse("json.number_range");
         number(text);

@@ -407,7 +407,7 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
         Invoke-Unit "json-library-$jsonMode-build" $tools.cmake @(
             '--build', $jsonBuild, '--parallel', '1', '--target',
             'json_contracts', 'json_native_contracts', 'json_maximum_input_contracts',
-            'json_string_index_contracts', 'json_string_index_source_contracts')
+            'json_string_index_contracts', 'json_string_index_source_contracts', 'json_typed_codec_contracts')
         foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
             Copy-Item -LiteralPath $library.FullName -Destination $jsonBuild -Force
         }
@@ -415,7 +415,7 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
         $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
         foreach ($jsonTest in @(
             'json_contracts', 'json_native_contracts', 'json_maximum_input_contracts',
-            'json_string_index_contracts', 'json_string_index_source_contracts')) {
+            'json_string_index_contracts', 'json_string_index_source_contracts', 'json_typed_codec_contracts')) {
             $jsonExecutable = Join-Path $jsonBuild "$jsonTest.exe"
             if ($jsonMode -eq 'sanitizer' -and $jsonTest -in @('json_native_contracts', 'json_string_index_contracts')) {
                 # Measure each aggregate ceiling in a fresh sanitizer process.

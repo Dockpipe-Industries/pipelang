@@ -1,4 +1,4 @@
-# PipeLang.Json 0.1.0 — immutable strict JSON reader
+# PipeLang.Json 0.1.0 — bounded JSON effects and typed codecs
 
 This general SDK effect exposes JSON syntax and typed observations. The calling
 PipeLang application owns schema validation, traversal decisions, allowed fields,
@@ -65,6 +65,13 @@ locale-independent binary64 conversion and refuses overflow/underflow reported
 by `from_chars`. It may round large finite integers as ordinary binary64 does.
 Do not use that conversion for integer identity. Complete refuses nonfinite
 numbers; conversion failure remains recoverable and does not mutate the tree.
+
+Select `JsonReadLimits.unsignedDecimalIntegers` to require an unsigned
+decimal integer token for every JSON number. Tokens the parser classifies as
+signed integers, including `-0`, or floating-point numbers fail with
+`json.integer_syntax`. The parser's existing syntax and range admission
+still applies. The option defaults to false. The signed range requirements
+of `Int64Value` continue to apply when projecting into a PipeLang `int`.
 
 ## Queries
 
@@ -268,6 +275,42 @@ layout, and its ASCII escaping setting. The capture has no document newline.
 Use the value's size to account for the caller's aggregate output allowance.
 A cancelled capture yields no value. A cancelled transfer invalidates the
 receiving writer and may leave a prefix in its staged sink.
+
+## Generated record codecs
+
+Import `PipeLang.Json` in a source project and select a record explicitly.
+
+```text
+public json(snake_case) Record Hello {
+    public string Role;
+    public List<int> Versions;
+    public List<string> Extensions;
+    public List<string> MandatoryExtensions json("required_extensions");
+}
+```
+
+The compiler generates `HelloJsonCodec` in the same module. Both directions
+use the same checked wire keys. The named policies are `identity` and
+`snake_case`. An explicit member wire name takes precedence. The compiler
+diagnoses colliding wire names, recursive schemas, and unsupported member
+types. Nested records use their own declared policy when selected explicitly
+and otherwise use the outer codec's policy. Dictionary keys are data.
+
+Construct the codec with a `JsonReader` and a one-value `JsonValueOutput`.
+`Decode` takes a `ByteBuffer`, `JsonReadLimits`, an unknown-member rejection
+flag, and cancellation. It returns an owned record after validating the entire
+input. Required names use exact case-sensitive comparison. An absent optional
+member yields an absent value, and an explicit null fails the typed conversion.
+Decode closes the borrowed reader document on every exit.
+
+`Encode` takes the record, an unsigned-decimal flag, and cancellation. It
+returns a bounded owned compact `ByteBuffer` without a final newline. Use a
+fresh output binding for each encode. Output is staged by `DocumentValueWriter`,
+and the complete bytes become available only when finishing succeeds. The SDK
+provides `DocumentValueOutputAdapter` for the generated C++ interface and
+`hosted::HostedJsonReader` and `hosted::HostedDocumentOutput` for direct-native
+hosted consumers. The existing `JsonDocumentOutput` still produces its
+newline-terminated document.
 
 A `DocumentWriterAdapter` can borrow an existing native writer for the
 duration of the capture callback. Source using that adapter supplies one

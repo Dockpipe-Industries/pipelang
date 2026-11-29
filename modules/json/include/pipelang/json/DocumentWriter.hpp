@@ -67,6 +67,7 @@ public:
     void borrowed(NodeHandle value, const std::function<bool()>& cancelled = {});
     void captured(const CapturedValue& value, const std::function<bool()>& cancelled = {});
     std::size_t finish();
+    std::size_t finishValue();
 
 private:
     struct ValueCapture {};
@@ -118,6 +119,21 @@ private:
     void close(Container kind);
     void quoted(std::string_view value);
     std::size_t complete(bool newline);
+};
+
+// Owns the complete compact value. Callers publish the returned bytes after
+// the operation succeeds.
+class DocumentValueWriter final {
+public:
+    DocumentValueWriter(Reader& reader, std::size_t maximumBytes);
+
+    DocumentWriter& writer() noexcept { return writer_; }
+    std::vector<std::uint8_t> finish(const std::function<bool()>& cancelled = {});
+
+private:
+    std::size_t maximumBytes_;
+    std::vector<std::uint8_t> staged_;
+    DocumentWriter writer_;
 };
 
 } // namespace pipelang::json

@@ -15,6 +15,9 @@ extern "C" const HostedModel proof_string_index;
 extern "C" const HostedModel proof_render;
 extern "C" const HostedModel proof_writer;
 extern "C" const HostedModel proof_wire;
+extern "C" const HostedModel proof_typed_codec;
+extern "C" const HostedModel proof_typed_permission;
+extern "C" const HostedModel proof_typed_envelope;
 
 namespace {
 
@@ -98,51 +101,6 @@ public:
 private:
     pipelang::json::Reader& reader_;
     std::string& output_;
-};
-
-class Writer final : public HostedService {
-public:
-    explicit Writer(DocumentWriter& writer) : writer_(writer) {}
-
-    std::string_view interfaceName() const noexcept override { return "PipeLang.Json.JsonDocumentOutput"; }
-
-    Response invoke(std::string_view signature, std::span<const HostedServiceValue> arguments) override
-    {
-        try {
-            if (signature == "Finish()")
-                return Response::Success(static_cast<std::int64_t>(writer_.finish()));
-            if (signature == "BeginObject()")
-                writer_.beginObject();
-            else if (signature == "BeginArray()")
-                writer_.beginArray();
-            else if (signature == "Name(string)")
-                writer_.name(std::get<std::string>(arguments[0]));
-            else if (signature == "EndObject()")
-                writer_.endObject();
-            else if (signature == "EndArray()")
-                writer_.endArray();
-            else if (signature == "WriteText(string)")
-                writer_.text(std::get<std::string>(arguments[0]));
-            else if (signature == "WriteInteger(int)")
-                writer_.integer(std::get<std::int64_t>(arguments[0]));
-            else if (signature == "WriteFinite(float)")
-                writer_.finite(std::get<HostedValue>(arguments[0]).floating());
-            else if (signature == "WriteBoolean(bool)")
-                writer_.boolean(std::get<bool>(arguments[0]));
-            else if (signature == "WriteNull()")
-                writer_.nullValue();
-            else if (signature == "WriteValue(PipeLang.Json.JsonNode,CancellationToken)")
-                writer_.borrowed(node(arguments[0]), [&] { return cancelled(arguments[1]); });
-            else
-                return Response::Failure("unexpected document output signature");
-            return Response::Success(HostedValue{});
-        } catch (const pipelang::json::ReadFailure& error) {
-            return jsonFailure(error);
-        }
-    }
-
-private:
-    DocumentWriter& writer_;
 };
 
 void require(bool condition, std::string_view error)
@@ -252,7 +210,7 @@ void documentWriter(const std::shared_ptr<HostedJsonReader>& reader, const char*
         [&](std::span<const std::uint8_t> fragment) {
             file.write(reinterpret_cast<const char*>(fragment.data()), static_cast<std::streamsize>(fragment.size()));
         });
-    auto suite = bind(proof_writer, {reader, std::make_shared<Writer>(writer)});
+    auto suite = bind(proof_writer, {reader, std::make_shared<HostedDocumentOutput>(writer)});
     pipelang::model::TaskScope scope;
     const std::array<HostedArgument, 1> argument{CancellationToken{}};
     const auto result = suite.start(scope, argument).result();
@@ -265,7 +223,7 @@ void documentWriter(const std::shared_ptr<HostedJsonReader>& reader, const char*
 
     auto captured = DocumentWriter::capture(reader->reader(), {32768, RenderLayout::Indented, true, 1},
         [&](DocumentWriter& nested) {
-            const auto model = bind(proof_writer, {reader, std::make_shared<Writer>(nested)});
+            const auto model = bind(proof_writer, {reader, std::make_shared<HostedDocumentOutput>(nested)});
             const std::array<HostedCallArgument, 1> projectArgs{CancellationToken{}};
             const auto projected = model.startMethod(scope, "Project", projectArgs).result();
             require(projected.is_success(), projected.is_success() ? "" : projected.error());
@@ -303,17 +261,110 @@ void wireInput(const std::shared_ptr<HostedJsonReader>& reader)
     std::cout << "Generated Source opted into UTF-16 while preserving actual input bytes\n";
 }
 
+HostedValue codecLimits(std::int64_t inputBytes, std::int64_t depth)
+{
+    return HostedValue::fromRecord("PipeLang.Json.JsonReadLimits", {
+        {"inputBytes", HostedValue::fromInteger(inputBytes)},
+        {"nodes", HostedValue::fromInteger(4096)},
+        {"depth", HostedValue::fromInteger(depth)},
+        {"decodedBytes", HostedValue::fromInteger(inputBytes)},
+        {"nameBytes", HostedValue::fromInteger(8192)},
+        {"retainedBytes", HostedValue::fromInteger(262144)},
+        {"detectUnicodeEncoding", HostedValue::fromBoolean(false)},
+        {"unsignedDecimalIntegers", HostedValue::fromBoolean(true)}
+    });
+}
+
+void typedCodec(const std::shared_ptr<HostedJsonReader>& reader)
+{
+    constexpr std::string_view hello =
+        R"({"role":"client","versions":[1],"extensions":[],"required_extensions":[]})";
+    pipelang::json::DocumentValueWriter output(reader->reader(), 8192);
+    auto codec = bind(proof_typed_codec, {reader, std::make_shared<HostedDocumentOutput>(output)});
+    const auto limits = codecLimits(8192, 5);
+    pipelang::model::TaskScope scope;
+    const auto strict = HostedValue::fromBoolean(true);
+    const std::array<HostedCallArgument, 4> decode{bytes(hello), limits, strict, CancellationToken{}};
+    const auto decoded = codec.startWithValues(scope, decode).result();
+    require(decoded.is_success(), decoded.is_success() ? "" : decoded.error());
+    require(decoded.value().field("Role").text() == "client" &&
+            decoded.value().field("Versions").at(0).integer() == 1,
+            "native typed Hello changed its source values");
+    const std::array<HostedCallArgument, 3> encode{decoded.value(), strict, CancellationToken{}};
+    const auto encoded = codec.startMethod(scope, "Encode", encode).result();
+    require(encoded.is_success(), encoded.is_success() ? "" : encoded.error());
+    const auto outputBytes = encoded.value().bytes();
+    require(std::string_view(reinterpret_cast<const char*>(outputBytes.data()), outputBytes.size()) == hello,
+            "native typed Hello output differed");
+
+    constexpr std::string_view signedZero =
+        R"({"role":"client","versions":[-0],"extensions":[],"required_extensions":[]})";
+    const std::array<HostedCallArgument, 4> invalid{bytes(signedZero), limits, strict, CancellationToken{}};
+    const auto rejected = codec.startWithValues(scope, invalid).result();
+    require(rejected.is_failure() && rejected.error() == "json.integer_syntax",
+            "native typed JSON admitted a signed zero");
+    requireClosed(*reader);
+    std::cout << "Generated typed Hello JSON native codec passed\n";
+}
+
+void nestedTypedCodecs(const std::shared_ptr<HostedJsonReader>& reader, const char* fixturePath)
+{
+    const auto roundTrip = [&](const HostedModel& model, std::string_view input,
+                               std::int64_t maximumBytes, std::int64_t depth) {
+        pipelang::json::DocumentValueWriter output(reader->reader(), static_cast<std::size_t>(maximumBytes));
+        const auto codec = bind(model, {reader, std::make_shared<HostedDocumentOutput>(output)});
+        pipelang::model::TaskScope scope;
+        const auto limits = codecLimits(maximumBytes, depth);
+        const auto strict = HostedValue::fromBoolean(true);
+        const std::array<HostedCallArgument, 4> args{bytes(input), limits, strict, CancellationToken{}};
+        auto decoded = codec.startWithValues(scope, args).result();
+        require(decoded.is_success(), decoded.is_success() ? "" : decoded.error());
+        const std::array<HostedCallArgument, 3> encode{decoded.value(), strict, CancellationToken{}};
+        const auto encoded = codec.startMethod(scope, "Encode", encode).result();
+        require(encoded.is_success(), encoded.is_success() ? "" : encoded.error());
+        const auto encodedBytes = encoded.value().bytes();
+        const std::array<HostedCallArgument, 4> again{encoded.value(), limits, strict, CancellationToken{}};
+        const auto redecoded = codec.startWithValues(scope, again).result();
+        require(redecoded.is_success(), redecoded.is_success() ? "" : redecoded.error());
+        requireClosed(*reader);
+        return std::pair{std::move(decoded).value(),
+            std::string(reinterpret_cast<const char*>(encodedBytes.data()), encodedBytes.size())};
+    };
+
+    constexpr std::string_view permission =
+        R"({"principal":"alice","binding":{"resource":"repo-a","provider":"git-host","incarnation":"install-1","instance":"root-a"},"operation":"git.status","grant_revision":1})";
+    const auto [claim, wire] = roundTrip(proof_typed_permission, permission, 8192, 5);
+    require(claim.field("Binding").field("Provider").text() == "git-host" &&
+            claim.field("ContractRevision").integer() == 1 && wire == permission,
+            "native typed Permission changed its field mapping");
+
+    std::ifstream fixture(fixturePath, std::ios::binary);
+    require(fixture.is_open(), "cannot open pinned NET-201 fixture");
+    const std::string fixtureBytes{std::istreambuf_iterator<char>(fixture), {}};
+    const auto [envelope, compact] = roundTrip(proof_typed_envelope, fixtureBytes, 16384, 16);
+    const auto vectors = envelope.field("Vectors");
+    require(envelope.field("FixtureVersion").integer() == 1 && vectors.size() == 19 &&
+            !vectors.at(0).field("ResourceOnline").hasValue() &&
+            !vectors.at(16).field("ResourceOnline").value().boolean() &&
+            compact.starts_with("{\"fixture_version\":1,\"frame_encoding\":") &&
+            compact.find("\"git-host\":\"provider\"") != std::string::npos && compact.ends_with('}'),
+            "native typed NET-201 fixture changed required keys or optional presence");
+    std::cout << "Generated typed Permission and NET-201 fixture native codecs passed\n";
+}
+
 }
 
 int main(int argc, char** argv)
 {
     try {
-        require(argc == 2, "select a JSON output file");
+        require(argc == 3, "select a JSON output file and the pinned NET-201 fixture");
         const auto reader = std::make_shared<HostedJsonReader>();
         stringIndex(reader);
         valueRender(reader);
         documentWriter(reader, argv[1]);
         wireInput(reader);
+        typedCodec(reader);
+        nestedTypedCodecs(reader, argv[2]);
         return 0;
     } catch (const std::exception& failure) {
         std::cerr << failure.what() << '\n';

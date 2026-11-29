@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "composition.hpp"
 #include "CheckedProgram.hpp"
+#include "JsonCodecExpansion.hpp"
 #include "ProjectModelFacets.hpp"
 #include "DiagnosticOriginScope.hpp"
 #include "ModuleDiagnosticScope.hpp"
@@ -513,6 +514,8 @@ public:
                 compositionNames_.emplace(canonical, canonical);
             }
         }
+        if (projectSyntax)
+            addJsonCodecs(identity, declarationCount, sourceBytes, tokenCount, expressionCount);
         const auto inheritedNames = objectSyntax ? inheritedClassNames() : std::map<std::string, std::set<std::string>>{};
         Program linked;
         linked.module = entry;
@@ -523,7 +526,8 @@ public:
             current_ = &program;
             for (auto& declaration : program.declarations) {
                 DiagnosticOriginScope origin(declaration.originPath);
-                currentImports_ = &lexicalImports_.at({name, declaration.originPath});
+                currentImports_ = declaration.generatedJsonImports.empty()
+                    ? &lexicalImports_.at({name, declaration.originPath}) : &declaration.generatedJsonImports;
                 const auto canonical = name + '.' + declaration.name;
                 declaration.sourceName = canonical;
                 declaration.module = name;
@@ -581,6 +585,67 @@ public:
     }
 
 private:
+    void addJsonCodecs(std::size_t& identity, std::size_t& declarationCount, std::size_t& sourceBytes,
+                       std::size_t& tokenCount, std::size_t& expressionCount) {
+        const bool requested = std::any_of(programs_.begin(), programs_.end(), [](const auto& module) {
+            const auto& declarations = module.second.declarations;
+            return std::any_of(declarations.begin(), declarations.end(), [](const Declaration& declaration) {
+                return !declaration.jsonNaming.empty();
+            });
+        });
+        if (!requested)
+            return;
+
+        std::map<std::string, const Declaration*> authored;
+        for (const auto& [module, program] : programs_) {
+            for (const auto& declaration : program.declarations)
+                authored.emplace(module + '.' + declaration.name, &declaration);
+        }
+
+        const auto resolveRecord = [&](const Declaration& owner, const Type& type,
+                                       std::size_t offset) -> const Declaration& {
+            DiagnosticOriginScope origin(owner.originPath);
+            current_ = &programs_.at(owner.module);
+            currentImports_ = &lexicalImports_.at({owner.module, owner.originPath});
+            const auto name = resolve(type.name, offset, false);
+            const auto found = authored.find(name);
+            if (found == authored.end() || found->second->kind != "Record")
+                fail("unsupported typed JSON field type '" + type.text() + "'", offset, owner.module);
+            return *found->second;
+        };
+
+        const auto& budget = resourceBudget();
+        std::vector<Declaration> added;
+        for (const auto& [canonical, record] : authored) {
+            (void)canonical;
+            if (record->jsonNaming.empty())
+                continue;
+            DiagnosticOriginScope origin(record->originPath);
+            const auto& imports = lexicalImports_.at({record->module, record->originPath});
+            if (record->module != "PipeLang.Json" &&
+                std::find(imports.begin(), imports.end(), "PipeLang.Json") == imports.end())
+                fail("JSON codec requires an import of PipeLang.Json", record->offset, record->module);
+            if (budgetExceeded(declarationCount, 1, budget.declarations))
+                fail("declaration resource budget exceeded while generating JSON codec", record->offset, record->module);
+
+            auto expansion = expandJsonCodec(*record, resolveRecord, sourceBytes);
+            if (budgetExceeded(tokenCount, expansion.tokenCount, budget.tokens) ||
+                budgetExceeded(expressionCount, expansion.expressionCount, budget.expressions))
+                fail("token or expression resource budget exceeded while generating JSON codec", record->offset, record->module);
+            auto& codec = expansion.declarations.front();
+            const auto name = codec.module + '.' + codec.name;
+            if (names_.contains(name) || compositionNames_.contains(name))
+                fail("generated JSON codec name '" + name + "' is already declared", record->offset, record->module);
+            names_.emplace(name, "pl_module_type_" + std::to_string(identity++));
+            added.push_back(std::move(codec));
+            ++declarationCount;
+            tokenCount += expansion.tokenCount;
+            expressionCount += expansion.expressionCount;
+        }
+        for (auto& codec : added)
+            programs_.at(codec.module).declarations.push_back(std::move(codec));
+    }
+
     std::map<std::string, std::set<std::string>> inheritedClassNames() {
         std::map<std::string, const Declaration*> classes;
         std::map<std::string, std::set<std::string>> members;

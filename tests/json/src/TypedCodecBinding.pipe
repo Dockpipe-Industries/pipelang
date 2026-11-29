@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Json.TypedCodecBinding;
+import PipeLang.Json;
+
+public Record Binding {
+    public string Resource;
+    public string Provider;
+    public string Incarnation;
+    public string Instance;
+}
+
+public Record Grant {
+    public string Principal;
+    public string Operation;
+    public int GrantRevision;
+}
+
+public json(snake_case) Record Permission {
+    public string Principal;
+    public Binding Binding;
+    public string Operation;
+    public int ContractRevision json("grant_revision");
+}

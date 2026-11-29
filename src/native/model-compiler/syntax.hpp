@@ -74,6 +74,7 @@ struct Field {
     bool protectedMember = false;
     std::string declaringClass = {};
     Expr constantValue = {};
+    std::optional<std::string> jsonWireName = {};
 };
 
 struct Statement {
@@ -156,6 +157,8 @@ struct Declaration {
     std::string baseClass = {};
     std::vector<std::string> ancestors = {};
     std::vector<Field> constants = {};
+    std::string jsonNaming = {};
+    std::vector<std::string> generatedJsonImports = {};
 };
 
 struct Program {

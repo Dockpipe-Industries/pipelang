@@ -26,6 +26,7 @@ struct ReadLimits {
     std::int64_t nameBytes = 1024 * 1024;
     std::int64_t retainedBytes = 32 * 1024 * 1024;
     bool detectUnicodeEncoding = false;
+    bool unsignedDecimalIntegers = false;
 };
 
 struct ReaderOptions {

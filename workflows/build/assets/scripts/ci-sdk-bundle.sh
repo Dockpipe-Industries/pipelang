@@ -1,0 +1,48 @@
+#!/usr/bin/env sh
+set -eu
+
+: "${PIPELANG_NATIVE_TOOLCHAIN_PROOF:?Select the native toolchain proof}"
+: "${PIPELANG_CI_SDK_ARCHIVE:?Select the SDK archive path}"
+
+case "${1:-}" in
+    create)
+        cd "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+        # Keep the SDK and test executables. CMake caches, objects and
+        # runner-local containment receipts stay on the build host.
+        tar -czf "$PIPELANG_CI_SDK_ARCHIVE" sdk \
+            build/containedexec/pipelang-contained \
+            build/containedexec/pipelang-containment-probe \
+            build/legacy-compiler/pipelang-diagnostic-tests \
+            build/legacy-compiler/pipelang-legacy-compiler-tests \
+            build/legacy-compiler/pipelang-materialize-tests \
+            build/legacy-compiler/pipelang-operation-tests \
+            build/model-compiler/pipelang-async-finally-compiler-tests \
+            build/model-compiler/pipelang-async-finally-scaling-compiler-tests \
+            build/model-compiler/pipelang-async-finally-storage-tests \
+            build/model-compiler/pipelang-bounded-calls-compiler-tests \
+            build/model-compiler/pipelang-class-inheritance-compiler-tests \
+            build/model-compiler/pipelang-compiler-intelligence-tests \
+            build/model-compiler/pipelang-empty-source-interface-compiler-tests \
+            build/model-compiler/pipelang-execution-segments-compiler-tests \
+            build/model-compiler/pipelang-generic-member-compiler-tests \
+            build/model-compiler/pipelang-independent-tokens-compiler-tests \
+            build/model-compiler/pipelang-loop-flow-compiler-tests \
+            build/model-compiler/pipelang-member-bindings-compiler-tests \
+            build/model-compiler/pipelang-source-formatting-tests \
+            build/model-compiler/pipelang-var-inference-compiler-tests \
+            build/scalar-compiler/pipelang-scalar-tests \
+            build/sdk-tools/pipelang-extended-tests \
+            build/sdk-tools/pipelang-model-compat-tests \
+            build/sdk-tools/pipelang-sdk-tool-tests
+        ;;
+    restore)
+        : "${PIPELANG_CI_SDK_SHA256:?Pin the SDK archive SHA-256}"
+        printf '%s  %s\n' "$PIPELANG_CI_SDK_SHA256" "$PIPELANG_CI_SDK_ARCHIVE" | sha256sum -c -
+        mkdir "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+        tar -xzf "$PIPELANG_CI_SDK_ARCHIVE" -C "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+        ;;
+    *)
+        echo 'Usage: ci-sdk-bundle.sh create|restore' >&2
+        exit 1
+        ;;
+esac

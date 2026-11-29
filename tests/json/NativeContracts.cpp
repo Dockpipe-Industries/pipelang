@@ -7,6 +7,7 @@
 #include <vector>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -128,6 +129,7 @@ void allHardCeilings() {
         reader.close(document);
     require(reader.liveDocuments() == 0, "live-document cap cleanup changed");
 }
+
 void aggregateReservations() {
     using namespace pipelang::json;
     require(Reader::aggregateRetainedBytes() == 0, "prior fixture leaked a reservation");
@@ -160,9 +162,14 @@ void aggregateReservations() {
             "failed begin consumed a reservation");
     readers.clear();
     require(Reader::aggregateRetainedBytes() == 0, "Reader destruction leaked reservations");
+}
 
+void reservationCleanup() {
+    using namespace pipelang::json;
     Reader reader;
+    ReadLimits limits;
     limits.inputBytes = 64;
+    limits.retainedBytes = 4096;
     const auto document = reader.begin(limits);
     append(reader, document, "[");
     refusal("json.syntax", [&] { reader.complete(document); });
@@ -177,12 +184,19 @@ void aggregateReservations() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
-        allocationAndCleanup();
-        cancellationAndFragments();
-        allHardCeilings();
-        aggregateReservations();
+        const std::string_view selection = argc == 2 ? argv[1] : "all";
+        require(argc == 1 || (argc == 2 && (selection == "operations" || selection == "aggregate")),
+                "expected no argument, operations, or aggregate");
+        if (selection != "aggregate") {
+            allocationAndCleanup();
+            cancellationAndFragments();
+            allHardCeilings();
+            reservationCleanup();
+        }
+        if (selection != "operations")
+            aggregateReservations();
         std::cout << "JSON native allocation, cancellation, fragment and ceiling contracts passed\n";
         return 0;
     } catch (const std::exception& error) {

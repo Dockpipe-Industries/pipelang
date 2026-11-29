@@ -279,8 +279,7 @@ void typedCodec(const std::shared_ptr<HostedJsonReader>& reader)
 {
     constexpr std::string_view hello =
         R"({"role":"client","versions":[1],"extensions":[],"required_extensions":[]})";
-    pipelang::json::DocumentValueWriter output(reader->reader(), 8192);
-    auto codec = bind(proof_typed_codec, {reader, std::make_shared<HostedDocumentOutput>(output)});
+    auto codec = bind(proof_typed_codec, {reader, std::make_shared<HostedDocumentValueOutput>(reader, 8192)});
     const auto limits = codecLimits(8192, 5);
     pipelang::model::TaskScope scope;
     const auto strict = HostedValue::fromBoolean(true);
@@ -311,8 +310,8 @@ void nestedTypedCodecs(const std::shared_ptr<HostedJsonReader>& reader, const ch
 {
     const auto roundTrip = [&](const HostedModel& model, std::string_view input,
                                std::int64_t maximumBytes, std::int64_t depth) {
-        pipelang::json::DocumentValueWriter output(reader->reader(), static_cast<std::size_t>(maximumBytes));
-        const auto codec = bind(model, {reader, std::make_shared<HostedDocumentOutput>(output)});
+        const auto output = std::make_shared<HostedDocumentValueOutput>(reader, static_cast<std::size_t>(maximumBytes));
+        const auto codec = bind(model, {reader, output});
         pipelang::model::TaskScope scope;
         const auto limits = codecLimits(maximumBytes, depth);
         const auto strict = HostedValue::fromBoolean(true);
@@ -352,6 +351,75 @@ void nestedTypedCodecs(const std::shared_ptr<HostedJsonReader>& reader, const ch
     std::cout << "Generated typed Permission and NET-201 fixture native codecs passed\n";
 }
 
+void hostedOutputLifetimeAndLimits()
+{
+    constexpr std::size_t maximumBytes = pipelang::model::maximumByteBufferBytes;
+    auto reader = std::make_shared<HostedJsonReader>();
+    const std::weak_ptr<HostedJsonReader> lifetime = reader;
+    bool rejected = false;
+    try {
+        HostedDocumentValueOutput oversized(reader, maximumBytes + 1);
+    } catch (const pipelang::json::ReadFailure& error) {
+        rejected = std::string_view(error.what()) == "json.writer.options";
+    }
+    require(rejected, "hosted value output accepted a limit larger than ByteBuffer");
+
+    {
+        HostedDocumentValueOutput exact(reader, maximumBytes);
+        HostedDocumentValueOutput overflow(reader, maximumBytes);
+        reader.reset();
+        require(!lifetime.expired(), "hosted value output did not retain its reader");
+
+        std::array<HostedServiceValue, 1> text{std::string(maximumBytes - 2, 'x')};
+        const std::array<HostedServiceValue, 1> finishArgs{CancellationToken{}};
+        require(exact.invoke("WriteText(string)", text).is_success(), "hosted writer rejected the exact limit");
+        const auto result = exact.invoke("Finish(CancellationToken)", finishArgs);
+        require(result.is_success() && std::get<HostedValue>(result.value()).bytes().size() == maximumBytes,
+                "hosted writer changed the byte count at the exact limit");
+
+        std::get<std::string>(text[0]).push_back('x');
+        const auto exceeded = overflow.invoke("WriteText(string)", text);
+        require(exceeded.is_failure() && exceeded.error() == "json.writer.byte_limit",
+                "hosted writer did not enforce the byte limit during the write");
+        require(overflow.invoke("Finish(CancellationToken)", finishArgs).is_failure(),
+                "hosted writer published a partial value after a limit failure");
+    }
+    require(lifetime.expired(), "hosted value output did not release its reader");
+}
+
+void hostedSlicesOwnTheirBytes(HostedJsonReader& hostedReader)
+{
+    constexpr std::string_view input = R"({"key":"value"})";
+    auto& reader = hostedReader.reader();
+    const auto document = reader.begin({});
+    reader.append(document, {reinterpret_cast<const std::uint8_t*>(input.data()), input.size()});
+    const auto root = reader.complete(document);
+    const auto child = reader.at(root, 0);
+
+    const std::array<HostedServiceValue, 3> inputArgs{document, std::int64_t{0}, static_cast<std::int64_t>(input.size())};
+    const std::array<HostedServiceValue, 3> scalarArgs{pack(child), std::int64_t{0}, std::int64_t{5}};
+    const std::array<HostedServiceValue, 3> nameArgs{pack(child), std::int64_t{0}, std::int64_t{3}};
+    const auto inputResult = hostedReader.invoke("InputSlice(int,int,int)", inputArgs);
+    const auto scalarResult = hostedReader.invoke("ScalarSlice(PipeLang.Json.JsonNode,int,int)", scalarArgs);
+    const auto nameResult = hostedReader.invoke("NameSlice(PipeLang.Json.JsonNode,int,int)", nameArgs);
+    auto invalidArgs = nameArgs;
+    invalidArgs[1] = std::int64_t{4};
+    const auto invalid = hostedReader.invoke("NameSlice(PipeLang.Json.JsonNode,int,int)", invalidArgs);
+    reader.close(document);
+
+    const auto checkBytes = [](const Response& result, std::string_view expected) {
+        require(result.is_success(), "hosted reader rejected a valid slice");
+        const auto bytes = std::get<HostedValue>(result.value()).bytes();
+        const std::string_view actual(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        require(actual == expected, "hosted slice did not retain its bytes after document close");
+    };
+    checkBytes(inputResult, input);
+    checkBytes(scalarResult, "value");
+    checkBytes(nameResult, "key");
+    require(invalid.is_failure() && invalid.error() == "json.slice", "hosted reader accepted an invalid slice");
+    requireClosed(hostedReader);
+}
+
 }
 
 int main(int argc, char** argv)
@@ -363,6 +431,8 @@ int main(int argc, char** argv)
         valueRender(reader);
         documentWriter(reader, argv[1]);
         wireInput(reader);
+        hostedOutputLifetimeAndLimits();
+        hostedSlicesOwnTheirBytes(*reader);
         typedCodec(reader);
         nestedTypedCodecs(reader, argv[2]);
         return 0;

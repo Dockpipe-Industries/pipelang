@@ -8,7 +8,9 @@
 #include <pipelang/model/native_host.hpp>
 
 #include <array>
+#include <memory>
 #include <new>
+#include <utility>
 
 namespace pipelang::json::hosted {
 
@@ -39,6 +41,22 @@ inline Response jsonFailure(const pipelang::json::ReadFailure& error)
     return Response::Failure(error.what());
 }
 
+namespace detail {
+
+template<class Operation>
+Response invokeJson(Operation&& operation)
+{
+    try {
+        return std::forward<Operation>(operation)();
+    } catch (const ReadFailure& error) {
+        return jsonFailure(error);
+    } catch (const std::bad_alloc&) {
+        return Response::Failure("json.memory_limit");
+    }
+}
+
+} // namespace detail
+
 class HostedJsonReader final : public HostedService {
 public:
     explicit HostedJsonReader(pipelang::json::ReaderOptions options = {}) : reader_(options) {}
@@ -48,13 +66,9 @@ public:
 
     Response invoke(std::string_view signature, std::span<const HostedServiceValue> arguments) override
     {
-        try {
+        return detail::invokeJson([&] {
             return dispatch(signature, arguments);
-        } catch (const pipelang::json::ReadFailure& error) {
-            return jsonFailure(error);
-        } catch (const std::bad_alloc&) {
-            return Response::Failure("json.memory_limit");
-        }
+        });
     }
 
 private:
@@ -89,7 +103,7 @@ private:
         if (signature == "InputLength(int)")
             return Response::Success(reader_.inputLength(integer(0)));
         if (signature == "InputSlice(int,int,int)")
-            return Response::Success(HostedValue::fromBytes(reader_.inputSlice(integer(0), integer(1), integer(2))));
+            return Response::Success(HostedValue::fromBytes(reader_.inputSliceView(integer(0), integer(1), integer(2))));
         if (signature == "Kind(PipeLang.Json.JsonNode)") {
             constexpr std::array<std::string_view, 6> names{"Null", "Boolean", "Number", "String", "Object", "Array"};
             const auto kind = static_cast<std::int64_t>(reader_.kind(handle()));
@@ -100,7 +114,7 @@ private:
         if (signature == "At(PipeLang.Json.JsonNode,int)")
             return Response::Success(pack(reader_.at(handle(), integer(1))));
         if (signature == "FindMember(PipeLang.Json.JsonNode,string)") {
-            const auto found = reader_.find(handle(), std::string(std::get<std::string>(arguments[1])));
+            const auto found = reader_.find(handle(), std::get<std::string>(arguments[1]));
             if (found)
                 return Response::Success(HostedValue::fromOptional("Optional<PipeLang.Json.JsonNode>", pack(*found)));
             return Response::Success(HostedValue::fromOptional("Optional<PipeLang.Json.JsonNode>"));
@@ -114,79 +128,103 @@ private:
         if (signature == "ScalarLength(PipeLang.Json.JsonNode)")
             return Response::Success(reader_.scalarLength(handle()));
         if (signature == "ScalarSlice(PipeLang.Json.JsonNode,int,int)")
-            return Response::Success(HostedValue::fromBytes(reader_.scalarSlice(handle(), integer(1), integer(2))));
+            return Response::Success(HostedValue::fromBytes(reader_.scalarSliceView(handle(), integer(1), integer(2))));
         if (signature == "NameLength(PipeLang.Json.JsonNode)")
             return Response::Success(reader_.nameLength(handle()));
         if (signature == "NameSlice(PipeLang.Json.JsonNode,int,int)")
-            return Response::Success(HostedValue::fromBytes(reader_.nameSlice(handle(), integer(1), integer(2))));
+            return Response::Success(HostedValue::fromBytes(reader_.nameSliceView(handle(), integer(1), integer(2))));
         return Response::Failure("unexpected native JSON reader signature: " + std::string(signature));
     }
 
     pipelang::json::Reader reader_;
 };
 
+namespace detail {
+
+inline Response writeValue(DocumentWriter& writer, std::string_view signature,
+                           std::span<const HostedServiceValue> arguments)
+{
+    if (signature == "BeginObject()") {
+        writer.beginObject();
+    } else if (signature == "BeginArray()") {
+        writer.beginArray();
+    } else if (signature == "Name(string)") {
+        writer.name(std::get<std::string>(arguments[0]));
+    } else if (signature == "EndObject()") {
+        writer.endObject();
+    } else if (signature == "EndArray()") {
+        writer.endArray();
+    } else if (signature == "WriteText(string)") {
+        writer.text(std::get<std::string>(arguments[0]));
+    } else if (signature == "WriteInteger(int)") {
+        writer.integer(std::get<std::int64_t>(arguments[0]));
+    } else if (signature == "WriteFinite(float)") {
+        writer.finite(std::get<HostedValue>(arguments[0]).floating());
+    } else if (signature == "WriteBoolean(bool)") {
+        writer.boolean(std::get<bool>(arguments[0]));
+    } else if (signature == "WriteNull()") {
+        writer.nullValue();
+    } else if (signature == "WriteValue(PipeLang.Json.JsonNode,CancellationToken)") {
+        const auto& token = std::get<CancellationToken>(arguments[1]);
+        writer.borrowed(node(arguments[0]), [&] { return token.is_cancelled(); });
+    } else {
+        return Response::Failure("unexpected native JSON output signature: " + std::string(signature));
+    }
+    return Response::Success(HostedValue{});
+}
+
+} // namespace detail
+
+// Borrows a document writer. Keep the writer and its reader alive through all bound calls.
 class HostedDocumentOutput final : public HostedService {
 public:
     explicit HostedDocumentOutput(DocumentWriter& writer) : writer_(writer) {}
 
-    explicit HostedDocumentOutput(DocumentValueWriter& value) : writer_(value.writer()), value_(&value) {}
+    std::string_view interfaceName() const noexcept override { return "PipeLang.Json.JsonDocumentOutput"; }
 
-    std::string_view interfaceName() const noexcept override {
-        return value_ ? "PipeLang.Json.JsonValueOutput" : "PipeLang.Json.JsonDocumentOutput";
-    }
-
-    Response invoke(std::string_view signature, std::span<const HostedServiceValue> arguments) override {
-        try {
-            return dispatch(signature, arguments);
-        } catch (const ReadFailure& error) {
-            return jsonFailure(error);
-        } catch (const std::bad_alloc&) {
-            return Response::Failure("json.memory_limit");
-        }
+    Response invoke(std::string_view signature, std::span<const HostedServiceValue> arguments) override
+    {
+        return detail::invokeJson([&] {
+            if (signature == "Finish()")
+                return Response::Success(static_cast<std::int64_t>(writer_.finish()));
+            return detail::writeValue(writer_, signature, arguments);
+        });
     }
 
 private:
-    Response dispatch(std::string_view signature, std::span<const HostedServiceValue> arguments) {
-        if (signature == "Finish()" && !value_)
-            return Response::Success(static_cast<std::int64_t>(writer_.finish()));
-        if (signature == "Finish(CancellationToken)" && value_) {
-            const auto& token = std::get<CancellationToken>(arguments[0]);
-            const auto bytes = value_->finish([&] { return token.is_cancelled(); });
-            if (bytes.size() > model::maximumByteBufferBytes)
-                return Response::Failure("json.writer.byte_limit");
-            return Response::Success(HostedValue::fromBytes(bytes));
-        }
-        if (signature == "BeginObject()")
-            writer_.beginObject();
-        else if (signature == "BeginArray()")
-            writer_.beginArray();
-        else if (signature == "Name(string)")
-            writer_.name(std::get<std::string>(arguments[0]));
-        else if (signature == "EndObject()")
-            writer_.endObject();
-        else if (signature == "EndArray()")
-            writer_.endArray();
-        else if (signature == "WriteText(string)")
-            writer_.text(std::get<std::string>(arguments[0]));
-        else if (signature == "WriteInteger(int)")
-            writer_.integer(std::get<std::int64_t>(arguments[0]));
-        else if (signature == "WriteFinite(float)")
-            writer_.finite(std::get<HostedValue>(arguments[0]).floating());
-        else if (signature == "WriteBoolean(bool)")
-            writer_.boolean(std::get<bool>(arguments[0]));
-        else if (signature == "WriteNull()")
-            writer_.nullValue();
-        else if (signature == "WriteValue(PipeLang.Json.JsonNode,CancellationToken)") {
-            const auto& token = std::get<CancellationToken>(arguments[1]);
-            writer_.borrowed(node(arguments[0]), [&] { return token.is_cancelled(); });
-        } else {
-            return Response::Failure("unexpected native JSON output signature: " + std::string(signature));
-        }
-        return Response::Success(HostedValue{});
+    DocumentWriter& writer_;
+};
+
+// Owns one compact writer and retains the reader it uses for borrowed input nodes.
+class HostedDocumentValueOutput final : public HostedService {
+public:
+    HostedDocumentValueOutput(std::shared_ptr<HostedJsonReader> reader, std::size_t maximumBytes)
+        : reader_(std::move(reader)), value_(checkedReader(reader_, maximumBytes), maximumBytes) {}
+
+    std::string_view interfaceName() const noexcept override { return "PipeLang.Json.JsonValueOutput"; }
+
+    Response invoke(std::string_view signature, std::span<const HostedServiceValue> arguments) override
+    {
+        return detail::invokeJson([&] {
+            if (signature == "Finish(CancellationToken)") {
+                const auto& token = std::get<CancellationToken>(arguments[0]);
+                const auto bytes = value_.finish([&] { return token.is_cancelled(); });
+                return Response::Success(HostedValue::fromBytes(bytes));
+            }
+            return detail::writeValue(value_.writer(), signature, arguments);
+        });
     }
 
-    DocumentWriter& writer_;
-    DocumentValueWriter* value_ = nullptr;
+private:
+    static Reader& checkedReader(const std::shared_ptr<HostedJsonReader>& reader, std::size_t maximumBytes)
+    {
+        if (!reader || maximumBytes > model::maximumByteBufferBytes)
+            throw ReadFailure("json.writer.options");
+        return reader->reader();
+    }
+
+    std::shared_ptr<HostedJsonReader> reader_;
+    DocumentValueWriter value_;
 };
 
 } // namespace pipelang::json::hosted

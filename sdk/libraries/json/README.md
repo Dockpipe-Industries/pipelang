@@ -307,10 +307,13 @@ Decode closes the borrowed reader document on every exit.
 returns a bounded owned compact `ByteBuffer` without a final newline. Use a
 fresh output binding for each encode. Output is staged by `DocumentValueWriter`,
 and the complete bytes become available only when finishing succeeds. The SDK
-provides `DocumentValueOutputAdapter` for the generated C++ interface and
-`hosted::HostedJsonReader` and `hosted::HostedDocumentOutput` for direct-native
-hosted consumers. The existing `JsonDocumentOutput` still produces its
-newline-terminated document.
+provides `DocumentValueOutputAdapter` for the generated C++ interface. For
+direct-native consumers, construct `hosted::HostedDocumentValueOutput` with a
+shared `hosted::HostedJsonReader` and a limit within the `ByteBuffer` ceiling.
+The output owns its compact writer and retains the reader for the lifetime of
+the binding. `hosted::HostedDocumentOutput` borrows a streaming writer for
+`JsonDocumentOutput` and produces a newline-terminated document. Keep that
+writer and its reader alive through all bound streaming calls.
 
 A `DocumentWriterAdapter` can borrow an existing native writer for the
 duration of the capture callback. Source using that adapter supplies one

@@ -13,6 +13,10 @@
 
 namespace pipelang::json {
 
+namespace hosted {
+class HostedJsonReader;
+}
+
 class ReadFailure : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -113,6 +117,13 @@ public:
     std::size_t retainedCapacity(std::int64_t document) const;
 
 private:
+    friend class hosted::HostedJsonReader;
+
+    // The hosted adapter copies these into an owned value before returning.
+    std::span<const std::uint8_t> scalarSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const;
+    std::span<const std::uint8_t> nameSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const;
+    std::span<const std::uint8_t> inputSliceView(std::int64_t document, std::int64_t start, std::int64_t count) const;
+
     struct State;
     std::unique_ptr<State> state_;
 };

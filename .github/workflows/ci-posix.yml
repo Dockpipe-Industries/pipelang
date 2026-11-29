@@ -125,6 +125,11 @@ jobs:
       - *dockpipe
       - *download
       - *restore
+      - name: Qualify containment on the packaging runner
+        run: |
+          containment="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec"
+          "$containment/pipelang-containment-probe" --suite "$containment/pipelang-contained" \
+            "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
       - name: Package and test relocation through DockPipe
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml

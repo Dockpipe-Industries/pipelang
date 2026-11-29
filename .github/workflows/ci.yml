@@ -5,33 +5,79 @@ on:
     branches: [master, staging, dev]
   pull_request:
     branches: [master, staging, dev]
+concurrency:
+  # A newer revision supersedes its PR run. Branch and manual runs stay independent.
+  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  change-scope:
+    name: Check native change scope
+    if: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip_native: ${{ steps.diff.outputs.skip_native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]] ||
+             ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            echo 'Native matrix required because the full comparison could not be verified.'
+            exit 0
+          fi
+
+          changed_paths=$(mktemp)
+          trap 'rm -f -- "$changed_paths"' EXIT
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$changed_paths" ||
+             [[ ! -s "$changed_paths" ]]; then
+            echo 'Native matrix required because there is no verified nonempty diff.'
+            exit 0
+          fi
+
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              docs/fixtures/*|docs/*/fixtures/*)
+                echo 'Native matrix required because a fixture changed.'
+                exit 0
+                ;;
+              docs/*.md|README.md|SECURITY.md|.github/workflows/codeql.yml|.github/codeql/codeql-config.yml)
+                ;;
+              *)
+                echo 'Native matrix required because a path outside the docs and CodeQL allowlist changed.'
+                exit 0
+                ;;
+            esac
+          done < "$changed_paths"
+
+          echo 'Native matrix skipped for a verified docs and CodeQL change.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+
   test:
-    name: ${{ matrix.check }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            check: test
-            architecture: x86_64
-            cxx_resource_profile: system
-          - runner: ubuntu-24.04-arm
-            check: test-linux-arm64
-            architecture: aarch64
-            cxx_resource_profile: gnu-conservative-gc
+    needs: change-scope
+    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    runs-on: ubuntu-24.04
+    env:
+      EXPECTED_ARCHITECTURE: x86_64
+      CXX_RESOURCE_PROFILE: system
     # The declared workflows enforce their own job and unit deadlines.
     timeout-minutes: 150
-    steps:
+    steps: &linux-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Prepare native containment
-        env:
-          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
           sudo apt-get update
@@ -45,14 +91,23 @@ jobs:
       - name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
       - name: Build, check, test and package through DockPipe
-        env:
-          CXX_RESOURCE_PROFILE: ${{ matrix.cxx_resource_profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
           PIPELANG_CXX_RESOURCE_PROFILE="$CXX_RESOURCE_PROFILE" "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+  test-linux-arm64:
+    needs: change-scope
+    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      EXPECTED_ARCHITECTURE: aarch64
+      CXX_RESOURCE_PROFILE: gnu-conservative-gc
+    steps: *linux-steps
   test-windows:
+    needs: change-scope
+    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
@@ -74,6 +129,8 @@ jobs:
           & $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   test-macos:
+    needs: change-scope
+    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150

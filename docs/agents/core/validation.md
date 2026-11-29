@@ -18,7 +18,7 @@ ASan/UBSan counterparts. Packaging verifies the installed manifest, writes a
 bounded deterministic archive, extracts by exact checksum, and qualifies relocated
 tools and an installed CMake consumer. Publication is separate.
 
-Hosted CI runs these workflows on Linux x64 and ARM64, Windows x64, and macOS 26
+Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64, and macOS 26
 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
 has separate qualification receipts.
@@ -26,6 +26,14 @@ The selected active-host narrowing fixture requires Linux x64 SSE2. All host
 lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
+
+On pull requests targeting `dev` and pushes to `dev`, Native PipeLang skips
+the native jobs only when the full diff is verified and confined to the prose
+and CodeQL paths listed in `ci.yml`. Fixture paths, SDK inputs, CI workflow
+changes outside CodeQL, and unverified diffs run the full native matrix.
+CodeQL still runs independently. `staging`, `master`, and manual runs use the
+full matrix. New revisions cancel earlier native runs for the same pull
+request. Branch runs remain independent.
 
 The build workflow includes the direct object compiler and the supported host's
 application runtime in the SDK by default. The release workflow packages the

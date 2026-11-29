@@ -1,0 +1,61 @@
+name: Linux ARM64 JSON audit
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/ci-json-arm64-audit.yml
+      - workflows/test/json.config.yml
+      - workflows/test/assets/scripts/json-linux.sh
+      - tests/json/**
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  json:
+    name: ARM64 JSON (${{ matrix.mode }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, sanitizer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare verified Linux ARM64 containment
+        run: |
+          test "$(uname -m)" = aarch64
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cmake g++ strace
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
+            echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$RUNNER_TEMP/pipelang-native"
+          } >> "$GITHUB_ENV"
+      - name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Download the completed ARM64 SDK under audit
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          run-id: 46309705716
+          artifact-ids: 15330137554
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - name: Verify and restore the ARM64 SDK
+        run: |
+          archive="$RUNNER_TEMP/native-sdk.tar.gz"
+          printf '%s  %s\n' 69d95adf473e658ca0122c862309483fccdbbb69c2a89c984179e9936eab10e2 "$archive" | sha256sum -c -
+          mkdir "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+          tar -xzf "$archive" -C "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+      - name: Build and run the full JSON inventory through DockPipe
+        env:
+          PIPELANG_JSON_TEST_MODE: ${{ matrix.mode }}
+          PIPELANG_CXX_RESOURCE_PROFILE: gnu-conservative-gc
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/json.config.yml

@@ -120,3 +120,18 @@ add_test(NAME json_document_writer_source_contracts COMMAND json_document_writer
 
 add_test(NAME json_wire_input_contracts COMMAND json_wire_input_contracts)
 add_test(NAME json_wire_source_contracts COMMAND json_wire_source_contracts)
+
+# The direct native application ABI is validated by workflows/native.debug.
+# These labels describe the installed CMake consumer's own test boundaries.
+set_tests_properties(
+    json_native_contracts json_string_index_contracts json_value_render_contracts
+    json_document_writer_contracts json_wire_input_contracts
+    PROPERTIES LABELS "json;json-native-library")
+set_tests_properties(json_maximum_input_contracts
+    PROPERTIES LABELS "json;json-native-library;json-resource-boundary")
+set_tests_properties(
+    json_contracts json_string_index_source_contracts json_value_render_source_contracts
+    json_wire_source_contracts
+    PROPERTIES LABELS "json;json-installed-sdk;json-generated-source")
+set_tests_properties(json_document_writer_source_contracts
+    PROPERTIES LABELS "json;json-installed-sdk;json-generated-source;json-file-io")

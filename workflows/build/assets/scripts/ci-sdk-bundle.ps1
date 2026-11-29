@@ -4,7 +4,7 @@ Require-WindowsHost
 
 $proof = Get-ExternalProof (Get-RequiredEnvironment 'PIPELANG_NATIVE_TOOLCHAIN_PROOF')
 $archive = Get-AbsolutePath (Get-RequiredEnvironment 'PIPELANG_CI_SDK_ARCHIVE')
-$tar = (Get-Command tar.exe -CommandType Application -ErrorAction Stop).Source
+$tar = Join-Path $env:SystemRoot 'System32/tar.exe'
 
 if ($Operation -eq 'Create') {
     # Bundle the installed SDK and executables, omitting runner-local paths

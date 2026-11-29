@@ -26,6 +26,13 @@ The selected active-host narrowing fixture requires Linux x64 SSE2. All host
 lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
+The isolated Linux JSON workflow (`workflows/test/json.config.yml`) verifies
+the SDK from the same CI run and executes every registered JSON CTest.
+Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
+`PIPELANG_NATIVE_TOOLCHAIN_PROOF`. The dev CI shadow step verifies exact
+checksum-matched build candidates and always builds and runs the suite fresh.
+Only successful dev push jobs save candidates. Staging and master run the
+full native suite and Linux JSON without cache lookup or reuse.
 
 The build workflow includes the direct object compiler and the supported host's
 application runtime in the SDK by default. The release workflow packages the

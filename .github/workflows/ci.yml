@@ -44,14 +44,42 @@ jobs:
           command -v cmake c++ strace systemd-run
       - name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through DockPipe
-        env:
-          CXX_RESOURCE_PROFILE: ${{ matrix.cxx_resource_profile }}
+      - name: Build and check through DockPipe
+        id: native-build
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - name: Archive the installed SDK for Linux JSON
+        shell: bash
+        run: |
+          proof=$(readlink -f bin/native-current)
+          bundle="$RUNNER_TEMP/linux-json-sdk"
+          mkdir "$bundle"
+          tar -C "$proof" -czf "$bundle/sdk.tar.gz" sdk \
+            build/containedexec/pipelang-contained build/containedexec/pipelang-containment-probe
+          (cd "$bundle" && sha256sum sdk.tar.gz > sdk.sha256)
+      - name: Upload the exact Linux JSON SDK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-json-sdk-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/linux-json-sdk/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Test and package through DockPipe
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        env:
+          CXX_RESOURCE_PROFILE: ${{ matrix.cxx_resource_profile }}
+        run: |
           PIPELANG_CXX_RESOURCE_PROFILE="$CXX_RESOURCE_PROFILE" "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+  json-linux:
+    needs: test
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/ci-json-linux.yml
+    with:
+      shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
   test-windows:
     runs-on: windows-2022
     timeout-minutes: 150

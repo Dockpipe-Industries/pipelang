@@ -22,13 +22,24 @@ manifest="$sdk/share/pipelang-model/sdk-manifest.json"
 profile=${PIPELANG_CXX_RESOURCE_PROFILE-system}
 
 if [ "${1:-}" != --inside ]; then
-    workspace=$(mktemp -d "${TMPDIR:-/tmp}/pipelang-json-test.XXXXXXXX")
+    if [ -n "${PIPELANG_JSON_TEST_PROOF:-}" ]; then
+        workspace=$PIPELANG_JSON_TEST_PROOF
+        case "$workspace/" in
+            "$PWD/"*) echo "JSON proof must be outside sources" >&2; exit 1 ;;
+            /*) ;;
+            *) echo "JSON proof must be absolute" >&2; exit 1 ;;
+        esac
+        mkdir "$workspace"
+    else
+        workspace=$(mktemp -d "${TMPDIR:-/tmp}/pipelang-json-test.XXXXXXXX")
+    fi
     "$probe" --suite "$runner" "$workspace/containment"
     printf 'JSON proof: %s\n' "$workspace"
     run_native_job "$runner" "$workspace/job" --estate "$workspace" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_JSON_TEST_MODE="$mode" PIPELANG_CXX_RESOURCE_PROFILE="$profile" \
         sh "$0" --inside "$workspace"
+    cat "$workspace/test.output"
     exit
 fi
 
@@ -56,6 +67,5 @@ unit configure "$PIPELANG_CMAKE" -S "$PWD/tests/json" -B "$build" \
 unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
 unit test /usr/bin/env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-    /usr/bin/ctest --test-dir "$build" --output-on-failure --output-junit "$proof/results.xml"
+    /usr/bin/ctest --test-dir "$build" --output-on-failure --no-tests=error --output-junit "$proof/results.xml"
 unit sdk-verify-after "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$digest"
-cat "$proof/test.output"

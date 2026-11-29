@@ -27,14 +27,17 @@ lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
 
-For pull requests and pushes on protected branches, Native PipeLang skips the
-native jobs only when the full diff is verified and confined to the prose and
-CodeQL paths listed in `ci.yml`. Fixture paths, SDK inputs, CI workflow changes
-outside CodeQL, and unverified diffs run the full native matrix. GitHub supplies
-the protection status for push events. Pull requests check the target branch
-through the GitHub API and run the full matrix if the lookup fails. Manual runs
-always qualify all five hosts. CodeQL still runs independently. New revisions
-cancel earlier native runs for the same pull request. Branch runs remain independent.
+For pull requests and pushes on `dev`, `staging`, `master`, and other protected
+branches, Native PipeLang skips the native jobs only when the full diff is
+verified and confined to the prose and CodeQL paths listed in `ci.yml`.
+Fixture paths, SDK inputs, CI workflow changes outside CodeQL, and unverified
+diffs run the full native matrix. GitHub supplies the protection status for
+pushes. Pull requests into other branches check the target through the GitHub
+API and run the full matrix if the lookup fails. Pull request edits recompute
+scope, including when the base branch changes without a new commit. Manual
+runs always qualify all five hosts, and CodeQL runs independently. New pull
+request events cancel earlier native runs for that PR. Branch runs remain
+independent.
 
 The build workflow includes the direct object compiler and the supported host's
 application runtime in the SDK by default. The release workflow packages the

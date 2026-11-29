@@ -4,8 +4,10 @@ on:
   push:
     branches: ['**']
   pull_request:
+    # A base change can alter the diff and branch protection without a new commit.
+    types: [opened, synchronize, reopened, edited]
 concurrency:
-  # A newer revision supersedes its PR run. Branch and manual runs stay independent.
+  # A newer PR event supersedes its run. Branch and manual runs stay independent.
   group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 permissions:
@@ -13,14 +15,18 @@ permissions:
 jobs:
   change-scope:
     name: Check native change scope
-    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_protected) }}
+    if: >-
+      ${{ github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      (github.ref_protected || contains(fromJSON('["dev","staging","master"]'), github.ref_name))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
     steps:
       - name: Check pull request target protection
-        if: ${{ github.event_name == 'pull_request' }}
+        if: >-
+          ${{ github.event_name == 'pull_request' &&
+          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) }}
         id: protection
         shell: bash
         env:
@@ -90,7 +96,8 @@ jobs:
   test:
     needs: change-scope
     if: &run-native >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected) &&
+      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     runs-on: ubuntu-24.04
     env:

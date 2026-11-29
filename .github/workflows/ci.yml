@@ -2,9 +2,8 @@ name: Native PipeLang
 on:
   workflow_dispatch:
   push:
-    branches: [master, staging, dev]
+    branches: ['**']
   pull_request:
-    branches: [master, staging, dev]
 concurrency:
   # A newer revision supersedes its PR run. Branch and manual runs stay independent.
   group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -14,17 +13,41 @@ permissions:
 jobs:
   change-scope:
     name: Check native change scope
-    if: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_protected) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      skip_native: ${{ steps.diff.outputs.skip_native }}
+      skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
     steps:
+      - name: Check pull request target protection
+        if: ${{ github.event_name == 'pull_request' }}
+        id: protection
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
+          protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
+          case "$protected" in
+            true)
+              ;;
+            false)
+              echo 'Native matrix skipped because the pull request target is unprotected.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo 'Could not determine pull request target protection.' >&2
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Classify changed paths
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
         id: diff
         shell: bash
         env:
@@ -66,7 +89,9 @@ jobs:
 
   test:
     needs: change-scope
-    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    if: &run-native >-
+      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected) &&
+      (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     runs-on: ubuntu-24.04
     env:
       EXPECTED_ARCHITECTURE: x86_64
@@ -98,7 +123,7 @@ jobs:
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
   test-linux-arm64:
     needs: change-scope
-    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    if: *run-native
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     env:
@@ -107,7 +132,7 @@ jobs:
     steps: *linux-steps
   test-windows:
     needs: change-scope
-    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    if: *run-native
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
@@ -130,7 +155,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   test-macos:
     needs: change-scope
-    if: ${{ !cancelled() && (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    if: *run-native
     name: ${{ matrix.check }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150

@@ -26,11 +26,12 @@ The selected active-host narrowing fixture requires Linux x64 SSE2. All host
 lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
-The Linux ARM64 CI lane builds and checks once, then passes the installed SDK
-and workflow executables by SHA-256 to five independent test jobs and the
+Each hosted CI lane builds and checks once, then passes its installed SDK
+and workflow executables by SHA-256 to five independent test jobs and a
 package and relocation job. Each test job qualifies containment on its own
-runner. The `test-linux-arm64` check requires all of those jobs to succeed.
-The declared POSIX test workflow runs every group by default. To reproduce a
+runner. Windows also prepares its pinned compiler tools on each consumer
+runner. Each platform check requires its build, tests and package to succeed.
+The declared test workflow runs every group by default. To reproduce a
 single group, set `PIPELANG_NATIVE_TEST_SHARD` to `language`, `extended`,
 `projects`, `compiler`, or `libraries-runtime` before invoking the test workflow.
 

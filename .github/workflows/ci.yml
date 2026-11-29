@@ -8,111 +8,72 @@ on:
 permissions:
   contents: read
 jobs:
+  linux-x64:
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: ubuntu-24.04
+      architecture: x86_64
   test:
-    name: ${{ matrix.check }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            check: test
-            architecture: x86_64
-            cxx_resource_profile: system
-    # The declared workflows enforce their own job and unit deadlines.
-    timeout-minutes: 150
+    needs: linux-x64
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare native containment
+      - name: Require native build, tests and packaging
         env:
-          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
-        run: |
-          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends cmake g++ strace
-          test -x /usr/bin/cmake
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u).service"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-          command -v cmake c++ strace systemd-run
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through DockPipe
-        env:
-          CXX_RESOURCE_PROFILE: ${{ matrix.cxx_resource_profile }}
-        run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
-          PIPELANG_CXX_RESOURCE_PROFILE="$CXX_RESOURCE_PROFILE" "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          NATIVE_RESULT: ${{ needs.linux-x64.result }}
+        run: test "$NATIVE_RESULT" = success
   linux-arm64:
-    uses: ./.github/workflows/ci-linux-arm64.yml
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: ubuntu-24.04-arm
+      architecture: aarch64
+      resource-profile: gnu-conservative-gc
   test-linux-arm64:
     needs: linux-arm64
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require Linux ARM64 build, tests and packaging
+      - name: Require native build, tests and packaging
         env:
-          ARM64_RESULT: ${{ needs.linux-arm64.result }}
-        run: test "$ARM64_RESULT" = success
+          NATIVE_RESULT: ${{ needs.linux-arm64.result }}
+        run: test "$NATIVE_RESULT" = success
+  # Floating-point std::from_chars requires macOS 26's libc++ runtime.
+  macos-arm64:
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: macos-26
+      architecture: arm64
+  test-macos-arm64:
+    needs: macos-arm64
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require native build, tests and packaging
+        env:
+          NATIVE_RESULT: ${{ needs.macos-arm64.result }}
+        run: test "$NATIVE_RESULT" = success
+  macos-x64:
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: macos-26-intel
+      architecture: x86_64
+  test-macos-x64:
+    needs: macos-x64
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require native build, tests and packaging
+        env:
+          NATIVE_RESULT: ${{ needs.macos-x64.result }}
+        run: test "$NATIVE_RESULT" = success
+  windows-x64:
+    uses: ./.github/workflows/ci-windows.yml
   test-windows:
-    runs-on: windows-2022
-    timeout-minutes: 150
+    needs: windows-x64
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install checksum-locked DockPipe
-        shell: pwsh
-        run: cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through native DockPipe workflows
-        shell: pwsh
-        run: |
-          & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  test-macos:
-    name: ${{ matrix.check }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Floating-point std::from_chars requires macOS 26's libc++ runtime.
-          - runner: macos-26
-            check: test-macos-arm64
-            architecture: arm64
-          - runner: macos-26-intel
-            check: test-macos-x64
-            architecture: x86_64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Verify the native macOS toolchain
+      - name: Require native build, tests and packaging
         env:
-          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
-        run: |
-          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
-          sw_vers -productVersion
-          xcodebuild -version
-          xcrun --find clang++
-          cmake --version
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through DockPipe
-        run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          NATIVE_RESULT: ${{ needs.windows-x64.result }}
+        run: test "$NATIVE_RESULT" = success

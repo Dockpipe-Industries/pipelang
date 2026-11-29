@@ -1,14 +1,14 @@
-name: Native Linux ARM64
+name: Native PipeLang Windows
 on:
   workflow_call:
 permissions:
   contents: read
 defaults:
   run:
-    shell: bash
+    shell: pwsh
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm
+    runs-on: windows-2022
     timeout-minutes: 150
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
@@ -18,39 +18,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - &prepare
-        name: Prepare native containment
-        run: |
-          test "$(uname -m)" = aarch64
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends cmake g++ strace
-          test -x /usr/bin/cmake
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u).service"
-          {
-            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
-            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
-            echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$RUNNER_TEMP/pipelang-native"
-            echo "PIPELANG_CI_SDK_ARCHIVE=$RUNNER_TEMP/native-sdk.tar.gz"
-          } >> "$GITHUB_ENV"
-          command -v cmake c++ strace systemd-run
       - &dockpipe
-        name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+        name: Install checksum-locked DockPipe and set proof paths
+        run: |
+          cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$env:RUNNER_TEMP/pipelang-native" >> $env:GITHUB_ENV
+          "PIPELANG_CI_SDK_ARCHIVE=$env:RUNNER_TEMP/native-sdk.tar.gz" >> $env:GITHUB_ENV
       - name: Build and check through DockPipe
         run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+          & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Archive the installed SDK and workflow executables
         id: bundle
         run: |
-          sh workflows/build/assets/scripts/ci-sdk-bundle.sh create
-          sha256sum "$PIPELANG_CI_SDK_ARCHIVE" | awk '{ print "sha256=" $1 }' >> "$GITHUB_OUTPUT"
-      - name: Upload Linux ARM64 SDK bundle
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Create
+          $digest = (Get-FileHash -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$digest" >> $env:GITHUB_OUTPUT
+      - name: Upload the Windows x64 SDK bundle
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-linux-arm64-sdk-${{ github.run_attempt }}
+          name: native-sdk-windows-2022-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-sdk.tar.gz
           compression-level: 0
           retention-days: 7
@@ -58,7 +49,7 @@ jobs:
   test:
     name: Test (${{ matrix.shard }})
     needs: build
-    runs-on: ubuntu-24.04-arm
+    runs-on: windows-2022
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -66,7 +57,6 @@ jobs:
         shard: [language, extended, projects, compiler, libraries-runtime]
     steps:
       - *checkout
-      - *prepare
       - *dockpipe
       - &download
         name: Download the exact SDK bundle from build
@@ -75,26 +65,27 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.archive-id }}
           path: ${{ runner.temp }}
       - &restore
-        name: Verify and restore the SDK bundle
+        name: Verify and restore the SDK bundle and prepare the Windows toolchain
         env:
           PIPELANG_CI_SDK_SHA256: ${{ needs.build.outputs.archive-sha256 }}
-        run: sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+        run: |
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
       - name: Test through DockPipe
         env:
           PIPELANG_NATIVE_TEST_SHARD: ${{ matrix.shard }}
-          PIPELANG_CXX_RESOURCE_PROFILE: gnu-conservative-gc
         run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+          & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   package:
     needs: build
-    runs-on: ubuntu-24.04-arm
+    runs-on: windows-2022
     timeout-minutes: 150
     steps:
       - *checkout
-      - *prepare
       - *dockpipe
       - *download
       - *restore
       - name: Package and test relocation through DockPipe
         run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          & $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

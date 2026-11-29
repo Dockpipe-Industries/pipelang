@@ -37,7 +37,11 @@ case "${1:-}" in
         ;;
     restore)
         : "${PIPELANG_CI_SDK_SHA256:?Pin the SDK archive SHA-256}"
-        printf '%s  %s\n' "$PIPELANG_CI_SDK_SHA256" "$PIPELANG_CI_SDK_ARCHIVE" | sha256sum -c -
+        archive_digest=$(cmake -E sha256sum "$PIPELANG_CI_SDK_ARCHIVE")
+        if [ "${archive_digest%% *}" != "$PIPELANG_CI_SDK_SHA256" ]; then
+            echo 'Native SDK archive checksum differs from the build output' >&2
+            exit 1
+        fi
         mkdir "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
         tar -xzf "$PIPELANG_CI_SDK_ARCHIVE" -C "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
         ;;

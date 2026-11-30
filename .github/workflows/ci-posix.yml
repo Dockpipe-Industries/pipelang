@@ -11,6 +11,12 @@ on:
       resource-profile:
         type: string
         default: system
+      json:
+        type: boolean
+        default: false
+      json-shadow:
+        type: boolean
+        default: false
 permissions:
   contents: read
 defaults:
@@ -113,6 +119,17 @@ jobs:
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+  json:
+    if: inputs.json
+    needs: build
+    uses: ./.github/workflows/ci-json-linux.yml
+    with:
+      runner: ${{ inputs.runner }}
+      architecture: ${{ inputs.architecture }}
+      resource-profile: ${{ inputs.resource-profile }}
+      archive-id: ${{ needs.build.outputs.archive-id }}
+      archive-sha256: ${{ needs.build.outputs.archive-sha256 }}
+      shadow: ${{ inputs.json-shadow }}
   package:
     needs: build
     runs-on: ${{ inputs.runner }}

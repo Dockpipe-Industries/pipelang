@@ -1,0 +1,110 @@
+name: Installed Linux JSON
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      architecture:
+        required: true
+        type: string
+      resource-profile:
+        required: true
+        type: string
+      archive-id:
+        required: true
+        type: string
+      archive-sha256:
+        required: true
+        type: string
+      shadow:
+        required: true
+        type: boolean
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  json:
+    name: JSON (${{ inputs.architecture }}, ${{ matrix.mode }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, sanitizer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare verified Linux containment
+        env:
+          EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cmake g++ strace
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
+            echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$RUNNER_TEMP/pipelang-native"
+            echo "PIPELANG_JSON_TEST_PROOF=$RUNNER_TEMP/pipelang-json-test"
+            echo "PIPELANG_CI_SDK_ARCHIVE=$RUNNER_TEMP/native-sdk.tar.gz"
+          } >> "$GITHUB_ENV"
+      - name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Download this platform's SDK from the native build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.archive-id }}
+          path: ${{ runner.temp }}
+      - name: Verify and restore the installed SDK
+        env:
+          PIPELANG_CI_SDK_SHA256: ${{ inputs.archive-sha256 }}
+        run: sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+      - name: Fingerprint the JSON build inputs
+        if: inputs.shadow
+        id: fingerprint
+        continue-on-error: true
+        env:
+          PIPELANG_JSON_TEST_MODE: ${{ matrix.mode }}
+          PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
+        run: bash workflows/test/assets/scripts/json-build-shadow.sh fingerprint
+      - name: Look up an exact JSON build candidate
+        if: inputs.shadow && steps.fingerprint.outcome == 'success'
+        id: candidate
+        continue-on-error: true
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: pipelang-json-build-v1-${{ steps.fingerprint.outputs.digest }}
+          path: ${{ runner.temp }}/json-build-candidate
+      - name: Report the shadow decision
+        if: inputs.shadow && steps.fingerprint.outcome == 'success'
+        continue-on-error: true
+        env:
+          JSON_FINGERPRINT: ${{ steps.fingerprint.outputs.digest }}
+          JSON_CACHE_HIT: ${{ steps.candidate.outputs.cache-hit }}
+        run: bash workflows/test/assets/scripts/json-build-shadow.sh report
+      - name: Build and run the complete JSON inventory through DockPipe
+        env:
+          PIPELANG_JSON_TEST_MODE: ${{ matrix.mode }}
+          PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/json.config.yml
+      - name: Seal the successful JSON build as a candidate
+        if: inputs.shadow && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.candidate.outputs.cache-hit != 'true' && steps.fingerprint.outcome == 'success'
+        id: seal
+        continue-on-error: true
+        env:
+          JSON_FINGERPRINT: ${{ steps.fingerprint.outputs.digest }}
+        run: bash workflows/test/assets/scripts/json-build-shadow.sh seal
+      - name: Store the candidate for future dev shadow runs
+        if: steps.seal.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          key: pipelang-json-build-v1-${{ steps.fingerprint.outputs.digest }}
+          path: ${{ runner.temp }}/json-build-candidate

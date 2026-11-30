@@ -114,6 +114,7 @@ foreach(target IN ITEMS json_contracts json_native_contracts json_maximum_input_
 endforeach()
 enable_testing()
 add_test(NAME json_contracts COMMAND json_contracts)
+add_test(NAME json_typed_codec_contracts COMMAND json_typed_codec_contracts)
 add_test(NAME json_native_contracts COMMAND json_native_contracts)
 add_test(NAME json_maximum_input_contracts COMMAND json_maximum_input_contracts)
 
@@ -129,4 +130,3 @@ add_test(NAME json_document_writer_source_contracts COMMAND json_document_writer
 
 add_test(NAME json_wire_input_contracts COMMAND json_wire_input_contracts)
 add_test(NAME json_wire_source_contracts COMMAND json_wire_source_contracts)
-add_test(NAME json_typed_codec_contracts COMMAND json_typed_codec_contracts)

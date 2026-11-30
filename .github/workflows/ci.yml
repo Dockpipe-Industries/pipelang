@@ -2,20 +2,110 @@ name: Native PipeLang
 on:
   workflow_dispatch:
   push:
-    branches: [master, staging, dev]
+    branches: ['**']
   pull_request:
-    branches: [master, staging, dev]
+    # A base change can alter the diff and branch protection without a new commit.
+    types: [opened, synchronize, reopened, edited]
+concurrency:
+  # A newer PR event supersedes its run. Branch and manual runs stay independent.
+  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  change-scope:
+    name: Check native change scope
+    if: >-
+      ${{ github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      (github.ref_protected || contains(fromJSON('["dev","staging","master"]'), github.ref_name))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
+    steps:
+      - name: Check pull request target protection
+        if: >-
+          ${{ github.event_name == 'pull_request' &&
+          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) }}
+        id: protection
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
+          protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
+          case "$protected" in
+            true)
+              ;;
+            false)
+              echo 'Native matrix skipped because the pull request target is unprotected.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo 'Could not determine pull request target protection.' >&2
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]] ||
+             ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            echo 'Native matrix required because the full comparison could not be verified.'
+            exit 0
+          fi
+
+          changed_paths=$(mktemp)
+          trap 'rm -f -- "$changed_paths"' EXIT
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$changed_paths" ||
+             [[ ! -s "$changed_paths" ]]; then
+            echo 'Native matrix required because there is no verified nonempty diff.'
+            exit 0
+          fi
+
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              docs/fixtures/*|docs/*/fixtures/*)
+                echo 'Native matrix required because a fixture changed.'
+                exit 0
+                ;;
+              docs/*.md|README.md|SECURITY.md|.github/workflows/codeql.yml|.github/codeql/codeql-config.yml)
+                ;;
+              *)
+                echo 'Native matrix required because a path outside the docs and CodeQL allowlist changed.'
+                exit 0
+                ;;
+            esac
+          done < "$changed_paths"
+
+          echo 'Native matrix skipped for a verified docs and CodeQL change.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+
   linux-x64:
+    needs: change-scope
+    if: &run-native >-
+      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
+      (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: ubuntu-24.04
       architecture: x86_64
   test:
     needs: linux-x64
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.linux-x64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging
@@ -23,6 +113,8 @@ jobs:
           NATIVE_RESULT: ${{ needs.linux-x64.result }}
         run: test "$NATIVE_RESULT" = success
   linux-arm64:
+    needs: change-scope
+    if: *run-native
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: ubuntu-24.04-arm
@@ -30,7 +122,7 @@ jobs:
       resource-profile: gnu-conservative-gc
   test-linux-arm64:
     needs: linux-arm64
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.linux-arm64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging
@@ -39,13 +131,15 @@ jobs:
         run: test "$NATIVE_RESULT" = success
   # Floating-point std::from_chars requires macOS 26's libc++ runtime.
   macos-arm64:
+    needs: change-scope
+    if: *run-native
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: macos-26
       architecture: arm64
   test-macos-arm64:
     needs: macos-arm64
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.macos-arm64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging
@@ -53,13 +147,15 @@ jobs:
           NATIVE_RESULT: ${{ needs.macos-arm64.result }}
         run: test "$NATIVE_RESULT" = success
   macos-x64:
+    needs: change-scope
+    if: *run-native
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: macos-26-intel
       architecture: x86_64
   test-macos-x64:
     needs: macos-x64
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.macos-x64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging
@@ -67,10 +163,12 @@ jobs:
           NATIVE_RESULT: ${{ needs.macos-x64.result }}
         run: test "$NATIVE_RESULT" = success
   windows-x64:
+    needs: change-scope
+    if: *run-native
     uses: ./.github/workflows/ci-windows.yml
   test-windows:
     needs: windows-x64
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.windows-x64.result != 'skipped' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging

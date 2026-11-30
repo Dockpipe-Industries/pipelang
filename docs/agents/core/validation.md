@@ -26,8 +26,18 @@ The selected active-host narrowing fixture requires Linux x64 SSE2. All host
 lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
+Each hosted CI lane builds and checks once, then passes its installed SDK
+and workflow executables by SHA-256 to five independent test jobs and a
+package and relocation job. Each test job qualifies containment on its own
+runner. Windows also prepares its pinned compiler tools on each consumer
+runner. Each platform check requires its build, tests and package to succeed.
+The declared test workflow runs every group by default. To reproduce a
+single group, set `PIPELANG_NATIVE_TEST_SHARD` to `language`, `extended`,
+`projects`, `compiler`, or `libraries-runtime` before invoking the test workflow.
+
 The isolated Linux JSON workflow (`workflows/test/json.config.yml`) verifies
-the SDK from the same CI run and executes every registered JSON CTest.
+the SDK directly from its Linux build job and executes every registered
+JSON CTest alongside the other platform jobs.
 Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
 `PIPELANG_NATIVE_TOOLCHAIN_PROOF`. The dev CI shadow step verifies exact
 checksum-matched build candidates and always builds and runs the suite fresh.

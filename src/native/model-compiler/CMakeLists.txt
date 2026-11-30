@@ -10,7 +10,7 @@ endif()
 add_library(pipelang_model_compiler STATIC
     compiler.cpp composition.cpp CompositionGraph.cpp CompositionPlanner.cpp
     CompositionEmitter.cpp CompositionFactoryProfile.cpp ProjectModelFacets.cpp
-    parser.cpp checker.cpp generator.cpp SemanticAnalysis.cpp SourceFormatting.cpp AsyncFinallyLowering.cpp NativeNumericExports.cpp constants.cpp
+    parser.cpp checker.cpp generator.cpp JsonCodecExpansion.cpp SemanticAnalysis.cpp SourceFormatting.cpp AsyncFinallyLowering.cpp NativeNumericExports.cpp constants.cpp
     ResourceBudget.cpp ScopedResourceBudget.cpp ../lexer/lexer.cpp)
 target_compile_features(pipelang_model_compiler PUBLIC cxx_std_20)
 target_include_directories(pipelang_model_compiler PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../sdk/pipeview/model/native/include")

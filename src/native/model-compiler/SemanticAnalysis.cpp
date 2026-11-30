@@ -158,6 +158,8 @@ private:
     }
 
     bool selectSource(const Declaration& declaration) {
+        if (!declaration.generatedJsonImports.empty())
+            return false;
         const auto found = sourceTokens_.find({declaration.module, declaration.originPath});
         if (found == sourceTokens_.end())
             return false;
@@ -192,6 +194,8 @@ private:
 
     void indexDeclarations(const Program& program) {
         for (const auto& declaration : program.declarations) {
+            if (!declaration.generatedJsonImports.empty())
+                continue;
             const auto anchor = typeAnchors_.find(
                 {declaration.module, declaration.originPath, declaration.offset});
             if (anchor != typeAnchors_.end())

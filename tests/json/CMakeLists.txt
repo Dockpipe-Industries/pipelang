@@ -75,6 +75,15 @@ add_executable(json_wire_source_contracts WireInputSourceContracts.cpp)
 target_link_libraries(json_wire_source_contracts PRIVATE json_model "${json_reader}")
 add_executable(json_document_writer_source_contracts DocumentWriterSourceContracts.cpp)
 target_link_libraries(json_document_writer_source_contracts PRIVATE json_model "${json_reader}")
+add_executable(json_typed_codec_contracts TypedCodecContracts.cpp)
+target_link_libraries(json_typed_codec_contracts PRIVATE json_model "${json_reader}")
+file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/net-201-control.json" net201_fixture_sha256)
+if(NOT net201_fixture_sha256 STREQUAL "71dd91feeeb7cbd53c6c4f90df1f20ec17cad032b43c50256b466d5b8c392a3c")
+    message(FATAL_ERROR "Pinned NET-201 control fixture checksum mismatch")
+endif()
+configure_file(fixtures/net-201-control.json net-201-control.json COPYONLY)
+target_compile_definitions(json_typed_codec_contracts PRIVATE
+    PIPELANG_NET201_FIXTURE="${CMAKE_CURRENT_BINARY_DIR}/net-201-control.json")
 add_executable(json_value_render_source_contracts ValueRenderSourceContracts.cpp)
 target_link_libraries(json_value_render_source_contracts PRIVATE json_model "${json_reader}")
 target_link_libraries(json_contracts PRIVATE json_model "${json_reader}")
@@ -97,7 +106,7 @@ endforeach()
 foreach(target IN ITEMS json_contracts json_native_contracts json_maximum_input_contracts
         json_string_index_contracts json_string_index_source_contracts json_value_render_contracts
         json_value_render_source_contracts json_document_writer_contracts json_document_writer_source_contracts
-        json_wire_input_contracts json_wire_source_contracts)
+        json_wire_input_contracts json_wire_source_contracts json_typed_codec_contracts)
     target_compile_features(${target} PRIVATE cxx_std_20)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -105,6 +114,7 @@ foreach(target IN ITEMS json_contracts json_native_contracts json_maximum_input_
 endforeach()
 enable_testing()
 add_test(NAME json_contracts COMMAND json_contracts)
+add_test(NAME json_typed_codec_contracts COMMAND json_typed_codec_contracts)
 add_test(NAME json_native_contracts COMMAND json_native_contracts)
 add_test(NAME json_maximum_input_contracts COMMAND json_maximum_input_contracts)
 

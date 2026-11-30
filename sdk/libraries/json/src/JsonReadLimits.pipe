@@ -8,4 +8,5 @@ public Record JsonReadLimits {
     public int nameBytes = 1048576;
     public int retainedBytes = 33554432;
     public bool detectUnicodeEncoding = false;
+    public bool unsignedDecimalIntegers = false;
 }

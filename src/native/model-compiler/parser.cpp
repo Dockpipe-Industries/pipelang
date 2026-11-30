@@ -78,9 +78,10 @@ namespace {
 
 class Parser {
 public:
-    Parser(std::vector<native::Token> tokens, bool objectSyntax, std::size_t parameterLimit, bool projectSyntax = false)
+    Parser(std::vector<native::Token> tokens, bool objectSyntax, std::size_t parameterLimit,
+           bool projectSyntax = false, std::size_t memberLimit = authoredMemberLimit)
         : tokens_(std::move(tokens)), objectSyntax_(objectSyntax), parameterLimit_(parameterLimit),
-          projectSyntax_(projectSyntax) {}
+          projectSyntax_(projectSyntax), memberLimit_(memberLimit) {}
     std::string standaloneIdentifier() {
         const auto result = identifier();
         if (!atEnd())
@@ -124,6 +125,14 @@ public:
             }
             Declaration declaration;
             declaration.offset = current().start;
+            if (projectSyntax_ && take("json")) {
+                expect("(");
+                declaration.jsonNaming = identifier();
+                if (declaration.jsonNaming != "identity" && declaration.jsonNaming != "snake_case")
+                    fail("expected JSON naming policy identity or snake_case");
+                expect(")");
+                declaration.offset = current().start;
+            }
             declaration.modelDeclared = projectSyntax_ && take("model");
             declaration.sourceInterface = take("source");
             declaration.kind = current().literal;
@@ -131,6 +140,8 @@ public:
                 declaration.kind != "Enum" && declaration.kind != "Interface")
                 fail("expected Class, Record, Enum or Interface");
             advance();
+            if (!declaration.jsonNaming.empty() && declaration.kind != "Record")
+                fail("json modifier requires Record");
             if (declaration.modelDeclared && declaration.kind != "Class")
                 fail("model modifier requires Class");
             if (declaration.sourceInterface && declaration.kind != "Interface")
@@ -151,8 +162,12 @@ public:
                     declaration.values.push_back(identifier());
                 } while (take(",") && !is("}"));
             } else {
-                while (!is("}"))
+                while (!is("}")) {
                     member(declaration);
+                    if (declaration.fields.size() + declaration.constants.size() +
+                        declaration.methods.size() > memberLimit_)
+                        fail("member limit exceeded");
+                }
             }
             expect("}");
             if (budgetExceeded(result.declarations.size(), result.compositions.size(),
@@ -388,11 +403,21 @@ private:
                 fail("generic fields are not supported");
             if (staticMethod || pure || asynchronous || virtualMethod || overrideMethod || method.constructor || declaration.kind == "Interface")
                 fail("invalid field declaration");
+            std::optional<std::string> jsonWireName;
+            if (!declaration.jsonNaming.empty() && take("json")) {
+                expect("(");
+                if (current().kind != "text")
+                    fail("expected a JSON wire-name string");
+                jsonWireName = current().literal;
+                advance();
+                expect(")");
+            }
             Expr initializer;
             if (take("="))
                 initializer = expression();
             expect(";");
             declaration.fields.push_back({method.result, method.name, visible, offset, initializer, protectedMember, {}});
+            declaration.fields.back().jsonWireName = std::move(jsonWireName);
             return;
         }
         if (!is(")")) {
@@ -435,8 +460,6 @@ private:
         }
         method.endOffset = tokens_.at(position_ - 1).end;
         declaration.methods.push_back(std::move(method));
-        if (declaration.methods.size() + declaration.fields.size() > 256)
-            fail("member limit exceeded");
     }
     std::vector<Statement> block() {
         if (++blockDepth_ > 48)
@@ -792,6 +815,7 @@ private:
     bool objectSyntax_ = false;
     std::size_t parameterLimit_ = 32;
     bool projectSyntax_ = false;
+    std::size_t memberLimit_ = authoredMemberLimit;
     std::size_t position_ = 0;
     std::size_t expressionCount_ = 0;
     unsigned blockDepth_ = 0;
@@ -799,9 +823,8 @@ private:
     unsigned expressionDepth_ = 0;
 };
 
-}
-
-Program parse(const std::string& source, bool objectSyntax, std::size_t parameterLimit, bool projectSyntax) {
+Program parseWithMemberLimit(const std::string& source, bool objectSyntax, std::size_t parameterLimit,
+                             bool projectSyntax, std::size_t memberLimit) {
     if (parameterLimit != 32 && parameterLimit != 64)
         throw Diagnostic("unrecognized parser parameter bound", 0);
     if (source.size() > resourceBudget().inputBytes)
@@ -811,7 +834,17 @@ Program parse(const std::string& source, bool objectSyntax, std::size_t paramete
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)
         throw Diagnostic("token resource budget exceeded; configure tokens", 0);
-    return Parser(std::move(lexed.tokens), objectSyntax, parameterLimit, projectSyntax).program();
+    return Parser(std::move(lexed.tokens), objectSyntax, parameterLimit, projectSyntax, memberLimit).program();
+}
+
+}
+
+Program parse(const std::string& source, bool objectSyntax, std::size_t parameterLimit, bool projectSyntax) {
+    return parseWithMemberLimit(source, objectSyntax, parameterLimit, projectSyntax, authoredMemberLimit);
+}
+
+Program parseGeneratedJsonCodec(const std::string& source) {
+    return parseWithMemberLimit(source, true, 32, true, jsonCodecMemberLimit);
 }
 
 std::string moduleIdentityFromStem(const std::string& stem) {

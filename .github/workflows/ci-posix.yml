@@ -26,10 +26,12 @@ jobs:
   build:
     runs-on: &native-runner >-
       ${{ inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
-      github.repository == 'Dockpipe-Industries/pipelang' && github.ref_protected &&
-      contains(fromJSON('["refs/heads/dev", "refs/heads/staging", "refs/heads/master"]'), github.ref) &&
-      ((github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true') ||
-      (github.event_name == 'push' && vars.PIPELANG_ENABLE_DOCKPIPE_M6 == 'true')) &&
+      github.repository == 'Dockpipe-Industries/pipelang' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.ref_type == 'branch' && github.ref_protected &&
+      contains(fromJSON('["dev", "staging", "master"]'), github.ref_name) &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true')))) &&
       fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || inputs.runner }}
     timeout-minutes: 150
     outputs:
@@ -69,8 +71,8 @@ jobs:
         name: Verify the native macOS toolchain
         run: |
           sw_vers -productVersion
-          xcodebuild -version
           xcrun --find clang++
+          xcrun --sdk macosx --show-sdk-version
           cmake --version
       - &dockpipe
         name: Install checksum-locked DockPipe

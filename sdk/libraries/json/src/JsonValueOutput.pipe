@@ -1,0 +1,17 @@
+module PipeLang.Json;
+
+// One bounded value. The adapter yields private, owned bytes on completion.
+public Interface JsonValueOutput {
+    Result<void,string> BeginObject();
+    Result<void,string> BeginArray();
+    Result<void,string> Name(string key);
+    Result<void,string> EndObject();
+    Result<void,string> EndArray();
+    Result<void,string> WriteText(string value);
+    Result<void,string> WriteInteger(int value);
+    Result<void,string> WriteFinite(float value);
+    Result<void,string> WriteBoolean(bool value);
+    Result<void,string> WriteNull();
+    Result<void,string> WriteValue(JsonNode value, CancellationToken token);
+    Result<ByteBuffer,string> Finish(CancellationToken token);
+}

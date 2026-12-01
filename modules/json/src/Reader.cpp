@@ -309,6 +309,9 @@ public:
         return true;
     }
     bool number_integer(number_integer_t value) override {
+        // The lexer classifies signed tokens (including -0) before conversion.
+        if (document_.limits.unsignedDecimalIntegers)
+            refuse("json.integer_syntax");
         number(std::to_string(value));
         return true;
     }
@@ -317,6 +320,8 @@ public:
         return true;
     }
     bool number_float(number_float_t value, const string_t& text) override {
+        if (document_.limits.unsignedDecimalIntegers)
+            refuse("json.integer_syntax");
         if (!std::isfinite(value))
             refuse("json.number_range");
         number(text);
@@ -411,12 +416,21 @@ private:
     }
 };
 
-std::vector<std::uint8_t> slice(std::string_view bytes, std::int64_t start, std::int64_t count) {
+std::span<const std::uint8_t> byteView(std::string_view text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+std::span<const std::uint8_t> slice(std::span<const std::uint8_t> bytes, std::int64_t start, std::int64_t count) {
     if (start < 0 || count < 0 || static_cast<std::uint64_t>(start) > bytes.size() ||
         static_cast<std::uint64_t>(count) > bytes.size() - static_cast<std::size_t>(start) ||
         count > static_cast<std::int64_t>(Reader::maximumFragmentBytes))
         refuse("json.slice");
-    const auto fragment = bytes.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(count));
+    return bytes.subspan(static_cast<std::size_t>(start), static_cast<std::size_t>(count));
+}
+
+std::vector<std::uint8_t> copySlice(std::span<const std::uint8_t> fragment) {
+    if (fragment.empty())
+        return {};
     return {fragment.begin(), fragment.end()};
 }
 } // namespace
@@ -447,6 +461,20 @@ struct Reader::State {
             static_cast<std::uint64_t>(handle.node - document.generation * maximumNodes) >= document.tree->nodes.size())
             refuse("json.node");
         return document.tree->nodes[static_cast<std::size_t>(handle.node - document.generation * maximumNodes)];
+    }
+
+    std::string_view scalarText(NodeHandle handle) const {
+        const auto& value = node(handle);
+        if (value.kind != Kind::String && value.kind != Kind::Number)
+            refuse("json.kind");
+        return value.text;
+    }
+
+    std::string_view memberName(NodeHandle handle) const {
+        const auto& value = node(handle);
+        if (!value.named)
+            refuse("json.no_name");
+        return value.name;
     }
 };
 
@@ -731,27 +759,27 @@ double Reader::finiteFloat(NodeHandle node) const {
 }
 
 std::int64_t Reader::scalarLength(NodeHandle node) const {
-    const auto& value = state_->node(node);
-    if (value.kind != Kind::String && value.kind != Kind::Number)
-        refuse("json.kind");
-    return static_cast<std::int64_t>(value.text.size());
+    return static_cast<std::int64_t>(state_->scalarText(node).size());
 }
 
 std::vector<std::uint8_t> Reader::scalarSlice(NodeHandle node, std::int64_t start, std::int64_t count) const {
-    scalarLength(node);
-    return slice(state_->node(node).text, start, count);
+    return copySlice(scalarSliceView(node, start, count));
+}
+
+std::span<const std::uint8_t> Reader::scalarSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const {
+    return slice(byteView(state_->scalarText(node)), start, count);
 }
 
 std::int64_t Reader::nameLength(NodeHandle node) const {
-    const auto& value = state_->node(node);
-    if (!value.named)
-        refuse("json.no_name");
-    return static_cast<std::int64_t>(value.name.size());
+    return static_cast<std::int64_t>(state_->memberName(node).size());
 }
 
 std::vector<std::uint8_t> Reader::nameSlice(NodeHandle node, std::int64_t start, std::int64_t count) const {
-    nameLength(node);
-    return slice(state_->node(node).name, start, count);
+    return copySlice(nameSliceView(node, start, count));
+}
+
+std::span<const std::uint8_t> Reader::nameSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const {
+    return slice(byteView(state_->memberName(node)), start, count);
 }
 
 std::int64_t Reader::inputLength(std::int64_t id) const {
@@ -759,8 +787,11 @@ std::int64_t Reader::inputLength(std::int64_t id) const {
 }
 
 std::vector<std::uint8_t> Reader::inputSlice(std::int64_t id, std::int64_t start, std::int64_t count) const {
-    const auto& input = state_->get(id).input;
-    return slice(std::string_view(reinterpret_cast<const char*>(input.data()), input.size()), start, count);
+    return copySlice(inputSliceView(id, start, count));
+}
+
+std::span<const std::uint8_t> Reader::inputSliceView(std::int64_t id, std::int64_t start, std::int64_t count) const {
+    return slice(state_->get(id).input, start, count);
 }
 
 std::size_t Reader::retainedCapacity(std::int64_t id) const {

@@ -18,7 +18,7 @@
     },
     {
       "path": "JsonReadLimits.pipe",
-      "sha256": "135d016fa72e278a802955aed2656a1838e2d6633604d8178713987ccf101911"
+      "sha256": "3959ac0a7f51b24ab8d560262178eb6d6c3b974cb7732b1d2ef6babab522f42a"
     },
     {
       "path": "JsonReader.pipe",
@@ -43,6 +43,10 @@
     {
       "path": "JsonStringIndexer.pipe",
       "sha256": "ab598e06d3bbdd96c6d9be3ef49fe2262bee2e4b3c2c8bcc3a3a6cd97d36216d"
+    },
+    {
+      "path": "JsonValueOutput.pipe",
+      "sha256": "b8c37c4a9f193debc57a5db4a21d4aa5092cb07bc81a48450d2452fdcebab0a4"
     },
     {
       "path": "JsonValueRenderer.pipe",

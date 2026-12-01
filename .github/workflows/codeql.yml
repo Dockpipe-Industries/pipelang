@@ -15,14 +15,13 @@ permissions:
   security-events: write
 jobs:
   codeql:
-    # Preserve existing required check names while retiring the Go implementation.
     name: CodeQL (${{ matrix.context }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - language: c-cpp
-            context: Go
+            context: C/C++
           - language: actions
             context: Actions
     runs-on: ubuntu-24.04

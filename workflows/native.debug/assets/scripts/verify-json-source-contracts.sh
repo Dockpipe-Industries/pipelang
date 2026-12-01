@@ -13,8 +13,10 @@ cxx=$(<"$compiler_record")
 project="$PWD/tests/json"
 json="$PWD/sdk/libraries/json"
 testing="$PWD/sdk/libraries/testing"
+fixture="$project/fixtures/net-201-control.json"
 
 mkdir "$proof"
+printf '%s  %s\n' 71dd91feeeb7cbd53c6c4f90df1f20ec17cad032b43c50256b466d5b8c392a3c "$fixture" | sha256sum --check
 /usr/bin/jq -n --arg json "$json" --arg testing "$testing" \
     --arg json_digest "$(sha256sum "$json/library.json" | cut -d ' ' -f 1)" \
     --arg testing_digest "$(sha256sum "$testing/library.json" | cut -d ' ' -f 1)" '{
@@ -47,15 +49,20 @@ for profile in debug release; do
     emit "$profile" render PipeLang.Json.RenderTests.JsonRenderSuite.Exercise
     emit "$profile" writer PipeLang.Json.WriterTests.JsonWriterSuite.Write --host-method Project
     emit "$profile" wire PipeLang.Json.WireTests.WireInputSuite.Run
+    emit "$profile" typed_codec PipeLang.Json.TypedCodecTests.HelloJsonCodec.Decode --host-method Encode
+    emit "$profile" typed_permission PipeLang.Json.TypedCodecBinding.PermissionJsonCodec.Decode --host-method Encode
+    emit "$profile" typed_envelope PipeLang.Json.TypedCodecTests.ControlFixtureJsonCodec.Decode --host-method Encode
 
     runtime="$sdk/libpipelang_native_app_runtime.a"
     "$cxx" -pie -pthread "$proof/parser-driver.o" "$proof/parser-$profile.o" "$runtime" "$json_archive" \
         -o "$proof/parser-$profile"
     "$cxx" -pie -pthread "$proof/additional-driver.o" "$proof/string_index-$profile.o" "$proof/render-$profile.o" \
-        "$proof/writer-$profile.o" "$proof/wire-$profile.o" "$runtime" "$json_archive" -o "$proof/additional-$profile"
+        "$proof/writer-$profile.o" "$proof/wire-$profile.o" "$proof/typed_codec-$profile.o" \
+        "$proof/typed_permission-$profile.o" "$proof/typed_envelope-$profile.o" \
+        "$runtime" "$json_archive" -o "$proof/additional-$profile"
 
     env -i "$proof/parser-$profile" | tee "$proof/parser-$profile.output"
-    env -i "$proof/additional-$profile" "$proof/writer-$profile.json" | tee "$proof/additional-$profile.output"
+    env -i "$proof/additional-$profile" "$proof/writer-$profile.json" "$fixture" | tee "$proof/additional-$profile.output"
 done
 cmp "$proof/parser-debug.output" "$proof/parser-release.output"
 cmp "$proof/additional-debug.output" "$proof/additional-release.output"

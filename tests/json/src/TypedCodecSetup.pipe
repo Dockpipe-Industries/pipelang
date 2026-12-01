@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Json.TypedCodecSetup;
+import PipeLang.Json.TypedCodecBinding;
+
+public Record Setup {
+    public string Broker;
+    public List<int> Versions;
+    public List<string> Extensions;
+    public Dictionary<string,string> Principals;
+    public Binding Binding;
+    public Grant Grant;
+}

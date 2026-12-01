@@ -74,6 +74,7 @@ struct Field {
     bool protectedMember = false;
     std::string declaringClass = {};
     Expr constantValue = {};
+    std::optional<std::string> jsonWireName = {};
 };
 
 struct Statement {
@@ -133,6 +134,11 @@ struct Method {
     std::size_t endOffset = 0;
 };
 
+inline constexpr std::size_t authoredMemberLimit = 256;
+inline constexpr std::size_t jsonCodecShapeLimit = 512;
+// Two fields, a constructor, Decode and Encode, plus a read/write pair per shape.
+inline constexpr std::size_t jsonCodecMemberLimit = 5 + 2 * jsonCodecShapeLimit;
+
 struct Declaration {
     std::string kind;
     std::string name;
@@ -156,6 +162,8 @@ struct Declaration {
     std::string baseClass = {};
     std::vector<std::string> ancestors = {};
     std::vector<Field> constants = {};
+    std::string jsonNaming = {};
+    std::vector<std::string> generatedJsonImports = {};
 };
 
 struct Program {
@@ -174,6 +182,7 @@ struct Program {
 };
 
 Program parse(const std::string& source, bool objectSyntax = false, std::size_t parameterLimit = 32, bool projectSyntax = false);
+Program parseGeneratedJsonCodec(const std::string& source);
 // Inspect only the module/import prefix using the owning lexer and parser.
 Program parseModuleHeader(const std::string& source);
 // Project convention uses one ordinary source identifier as its implicit module.

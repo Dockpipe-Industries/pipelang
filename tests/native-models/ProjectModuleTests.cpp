@@ -35,6 +35,38 @@ void requireDiagnostic(const Json& response, const std::string& path, std::size_
             "fragment diagnostic changed source origin or offset: " + response.dump());
 }
 
+void jsonCodecDiagnostics(const fs::path& prefix) {
+    const auto compile = [&](const std::string& source) {
+        const Json modules = Json::array({
+            {{"name", "PipeLang.Json"}, {"path", "Json.pipe"},
+             {"source", "module PipeLang.Json; public Record Placeholder {}"}},
+            {{"name", "Entry"}, {"path", "Entry.pipe"}, {"source", source}}
+        });
+        return compileProject(prefix, {{"protocol", "pipelang.native-model-project.v1"},
+                                       {"entry", "Entry"}, {"modules", modules}});
+    };
+    const std::string collision = R"pipe(module Entry;
+import PipeLang.Json;
+public json(snake_case) Record Permission {
+    public int GrantRevision;
+    public int Revision json("grant_revision");
+}
+)pipe";
+    const auto response = compile(collision);
+    requireDiagnostic(response, "Entry.pipe", collision.find("public int Revision"));
+    require(response.at("diagnostics").at(0).at("message") ==
+                "duplicate JSON wire name 'grant_revision'", "JSON wire-name collision diagnostic changed");
+
+    const auto recursive = compile(R"pipe(module Entry;
+import PipeLang.Json;
+public json(identity) Record Recursive { public List<Recursive> Children; }
+)pipe");
+    require(!recursive.at("ok").get<bool>() &&
+            recursive.at("diagnostics").at(0).at("message").get<std::string>().find("recursive record") !=
+                std::string::npos,
+            "recursive JSON schema was accepted");
+}
+
 void writeFragments(const fs::path& root) {
     atomicWrite(root / "src/entry/Entry.pipe", R"pipe(module Gameplay;
 import Data;
@@ -282,6 +314,7 @@ int main() {
 void projectModuleContracts(const std::filesystem::path& prefix, const std::filesystem::path& output) {
     writeFragments(output);
     admissionAndOrigins(prefix, output);
+    jsonCodecDiagnostics(prefix);
     boundedProtocols(prefix);
     largeSdkTransport(prefix, output / "large-transport");
     installedConsumer(prefix, output);

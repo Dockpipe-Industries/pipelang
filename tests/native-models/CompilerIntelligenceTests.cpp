@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../../src/native/model-compiler/compiler.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
+#include "../../src/native/model-compiler/composition.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -300,6 +301,70 @@ void refusesUnknownMembers() {
     }) == analysis, "compiled project and editor analysis reported different diagnostics");
 }
 
+void jsonCodecMemberBudget() {
+    auto budget = resourceBudget();
+    budget.declarations = 512;
+    budget.tokens = 131072;
+    budget.expressions = 65536;
+    ScopedResourceBudget scope(budget);
+
+    const std::string jsonTypes = R"pipe(module PipeLang.Json;
+public Interface JsonReader {}
+public Interface JsonValueOutput {}
+public Record JsonReadLimits {}
+public Record JsonNode {}
+public Enum JsonKind { Object }
+)pipe";
+    const auto codecProject = [&](std::size_t fieldCount, bool listFields = false) {
+        std::string source = "module CodecBoundary; import PipeLang.Json;\n";
+        for (std::size_t index = 0; index < fieldCount; ++index)
+            source += "public Record Item" + std::to_string(index) + " {}\n";
+
+        source += "public json(identity) Record Root {\n";
+        for (std::size_t index = 0; index < fieldCount; ++index) {
+            const auto number = std::to_string(index);
+            const std::string type = "Item" + number;
+            source += "    public " + (listFields ? "List<" + type + ">" : type) + " Field" + number + ";\n";
+        }
+        source += "}\n";
+        return std::vector<ModuleSource>{
+            {"CodecBoundary", std::move(source), "Boundary.pipe"},
+            {"PipeLang.Json", jsonTypes, "JsonTypes.pipe"},
+        };
+    };
+
+    for (const std::size_t fieldCount : {124U, 125U}) {
+        auto program = linkModules(codecProject(fieldCount), "CodecBoundary", true, true);
+        normalizeComposition(program);
+        const auto codec = std::find_if(program.declarations.begin(), program.declarations.end(),
+            [](const Declaration& declaration) { return declaration.sourceName == "CodecBoundary.RootJsonCodec"; });
+        require(codec != program.declarations.end(), "JSON codec companion was not generated");
+        require(codec->fields.size() + codec->methods.size() == 5 + 2 * (fieldCount + 1),
+            "JSON codec member count did not cross the expected boundary");
+    }
+
+    try {
+        (void)linkModules(codecProject(256, true), "CodecBoundary", true, true);
+        throw std::runtime_error("generated JSON codec bypassed the shape limit");
+    } catch (const Diagnostic& diagnostic) {
+        require(std::string_view(diagnostic.what()).find("generated JSON codec shape limit") != std::string_view::npos,
+            "oversized JSON codec lost its shape limit diagnostic");
+    }
+
+    std::string authored = "public Class AuthoredJsonCodec {\n";
+    for (std::size_t index = 0; index < 256; ++index)
+        authored += "    public int Field" + std::to_string(index) + ";\n";
+    require(parse(authored + "}").declarations.front().fields.size() == 256,
+        "authored class did not admit 256 members");
+    try {
+        (void)parse(authored + "    public int Extra;\n}");
+        throw std::runtime_error("authored class bypassed the member limit");
+    } catch (const Diagnostic& diagnostic) {
+        require(std::string_view(diagnostic.what()) == "member limit exceeded",
+            "oversized authored class lost its member limit diagnostic");
+    }
+}
+
 void outputBudget() {
     auto low = resourceBudget();
     low.outputBytes = 512;
@@ -325,6 +390,7 @@ int main() {
         exactCallGraph(analysis);
         refusesUnknownMembers();
         outputBudget();
+        jsonCodecMemberBudget();
         std::cout << assertions << " compiler intelligence assertions passed\n";
         return 0;
     } catch (const Diagnostic& diagnostic) {

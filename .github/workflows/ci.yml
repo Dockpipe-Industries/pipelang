@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       dockpipe_m6:
-        description: Run the macOS ARM64 jobs on the shared Dockpipe M6 runner
+        description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
         type: boolean
         default: false
   push:
@@ -154,11 +154,6 @@ jobs:
     with:
       runner: macos-26
       architecture: arm64
-      dockpipe-m6: >-
-        ${{ github.repository == 'Dockpipe-Industries/pipelang' && github.ref_protected &&
-        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/master') &&
-        ((github.event_name == 'workflow_dispatch' && inputs.dockpipe_m6) ||
-        (github.event_name == 'push' && vars.PIPELANG_ENABLE_DOCKPIPE_M6 == 'true')) }}
   test-macos-arm64:
     needs: macos-arm64
     if: ${{ !cancelled() && needs.macos-arm64.result != 'skipped' }}

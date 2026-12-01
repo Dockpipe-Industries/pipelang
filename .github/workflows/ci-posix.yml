@@ -17,9 +17,6 @@ on:
       json-shadow:
         type: boolean
         default: false
-      dockpipe-m6:
-        type: boolean
-        default: false
 permissions:
   contents: read
 defaults:
@@ -27,8 +24,13 @@ defaults:
     shell: bash
 jobs:
   build:
-    if: ${{ !inputs.dockpipe-m6 }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: &native-runner >-
+      ${{ inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      github.repository == 'Dockpipe-Industries/pipelang' && github.ref_protected &&
+      contains(fromJSON('["refs/heads/dev", "refs/heads/staging", "refs/heads/master"]'), github.ref) &&
+      ((github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true') ||
+      (github.event_name == 'push' && vars.PIPELANG_ENABLE_DOCKPIPE_M6 == 'true')) &&
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || inputs.runner }}
     timeout-minutes: 150
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
@@ -94,10 +96,9 @@ jobs:
   test:
     name: Test (${{ matrix.shard }})
     needs: build
-    if: ${{ !inputs.dockpipe-m6 }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
-    strategy: &test-shards
+    strategy:
       fail-fast: false
       matrix:
         shard: [language, extended, projects, compiler, libraries-runtime]
@@ -137,8 +138,7 @@ jobs:
       shadow: ${{ inputs.json-shadow }}
   package:
     needs: build
-    if: ${{ !inputs.dockpipe-m6 }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
     steps:
       - *checkout
@@ -156,33 +156,3 @@ jobs:
       - name: Package and test relocation through DockPipe
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
-
-  build-m6:
-    if: inputs.dockpipe-m6
-    uses: &shared-m6 Dockpipe-Industries/.github/.github/workflows/dockpipe-m6.yml@53773b04065083ec4bdadd42dcdb0728b3669044
-    with:
-      entrypoint: &m6-entrypoint workflows/build/assets/scripts/ci-m6.sh
-      entrypoint-argument: build
-      upload-artifact-name: native-sdk-${{ inputs.runner }}-${{ github.run_attempt }}
-
-  test-m6:
-    name: Test on M6 (${{ matrix.shard }})
-    needs: build-m6
-    if: inputs.dockpipe-m6
-    strategy: *test-shards
-    uses: *shared-m6
-    with:
-      entrypoint: *m6-entrypoint
-      entrypoint-argument: test:${{ matrix.shard }}
-      download-artifact-id: ${{ needs.build-m6.outputs.artifact-id }}
-      download-artifact-sha256: ${{ needs.build-m6.outputs.artifact-sha256 }}
-
-  package-m6:
-    needs: build-m6
-    if: inputs.dockpipe-m6
-    uses: *shared-m6
-    with:
-      entrypoint: *m6-entrypoint
-      entrypoint-argument: package
-      download-artifact-id: ${{ needs.build-m6.outputs.artifact-id }}
-      download-artifact-sha256: ${{ needs.build-m6.outputs.artifact-sha256 }}

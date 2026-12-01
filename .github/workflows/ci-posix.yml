@@ -24,7 +24,14 @@ defaults:
     shell: bash
 jobs:
   build:
-    runs-on: ${{ inputs.runner }}
+    # Keep PRs and every other platform on their existing hosted runners.
+    runs-on: &native-runner >-
+      ${{ inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      github.repository == 'Dockpipe-Industries/pipelang' && github.ref_protected &&
+      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/master') &&
+      ((github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true') ||
+      (github.event_name == 'push' && vars.PIPELANG_ENABLE_DOCKPIPE_M6 == 'true')) &&
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || inputs.runner }}
     timeout-minutes: 150
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
@@ -33,6 +40,7 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ runner.environment == 'self-hosted' && github.sha || '' }}
           persist-credentials: false
       - &verify
         name: Verify native architecture and set proof paths
@@ -63,8 +71,8 @@ jobs:
         name: Verify the native macOS toolchain
         run: |
           sw_vers -productVersion
-          xcodebuild -version
           xcrun --find clang++
+          xcrun --sdk macosx --show-sdk-version
           cmake --version
       - &dockpipe
         name: Install checksum-locked DockPipe
@@ -90,7 +98,7 @@ jobs:
   test:
     name: Test (${{ matrix.shard }})
     needs: build
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -132,7 +140,7 @@ jobs:
       shadow: ${{ inputs.json-shadow }}
   package:
     needs: build
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
     steps:
       - *checkout

@@ -71,8 +71,8 @@ jobs:
         name: Verify the native macOS toolchain
         run: |
           sw_vers -productVersion
-          xcodebuild -version
           xcrun --find clang++
+          xcrun --sdk macosx --show-sdk-version
           cmake --version
       - &dockpipe
         name: Install checksum-locked DockPipe

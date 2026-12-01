@@ -24,7 +24,13 @@ defaults:
     shell: bash
 jobs:
   build:
-    runs-on: ${{ inputs.runner }}
+    runs-on: &native-runner >-
+      ${{ inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      github.repository == 'Dockpipe-Industries/pipelang' && github.ref_protected &&
+      contains(fromJSON('["refs/heads/dev", "refs/heads/staging", "refs/heads/master"]'), github.ref) &&
+      ((github.event_name == 'workflow_dispatch' && github.event.inputs.dockpipe_m6 == 'true') ||
+      (github.event_name == 'push' && vars.PIPELANG_ENABLE_DOCKPIPE_M6 == 'true')) &&
+      fromJSON('["self-hosted", "macOS", "ARM64", "dockpipe-m6-arm64"]') || inputs.runner }}
     timeout-minutes: 150
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
@@ -90,7 +96,7 @@ jobs:
   test:
     name: Test (${{ matrix.shard }})
     needs: build
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -132,7 +138,7 @@ jobs:
       shadow: ${{ inputs.json-shadow }}
   package:
     needs: build
-    runs-on: ${{ inputs.runner }}
+    runs-on: *native-runner
     timeout-minutes: 150
     steps:
       - *checkout

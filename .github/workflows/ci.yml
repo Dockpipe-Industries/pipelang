@@ -1,6 +1,11 @@
 name: Native PipeLang
 on:
   workflow_dispatch:
+    inputs:
+      dockpipe_m6:
+        description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
+        type: boolean
+        default: false
   push:
     branches: ['**']
   pull_request:

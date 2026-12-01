@@ -1,0 +1,51 @@
+name: Dockpipe M6 PipeLang pilot
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Select M6 only after its one-job runner is online
+        type: choice
+        default: hosted
+        options:
+          - hosted
+          - m6
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockpipe-m6-pipelang-pilot
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Dockpipe-Industries/pipelang' && github.ref == 'refs/heads/master'
+    runs-on: ${{ fromJSON(inputs.runner == 'm6' && '{"group":"dockpipe-pipelang-m6-pilot","labels":"dockpipe-pipelang-m6"}' || '["macos-26"]') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify the native build toolchain
+        env:
+          RUNNER_ROUTE: ${{ inputs.runner }}
+        run: |
+          set -eu
+          test "$(uname -sm)" = "Darwin arm64"
+
+          if [ "$RUNNER_ROUTE" = m6 ]; then
+            cmake_bin="$HOME/.dockpipe-pipelang-334/cmake-4.5.1/CMake.app/Contents/bin"
+            test -x "$cmake_bin/cmake"
+            test "$("$cmake_bin/cmake" --version | head -1)" = "cmake version 4.5.1"
+            printf '%s\n' "$cmake_bin" >> "$GITHUB_PATH"
+            export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+
+          sw_vers -productVersion
+          xcrun --find clang++
+          xcrun --sdk macosx --show-sdk-version
+      - name: Install checksum-locked Dockpipe
+        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Build through the declared PipeLang workflow
+        run: '"$RUNNER_TEMP/dockpipe/dockpipe" --workdir "$GITHUB_WORKSPACE" --workflow-file workflows/build/config.yml'

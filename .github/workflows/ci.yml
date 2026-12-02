@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
+      identical_tree: ${{ steps.diff.outputs.identical_tree }}
     steps:
       - name: Check pull request target protection
         if: >-
@@ -66,19 +67,31 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
-          case "$TARGET_BRANCH" in
-            staging|master)
-              echo 'Full native CI required on staging and master.' >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-              ;;
-          esac
-
           if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
              [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]] ||
              ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
-            echo 'Native matrix required because the full comparison could not be verified.'
+            echo 'Native matrix required because the full comparison could not be verified.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+
+          if ! base_tree=$(git rev-parse --verify "$BASE_SHA^{tree}") ||
+             ! head_tree=$(git rev-parse --verify "$HEAD_SHA^{tree}"); then
+            echo 'Native matrix required because the compared trees could not be verified.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$base_tree" == "$head_tree" ]]; then
+            printf 'Native matrix skipped because both commits have the same tree.\n\nBase commit: %s\n\nCandidate commit: %s\n\nShared tree: %s\n' \
+              "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
+            printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          case "$TARGET_BRANCH" in
+            staging|master)
+              echo 'Full native CI required for changes on staging and master.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+          esac
 
           changed_paths=$(mktemp)
           trap 'rm -f -- "$changed_paths"' EXIT
@@ -119,14 +132,22 @@ jobs:
       json: true
       json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
   test:
-    needs: linux-x64
-    if: ${{ !cancelled() && needs.linux-x64.result != 'skipped' }}
+    needs: [change-scope, linux-x64]
+    if: >-
+      ${{ !cancelled() && (needs.linux-x64.result != 'skipped' ||
+      (needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true')) }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native build, tests and packaging
+      - name: Require native CI or verified identical trees
         env:
           NATIVE_RESULT: ${{ needs.linux-x64.result }}
-        run: test "$NATIVE_RESULT" = success
+          IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
+        run: &require-native-or-identical-tree |
+          if [[ "$NATIVE_RESULT" == skipped && "$IDENTICAL_TREE" == true ]]; then
+            echo 'Required check passed by Git tree comparison. See Check native change scope for the proof.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            test "$NATIVE_RESULT" = success
+          fi
   linux-arm64:
     needs: change-scope
     if: *run-native
@@ -184,11 +205,14 @@ jobs:
     if: *run-native
     uses: ./.github/workflows/ci-windows.yml
   test-windows:
-    needs: windows-x64
-    if: ${{ !cancelled() && needs.windows-x64.result != 'skipped' }}
+    needs: [change-scope, windows-x64]
+    if: >-
+      ${{ !cancelled() && (needs.windows-x64.result != 'skipped' ||
+      (needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true')) }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native build, tests and packaging
+      - name: Require native CI or verified identical trees
         env:
           NATIVE_RESULT: ${{ needs.windows-x64.result }}
-        run: test "$NATIVE_RESULT" = success
+          IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
+        run: *require-native-or-identical-tree

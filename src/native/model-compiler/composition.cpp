@@ -58,6 +58,12 @@ bool moduleName(const std::string& value) {
     return !initial;
 }
 
+unsigned typeNestingLimit(const Declaration& declaration) {
+    if (!declaration.generatedJsonImports.empty())
+        return jsonCodecTypeNestingLimit;
+    return authoredTypeNestingLimit;
+}
+
 // Claim the entire tree before a clone or type substitution allocates storage.
 // The counter is cumulative, including temporary generic binding/type copies.
 class SpecializationBudget {
@@ -65,7 +71,7 @@ public:
     void type(const Type& value, std::size_t offset, const std::string& module, unsigned depth = 0) {
         if (value.name.empty())
             return;
-        if (depth > 12)
+        if (depth > authoredTypeNestingLimit)
             fail("closed type nesting limit exceeded", offset, module);
         claim(offset, module);
         for (const auto& argument : value.arguments)
@@ -131,6 +137,7 @@ public:
     // Project facets copy a normalized declaration, including semantic metadata.
     // Keep this complete traversal separate from legacy specialization admission.
     void projectDeclaration(const Declaration& value) {
+        projectTypeNestingLimit_ = typeNestingLimit(value);
         claim(value.offset, value.module);
         for (const auto& argument : value.genericArguments)
             projectType(argument, value.offset, value.module);
@@ -157,7 +164,7 @@ private:
     void projectType(const Type& value, std::size_t offset, const std::string& module, unsigned depth = 0) {
         if (value.name.empty() && value.sourceName.empty() && value.arguments.empty())
             return;
-        if (depth > 12)
+        if (depth > projectTypeNestingLimit_)
             fail("closed type nesting limit exceeded", offset, module);
         claim(offset, module);
         for (const auto& argument : value.arguments)
@@ -212,6 +219,7 @@ private:
 
     static constexpr std::size_t maximumNodes = 65536;
     std::size_t used_ = 0;
+    unsigned projectTypeNestingLimit_ = authoredTypeNestingLimit;
 };
 
 Expr cloneExpression(const Expr& original) {
@@ -961,6 +969,7 @@ public:
         for (std::size_t index = 0; index < ordinaryCount; ++index) {
             auto declaration = std::move(program_.declarations[index]);
             currentModule_ = declaration.module;
+            typeNestingLimit_ = typeNestingLimit(declaration);
             DiagnosticOriginScope origin(declaration.originPath);
             for (Field& field : fieldsAndConstants(declaration)) {
                 normalizeType(field.type, {}, field.offset);
@@ -970,6 +979,7 @@ public:
                 normalizeMethod(method, declaration.name, {});
             program_.declarations[index] = std::move(declaration);
         }
+        typeNestingLimit_ = authoredTypeNestingLimit;
         for (auto& [owner, methods] : generatedMethods_) {
             const auto found = std::find_if(program_.declarations.begin(), program_.declarations.end(),
                 [&](const Declaration& declaration) { return declaration.name == owner; });
@@ -1471,7 +1481,7 @@ private:
                        unsigned depth = 0) {
         if (type.name.empty())
             return;
-        if (depth > 12)
+        if (depth > typeNestingLimit_)
             fail("closed type nesting limit exceeded", offset, currentModule_);
         if (const auto found = substitutions.find(type.name); found != substitutions.end()) {
             if (!type.arguments.empty())
@@ -1708,6 +1718,7 @@ private:
 
     Program& program_;
     SpecializationBudget budget_;
+    unsigned typeNestingLimit_ = authoredTypeNestingLimit;
     std::map<std::string, Declaration> records_;
     std::map<std::string, std::map<std::string, std::vector<Method>>> templates_;
     std::map<std::string, std::string> recordInstances_;

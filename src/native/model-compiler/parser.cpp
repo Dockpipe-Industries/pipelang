@@ -79,9 +79,10 @@ namespace {
 class Parser {
 public:
     Parser(std::vector<native::Token> tokens, bool objectSyntax, std::size_t parameterLimit,
-           bool projectSyntax = false, std::size_t memberLimit = authoredMemberLimit)
+           bool projectSyntax = false, std::size_t memberLimit = authoredMemberLimit,
+           unsigned typeNestingLimit = authoredTypeNestingLimit)
         : tokens_(std::move(tokens)), objectSyntax_(objectSyntax), parameterLimit_(parameterLimit),
-          projectSyntax_(projectSyntax), memberLimit_(memberLimit) {}
+          projectSyntax_(projectSyntax), memberLimit_(memberLimit), typeNestingLimit_(typeNestingLimit) {}
     std::string standaloneIdentifier() {
         const auto result = identifier();
         if (!atEnd())
@@ -310,7 +311,7 @@ private:
         return nesting;
     }
     Type type(unsigned depth = 0) {
-        if (depth > 12)
+        if (depth > typeNestingLimit_)
             fail("type nesting limit exceeded");
         if (current().kind != "identifier")
             fail("expected type");
@@ -343,10 +344,10 @@ private:
         }
         unsigned nullableDepth = depth;
         while (take("?")) {
-            if (++nullableDepth > 12)
+            if (++nullableDepth > typeNestingLimit_)
                 fail("type nesting limit exceeded");
             result = Type{"Optional", {std::move(result)}};
-            if (depth + typeNesting(result) > 12)
+            if (depth + typeNesting(result) > typeNestingLimit_)
                 fail("type nesting limit exceeded");
         }
         return result;
@@ -816,6 +817,7 @@ private:
     std::size_t parameterLimit_ = 32;
     bool projectSyntax_ = false;
     std::size_t memberLimit_ = authoredMemberLimit;
+    unsigned typeNestingLimit_ = authoredTypeNestingLimit;
     std::size_t position_ = 0;
     std::size_t expressionCount_ = 0;
     unsigned blockDepth_ = 0;
@@ -823,8 +825,8 @@ private:
     unsigned expressionDepth_ = 0;
 };
 
-Program parseWithMemberLimit(const std::string& source, bool objectSyntax, std::size_t parameterLimit,
-                             bool projectSyntax, std::size_t memberLimit) {
+Program parseWithLimits(const std::string& source, bool objectSyntax, std::size_t parameterLimit,
+                        bool projectSyntax, std::size_t memberLimit, unsigned typeNestingLimit) {
     if (parameterLimit != 32 && parameterLimit != 64)
         throw Diagnostic("unrecognized parser parameter bound", 0);
     if (source.size() > resourceBudget().inputBytes)
@@ -834,17 +836,19 @@ Program parseWithMemberLimit(const std::string& source, bool objectSyntax, std::
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)
         throw Diagnostic("token resource budget exceeded; configure tokens", 0);
-    return Parser(std::move(lexed.tokens), objectSyntax, parameterLimit, projectSyntax, memberLimit).program();
+    return Parser(std::move(lexed.tokens), objectSyntax, parameterLimit, projectSyntax,
+                  memberLimit, typeNestingLimit).program();
 }
 
 }
 
 Program parse(const std::string& source, bool objectSyntax, std::size_t parameterLimit, bool projectSyntax) {
-    return parseWithMemberLimit(source, objectSyntax, parameterLimit, projectSyntax, authoredMemberLimit);
+    return parseWithLimits(source, objectSyntax, parameterLimit, projectSyntax, authoredMemberLimit,
+                        authoredTypeNestingLimit);
 }
 
 Program parseGeneratedJsonCodec(const std::string& source) {
-    return parseWithMemberLimit(source, true, 32, true, jsonCodecMemberLimit);
+    return parseWithLimits(source, true, 32, true, jsonCodecMemberLimit, jsonCodecTypeNestingLimit);
 }
 
 std::string moduleIdentityFromStem(const std::string& stem) {

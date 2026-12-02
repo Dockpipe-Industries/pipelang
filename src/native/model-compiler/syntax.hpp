@@ -134,6 +134,10 @@ struct Method {
     std::size_t endOffset = 0;
 };
 
+inline constexpr unsigned authoredTypeNestingLimit = 12;
+// Generated JSON readers wrap an authored field type in Result.
+inline constexpr unsigned jsonCodecTypeNestingLimit = authoredTypeNestingLimit + 1;
+
 inline constexpr std::size_t authoredMemberLimit = 256;
 inline constexpr std::size_t jsonCodecShapeLimit = 512;
 // Two fields, a constructor, Decode and Encode, plus a read/write pair per shape.

@@ -26,6 +26,8 @@ for suite in $compat_suites; do
             cxx_unit uint32-integer-fast-build -std=c++20 -pthread -Wall -Wextra -Werror -O2 -ffast-math \
                 -I"$sdk/include" -I"$proof/fundamentals" tests/native-models/uint32_integer_only.cpp -o "$proof/uint32-integer-fast"
             unit uint32-integer-fast-run "$proof/uint32-integer-fast"
+            unit numeric-guards "$build/sdk-tools/pipelang-extended-tests" \
+                --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp"
             ;;
 
         iteration) compile_fixture iteration tests/native-models/iteration-tests.cpp "$proof/iteration" ;;
@@ -33,6 +35,3 @@ for suite in $compat_suites; do
         failure-cleanup) compile_fixture failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
     esac
 done
-case " $compat_suites " in
-    *" fundamentals "*) unit numeric-guards "$build/sdk-tools/pipelang-extended-tests" --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp" ;;
-esac

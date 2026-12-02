@@ -21,3 +21,7 @@ public json(snake_case) Record Permission {
     public string Operation;
     public int ContractRevision json("grant_revision");
 }
+
+public json(identity) Record NestingBoundary {
+    public List<List<List<List<List<List<List<List<List<List<List<List<int>>>>>>>>>>>> Values;
+}

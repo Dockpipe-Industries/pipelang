@@ -65,6 +65,15 @@ public json(identity) Record Recursive { public List<Recursive> Children; }
             recursive.at("diagnostics").at(0).at("message").get<std::string>().find("recursive record") !=
                 std::string::npos,
             "recursive JSON schema was accepted");
+
+    std::string nestedType = "int";
+    for (int depth = 0; depth < 13; ++depth)
+        nestedType = "List<" + nestedType + ">";
+    const auto tooDeep = compile("module Entry; import PipeLang.Json; "
+                                 "public json(identity) Record TooDeep { public " + nestedType + " Values; }");
+    require(!tooDeep.at("ok").get<bool>() &&
+            tooDeep.at("diagnostics").at(0).at("message") == "type nesting limit exceeded",
+            "JSON codec accepted 13 authored type levels");
 }
 
 void writeFragments(const fs::path& root) {

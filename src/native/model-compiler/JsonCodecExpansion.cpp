@@ -1,0 +1,388 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "JsonCodecExpansion.hpp"
+
+#include <map>
+#include <set>
+#include <sstream>
+#include <string_view>
+#include <utility>
+
+namespace pipelang::models {
+namespace {
+
+bool upper(char value) {
+    return value >= 'A' && value <= 'Z';
+}
+
+bool lowerOrDigit(char value) {
+    return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9');
+}
+
+std::string snakeCase(std::string_view name) {
+    std::string key;
+    for (std::size_t index = 0; index < name.size(); ++index) {
+        const char value = name[index];
+        if (upper(value)) {
+            if (index != 0 && (lowerOrDigit(name[index - 1]) ||
+                (upper(name[index - 1]) && index + 1 < name.size() &&
+                 name[index + 1] >= 'a' && name[index + 1] <= 'z')))
+                key += '_';
+            key += static_cast<char>(value - 'A' + 'a');
+        } else {
+            key += value;
+        }
+    }
+    return key;
+}
+
+std::string sourceLiteral(std::string_view value) {
+    std::string literal = "\"";
+    for (const char character : value) {
+        switch (character) {
+        case '"': literal += "\\\""; break;
+        case '\\': literal += "\\\\"; break;
+        case '\a': literal += "\\a"; break;
+        case '\b': literal += "\\b"; break;
+        case '\f': literal += "\\f"; break;
+        case '\n': literal += "\\n"; break;
+        case '\r': literal += "\\r"; break;
+        case '\t': literal += "\\t"; break;
+        case '\v': literal += "\\v"; break;
+        default: literal += character; break;
+        }
+    }
+    return literal + '"';
+}
+
+std::string resultOf(std::string_view type) {
+    return "Result<" + std::string(type) + ",string>";
+}
+
+struct RecordMember {
+    const Field* field;
+    std::string key;
+    std::size_t shape;
+};
+
+struct CodecShape {
+    Type type;
+    std::optional<std::vector<RecordMember>> record;
+};
+
+class CodecSource {
+public:
+    CodecSource(const Declaration& record, const JsonRecordResolver& resolveRecord)
+        : record_(record), resolveRecord_(resolveRecord) {
+        rootShape_ = addRecord(record);
+        if (shapes_.size() > jsonCodecShapeLimit)
+            fail(record, record.offset, "generated JSON codec shape limit exceeded");
+    }
+
+    std::vector<std::string> imports() const { return {imports_.begin(), imports_.end()}; }
+
+    std::string emit() const {
+        std::ostringstream source;
+        const auto& name = record_.name;
+        source << "public model Class " << name << "JsonCodec {\n"
+            << "    private PipeLang.Json.JsonReader reader;\n"
+            << "    private PipeLang.Json.JsonValueOutput output;\n"
+            << "    public " << name << "JsonCodec(PipeLang.Json.JsonReader reader, "
+            << "PipeLang.Json.JsonValueOutput output) {\n"
+            << "        this.reader = reader;\n        this.output = output;\n    }\n";
+        emitDecode(source);
+        emitEncode(source);
+        for (std::size_t index = 0; index < shapes_.size(); ++index) {
+            emitReadShape(source, index);
+            emitWriteShape(source, index);
+        }
+        source << "}\n";
+        return source.str();
+    }
+
+private:
+    const Declaration& record_;
+    const JsonRecordResolver& resolveRecord_;
+    std::vector<CodecShape> shapes_;
+    std::map<std::string, std::size_t> shapeIndices_;
+    std::set<std::string> imports_{"PipeLang.Json"};
+    std::set<std::string> activeRecords_;
+    std::size_t rootShape_ = 0;
+
+    [[noreturn]] static void fail(const Declaration& owner, std::size_t offset, std::string message) {
+        Diagnostic diagnostic(std::move(message), offset);
+        diagnostic.module = owner.module;
+        diagnostic.path = owner.originPath;
+        throw diagnostic;
+    }
+
+    std::size_t addRecord(const Declaration& record) {
+        const auto name = record.module + '.' + record.name;
+        if (const auto known = shapeIndices_.find(name); known != shapeIndices_.end())
+            return known->second;
+        if (!record.typeParameters.empty())
+            fail(record, record.offset, "JSON codec requires a closed nongeneric record");
+        if (!activeRecords_.insert(name).second)
+            fail(record, record.offset, "recursive record '" + name + "' is not a finite JSON codec shape");
+        if (record.module != record_.module)
+            imports_.insert(record.module);
+
+        const auto& naming = record.jsonNaming.empty() ? record_.jsonNaming : record.jsonNaming;
+        std::vector<RecordMember> members;
+        std::set<std::string> keys;
+        for (const auto& field : record.fields) {
+            if (!field.visible)
+                fail(record, field.offset, "JSON codec members must be public record fields");
+            auto key = field.jsonWireName.value_or(naming == "identity" ? field.name : snakeCase(field.name));
+            if (!keys.insert(key).second)
+                fail(record, field.offset, "duplicate JSON wire name '" + key + "'");
+            members.push_back({&field, std::move(key), addShape(record, field.type, field.offset)});
+        }
+        activeRecords_.erase(name);
+        const auto index = shapes_.size();
+        shapeIndices_.emplace(name, index);
+        shapes_.push_back({Type{name, {}}, std::move(members)});
+        return index;
+    }
+
+    std::size_t addShape(const Declaration& owner, Type type, std::size_t offset) {
+        if (type.name == "Optional" || type.name == "List") {
+            if (type.arguments.size() != 1)
+                fail(owner, offset, "JSON Optional and List each require one element type");
+            const auto element = addShape(owner, type.arguments.front(), offset);
+            type.arguments.front() = shapes_[element].type;
+        } else if (type.name == "Dictionary") {
+            if (type.arguments.size() != 2 || type.arguments.front().name != "string" ||
+                !type.arguments.front().arguments.empty())
+                fail(owner, offset, "JSON dictionaries require string keys");
+            const auto element = addShape(owner, type.arguments.back(), offset);
+            type.arguments.back() = shapes_[element].type;
+        } else {
+            if (!type.arguments.empty())
+                fail(owner, offset, "unsupported typed JSON field type '" + type.text() + "'");
+            if (type.name != "string" && type.name != "bool" && type.name != "int")
+                return addRecord(resolveRecord_(owner, type, offset));
+        }
+        const auto [found, inserted] = shapeIndices_.emplace(type.text(), shapes_.size());
+        if (inserted)
+            shapes_.push_back({std::move(type), std::nullopt});
+        return found->second;
+    }
+
+    static bool optional(const Type& type) {
+        return type.name == "Optional";
+    }
+
+    static void checkpoint(std::ostream& source, std::string_view result, std::string_view indent) {
+        source << indent << "if (token.IsCancellationRequested)\n" << indent
+               << "    return " << result << ".Cancelled(\"json.cancelled\");\n";
+    }
+
+    static void kind(std::ostream& source, std::string_view expected, std::string_view result,
+                     std::string_view path, std::string_view node = "node") {
+        source << "        if (try reader.Kind(" << node << ") != PipeLang.Json.JsonKind."
+               << expected << ")\n"
+               << "            return " << result << ".Failure(\"json.codec.kind:\" + " << path << ");\n";
+    }
+
+    void emitDecode(std::ostream& source) const {
+        const auto result = resultOf(record_.name);
+        source << "    public " << result << " Decode(ByteBuffer json, PipeLang.Json.JsonReadLimits limits, "
+               << "bool rejectUnknown, CancellationToken token) {\n";
+        checkpoint(source, result, "        ");
+        source << "        int document = try reader.BeginDocument(limits);\n"
+               << "        try {\n"
+               << "            try reader.AppendDocument(document, json);\n"
+               << "            PipeLang.Json.JsonNode root = try reader.CompleteDocument(document, token);\n"
+               << "            return ReadValue" << rootShape_ << "(root, \"$\", rejectUnknown, token);\n"
+               << "        } finally {\n"
+               << "            Result<void,string> closed = reader.CloseDocument(document);\n"
+               << "            if (!closed.IsSuccess)\n                throw Error(closed.Error);\n"
+               << "        }\n    }\n";
+    }
+
+    void emitEncode(std::ostream& source) const {
+        source << "    public Result<ByteBuffer,string> Encode(" << record_.name
+               << " value, bool unsignedDecimalIntegers, CancellationToken token) {\n"
+               << "        try WriteValue" << rootShape_ << "(value, \"$\", unsignedDecimalIntegers, token);\n"
+               << "        return output.Finish(token);\n    }\n";
+    }
+
+    static void emitRecordRead(std::ostream& source, const CodecShape& shape, std::string_view result) {
+        const auto& members = *shape.record;
+        kind(source, "Object", result, "path");
+        source << "        if (rejectUnknown) {\n"
+               << "            int count = try reader.Count(node);\n"
+               << "            for (int index = 0; index < count; index = index + 1) {\n";
+        checkpoint(source, result, "                ");
+        source << "                PipeLang.Json.JsonNode child = try reader.At(node, index);\n"
+               << "                int length = try reader.NameLength(child);\n"
+               << "                ByteBuffer nameBytes = try reader.NameSlice(child, 0, length);\n"
+               << "                string key = nameBytes.DecodeUtf8();\n"
+               << "                if (";
+        if (members.empty())
+            source << "true";
+        for (std::size_t index = 0; index < members.size(); ++index) {
+            if (index)
+                source << " && ";
+            source << "key != " << sourceLiteral(members[index].key);
+        }
+        source << ")\n                    return " << result << ".Failure(\"json.codec.unknown:\" + path + \".\" + key);\n"
+               << "            }\n        }\n"
+               << "        " << shape.type.text() << " value = new " << shape.type.text() << " {};\n";
+        for (std::size_t index = 0; index < members.size(); ++index) {
+            const auto& member = members[index];
+            const auto key = sourceLiteral(member.key);
+            const auto path = "path + " + sourceLiteral("." + member.key);
+            source << "        PipeLang.Json.JsonNode? field" << index << " = try reader.FindMember(node, "
+                   << key << ");\n";
+            if (optional(member.field->type)) {
+                source << "        value." << member.field->name << " = null;\n"
+                       << "        if (field" << index << ".HasValue)\n    ";
+            } else {
+                source << "        if (!field" << index << ".HasValue)\n"
+                       << "            return " << result << ".Failure(\"json.codec.missing:\" + " << path << ");\n";
+            }
+            source << "        value." << member.field->name << " = try ReadValue" << member.shape
+                   << "(field" << index << ".Value, " << path << ", rejectUnknown, token);\n";
+        }
+        checkpoint(source, result, "        ");
+        source << "        return " << result << ".Success(value);\n";
+    }
+
+    static void emitRecordWrite(std::ostream& source, const std::vector<RecordMember>& members) {
+        source << "        try output.BeginObject();\n";
+        for (const auto& member : members) {
+            const auto selection = "value." + member.field->name;
+            const bool omitAbsent = optional(member.field->type);
+            const std::string indent = omitAbsent ? "            " : "        ";
+            if (omitAbsent)
+                source << "        if (" << selection << ".HasValue) {\n";
+            source << indent << "try output.Name(" << sourceLiteral(member.key) << ");\n"
+                   << indent << "try WriteValue" << member.shape << "(" << selection << ", path + "
+                   << sourceLiteral("." + member.key) << ", unsignedDecimalIntegers, token);\n";
+            if (omitAbsent)
+                source << "        }\n";
+        }
+        source << "        return output.EndObject();\n";
+    }
+
+    void emitReadShape(std::ostream& source, std::size_t index) const {
+        const auto& shape = shapes_[index].type;
+        const auto type = shape.displayText();
+        const auto result = resultOf(type);
+        source << "    private " << result << " ReadValue" << index
+               << "(PipeLang.Json.JsonNode node, string path, bool rejectUnknown, CancellationToken token) {\n";
+        checkpoint(source, result, "        ");
+        if (shapes_[index].record) {
+            emitRecordRead(source, shapes_[index], result);
+        } else if (shape.name == "int" || shape.name == "bool") {
+            const bool isInteger = shape.name == "int";
+            kind(source, isInteger ? "Number" : "Boolean", result, "path");
+            source << "        " << result << " scalar = reader."
+                   << (isInteger ? "Int64Value" : "BoolValue") << "(node);\n"
+                   << "        if (scalar.IsFailure)\n"
+                   << "            return " << result << ".Failure(scalar.Error + \":\" + path);\n"
+                   << "        return scalar;\n";
+        } else if (shape.name == "string") {
+            kind(source, "String", result, "path");
+            source << "        int length = try reader.ScalarLength(node);\n"
+                   << "        ByteBuffer bytes = try reader.ScalarSlice(node, 0, length);\n"
+                   << "        return " << result << ".Success(bytes.DecodeUtf8());\n";
+        } else {
+            const auto inner = shapeIndices_.at(shape.arguments.back().text());
+            if (optional(shape)) {
+                source << "        " << type << " value = try ReadValue" << inner << "(node, path, rejectUnknown, token);\n"
+                       << "        return " << result << ".Success(value);\n";
+            } else {
+                const bool dictionary = shape.name == "Dictionary";
+                kind(source, dictionary ? "Object" : "Array", result, "path");
+                source << "        " << type << " values = " << type << ".Empty();\n"
+                       << "        int count = try reader.Count(node);\n"
+                       << "        for (int index = 0; index < count; index = index + 1) {\n"
+                       << "            PipeLang.Json.JsonNode item = try reader.At(node, index);\n";
+                if (dictionary) {
+                    source << "            int length = try reader.NameLength(item);\n"
+                           << "            ByteBuffer nameBytes = try reader.NameSlice(item, 0, length);\n"
+                           << "            string key = nameBytes.DecodeUtf8();\n"
+                           << "            values.Set(key, try ReadValue" << inner
+                           << "(item, path + \"[\" + key + \"]\", rejectUnknown, token));\n";
+                } else {
+                    source << "            values.Add(try ReadValue" << inner
+                           << "(item, path + \"[\" + string.FromInt(index) + \"]\", rejectUnknown, token));\n";
+                }
+                source << "        }\n        return " << result << ".Success(values);\n";
+            }
+        }
+        source << "    }\n";
+    }
+
+    void emitWriteShape(std::ostream& source, std::size_t index) const {
+        const auto& shape = shapes_[index].type;
+        source << "    private Result<void,string> WriteValue" << index << "(" << shape.displayText()
+               << " value, string path, bool unsignedDecimalIntegers, CancellationToken token) {\n";
+        checkpoint(source, "Result<void,string>", "        ");
+        if (const auto& members = shapes_[index].record) {
+            emitRecordWrite(source, *members);
+        } else if (shape.name == "int") {
+            source << "        if (unsignedDecimalIntegers && value < 0)\n"
+                   << "            return Result<void,string>.Failure(\"json.integer_syntax:\" + path);\n"
+                   << "        return output.WriteInteger(value);\n";
+        } else if (shape.name == "bool" || shape.name == "string") {
+            source << "        return output." << (shape.name == "bool" ? "WriteBoolean" : "WriteText")
+                   << "(value);\n";
+        } else {
+            const auto inner = shapeIndices_.at(shape.arguments.back().text());
+            if (optional(shape)) {
+                source << "        if (!value.HasValue)\n"
+                       << "            return Result<void,string>.Failure(\"json.codec.kind:\" + path);\n"
+                       << "        return WriteValue" << inner << "(value.Value, path, unsignedDecimalIntegers, token);\n";
+            } else if (shape.name == "Dictionary") {
+                source << "        try output.BeginObject();\n"
+                       << "        foreach (KeyValuePair<string," << shape.arguments.back().displayText()
+                       << "> entry in value) {\n"
+                       << "            try output.Name(entry.Key);\n"
+                       << "            try WriteValue" << inner
+                       << "(entry.Value, path + \"[\" + entry.Key + \"]\", unsignedDecimalIntegers, token);\n"
+                       << "        }\n        return output.EndObject();\n";
+            } else {
+                source << "        try output.BeginArray();\n"
+                       << "        for (int index = 0; index < value.Count; index = index + 1) {\n"
+                       << "            try WriteValue" << inner
+                       << "(value.At(index), path + \"[\" + string.FromInt(index) + \"]\", unsignedDecimalIntegers, token);\n"
+                       << "        }\n        return output.EndArray();\n";
+            }
+        }
+        source << "    }\n";
+    }
+};
+
+}
+
+Program expandJsonCodec(const Declaration& record, const JsonRecordResolver& resolveRecord,
+                       std::size_t& sourceBytes) {
+    if (record.name.size() > 96 - std::string_view("JsonCodec").size()) {
+        Diagnostic diagnostic("JSON codec companion name exceeds the identifier limit", record.offset);
+        diagnostic.module = record.module;
+        diagnostic.path = record.originPath;
+        throw diagnostic;
+    }
+
+    const CodecSource generated(record, resolveRecord);
+    const auto source = generated.emit();
+    if (budgetExceeded(sourceBytes, source.size(), resourceBudget().inputBytes)) {
+        Diagnostic diagnostic("input_bytes resource budget exceeded while generating JSON codec", record.offset);
+        diagnostic.module = record.module;
+        diagnostic.path = record.originPath;
+        throw diagnostic;
+    }
+    sourceBytes += source.size();
+    auto result = parseGeneratedJsonCodec(source);
+    auto& codec = result.declarations.front();
+    codec.offset = record.offset;
+    codec.module = record.module;
+    codec.originPath = record.originPath;
+    codec.generatedJsonImports = generated.imports();
+    return result;
+}
+
+}

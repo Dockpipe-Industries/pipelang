@@ -28,6 +28,8 @@ public:
                                 limits.decodedBytes, limits.nameBytes, limits.retainedBytes};
             if constexpr (requires { limits.detectUnicodeEncoding; })
                 selected.detectUnicodeEncoding = limits.detectUnicodeEncoding;
+            if constexpr (requires { limits.unsignedDecimalIntegers; })
+                selected.unsignedDecimalIntegers = limits.unsignedDecimalIntegers;
 
             return reader_.begin(selected);
         });

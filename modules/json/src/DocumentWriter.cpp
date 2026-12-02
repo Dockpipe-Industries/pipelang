@@ -52,7 +52,7 @@ DocumentWriter::CapturedValue DocumentWriter::capture(Reader& reader, RenderOpti
     if (cancelled && cancelled())
         throw ReadFailure("json.cancelled");
 
-    (void)writer.complete(false);
+    (void)writer.finishValue();
     return value;
 }
 
@@ -277,6 +277,10 @@ std::size_t DocumentWriter::finish() {
     return complete(true);
 }
 
+std::size_t DocumentWriter::finishValue() {
+    return complete(false);
+}
+
 std::size_t DocumentWriter::complete(bool newline) {
     return write([&] {
         if (!started_ || depth_ != 0)
@@ -287,6 +291,25 @@ std::size_t DocumentWriter::complete(bool newline) {
         usable_ = false;
         return delivered_;
     });
+}
+
+DocumentValueWriter::DocumentValueWriter(Reader& reader, std::size_t maximumBytes)
+    : maximumBytes_(maximumBytes),
+      writer_(reader, RenderOptions{maximumBytes}, [this](std::span<const std::uint8_t> bytes) {
+          const auto required = staged_.size() + bytes.size();
+          if (required > staged_.capacity()) {
+              const auto growth = std::max(bytes.size(), staged_.capacity());
+              staged_.reserve(std::min(maximumBytes_, staged_.size() + growth));
+          }
+          staged_.insert(staged_.end(), bytes.begin(), bytes.end());
+      }) {}
+
+std::vector<std::uint8_t> DocumentValueWriter::finish(const std::function<bool()>& cancelled) {
+    (void)writer_.finishValue();
+    auto bytes = std::move(staged_);
+    if (cancelled && cancelled())
+        throw ReadFailure("json.cancelled");
+    return bytes;
 }
 
 } // namespace pipelang::json

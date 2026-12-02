@@ -1,111 +1,194 @@
 name: Native PipeLang
 on:
   workflow_dispatch:
+    inputs:
+      dockpipe_m6:
+        description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
+        type: boolean
+        default: false
   push:
-    branches: [master, staging, dev]
+    branches: ['**']
   pull_request:
-    branches: [master, staging, dev]
+    # A base change can alter the diff and branch protection without a new commit.
+    types: [opened, synchronize, reopened, edited]
+concurrency:
+  # A newer PR event supersedes its run. Branch and manual runs stay independent.
+  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
+  change-scope:
+    name: Check native change scope
+    if: >-
+      ${{ github.event_name == 'pull_request' || (github.event_name == 'push' &&
+      (github.ref_protected || contains(fromJSON('["dev","staging","master"]'), github.ref_name))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
+    steps:
+      - name: Check pull request target protection
+        if: >-
+          ${{ github.event_name == 'pull_request' &&
+          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) }}
+        id: protection
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
+          protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
+          case "$protected" in
+            true)
+              ;;
+            false)
+              echo 'Native matrix skipped because the pull request target is unprotected.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo 'Could not determine pull request target protection.' >&2
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: |
+          case "$TARGET_BRANCH" in
+            staging|master)
+              echo 'Full native CI required on staging and master.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+          esac
+
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]] ||
+             ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            echo 'Native matrix required because the full comparison could not be verified.'
+            exit 0
+          fi
+
+          changed_paths=$(mktemp)
+          trap 'rm -f -- "$changed_paths"' EXIT
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$changed_paths" ||
+             [[ ! -s "$changed_paths" ]]; then
+            echo 'Native matrix required because there is no verified nonempty diff.'
+            exit 0
+          fi
+
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              docs/fixtures/*|docs/*/fixtures/*)
+                echo 'Native matrix required because a fixture changed.'
+                exit 0
+                ;;
+              docs/*.md|README.md|SECURITY.md|.github/workflows/codeql.yml|.github/codeql/codeql-config.yml)
+                ;;
+              *)
+                echo 'Native matrix required because a path outside the docs and CodeQL allowlist changed.'
+                exit 0
+                ;;
+            esac
+          done < "$changed_paths"
+
+          echo 'Native matrix skipped for a verified docs and CodeQL change.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+
+  linux-x64:
+    needs: change-scope
+    if: &run-native >-
+      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
+      (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: ubuntu-24.04
+      architecture: x86_64
+      json: true
+      json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
   test:
-    name: ${{ matrix.check }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            check: test
-            architecture: x86_64
-            cxx_resource_profile: system
-          - runner: ubuntu-24.04-arm
-            check: test-linux-arm64
-            architecture: aarch64
-            cxx_resource_profile: gnu-conservative-gc
-    # The declared workflows enforce their own job and unit deadlines.
-    timeout-minutes: 150
+    needs: linux-x64
+    if: ${{ !cancelled() && needs.linux-x64.result != 'skipped' }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare native containment
+      - name: Require native build, tests and packaging
         env:
-          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
-        run: |
-          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends cmake g++ strace
-          test -x /usr/bin/cmake
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u).service"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-          command -v cmake c++ strace systemd-run
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through DockPipe
+          NATIVE_RESULT: ${{ needs.linux-x64.result }}
+        run: test "$NATIVE_RESULT" = success
+  linux-arm64:
+    needs: change-scope
+    if: *run-native
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: ubuntu-24.04-arm
+      architecture: aarch64
+      resource-profile: gnu-conservative-gc
+      json: true
+      json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  test-linux-arm64:
+    needs: linux-arm64
+    if: ${{ !cancelled() && needs.linux-arm64.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require native build, tests and packaging
         env:
-          CXX_RESOURCE_PROFILE: ${{ matrix.cxx_resource_profile }}
-        run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
-          PIPELANG_CXX_RESOURCE_PROFILE="$CXX_RESOURCE_PROFILE" "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          NATIVE_RESULT: ${{ needs.linux-arm64.result }}
+        run: test "$NATIVE_RESULT" = success
+  # Floating-point std::from_chars requires macOS 26's libc++ runtime.
+  macos-arm64:
+    needs: change-scope
+    if: *run-native
+    uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@bdf9d6ed4ca0b8e1bfbb5314f6f5fd6d891c771a
+    with:
+      runner: macos-26
+      architecture: arm64
+  test-macos-arm64:
+    needs: macos-arm64
+    if: ${{ !cancelled() && needs.macos-arm64.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require native build, tests and packaging
+        env:
+          NATIVE_RESULT: ${{ needs.macos-arm64.result }}
+        run: test "$NATIVE_RESULT" = success
+  macos-x64:
+    needs: change-scope
+    if: *run-native
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: macos-26-intel
+      architecture: x86_64
+  test-macos-x64:
+    needs: macos-x64
+    if: ${{ !cancelled() && needs.macos-x64.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require native build, tests and packaging
+        env:
+          NATIVE_RESULT: ${{ needs.macos-x64.result }}
+        run: test "$NATIVE_RESULT" = success
+  windows-x64:
+    needs: change-scope
+    if: *run-native
+    uses: ./.github/workflows/ci-windows.yml
   test-windows:
-    runs-on: windows-2022
-    timeout-minutes: 150
+    needs: windows-x64
+    if: ${{ !cancelled() && needs.windows-x64.result != 'skipped' }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install checksum-locked DockPipe
-        shell: pwsh
-        run: cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through native DockPipe workflows
-        shell: pwsh
-        run: |
-          & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  test-macos:
-    name: ${{ matrix.check }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Floating-point std::from_chars requires macOS 26's libc++ runtime.
-          - runner: macos-26
-            check: test-macos-arm64
-            architecture: arm64
-          - runner: macos-26-intel
-            check: test-macos-x64
-            architecture: x86_64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Verify the native macOS toolchain
+      - name: Require native build, tests and packaging
         env:
-          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
-        run: |
-          test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
-          sw_vers -productVersion
-          xcodebuild -version
-          xcrun --find clang++
-          cmake --version
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Build, check, test and package through DockPipe
-        run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          NATIVE_RESULT: ${{ needs.windows-x64.result }}
+        run: test "$NATIVE_RESULT" = success

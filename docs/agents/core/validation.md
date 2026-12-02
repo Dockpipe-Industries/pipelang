@@ -18,7 +18,7 @@ ASan/UBSan counterparts. Packaging verifies the installed manifest, writes a
 bounded deterministic archive, extracts by exact checksum, and qualifies relocated
 tools and an installed CMake consumer. Publication is separate.
 
-Hosted CI runs these workflows on Linux x64 and ARM64, Windows x64, and macOS 26
+Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64, and macOS 26
 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
 has separate qualification receipts.
@@ -26,6 +26,36 @@ The selected active-host narrowing fixture requires Linux x64 SSE2. All host
 lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
+Each hosted CI lane builds and checks once, then passes its installed SDK
+and workflow executables by SHA-256 to five independent test jobs and a
+package and relocation job. Each test job qualifies containment on its own
+runner. Windows also prepares its pinned compiler tools on each consumer
+runner. Each platform check requires its build, tests and package to succeed.
+The declared test workflow runs every group by default. To reproduce a
+single group, set `PIPELANG_NATIVE_TEST_SHARD` to `language`, `extended`,
+`projects`, `compiler`, or `libraries-runtime` before invoking the test workflow.
+
+The isolated Linux JSON workflow (`workflows/test/json.config.yml`) verifies
+the SDK directly from its Linux build job and executes every registered
+JSON CTest alongside the other platform jobs.
+Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
+`PIPELANG_NATIVE_TOOLCHAIN_PROOF`. The dev CI shadow step verifies exact
+checksum-matched build candidates and always builds and runs the suite fresh.
+Only successful dev push jobs save candidates. Staging and master run the
+full native suite and Linux JSON without cache lookup or reuse.
+
+For pull requests and pushes on `dev` and protected branches other than
+`staging` and `master`, Native PipeLang skips the native jobs only when the
+full diff is verified and confined to the prose and CodeQL paths listed in
+`ci.yml`. The isolated JSON jobs follow the Linux native scope decision.
+Fixture paths, SDK inputs, CI workflow changes outside CodeQL, and unverified
+diffs run the full native matrix. GitHub supplies the protection status for
+pushes. Pull requests into other branches check the target through the GitHub
+API and run the full matrix if the lookup fails. Pull request edits recompute
+scope, including when the base branch changes without a new commit. Manual
+runs always qualify all five hosts, and CodeQL runs independently. New pull
+request events cancel earlier native runs for that PR. Branch runs remain
+independent.
 
 The build workflow includes the direct object compiler and the supported host's
 application runtime in the SDK by default. The release workflow packages the

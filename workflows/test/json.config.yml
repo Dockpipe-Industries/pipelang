@@ -1,0 +1,8 @@
+name: pipelang-json-test
+description: Build and test the complete installed Linux JSON CTest inventory.
+docker_preflight: false
+steps:
+  - id: json-test
+    kind: host
+    cwd: repo
+    cmd: /bin/sh workflows/test/assets/scripts/json-linux.sh

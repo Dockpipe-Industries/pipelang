@@ -1,0 +1,191 @@
+{
+  "fixture_version": 1,
+  "profile": "PNP preview control v1",
+  "frame_encoding": "For each input or expected output, encode payload as UTF-8 without a newline. Prefix four octets of big-endian payload length, the one-octet decimal kind, then zero flags and two zero reserved octets unless the vector overrides the full header with header_hex. An output comparison ignores JSON member order and whitespace. Welcome session is an example value and may be replaced by a fresh valid opaque128 value.",
+  "setup": {
+    "broker": "fixture-broker",
+    "versions": [1],
+    "extensions": [],
+    "principals": {
+      "alice": "client",
+      "bob": "client",
+      "git-host": "provider",
+      "other-host": "provider"
+    },
+    "binding": {
+      "resource": "repo-a",
+      "provider": "git-host",
+      "incarnation": "install-1",
+      "instance": "root-a"
+    },
+    "grant": {
+      "principal": "alice",
+      "operation": "git.status",
+      "grant_revision": 1
+    }
+  },
+  "vectors": [
+    {
+      "name": "client-hello",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"client\",\"versions\":[1],\"extensions\":[],\"required_extensions\":[]}"},
+      "output": {"kind": 2, "payload": "{\"version\":1,\"extensions\":[],\"broker\":\"fixture-broker\",\"principal\":\"alice\",\"role\":\"client\",\"session\":\"00000000000000000000000000000001\"}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "provider-hello",
+      "state": "tls_authenticated",
+      "peer": "git-host",
+      "input": {"kind": 1, "payload": "{\"role\":\"provider\",\"versions\":[1],\"extensions\":[],\"required_extensions\":[]}"},
+      "output": {"kind": 2, "payload": "{\"version\":1,\"extensions\":[],\"broker\":\"fixture-broker\",\"principal\":\"git-host\",\"role\":\"provider\",\"session\":\"00000000000000000000000000000002\"}"},
+      "next": "provider_unregistered"
+    },
+    {
+      "name": "unknown-optional-extension",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"client\",\"versions\":[1],\"extensions\":[\"example.extra-v1\"],\"required_extensions\":[]}"},
+      "output": {"kind": 2, "payload": "{\"version\":1,\"extensions\":[],\"broker\":\"fixture-broker\",\"principal\":\"alice\",\"role\":\"client\",\"session\":\"00000000000000000000000000000003\"}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "unknown-required-extension",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"client\",\"versions\":[1],\"extensions\":[\"example.extra-v1\"],\"required_extensions\":[\"example.extra-v1\"]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"unsupported_extension\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "disjoint-version",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"client\",\"versions\":[2],\"extensions\":[],\"required_extensions\":[]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"incompatible_version\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "wrong-role",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"provider\",\"versions\":[1],\"extensions\":[],\"required_extensions\":[]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "duplicate-json-field",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "payload": "{\"role\":\"client\",\"role\":\"provider\",\"versions\":[1],\"extensions\":[],\"required_extensions\":[]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "discovery-before-negotiation",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.status\"}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "oversized-control-header",
+      "state": "tls_authenticated",
+      "peer": "alice",
+      "input": {"kind": 1, "header_hex": "0000200101000000", "payload": ""},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed_without_reading_body"
+    },
+    {
+      "name": "register-exact-binding",
+      "state": "provider_unregistered",
+      "peer": "git-host",
+      "input": {"kind": 3, "payload": "{\"id\":1,\"bindings\":[{\"resource\":\"repo-a\",\"provider\":\"git-host\",\"incarnation\":\"install-1\",\"instance\":\"root-a\"}]}"},
+      "output": {"kind": 4, "payload": "{\"id\":1,\"bindings\":[{\"resource\":\"repo-a\",\"provider\":\"git-host\",\"incarnation\":\"install-1\",\"instance\":\"root-a\"}]}"},
+      "next": "provider_registered"
+    },
+    {
+      "name": "register-wrong-provider",
+      "state": "provider_unregistered",
+      "peer": "other-host",
+      "input": {"kind": 3, "payload": "{\"id\":1,\"bindings\":[{\"resource\":\"repo-a\",\"provider\":\"git-host\",\"incarnation\":\"install-1\",\"instance\":\"root-a\"}]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"denied\",\"id\":1}"},
+      "next": "provider_unregistered"
+    },
+    {
+      "name": "duplicate-live-provider",
+      "state": "provider_unregistered",
+      "peer": "git-host",
+      "resource_online": true,
+      "input": {"kind": 3, "payload": "{\"id\":1,\"bindings\":[{\"resource\":\"repo-a\",\"provider\":\"git-host\",\"incarnation\":\"install-1\",\"instance\":\"root-a\"}]}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"conflict\",\"id\":1}"},
+      "next": "provider_unregistered"
+    },
+    {
+      "name": "discover-exact-permission",
+      "state": "client_ready",
+      "peer": "alice",
+      "resource_online": true,
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.status\"}"},
+      "output": {"kind": 6, "payload": "{\"id\":1,\"matches\":[{\"principal\":\"alice\",\"binding\":{\"resource\":\"repo-a\",\"provider\":\"git-host\",\"incarnation\":\"install-1\",\"instance\":\"root-a\"},\"operation\":\"git.status\",\"grant_revision\":1}]}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "discover-wrong-principal",
+      "state": "client_ready",
+      "peer": "bob",
+      "resource_online": true,
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.status\",\"resource\":\"repo-a\"}"},
+      "output": {"kind": 6, "payload": "{\"id\":1,\"matches\":[]}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "discover-wrong-operation",
+      "state": "client_ready",
+      "peer": "alice",
+      "resource_online": true,
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.history\"}"},
+      "output": {"kind": 6, "payload": "{\"id\":1,\"matches\":[]}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "discover-absent-resource",
+      "state": "client_ready",
+      "peer": "alice",
+      "resource_online": true,
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.status\",\"resource\":\"repo-other\"}"},
+      "output": {"kind": 6, "payload": "{\"id\":1,\"matches\":[]}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "discover-offline-provider",
+      "state": "client_ready",
+      "peer": "alice",
+      "resource_online": false,
+      "input": {"kind": 5, "payload": "{\"id\":1,\"operation\":\"git.status\",\"resource\":\"repo-a\"}"},
+      "output": {"kind": 6, "payload": "{\"id\":1,\"matches\":[]}"},
+      "next": "client_ready"
+    },
+    {
+      "name": "client-rejects-unoffered-version",
+      "receiver": "client",
+      "state": "waiting_for_welcome",
+      "peer": "fixture-broker",
+      "offer": {"role": "client", "versions": [1], "extensions": [], "required_extensions": []},
+      "input": {"kind": 2, "payload": "{\"version\":2,\"extensions\":[],\"broker\":\"fixture-broker\",\"principal\":\"alice\",\"role\":\"client\",\"session\":\"00000000000000000000000000000004\"}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed"
+    },
+    {
+      "name": "client-rejects-unexpected-principal",
+      "receiver": "client",
+      "state": "waiting_for_welcome",
+      "peer": "fixture-broker",
+      "offer": {"role": "client", "versions": [1], "extensions": [], "required_extensions": []},
+      "input": {"kind": 2, "payload": "{\"version\":1,\"extensions\":[],\"broker\":\"fixture-broker\",\"principal\":\"bob\",\"role\":\"client\",\"session\":\"00000000000000000000000000000005\"}"},
+      "output": {"kind": 127, "payload": "{\"code\":\"invalid_message\"}"},
+      "next": "closed"
+    }
+  ]
+}

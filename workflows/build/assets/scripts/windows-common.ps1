@@ -214,6 +214,7 @@ function Get-WindowsBuildContext {
     return [ordered]@{ proof = $proof; build = $build; sdk = (Join-Path $proof 'sdk'); runner = $runner; tools = $tools }
 }
 function Invoke-Unit([string] $Name, [string] $Executable, [string[]] $ToolArguments, [int] $Timeout = 900) {
+    $hasTestDeadline = $Timeout -lt 900 -and $Name -match "-run$"
     $Timeout = Get-BoundedTimeout $Timeout
     $prefix = Join-Path $script:Proof "units/$Name"
     $arguments = @('unit', '--output', $prefix, '--estate', $script:Proof, '--timeout', "$Timeout", '--', $Executable) + $ToolArguments
@@ -229,6 +230,14 @@ function Invoke-Unit([string] $Name, [string] $Executable, [string[]] $ToolArgum
     if ($result -ne 0) {
         Get-Content -LiteralPath "$prefix.output" -Tail 30 -ErrorAction SilentlyContinue
         Get-Content -LiteralPath "$prefix.launcher.log" -Tail 20 -ErrorAction SilentlyContinue
+        if ($hasTestDeadline -and (Test-Path -LiteralPath "$prefix.json" -PathType Leaf)) {
+            $receipt = Get-Content -LiteralPath "$prefix.json" -Raw | ConvertFrom-Json
+            if ($receipt.error -ceq "native process or protocol stream timed out") {
+                $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+                $mode = if ($Name.EndsWith("-sanitizer-run")) { "sanitizer" } else { "normal" }
+                throw "Windows/$arch $mode $Name exceeded its test budget (elapsed $($receipt.elapsed_s) s, maximum $Timeout s)"
+            }
+        }
         throw "Native unit failed: $Name"
     }
     Write-Host ('{0}: passed' -f $Name)
@@ -300,13 +309,16 @@ function Invoke-CxxUnit([string] $Name, $Tools, [string[]] $ToolArguments) {
     }
     Invoke-Unit $Name $Tools.cxx (@($script:CxxResourceArguments) + $ToolArguments)
 }
-function Compile-Fixture([string] $Name, [string] $Source, [string] $Generated, [string] $Sdk, $Tools, [string[]] $ExtraArguments = @()) {
+function Compile-Fixture(
+    [string] $Name, [string] $Source, [string] $Generated, [string] $Sdk, $Tools,
+    [string[]] $ExtraArguments = @(), [int] $NormalTestTimeout = 900, [int] $SanitizerTestTimeout = 900
+) {
     $runtime = Join-Path $script:Proof "$Name-runtime"
     [void] [IO.Directory]::CreateDirectory($runtime)
     $base = @('-std=c++20', '-pthread', '-Wall', '-Wextra', '-Werror', "-I$Sdk/include", "-I$Generated", $Source) + $ExtraArguments
     $normal = Join-Path $runtime 'test.exe'
     Invoke-CxxUnit "$Name-build" $Tools ($base + @('-O2', '-static', '-o', $normal))
-    Invoke-Unit "$Name-run" $normal @()
+    Invoke-Unit "$Name-run" $normal @() -Timeout $NormalTestTimeout
     $sanitized = Join-Path $runtime 'test-sanitized.exe'
     Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-o', $sanitized))
     # Dynamic sanitizer/runtime DLLs stay beside this isolated test executable.
@@ -316,6 +328,6 @@ function Compile-Fixture([string] $Name, [string] $Source, [string] $Generated, 
     }
     $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
     $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
-    Invoke-Unit "$Name-sanitizer-run" $sanitized @()
+    Invoke-Unit "$Name-sanitizer-run" $sanitized @() -Timeout $SanitizerTestTimeout
 }
 Require-WindowsHost

@@ -173,6 +173,14 @@ fi
 compile_fixture() {
     compile_fixture_with_deadlines 900 900 "$@"
 }
+compile_fixture_with_linux_x64_deadlines() {
+    if [ "$PIPELANG_NATIVE_PLATFORM" != linux ] || [ "$(uname -m)" != x86_64 ]; then
+        shift 2
+        compile_fixture "$@"
+        return
+    fi
+    compile_fixture_with_deadlines "$@"
+}
 compile_fixture_with_deadlines() {
     normal_deadline=$1
     sanitizer_deadline=$2
@@ -199,7 +207,7 @@ compile_fixture_with_deadlines() {
         cxx_unit "$name-build" -std=c++20 -pthread -Wall -Wextra -Werror -O2 \
             -I"$sdk/include" -I"$generated" "$source" "$@" -o "$proof/$name-runtime/test"
     fi
-    linux_x64_test_unit "$normal_deadline" "$name-run" "$proof/$name-runtime/test"
+    unit_with_deadline "$normal_deadline" "$name-run" "$proof/$name-runtime/test"
     if [ "$runtime_linkage" = linked ]; then
         cxx_unit "$name-sanitizer-build" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g1 \
             -fsanitize=address,undefined -fno-omit-frame-pointer -DPIPELANG_MODEL_LINKED_RUNTIME=1 \
@@ -210,7 +218,7 @@ compile_fixture_with_deadlines() {
             -fsanitize=address,undefined -fno-omit-frame-pointer -I"$sdk/include" -I"$generated" \
             "$source" "$@" -o "$proof/$name-runtime/test-sanitized"
     fi
-    linux_x64_test_unit "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+    unit_with_deadline "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$proof/$name-runtime/test-sanitized"
 }
 case "$test_shard" in

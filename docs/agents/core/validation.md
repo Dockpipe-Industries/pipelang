@@ -243,3 +243,14 @@ The Linux x64 projects shard applies 2 s normal and 3 s ASan/UBSan deadlines
 to 29 runtime executions. Paired local GCC 11.4 and hosted GCC 13.3 runs
 observed maxima of 0.102 s normal and 0.164 s with sanitizers. The project
 generation, compiler and link commands keep their own watchdogs. [Hosted projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988669).
+
+Two successful hosted runs of these shards support language and extended deadlines for
+Linux ARM64, macOS Intel and Windows x64. The general fixture ceilings are
+2 s normal and 3 s with ASan/UBSan. Linux ARM64 sanitizer exceptions are
+20 s for fundamentals, 120 s for UInt32 and 10 s for object list reads.
+Their observed maxima were 11.430 s, 71.201 s and 5.572 s, respectively.
+macOS Intel gives UInt32 and object list reads 5 s under sanitizers after
+observed maxima of 1.273 s and 1.017 s. The Windows sanitizer maxima were
+0.536 s for the language group and 0.702 s for extended.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).

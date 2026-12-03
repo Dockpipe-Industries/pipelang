@@ -1,6 +1,6 @@
 # shellcheck shell=sh
 unit native-numeric-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --native-numeric-fixture "$sdk" "$proof/native-numeric"
-compile_fixture_with_deadlines 2 3 native-numeric "$proof/native-numeric/main.cpp" "$proof/native-numeric/generated"
+compile_fixture_with_linux_x64_deadlines 2 3 native-numeric "$proof/native-numeric/main.cpp" "$proof/native-numeric/generated"
 case " $fixture_selection " in
     *" all "*|*" native-numeric "*)
         if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
@@ -116,7 +116,7 @@ case " $fixture_selection " in
         ;;
 esac
 unit project-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --project-fixture "$sdk" "$proof/project"
-compile_fixture_with_deadlines 2 3 project "$proof/project/main.cpp" "$proof/project/generated"
+compile_fixture_with_linux_x64_deadlines 2 3 project "$proof/project/main.cpp" "$proof/project/generated"
 case " $fixture_selection " in
     *" all "*|*" compiled-project "*)
         executed_fixtures="$executed_fixtures compiled-project"

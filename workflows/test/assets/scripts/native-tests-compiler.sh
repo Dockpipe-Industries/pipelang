@@ -5,14 +5,14 @@ for fixture in ClassInheritance ClassModules; do
     unit "$fixture-transport" "$class_oracle" --transport "$sdk/bin/pipelang-modelc" "$proof/class-inheritance/$fixture.request.json" "$proof/class-inheritance/$fixture.actual.json"
     unit "$fixture-verify" "$class_oracle" --verify "$proof/class-inheritance/$fixture.expected.json" "$proof/class-inheritance/$fixture.actual.json"
 done
-compile_fixture_with_deadlines 2 5 class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
+compile_fixture_with_linux_x64_deadlines 2 5 class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
 linux_x64_test_unit 3 compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
 linux_x64_test_unit 2 source-formatting "$build/model-compiler/pipelang-source-formatting-tests"
 
 unit generic-member-generate "$build/model-compiler/pipelang-generic-member-compiler-tests" "$PWD" "$proof/generic-member"
-compile_fixture_with_deadlines 2 3 generic_member_calls tests/native-models/generic_member_calls_runtime.cpp "$proof/generic-member"
-compile_fixture_with_deadlines 2 3 static_methods_objects tests/native-models/static_methods_source.cpp "$proof/generic-member/static-objects"
-compile_fixture_with_deadlines 2 3 static_methods_project tests/native-models/static_methods_source.cpp "$proof/generic-member/static-project" \
+compile_fixture_with_linux_x64_deadlines 2 3 generic_member_calls tests/native-models/generic_member_calls_runtime.cpp "$proof/generic-member"
+compile_fixture_with_linux_x64_deadlines 2 3 static_methods_objects tests/native-models/static_methods_source.cpp "$proof/generic-member/static-objects"
+compile_fixture_with_linux_x64_deadlines 2 3 static_methods_project tests/native-models/static_methods_source.cpp "$proof/generic-member/static-project" \
     -DPIPELANG_STATIC_PROJECT=1
 set -- "$proof/generic-member/static-compiled"/Implementation_*.cpp
 if [ ! -f "$1" ]; then
@@ -22,8 +22,8 @@ fi
 compile_fixture static_methods_compiled tests/native-models/static_methods_source.cpp "$proof/generic-member/static-compiled" \
     -DPIPELANG_STATIC_PROJECT=1 "$@"
 unit var-inference-generate "$build/model-compiler/pipelang-var-inference-compiler-tests" "$PWD" "$proof/var-inference"
-compile_fixture_with_deadlines 2 3 var_inference_objects tests/native-models/var_inference_source.cpp "$proof/var-inference/objects"
-compile_fixture_with_deadlines 2 3 var_inference_project tests/native-models/var_inference_source.cpp "$proof/var-inference/project" \
+compile_fixture_with_linux_x64_deadlines 2 3 var_inference_objects tests/native-models/var_inference_source.cpp "$proof/var-inference/objects"
+compile_fixture_with_linux_x64_deadlines 2 3 var_inference_project tests/native-models/var_inference_source.cpp "$proof/var-inference/project" \
     -DPIPELANG_VAR_PROJECT=1
 set -- "$proof/var-inference/compiled"/Implementation_*.cpp
 if [ ! -f "$1" ]; then
@@ -33,7 +33,7 @@ fi
 compile_fixture var_inference_compiled tests/native-models/var_inference_source.cpp "$proof/var-inference/compiled" \
     -DPIPELANG_VAR_PROJECT=1 "$@"
 unit bounded-calls-generate "$build/model-compiler/pipelang-bounded-calls-compiler-tests" "$PWD" "$proof/bounded-calls"
-compile_fixture_with_deadlines 2 3 bounded_calls_objects tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/objects"
+compile_fixture_with_linux_x64_deadlines 2 3 bounded_calls_objects tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/objects"
 compile_fixture bounded_calls_project tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/project" \
     -DPIPELANG_BOUNDED_PROJECT=1
 # The oracle requires a fresh output directory and emits every declared implementation unit.
@@ -46,7 +46,7 @@ fi
 compile_fixture bounded_calls_compiled tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/compiled" \
     -DPIPELANG_BOUNDED_PROJECT=1 "$@"
 unit member-bindings-generate "$build/model-compiler/pipelang-member-bindings-compiler-tests" "$PWD" "$proof/member-bindings"
-compile_fixture_with_deadlines 2 3 member_bindings_objects tests/native-models/member_bindings_source.cpp "$proof/member-bindings/objects"
+compile_fixture_with_linux_x64_deadlines 2 3 member_bindings_objects tests/native-models/member_bindings_source.cpp "$proof/member-bindings/objects"
 compile_fixture member_bindings_project tests/native-models/member_bindings_source.cpp "$proof/member-bindings/project" \
     -DPIPELANG_BINDING_PROJECT=1
 # Link every implementation emitted into the fresh compiler-oracle output.
@@ -58,7 +58,7 @@ fi
 compile_fixture member_bindings_compiled tests/native-models/member_bindings_source.cpp "$proof/member-bindings/compiled" \
     -DPIPELANG_BINDING_PROJECT=1 "$@"
 unit async-finally-generate "$build/model-compiler/pipelang-async-finally-compiler-tests" "$PWD" "$proof/async-finally"
-compile_fixture_with_deadlines 2 3 async_finally_source tests/native-models/async_finally_source.cpp "$proof/async-finally/objects"
+compile_fixture_with_linux_x64_deadlines 2 3 async_finally_source tests/native-models/async_finally_source.cpp "$proof/async-finally/objects"
 compile_fixture async_finally_project tests/native-models/async_finally_source.cpp "$proof/async-finally/project" \
     -DPIPELANG_ASYNC_FINALLY_PROJECT=1
 set -- "$proof/async-finally/compiled"/Implementation_*.cpp
@@ -126,7 +126,7 @@ compile_fixture empty_interfaces_compiled_types "$empty_types" "$empty_interface
 unit async-finally-scaling-compiler "$build/model-compiler/pipelang-async-finally-scaling-compiler-tests" "$PWD" "$proof/async-finally-scaling"
 linux_x64_test_unit 2 async-finally-storage "$build/model-compiler/pipelang-async-finally-storage-tests"
 unit loop-flow-generate "$build/model-compiler/pipelang-loop-flow-compiler-tests" "$PWD" "$proof/loop-flow"
-compile_fixture_with_deadlines 2 3 loop_flow_objects tests/native-models/loop_flow_source.cpp "$proof/loop-flow/objects"
+compile_fixture_with_linux_x64_deadlines 2 3 loop_flow_objects tests/native-models/loop_flow_source.cpp "$proof/loop-flow/objects"
 compile_fixture loop_flow_project tests/native-models/loop_flow_source.cpp "$proof/loop-flow/project" \
     -DPIPELANG_LOOP_FLOW_PROJECT=1
 set -- "$proof/loop-flow/compiled"/Implementation_*.cpp

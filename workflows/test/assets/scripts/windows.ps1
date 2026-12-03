@@ -76,12 +76,16 @@ foreach ($selectedFixture in $fixtureSelection) {
 }
 $script:executedFixtures = @()
 function Compile-SelectedFixture {
-    param($Name, $Source, $Generated, $Sdk, $Tools, [string[]] $ExtraArguments = @())
+    param(
+        $Name, $Source, $Generated, $Sdk, $Tools, [string[]] $ExtraArguments = @(),
+        [int] $NormalTestTimeout = 900, [int] $SanitizerTestTimeout = 900
+    )
     if ($fixtureSelection -cnotcontains 'all' -and $fixtureSelection -cnotcontains $Name) {
         return
     }
     $script:executedFixtures += $Name
-    Compile-Fixture $Name $Source $Generated $Sdk $Tools $ExtraArguments
+    Compile-Fixture $Name $Source $Generated $Sdk $Tools $ExtraArguments `
+        -NormalTestTimeout $NormalTestTimeout -SanitizerTestTimeout $SanitizerTestTimeout
 }
 Invoke-Unit 'sdk-verify-before' $tool @('verify', '--prefix', $sdk, '--manifest', $manifest, '--sha256', $expected)
 Initialize-CxxResourceProfile $sdk $tools

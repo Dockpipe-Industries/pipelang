@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
+if(NOT DEFINED JSON_PROFILE)
+    set(JSON_PROFILE "$ENV{PIPELANG_JSON_PROFILE_REPORT}")
+endif()
 file(STRINGS "${JSON_PROFILE}" profile)
 list(GET profile 0 platform)
 if(NOT platform STREQUAL "Linux aarch64")

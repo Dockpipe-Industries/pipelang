@@ -32,14 +32,16 @@ jobs:
           & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report native build and test timings
+        env:
+          PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_NATIVE_TIMINGS_REPORT: ${{ runner.temp }}/native-build-timings.csv
+          PIPELANG_NATIVE_TIMINGS_PLATFORM: Windows-x64
+          PIPELANG_NATIVE_TIMINGS_SHARD: toolchain-build
         run: |
-          $report = Join-Path $env:RUNNER_TEMP 'native-build-timings.csv'
-          cmake "-DPROOF=$env:PIPELANG_NATIVE_TOOLCHAIN_PROOF" "-DREPORT=$report" `
-            '-DPLATFORM=Windows-x64' '-DSHARD=toolchain-build' `
-            -P workflows/test/assets/scripts/native-test-timings.cmake
+          & $env:DOCKPIPE_BIN --workflow-file workflows/test/native-timings.config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Output 'Native build timings BEGIN'
-          Get-Content -LiteralPath $report
+          Get-Content -LiteralPath $env:PIPELANG_NATIVE_TIMINGS_REPORT
           Write-Output 'Native build timings END'
       - name: Archive the installed SDK and workflow executables
         id: bundle

@@ -1,0 +1,8 @@
+name: pipelang-native-timings
+description: Report native build and test unit timings from a contained proof.
+docker_preflight: false
+steps:
+  - id: native-timings
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/test/assets/scripts/native-test-timings.cmake

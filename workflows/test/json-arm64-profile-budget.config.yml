@@ -1,0 +1,8 @@
+name: pipelang-json-arm64-profile-budget
+description: Check hosted ARM64 JSON execution and memory against the measured ceilings.
+docker_preflight: false
+steps:
+  - id: json-arm64-profile-budget
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/test/assets/scripts/json-arm64-profile-budget.cmake

@@ -177,11 +177,16 @@ int execute(const Request& request, const fs::path& executable) {
     const auto start = std::chrono::steady_clock::now();
     std::uint64_t peak = 0;
     std::uint64_t bytes = 0;
+    std::uint64_t peakBytes = 0;
     auto lastEstate = start - std::chrono::seconds(1);
     Json before;
     bool attempted = false;
-    try {
+    const auto sampleEstate = [&] {
         bytes = allocatedEstate(request.estate, request.estateLimit);
+        peakBytes = std::max(peakBytes, bytes);
+    };
+    try {
+        sampleEstate();
         if (request.job) {
             attempted = true;
             manager({"/usr/bin/busctl", "--user", "--timeout=5", "call", "org.freedesktop.systemd1",
@@ -227,7 +232,7 @@ int execute(const Request& request, const fs::path& executable) {
             require(interrupted == 0, "contained execution interrupted");
             const auto now = std::chrono::steady_clock::now();
             if (now - lastEstate >= std::chrono::milliseconds(200)) {
-                bytes = allocatedEstate(request.estate, request.estateLimit);
+                sampleEstate();
                 lastEstate = now;
             }
             if (group.empty()) {
@@ -307,6 +312,7 @@ int execute(const Request& request, const fs::path& executable) {
     report["elapsed_s"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     report["aggregate_peak_bytes"] = peak;
     report["allocated_bytes"] = bytes;
+    report["peak_allocated_bytes"] = peakBytes;
     report["memory_events_before"] = before;
     atomicWrite(receipt, canonical(report));
     const bool accepted = report["outcome"] == "completed" && report["exit"] == 0 && report["tree_removed"] == true;

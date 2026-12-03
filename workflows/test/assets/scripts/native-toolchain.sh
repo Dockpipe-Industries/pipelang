@@ -81,6 +81,11 @@ expected=$(sha256sum "$manifest" | cut -d' ' -f1)
 mkdir "$proof/units"
 printf '%s\n' "$test_shard" > "$proof/test-shard.txt"
 unit() {
+    unit_with_deadline 900 "$@"
+}
+unit_with_deadline() {
+    deadline=$1
+    shift
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
@@ -96,9 +101,17 @@ unit() {
             set -- /bin/sh "$platform_directory/../../../build/assets/scripts/trace-executions.sh" "$prefix.exec" "$@"
            fi ;;
     esac
-    if "$runner" unit --output "$prefix" --estate "$proof" --timeout 900 -- "$@" > "$prefix.launcher.log" 2>&1; then
+    if "$runner" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
         echo "$unit_name: passed"
         return
+    fi
+    if [ "$deadline" -ne 900 ] && [ -f "$prefix.accounting.json" ] && [ -f "$prefix.json" ]; then
+        LC_ALL=C awk -v workload="$unit_name" -v platform="Linux/$(uname -m)" -v limit="$deadline" '
+            /"error": "native process or protocol stream timed out"/ { timed_out = 1 }
+            /"elapsed_s":/ { elapsed = $2; sub(/,$/, "", elapsed) }
+            END { if (timed_out) printf "%s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
+                platform, workload, elapsed, limit }
+        ' "$prefix.accounting.json" "$prefix.json" >&2
     fi
     tail -c 6000 "$prefix.output" >&2
     tail -c 3000 "$prefix.launcher.log" >&2

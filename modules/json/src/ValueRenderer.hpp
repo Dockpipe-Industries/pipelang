@@ -145,6 +145,22 @@ private:
         escapedWord(0xdc00U | (code & 0x3ffU));
     }
 
+    std::size_t appendUnescaped(std::string_view text) {
+        // Scan at most one staging fragment before the next flush checkpoint.
+        const auto fragment = text.substr(0, buffer_.size() - used_);
+        std::size_t count = 1;
+        while (count < fragment.size()) {
+            const auto byte = static_cast<std::uint8_t>(fragment[count]);
+            if (byte < 32U || byte == '"' || byte == '\\' || (options_.ascii && byte >= 127U))
+                break;
+
+            ++count;
+        }
+
+        append(fragment.substr(0, count));
+        return count;
+    }
+
     void quoted(std::string_view text) {
         append("\"");
         for (std::size_t offset = 0; offset < text.size(); ++offset) {
@@ -177,7 +193,7 @@ private:
                 } else if (options_.ascii && byte > 127U) {
                     escapedScalar(text, offset);
                 } else {
-                    append(text.substr(offset, 1));
+                    offset += appendUnescaped(text.substr(offset)) - 1;
                 }
             }
         }

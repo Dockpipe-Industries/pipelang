@@ -159,3 +159,22 @@ SDK project generator and the same source/native consumer authoring as the SDK
 index/incremental tests, then runs both normal and ASan/UBSan binaries through this
 existing contained fixture lane. POSIX retains `fixture-selection.txt`,
 and the Windows acceptance receipt records the selection.
+
+## Test deadline coverage
+
+The installed Linux JSON CTest project and the Linux native shard's direct JSON
+runs read the same architecture and mode deadlines from `tests/json/CMakeLists.txt`.
+The installed workflow also records generation separately from C++ compilation,
+enforces peak and retained proof disk budgets, and enables the calibrated
+runtime and resident-memory checks on normal Linux x64.
+
+The remaining owners for per-test calibration are the five native test shards
+on each host, the Windows and macOS direct JSON runs, the SDK build and
+package/relocation test executables, the containment probe, and the standalone
+CTest projects. The latter include the testing and testing-async libraries,
+file streams, crypto streams, Workspace IO, the native C# SDK, the compile
+resource profile, native DI and its lifecycle project, model views, native
+assignment order, Qt contexts and bindings, and the settings example.
+The debug and optional language/runtime workflows also invoke contract
+executables directly. Those entry points still use their existing outer
+containment or CTest policies.

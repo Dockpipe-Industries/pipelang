@@ -82,7 +82,11 @@ case " $fixture_selection " in
                     json_string_index_contracts json_string_index_source_contracts json_typed_codec_contracts
             for json_test in json_contracts json_native_contracts json_maximum_input_contracts \
                 json_string_index_contracts json_string_index_source_contracts json_typed_codec_contracts; do
-                unit "json-library-$json_test-$json_mode-run" /usr/bin/env \
+                json_deadline=900
+                if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+                    IFS= read -r json_deadline < "$json_build/test-timeouts/$json_test.seconds"
+                fi
+                unit_with_deadline "$json_deadline" "json-library-$json_test-$json_mode-run" /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$json_build/$json_test"
             done

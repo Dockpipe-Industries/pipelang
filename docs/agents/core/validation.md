@@ -299,3 +299,23 @@ ceilings are 2 s normal and 3 s with sanitizers, with 5 s for that exception.
 Generation, C++ compilation and nested build proofs keep their own watchdogs.
 [First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
 [repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+### Test deadline inventory
+
+| Entry point | Test deadline owner | Remaining calibration |
+| --- | --- | --- |
+| `workflows/test` and the hosted native matrix | POSIX and Windows fixture launchers for language, extended, projects, compiler, and libraries-runtime | macOS ARM64 and the remaining platform-specific fixtures, linked-mode fixtures, and tests embedded in compiler oracles |
+| Linux JSON normal and ASan/UBSan jobs | `tests/json` CTest properties for the separate parser, writer, and typed workloads | Repeat measurements for execution resource budgets outside Linux x64 normal |
+| Standalone CTest projects | Each project's test properties, including `tests/testing`, `tests/compile-resource-profile`, native DI and lifecycle, native model views, Qt context and metadata, crypto and file streams, workspace I/O, the C# ABI bridge, and settings examples | Per-mode receipts for the projects and platforms still using a default or an outer watchdog |
+| `workflows/build`, `workflows/check`, and `workflows/release` | Native containment probes, build and package proof steps, and installed-SDK smoke tests | Per-test ceilings for nested proof commands that currently share a stage deadline |
+| `workflows/native.debug`, `workflows/context.check`, `workflows/di.check`, and `workflows/foundation.check` | The qualification workflow and any CTest project it runs | Runtime ceilings for individual checks currently sharing a watchdog with generation, compilation, linking, or debugger setup |
+| `workflows/crypto.build`, `workflows/sqlite.build`, and `workflows/tls.build` | Optional dependency qualification and its installed-consumer tests | Separate calibrated deadlines for consumer and upstream test execution where the workflow includes them |
+
+Use successful timing receipts from the owning platform and mode when adding a
+ceiling. Keep build watchdogs and whole-job deadlines in their owning workflows.
+
+Standalone Linux x64 CTest gives Qt binding metadata and assignment order 2 s
+in the normal profile. Assignment order uses 3 s with ASan/UBSan. Five runs
+per workload and mode on GCC 11.4 produced maxima of 0.055 s for Qt metadata
+and 0.065 s normal and 0.066 s with sanitizers for assignment order. The
+assignment fixture used the verified installed SDK in both modes.

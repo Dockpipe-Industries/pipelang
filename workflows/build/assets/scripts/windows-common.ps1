@@ -184,6 +184,11 @@ function Set-WindowsTools($Tools) {
     # not supply generator/compiler cache arguments themselves.
     $env:CMAKE_GENERATOR = 'Ninja'
     $env:CXX = '"' + $Tools.cxx.Replace('\', '/') + '"'
+    $cc = Join-Path ([IO.Path]::GetDirectoryName($Tools.cxx)) 'x86_64-w64-mingw32-clang.exe'
+    if (!(Test-Path -LiteralPath $cc -PathType Leaf)) {
+        throw "Pinned native C compiler is missing: $cc"
+    }
+    $env:CC = '"' + $cc.Replace('\', '/') + '"'
     foreach ($name in @('CMAKE_GENERATOR_PLATFORM', 'CMAKE_GENERATOR_TOOLSET', 'CMAKE_GENERATOR_INSTANCE')) {
         Remove-Item -LiteralPath ('Env:' + $name) -ErrorAction SilentlyContinue
     }

@@ -1,0 +1,11 @@
+{
+  "name": "TF-PSA-Crypto",
+  "version": "1.1.2",
+  "maintainer": "The Mbed TLS Contributors",
+  "repository": "https://github.com/Mbed-TLS/TF-PSA-Crypto",
+  "release": "https://github.com/Mbed-TLS/TF-PSA-Crypto/releases/tag/tf-psa-crypto-1.1.2",
+  "source_archive": "https://github.com/Mbed-TLS/TF-PSA-Crypto/releases/download/tf-psa-crypto-1.1.2/tf-psa-crypto-1.1.2.tar.bz2",
+  "source_archive_sha256": "799764c15cebd0d8cc161c71f9601009b2992f471828739fb4d72573b87f8298",
+  "license": "Apache-2.0 (selected from Apache-2.0 OR GPL-2.0-or-later)",
+  "selection": "Unmodified upstream SHA-256 driver, platform utility, required headers and license. SHA256SUMS records the exact imported bytes by upstream path."
+}

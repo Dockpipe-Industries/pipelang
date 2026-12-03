@@ -89,7 +89,8 @@ std::map<std::string, Json> installedLibraryReferences(const SourceLibrarySdk& s
         if (descriptorPath.filename() != "library.json" || descriptorPath.parent_path().parent_path() != directory)
             continue;
         const auto bytes = metadata(sdk.prefix / descriptorPath, indexedBytes);
-        require(sha256(bytes) == file.at("sha256"),
+        const auto& descriptorHash = file.at("sha256").get_ref<const std::string&>();
+        require(sha256(bytes) == descriptorHash,
                 "installed SDK library descriptor SHA256 mismatch: " + descriptorPath.generic_string());
         const auto descriptor = parseJson(bytes, models::resourceBudget().indexedBytes);
         exactObject(descriptor, {"protocol", "name", "version", "source_root", "sources"}, {}, "installed SDK library descriptor");
@@ -97,7 +98,7 @@ std::map<std::string, Json> installedLibraryReferences(const SourceLibrarySdk& s
                 "unsupported installed SDK library descriptor protocol");
         const auto name = text(descriptor.at("name"), "installed SDK library name", 256);
         Json reference{{"root", (sdk.prefix / descriptorPath.parent_path()).generic_string()},
-                       {"descriptor", descriptorPath.filename().generic_string()}, {"sha256", file.at("sha256")},
+                       {"descriptor", descriptorPath.filename().generic_string()}, {"sha256", descriptorHash},
                        {"name", name}};
         require(references.emplace(foldedName(name), std::move(reference)).second,
                 "ambiguous installed SDK library identity: " + name);
@@ -173,7 +174,7 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                     result.dependencies_.push_back(sdk.manifest);
                 }
                 const auto found = installedReferences->find(foldedName(identity));
-                require(found != installedReferences->end() && found->second.at("name") == identity,
+                require(found != installedReferences->end() && found->second.at("name").get_ref<const std::string&>() == identity,
                         "installed SDK library is missing: " + identity);
                 reference = found->second;
                 reference.erase("name");
@@ -203,7 +204,7 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
                        (character >= '0' && character <= '9') || character == '.' || character == '_' || character == '-';
             }) && name != "." && name != "..", "source library name must be a portable identity");
-            require(!authoredReference.contains("sdk_library") || authoredReference.at("sdk_library") == name,
+            require(!authoredReference.contains("sdk_library") || authoredReference.at("sdk_library").get_ref<const std::string&>() == name,
                     "installed SDK library identity changed during admission");
             require(orderedLibraries.emplace(foldedName(name), Json{{"reference", reference}, {"descriptor", descriptor}}).second,
                     "duplicate source library name");

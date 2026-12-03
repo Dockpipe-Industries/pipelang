@@ -1,0 +1,16 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pipelang::models::native_ir {
+
+std::string compileCInteropObject(const std::string& source, std::string_view entry,
+    std::string_view symbol, const std::filesystem::path& cxx,
+    const std::filesystem::path& output, bool debug,
+    const std::vector<std::string>& includes);
+
+}

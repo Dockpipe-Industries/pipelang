@@ -1,5 +1,9 @@
 # Direct native compilation
 
+Use the checked C interop profile for a Linux x64 object with direct C imports
+and synchronous native borrows.
+[Checked C interop](pipelang-c-interop.md)
+
 `pipelang build` produces machine-code executables by default. The build uses
 the installed native object compiler and a checksum-pinned link SDK. Native
 compile and link failures surface directly. Select `pipelang-modelc` for C++

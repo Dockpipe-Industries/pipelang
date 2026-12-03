@@ -9,6 +9,7 @@ endif()
 
 add_library(pipelang_model_compiler STATIC
     compiler.cpp composition.cpp CompositionGraph.cpp CompositionPlanner.cpp
+    CInteropCompiler.cpp
     CompositionEmitter.cpp CompositionFactoryProfile.cpp ProjectModelFacets.cpp
     parser.cpp checker.cpp generator.cpp JsonCodecExpansion.cpp SemanticAnalysis.cpp SourceFormatting.cpp AsyncFinallyLowering.cpp NativeNumericExports.cpp constants.cpp
     ResourceBudget.cpp ScopedResourceBudget.cpp ../lexer/lexer.cpp)

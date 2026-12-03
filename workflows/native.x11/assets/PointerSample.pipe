@@ -1,0 +1,137 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "X11/Xlib.h";
+    include "X11/extensions/XInput2.h";
+    include "PointerSampleFixture.h";
+
+    opaque Display;
+
+    layout XEvent(192, 8) {
+        XGenericEventCookie xcookie = 0;
+    }
+    layout XGenericEventCookie(56, 8) {
+        cint type = 0;
+        Ptr<Display> display = 24;
+        cint extension = 32;
+        cint evtype = 36;
+        cuint cookie = 40;
+        ErasedPtr<XIRawEvent> data = 48;
+    }
+    layout XIRawEvent(96, 8) {
+        cint type = 0;
+        Ptr<Display> display = 24;
+        cint extension = 32;
+        cint evtype = 36;
+        XIValuatorState valuators = 64;
+        Ptr<float> raw_values = 88;
+    }
+    layout XIValuatorState(24, 8) {
+        cint mask_len = 0;
+        Ptr<byte> mask = 8;
+        Ptr<float> values = 16;
+    }
+    layout ProofMotion(16, 8) {
+        float x = 0;
+        float y = 8;
+    }
+
+    constant cint False;
+    constant cint GrabSuccess;
+    constant cint GrabModeAsync;
+    constant cint GenericEvent;
+    constant cint XI_RawMotion;
+    constant cuint PointerMotionMask;
+    constant culong None;
+    constant culong CurrentTime;
+    constant cint PROOF_OK;
+    constant cint PROOF_GRAB_DENIED;
+    constant cint PROOF_COOKIE_DENIED;
+    constant cint PROOF_CANCELLED;
+    constant cint PROOF_UNGRAB_FAILED;
+    constant cint PROOF_MALFORMED_EVENT;
+
+    acquire XUngrabPointer cint XGrabPointer(Ptr<Display> display, culong window, cint ownerEvents,
+        cuint eventMask, cint pointerMode, cint keyboardMode, culong confineTo, culong cursor, culong time) succeeds == GrabSuccess;
+    release cint XUngrabPointer(Ptr<Display> display, culong time);
+    acquire XFreeEventData cint XGetEventData(Ptr<Display> display, Ref<XGenericEventCookie> cookie) succeeds != False;
+    release void XFreeEventData(Ptr<Display> display, Ref<XGenericEventCookie> cookie);
+    cint ProofIsCancelled(Ptr<Display> display);
+}
+
+public Class PointerSample {
+    public static cint Run(Ptr<Display> display, culong window, cint xiOpcode, Ref<XEvent> event, Ref<ProofMotion> sample) {
+        cint cancelled = ProofIsCancelled(display);
+        if (cancelled != False)
+            return PROOF_CANCELLED;
+        if (event.xcookie.type != GenericEvent || event.xcookie.display != display ||
+            event.xcookie.extension != xiOpcode || event.xcookie.evtype != XI_RawMotion)
+            return PROOF_MALFORMED_EVENT;
+
+        cint grabStatus = 0;
+        cint ungrabStatus = 0;
+        cint cookieStatus = 0;
+        float x = 0.0;
+        float y = 0.0;
+
+        using (grabStatus = XGrabPointer(display, window, False, PointerMotionMask, GrabModeAsync,
+                                          GrabModeAsync, None, None, CurrentTime)) {
+            cancelled = ProofIsCancelled(display);
+            if (cancelled != False)
+                return PROOF_CANCELLED;
+
+            using (cookieStatus = XGetEventData(display, addressOf(event.xcookie))) {
+                cancelled = ProofIsCancelled(display);
+                if (cancelled != False)
+                    return PROOF_CANCELLED;
+
+                borrow (XIRawEvent raw = event.xcookie.data) {
+                    if (raw.type != GenericEvent || raw.display != display ||
+                        raw.extension != xiOpcode || raw.evtype != XI_RawMotion)
+                        return PROOF_MALFORMED_EVENT;
+                    borrow (View<byte> mask = raw.valuators.mask, raw.valuators.mask_len, 32) {
+                        cint count = 0;
+                        cint index = 0;
+                        while (index < mask.Length) {
+                            count = count + popCount(toInt(mask.At(index)));
+                            index = index + 1;
+                        }
+
+                        if (mask.Length != 0) {
+                            cint first = toInt(mask.At(0));
+                            borrow (View<float> values = raw.raw_values, count, 256) {
+                                cint valueIndex = 0;
+                                if ((first & 1) != 0) {
+                                    x = values.At(valueIndex);
+                                    valueIndex = valueIndex + 1;
+                                }
+                                if ((first & 2) != 0)
+                                    y = values.At(valueIndex);
+                            }
+                        }
+                    }
+                }
+
+                cancelled = ProofIsCancelled(display);
+                if (cancelled != False)
+                    return PROOF_CANCELLED;
+            } finally {
+                XFreeEventData(display, addressOf(event.xcookie));
+            }
+
+            if (cookieStatus == False)
+                return PROOF_COOKIE_DENIED;
+        } finally {
+            ungrabStatus = XUngrabPointer(display, CurrentTime);
+        }
+
+        if (grabStatus != GrabSuccess)
+            return PROOF_GRAB_DENIED;
+        if (ungrabStatus == 0)
+            return PROOF_UNGRAB_FAILED;
+        sample.x = x;
+        sample.y = y;
+        return PROOF_OK;
+    }
+}

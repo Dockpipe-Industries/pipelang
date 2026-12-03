@@ -58,7 +58,7 @@ fi
 compile_fixture member_bindings_compiled tests/native-models/member_bindings_source.cpp "$proof/member-bindings/compiled" \
     -DPIPELANG_BINDING_PROJECT=1 "$@"
 unit async-finally-generate "$build/model-compiler/pipelang-async-finally-compiler-tests" "$PWD" "$proof/async-finally"
-compile_fixture async_finally_source tests/native-models/async_finally_source.cpp "$proof/async-finally/objects"
+compile_fixture_with_deadlines 2 3 async_finally_source tests/native-models/async_finally_source.cpp "$proof/async-finally/objects"
 compile_fixture async_finally_project tests/native-models/async_finally_source.cpp "$proof/async-finally/project" \
     -DPIPELANG_ASYNC_FINALLY_PROJECT=1
 set -- "$proof/async-finally/compiled"/Implementation_*.cpp
@@ -126,7 +126,7 @@ compile_fixture empty_interfaces_compiled_types "$empty_types" "$empty_interface
 unit async-finally-scaling-compiler "$build/model-compiler/pipelang-async-finally-scaling-compiler-tests" "$PWD" "$proof/async-finally-scaling"
 linux_x64_test_unit 2 async-finally-storage "$build/model-compiler/pipelang-async-finally-storage-tests"
 unit loop-flow-generate "$build/model-compiler/pipelang-loop-flow-compiler-tests" "$PWD" "$proof/loop-flow"
-compile_fixture loop_flow_objects tests/native-models/loop_flow_source.cpp "$proof/loop-flow/objects"
+compile_fixture_with_deadlines 2 3 loop_flow_objects tests/native-models/loop_flow_source.cpp "$proof/loop-flow/objects"
 compile_fixture loop_flow_project tests/native-models/loop_flow_source.cpp "$proof/loop-flow/project" \
     -DPIPELANG_LOOP_FLOW_PROJECT=1
 set -- "$proof/loop-flow/compiled"/Implementation_*.cpp

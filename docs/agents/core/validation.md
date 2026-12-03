@@ -231,3 +231,10 @@ variable inference, bounded call and member-binding executions use 2 s normal
 and 3 s with ASan/UBSan. Their measured maxima were 0.067 s and 0.108 s.
 The class-inheritance fixture ran in at most 0.256 s normal and 1.300 s under
 sanitizers, so it uses 2 s and 5 s. [Hosted compiler shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988450).
+
+The async-finally and loop-flow source fixtures also use 2 s normal and 3 s
+with ASan/UBSan. The local and hosted runtime maxima for those four executions
+were below 0.091 s. The local default GCC build of the async-finally sanitizer
+fixture hit its compiler watchdog under memory pressure. The same local
+translation unit compiled in 40.68 s with the installed conservative GCC
+memory profile, and its runtime contract passed.

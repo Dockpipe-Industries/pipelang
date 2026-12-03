@@ -24,26 +24,37 @@ compile() {
 }
 
 link() {
-    "$cxx" -pie -pthread "${wrap_flags[@]}" "$work/fixture.o" "$1" -o "$2"
+    local profile=$3
+    "$cxx" -pie -pthread "${wrap_flags[@]}" "$work/fixture.o" "$1" \
+        "$work/capture-start-$profile.o" "$work/capture-frame-$profile.o" -o "$2"
+}
+
+compile_lease() {
+    "$compiler" --source "$1" --entry "NativeProof.X11.$2.Run" --target linux-x64 \
+        --c-interop-cxx "$cxx" --c-interop-symbol "$3" --c-interop-include "$sdk/include" \
+        --c-interop-include "$assets" --profile "$4" --output "$5"
 }
 
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -pthread -fPIE \
-    -I "$assets" -c "$assets/PointerSample.cpp" -o "$work/fixture.o"
+    -I "$assets" -I "$sdk/include" -c "$assets/PointerSample.cpp" -o "$work/fixture.o"
 for profile in debug release; do
     stem="$work/pointer-sample-$profile"
     compile "$source" "$profile" "$stem.o"
+    compile_lease "$assets/CaptureStart.pipe" CaptureStart x11_capture_start "$profile" "$work/capture-start-$profile.o"
+    compile_lease "$assets/CaptureFrame.pipe" CaptureFrame x11_capture_frame "$profile" "$work/capture-frame-$profile.o"
     nm -u "$stem.o" > "$stem.imports"
     for symbol in "${symbols[@]}"; do
         grep -Ex "[[:space:]]+U $symbol" "$stem.imports"
     done
-    link "$stem.o" "$stem"
+    link "$stem.o" "$stem" "$profile"
     env -i "$stem"
 done
 
-# This link uses the actual Xlib library and the same object. The call
+# This link uses the actual Xlib library and the same objects. The call
 # uses invalid storage and therefore performs no display I/O.
 "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -I "$assets" \
-    "$assets/SystemLink.cpp" "$work/pointer-sample-release.o" -lX11 -o "$work/system-link"
+    "$assets/SystemLink.cpp" "$work/pointer-sample-release.o" "$work/capture-start-release.o" \
+    "$work/capture-frame-release.o" -lX11 -o "$work/system-link"
 env -i "$work/system-link"
 
 # glibc declares getpid noexcept in C++. Include an unused constant in the
@@ -88,6 +99,31 @@ check_refusal stale-owner 'borrow must come from a live acquired record' 's/samp
 check_refusal borrow-await 'C interop is synchronous and cannot suspend' 's/count = count + popCount(toInt(mask.At(index)));/count = await mask.At(index);/'
 check_refusal borrow-foreign-call 'C calls are forbidden during a native borrow' 's/count = count + popCount(toInt(mask.At(index)));/count = ProofIsCancelled(display);/'
 
+check_lease_refusal() {
+    local label=$1 entry=$2 pattern=$3 rewrite=$4
+    local target="$work/refused-$label.o"
+    sed "$rewrite" "$assets/$entry.pipe" > "$work/$label.pipe"
+    if compile_lease "$work/$label.pipe" "$entry" x11_refused_lease release "$target" > "$work/$label.log" 2>&1; then
+        printf 'Unexpectedly compiled %s\n' "$label" >&2
+        exit 1
+    fi
+    grep -F "$pattern" "$work/$label.log"
+    test ! -e "$target"
+}
+
+check_lease_refusal lease-cookie CaptureFrame 'native lease requires one opaque owner' \
+    's/Lease<XGrabPointer>/Lease<XGetEventData>/'
+check_lease_refusal lease-wrong-context CaptureStart 'using lease requires a matching LeaseStart context' \
+    's/using lease (capture,/using lease (display,/'
+check_lease_refusal lease-lexical-reacquire CaptureStart 'a lease entry cannot acquire its leased resource lexically' \
+    's/using lease (capture, /using (/'
+check_lease_refusal lease-status-assignment CaptureStart 'native lease cleanup status is returned separately by the SDK' \
+    's/            XUngrabPointer/            grabStatus = XUngrabPointer/'
+check_lease_refusal lease-borrow-end CaptureFrame 'endLease requires a live frame lease outside a native borrow' \
+    's/cint count = 0;/endLease(capture); cint count = 0;/'
+check_lease_refusal lease-expired-view CaptureFrame 'unknown or expired C interop name mask' \
+    's/sample.x = x;/sample.x = mask.At(0);/'
+
 last_good="$work/pointer-sample-release.o"
 sha256sum "$last_good" > "$work/last-good.sha256"
 if compile "$work/wrong-size.pipe" release "$last_good" > "$work/retained-object.log" 2>&1; then
@@ -100,7 +136,7 @@ for invalid_index in -1 mask.Length; do
     stem="$work/range-$invalid_index"
     sed "s/mask.At(index)/mask.At($invalid_index)/" "$source" > "$stem.pipe"
     compile "$stem.pipe" release "$stem.o"
-    link "$stem.o" "$stem"
+    link "$stem.o" "$stem" release
     env -i "$stem" --invalid-range
 done
 printf '%s\n' 'All checked C import and borrow controls passed'

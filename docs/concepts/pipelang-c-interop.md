@@ -91,7 +91,62 @@ cancellation checks return an outcome from inside the synchronous scopes.
 Cleanup uses local synchronous guards and has no additional cancellation
 checkpoint before releasing an acquired resource.
 
+## Owner-thread leases
+
+A successful status-returning acquisition can outlive a synchronous call when
+it has one opaque owner pointer as its first argument, with scalar arguments
+after it. Its release takes the same owner pointer and constant scalar
+arguments and returns either `void` or `cint`. Use `LeaseStart<Acquisition>` as
+the first parameter of the start entry and `Lease<Acquisition>` as the first
+parameter of each bounded frame entry. Pass the installed SDK's include
+directory with `--c-interop-include`.
+
+```pipe
+using lease (capture, status = AcquirePointer(display, window)) {
+    cint cancelled = IsCancelled(display);
+    if (cancelled != 0)
+        return 3;
+} finally {
+    ReleasePointer(display);
+}
+```
+
+Successful acquisition arms the release immediately. Falling through the body
+requests publication. The SDK publishes a token only if the start entry then
+returns zero. A denied acquisition arms no release. A return from inside the
+body, a start failure, or a compiler budget or access failure rolls back an
+armed acquisition. The compiler allows one lease acquisition site per start
+entry. Frame entries can pass `capture.Owner` to checked C imports. The owner
+pointer comes from the acquisition. `endLease(capture)` requests release after
+the frame has unwound its lexical resource scopes.
+
+The host creates a nonmovable
+`pipelang::native::NativeLeaseOwner<Display, &AcquirePointer>` from
+`<pipelang/native_lease.hpp>` on the native owner thread. It calls `start`
+with the generated start entry and its arguments, then passes the returned
+token and a generated frame entry to `frame`. The host keeps one owner per
+resource and keeps its native owner and link module alive until cleanup. The
+SDK rejects tokens for expired or different acquisitions and rejects calls
+from another thread before invoking PipeLang. A live lease also rejects
+another start on the same owner. Start and frame arguments after the context
+follow the ordinary C interop ABI.
+
+Each frame has its own execution budget. Ordinary frame returns keep the
+lease live. An explicit `endLease` or a negative frame outcome releases it
+after local cleanup. For abandonment, call `close(token)` on the owner
+thread. Owner destruction also releases an active lease and must take place
+on that thread before native shutdown. Use `close` when the release result
+is needed. A wrong-thread call returns `-1` and a stale token returns `-4`.
+Reentrant operations and attempts to start while a lease is live return `-5`.
+
+The SDK reports the original outcome and the optional `cint` release status
+separately. Interpret the status according to the release API. A release is
+attempted once even if it reports failure. A frame-local cookie still uses
+`using` and its views expire within that call. Only copied scalar values
+can leave a borrow. Lease contexts cannot be stored in PipeLang locals,
+passed to C imports, or used across suspension.
+
 The X11 workflow provides an installed-SDK reference. It exercises the C
-calls, caller-owned output, sparse valuators, cancellation and partial failure
-without requiring a running display.
+calls, caller-owned output, sparse valuators, cancellation, partial failure,
+and capture across bounded frames without requiring a running display.
 [Native X11 workflow](../../workflows/native.x11/README.md)

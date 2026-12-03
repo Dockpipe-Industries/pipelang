@@ -1,4 +1,4 @@
-# Linux x64 X11 imports and synchronous borrows
+# Linux x64 X11 imports, synchronous borrows and owner-thread leases
 
 The fixture compiles one authored PipeLang object that imports
 `XGrabPointer`, `XUngrabPointer`, `XGetEventData` and `XFreeEventData` directly.
@@ -29,6 +29,15 @@ zero ungrab return is injected to exercise checked status propagation. Real
 acknowledgement. `XFreeEventData` returns void.
 [Xlib pointer control](https://www.x.org/releases/X11R7.6/doc/libX11/specs/libX11/libX11.html) ·
 [Xlib generic event cookies](https://www.x.org/Development/Documentation/XGE/)
+
+The lease fixture calls separate PipeLang start and frame entries. One grab
+survives 65,536 bounded frame calls before a simulated focus-loss event.
+Every frame still frees its cookie and copies out only motion values. The
+fixture checks Escape, window and owner shutdown, cancellation, abandonment,
+stale and wrong-thread tokens, and repeated close attempts. It also forces
+start and frame budget exhaustion, injects failure before lease publication,
+and checks that a failed release does not replace the terminal frame outcome.
+Both compiler profiles run these checks against the same pinned SDK.
 
 Run on Linux x64 with an installed NativeObject SDK, C++20, development headers
 for Xlib and XI2, and GNU-compatible linker wrapping. Set the SDK digest from

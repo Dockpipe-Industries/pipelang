@@ -1,14 +1,21 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "PointerSampleFixture.h"
 #include <X11/extensions/XInput2.h>
+#include <pipelang/native_lease.hpp>
 
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
+
+using CaptureOwner = pipelang::native::NativeLeaseOwner<Display, &XGrabPointer>;
+
+extern "C" int x11_capture_start(pthread_t, CaptureOwner::StartContext*, Display*, Window, int) noexcept;
+extern "C" int x11_capture_frame(pthread_t, CaptureOwner::FrameContext*, int, int, int, XEvent*, ProofMotion*) noexcept;
 
 namespace {
 
@@ -196,6 +203,151 @@ void verify(Scenario scenario, std::vector<Call> expectedCalls, int expectedStat
         require(sample.x == 99.0 && sample.y == 99.0, "failed sample published data");
 }
 
+CaptureOwner::Token beginCapture(CaptureOwner& owner, Fixture& fixture)
+{
+    const auto start = owner.start(x11_capture_start, fixture.display(), window, False);
+    require(start.token && start.result.outcome == PROOF_OK && !start.result.cleanupStatus &&
+            fixture.grabbed && fixture.calls == std::vector{Call::Grab}, "capture was not published");
+    return *start.token;
+}
+
+pipelang::native::LeaseResult advanceFrame(CaptureOwner& owner, CaptureOwner::Token token, Fixture& fixture,
+                                          ProofMotion& sample, int eventOutcome = PROOF_OK, int exhaustBudget = False)
+{
+    return owner.frame(token, x11_capture_frame, eventOutcome, exhaustBudget, extensionOpcode, &fixture.event, &sample);
+}
+
+void verifyBoundedFrames()
+{
+    // The original single invocation exhausted its budget before this many frames.
+    constexpr int frameCount = 65536;
+    Fixture fixture(Scenario::UngrabRejected);
+    fixture.calls.reserve(2 * frameCount + 2);
+    CaptureOwner owner;
+    const auto lease = beginCapture(owner, fixture);
+
+    for (int frame = 0; frame < frameCount; ++frame) {
+        ProofMotion sample{99.0, 99.0};
+        const auto result = advanceFrame(owner, lease, fixture, sample);
+        require(result.outcome == PROOF_OK && !result.cleanupStatus && fixture.grabbed &&
+                !fixture.payload && !fixture.event.xcookie.data && sample.x == 0.0 && sample.y == -7.5,
+                "a bounded frame changed capture ownership or retained its cookie");
+        require(fixture.calls.size() == 3u + 2u * frame &&
+                fixture.calls[1u + 2u * frame] == Call::Acquire && fixture.calls.back() == Call::Free,
+                "each frame must acquire and free only its cookie");
+    }
+
+    ProofMotion sample{};
+    const auto focusLost = advanceFrame(owner, lease, fixture, sample, PROOF_FOCUS_LOST);
+    require(focusLost.outcome == PROOF_FOCUS_LOST && focusLost.cleanupStatus == 0 &&
+            !fixture.grabbed && fixture.calls.size() == 2u * frameCount + 2 && fixture.calls.back() == Call::Ungrab,
+            "focus-loss outcome or separate ungrab failure was lost");
+    require(owner.close(lease).outcome == CaptureOwner::Stale &&
+            advanceFrame(owner, lease, fixture, sample).outcome == CaptureOwner::Stale &&
+            fixture.calls.size() == 2u * frameCount + 2, "stale lease performed native work");
+}
+
+void verifyStartFailure(Scenario scenario, bool exhaustBudget, int outcome, std::vector<Call> calls)
+{
+    Fixture fixture(scenario);
+    CaptureOwner owner;
+    const auto start = owner.start(x11_capture_start, fixture.display(), window, static_cast<int>(exhaustBudget));
+    const auto cleanup = calls.size() == 2 ? std::optional{1} : std::nullopt;
+    require(!start.token && start.result.outcome == outcome && start.result.cleanupStatus == cleanup &&
+            !fixture.grabbed && fixture.calls == calls, "failed start published capture or cleaned up incorrectly");
+}
+
+void verifyTermination(Scenario scenario, int eventOutcome, bool exhaustBudget, int outcome,
+                       std::vector<Call> calls)
+{
+    Fixture fixture(scenario);
+    CaptureOwner owner;
+    const auto lease = beginCapture(owner, fixture);
+    ProofMotion sample{99.0, 99.0};
+    const auto terminal = advanceFrame(owner, lease, fixture, sample, eventOutcome, static_cast<int>(exhaustBudget));
+    require(terminal.outcome == outcome && terminal.cleanupStatus == 1 && !fixture.grabbed &&
+            !fixture.payload && sample.x == 99.0 && sample.y == 99.0 && fixture.calls == calls,
+            "terminal frame failed to preserve outcome or unwind resources in order");
+    require(owner.close(lease).outcome == CaptureOwner::Stale && fixture.calls == calls,
+            "repeated termination released twice");
+}
+
+void verifyOwnerBoundaries()
+{
+    Fixture fixture(Scenario::Motion);
+    CaptureOwner owner;
+    const auto first = beginCapture(owner, fixture);
+    ProofMotion sample{};
+
+    std::thread otherThread([&] {
+        const auto wrongStart = owner.start(x11_capture_start, fixture.display(), window, False);
+        require(wrongStart.result.outcome == CaptureOwner::WrongThread && !wrongStart.token &&
+                advanceFrame(owner, first, fixture, sample).outcome == CaptureOwner::WrongThread &&
+                owner.close(first).outcome == CaptureOwner::WrongThread, "owner accepted the wrong thread");
+    });
+    otherThread.join();
+
+    const auto duplicate = owner.start(x11_capture_start, fixture.display(), window, False);
+    require(duplicate.result.outcome == CaptureOwner::Busy && !duplicate.token &&
+            fixture.grabbed && fixture.calls == std::vector{Call::Grab}, "active capture was reacquired");
+    const auto abandoned = owner.close(first);
+    require(abandoned.outcome == PROOF_OK && abandoned.cleanupStatus == 1 && !fixture.grabbed,
+            "abandoned capture was not released");
+    fixture.calls.clear();
+    const auto second = beginCapture(owner, fixture);
+    require(owner.close(first).outcome == CaptureOwner::Stale &&
+            advanceFrame(owner, first, fixture, sample).outcome == CaptureOwner::Stale &&
+            fixture.grabbed && fixture.calls == std::vector{Call::Grab}, "old token affected replacement capture");
+    require(owner.close(second).cleanupStatus == 1, "replacement was not released");
+
+    fixture.calls.clear();
+    Fixture foreignFixture(Scenario::Motion);
+    {
+        CaptureOwner closingOwner;
+        const auto shuttingDown = beginCapture(closingOwner, fixture);
+        CaptureOwner foreignOwner;
+        const auto foreign = beginCapture(foreignOwner, foreignFixture);
+        require(foreignOwner.close(shuttingDown).outcome == CaptureOwner::Stale &&
+                closingOwner.close(foreign).outcome == CaptureOwner::Stale, "token worked with a different owner");
+    }
+    const std::vector shutdownCalls{Call::Grab, Call::Ungrab};
+    require(!fixture.grabbed && !foreignFixture.grabbed && fixture.calls == shutdownCalls &&
+            foreignFixture.calls == shutdownCalls, "owner shutdown failed to release exactly once");
+}
+
+void verifyCookieDenied()
+{
+    Fixture fixture(Scenario::CookieDenied);
+    CaptureOwner owner;
+    const auto lease = beginCapture(owner, fixture);
+    ProofMotion sample{99.0, 99.0};
+    const auto skipped = advanceFrame(owner, lease, fixture, sample);
+    require(skipped.outcome == PROOF_COOKIE_DENIED && !skipped.cleanupStatus && fixture.grabbed &&
+            !fixture.payload && sample.x == 99.0 && sample.y == 99.0 &&
+            fixture.calls == std::vector{Call::Grab, Call::Acquire}, "denied cookie changed capture ownership");
+    require(owner.close(lease).cleanupStatus == 1 && fixture.calls.back() == Call::Ungrab,
+            "capture was not released after cookie denial");
+}
+
+void verifyLeases()
+{
+    using enum Call;
+    verifyStartFailure(Scenario::GrabDenied, false, PROOF_GRAB_DENIED, {Grab});
+    verifyStartFailure(Scenario::PreCancelled, false, PROOF_CANCELLED, {});
+    verifyStartFailure(Scenario::CancelOnGrab, false, PROOF_CANCELLED, {Grab, Ungrab});
+    verifyStartFailure(Scenario::Motion, true, -3, {Grab, Ungrab});
+    verifyTermination(Scenario::Motion, PROOF_ESCAPE, false, PROOF_ESCAPE, {Grab, Ungrab});
+    verifyTermination(Scenario::Motion, PROOF_WINDOW_CLOSED, false, PROOF_WINDOW_CLOSED, {Grab, Ungrab});
+    verifyTermination(Scenario::CancelOnAcquire, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab});
+    verifyTermination(Scenario::CancelAfterRead, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab});
+    verifyTermination(Scenario::BadMask, PROOF_OK, false, -2, {Grab, Acquire, Free, Ungrab});
+    verifyTermination(Scenario::Motion, PROOF_OK, true, -3, {Grab, Acquire, Free, Ungrab});
+    verifyCookieDenied();
+    verifyOwnerBoundaries();
+    verifyBoundedFrames();
+    std::puts("Owner-thread X11 lease retained across 65536 bounded frames and released on focus loss");
+}
+
 }
 
 int main(int argc, char** argv)
@@ -224,4 +376,5 @@ int main(int argc, char** argv)
     verify(Scenario::InvalidStorage, {}, -2);
     verify(Scenario::AliasedStorage, {}, -2);
     std::puts("X11 direct C imports and synchronous borrow lifecycle passed");
+    verifyLeases();
 }

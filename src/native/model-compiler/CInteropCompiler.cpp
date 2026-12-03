@@ -53,7 +53,7 @@ bool within(std::string_view path, std::string_view owner)
     return path == owner || path.starts_with(std::string(owner) + '.');
 }
 
-enum class ValueKind { Scalar, Handle, Storage, BorrowedRecord, Pointer, View, Address, Void };
+enum class ValueKind { Scalar, Handle, Storage, BorrowedRecord, Pointer, View, Address, LeaseStart, LeaseFrame, Void };
 enum class CallUse { Ordinary, Acquire, Release };
 
 struct Value {
@@ -100,6 +100,28 @@ private:
         return type.arguments.empty() && opaque_.contains(type.name);
     }
 
+    const CInteropImport& leaseAcquisition(const Type& type, std::size_t offset) const
+    {
+        const auto& tag = type.arguments.front();
+        const auto found = imports_.find(tag.name);
+        if (!tag.arguments.empty() || found == imports_.end() || found->second->release.empty())
+            refuse(offset, "native lease requires a declared C acquisition");
+
+        const auto& acquire = *found->second;
+        const auto& parameters = acquire.declaration.parameters;
+        const auto& release = imports_.at(acquire.release)->declaration;
+        const bool singleOwner = !parameters.empty() && wraps(parameters.front().type, "Ptr") &&
+            std::ranges::all_of(parameters.begin() + 1, parameters.end(),
+                [](const auto& parameter) { return scalar(parameter.type); });
+        if (!singleOwner || release.parameters.empty() || release.parameters.front().type != parameters.front().type ||
+            !std::ranges::all_of(release.parameters.begin() + 1, release.parameters.end(),
+                [](const auto& parameter) { return scalar(parameter.type); }) ||
+            (release.result != cInt && !is(release.result, "void")))
+            refuse(offset, "native lease requires one opaque owner, scalar arguments, and a void or cint release");
+
+        return acquire;
+    }
+
     std::string cppType(const Type& type, std::size_t offset) const
     {
         if (scalar(type))
@@ -112,6 +134,13 @@ private:
             return "void*";
         if (wraps(type, "Ptr") || wraps(type, "Ref"))
             return cppType(type.arguments.front(), offset) + '*';
+        if (wraps(type, "LeaseStart") || wraps(type, "Lease")) {
+            const auto& acquire = leaseAcquisition(type, offset);
+            const auto& owner = acquire.declaration.parameters.front().type.arguments.front();
+            const auto context = type.name == "LeaseStart" ? "NativeLeaseStart" : "NativeLeaseFrame";
+            return "pipelang::native::" + std::string(context) + '<' + cppType(owner, offset) +
+                ", &::" + acquire.declaration.name + ">*";
+        }
         refuse(offset, "unsupported type " + type.text());
     }
 
@@ -218,6 +247,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     void claim(const std::string& name, std::size_t offset)
     {
         if (scalarTypes.contains(name) || name == "Ptr" || name == "Ref" || name == "View" || name == "ErasedPtr" ||
+            name == "LeaseStart" || name == "Lease" || name == "endLease" ||
             name == "addressOf" || name == "popCount" || name == "toInt" || !names_.insert(name).second)
             refuse(offset, "duplicate or reserved C declaration " + name);
     }
@@ -333,15 +363,27 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
         if (names_.contains(std::string(symbol)))
             refuse(method.offset, "entry symbol conflicts with a C declaration");
 
+        if (!method.parameters.empty()) {
+            const auto& context = method.parameters.front().type;
+            if (wraps(context, "LeaseStart") || wraps(context, "Lease"))
+                output_ << "#include <pipelang/native_lease.hpp>\n";
+        }
         Locals locals;
         output_ << "extern \"C\" int " << symbol << "(pthread_t pl_owner";
         for (const auto& parameter : method.parameters) {
-            if (!abiArgument(parameter.type))
+            const bool startsLease = wraps(parameter.type, "LeaseStart");
+            const bool usesLease = wraps(parameter.type, "Lease");
+            if ((startsLease || usesLease) && &parameter != &method.parameters.front())
+                refuse(parameter.offset, "native lease context must be the first entry parameter");
+            if (!startsLease && !usesLease && !abiArgument(parameter.type))
                 refuse(parameter.offset, "unsupported C entry parameter " + parameter.type.text());
             auto name = localName(parameter.name);
             output_ << ", " << cppType(parameter.type, parameter.offset) << ' ' << name;
             Value value{parameter.type, name, ValueKind::Scalar, parameter.name};
-            if (wraps(parameter.type, "Ptr")) {
+            if (startsLease || usesLease) {
+                value.kind = startsLease ? ValueKind::LeaseStart : ValueKind::LeaseFrame;
+                entryLease_ = &leaseAcquisition(parameter.type, parameter.offset);
+            } else if (wraps(parameter.type, "Ptr")) {
                 value.kind = ValueKind::Handle;
             } else if (wraps(parameter.type, "Ref")) {
                 value.kind = ValueKind::Storage;
@@ -356,7 +398,8 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
         return -1;
 )CPP";
         for (const auto& parameter : method.parameters) {
-            if (wraps(parameter.type, "Ptr") || wraps(parameter.type, "Ref"))
+            if (wraps(parameter.type, "Ptr") || wraps(parameter.type, "Ref") ||
+                wraps(parameter.type, "LeaseStart") || wraps(parameter.type, "Lease"))
                 output_ << "    if (" << localName(parameter.name) << " == nullptr) return -2;\n";
             if (wraps(parameter.type, "Ref"))
                 output_ << "    if (reinterpret_cast<std::uintptr_t>(" << localName(parameter.name)
@@ -417,6 +460,11 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     Value member(const Expr& node, const Locals& locals)
     {
         auto receiver = expression(node->children.front(), locals);
+        if (receiver.kind == ValueKind::LeaseFrame && node->text == "Owner") {
+            const auto& acquire = leaseAcquisition(receiver.type, node->offset);
+            return Value{acquire.declaration.parameters.front().type, receiver.code + "->owner()",
+                         ValueKind::Handle, receiver.path + ".Owner"};
+        }
         if (receiver.kind == ValueKind::View && node->text == "Length")
             return Value{cInt, receiver.code + ".count"};
         if (receiver.kind != ValueKind::Storage && receiver.kind != ValueKind::BorrowedRecord)
@@ -596,6 +644,15 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     Value statementValue(const Expr& node, const Locals& locals)
     {
         if (node->kind == "call" && node->children.front()->kind == "name" &&
+            node->children.front()->text == "endLease") {
+            if (node->children.size() != 2 || borrowDepth_ != 0)
+                refuse(node->offset, "endLease requires a live frame lease outside a native borrow");
+            const auto lease = expression(node->children[1], locals);
+            if (lease.kind != ValueKind::LeaseFrame)
+                refuse(node->offset, "endLease requires a live frame lease outside a native borrow");
+            return Value{Type{"void", {}}, lease.code + "->end()", ValueKind::Void};
+        }
+        if (node->kind == "call" && node->children.front()->kind == "name" &&
             imports_.contains(node->children.front()->text))
             return foreignCall(node, locals, CallUse::Ordinary).value;
         return expression(node, locals);
@@ -634,7 +691,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
                 emitBlock(statement.alternative, locals);
             }
             output_ << "}\n";
-        } else if (statement.kind == "native_using") {
+        } else if (statement.kind == "native_using" || statement.kind == "native_lease") {
             emitUsing(statement, locals);
         } else if (statement.kind == "native_borrow") {
             emitBorrow(statement, locals);
@@ -678,11 +735,58 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
         }))
             refuse(acquisition.offset, "the same native resource is already acquired");
 
+        const bool isLease = statement.kind == "native_lease";
+        if (!isLease && entryLease_ && acquire.import->release == entryLease_->release)
+            refuse(statement.offset, "a lease entry cannot acquire its leased resource lexically");
+
+        const Value* lease = nullptr;
+        if (isLease) {
+            const auto found = locals.find(statement.name);
+            if (found == locals.end() || found->second.kind != ValueKind::LeaseStart ||
+                &leaseAcquisition(found->second.type, statement.offset) != acquire.import)
+                refuse(statement.offset, "using lease requires a matching LeaseStart context");
+            if (leaseSite_ || !acquisitions_.empty())
+                refuse(statement.offset, "using lease requires one acquisition site outside native resource scopes");
+            if (cleanup.kind != "expression")
+                refuse(cleanup.offset, "native lease cleanup status is returned separately by the SDK");
+
+            leaseSite_ = true;
+            lease = &found->second;
+            output_ << "if (!" << lease->code << "->canAcquire()) throw pl_invalid_access{};\n";
+        }
+
         assign(acquisition, locals, acquire.value);
         const auto status = scalarValue(acquisition.target, locals);
         const auto success = scalarValue(acquire.import->successValue, {});
-        output_ << "if (" << status.code << ' ' << acquire.import->successOperator << ' ' << success.code << ") {\n"
-                << "const pl_cleanup pl_release_guard{[&]() noexcept {\n";
+        output_ << "if (" << status.code << ' ' << acquire.import->successOperator << ' ' << success.code << ") {\n";
+        if (lease) {
+            const auto& owner = locals.at(acquire.owners.front());
+            output_ << lease->code << "->arm(" << owner.code << ", +[]("
+                    << cppType(owner.type, statement.offset) << ' ' << owner.code
+                    << ") noexcept -> std::optional<int> {\n";
+            if (release.value.kind == ValueKind::Void)
+                output_ << release.value.code << ";\nreturn {};\n";
+            else
+                output_ << "return " << release.value.code << ";\n";
+            output_ << "});\n";
+        } else {
+            output_ << "const pl_cleanup pl_release_guard{[&]() noexcept {\n";
+            emitLexicalRelease(cleanup, locals, release);
+            output_ << "}};\n";
+        }
+        const auto previousSize = storage_.size();
+        storage_.insert(storage_.end(), acquire.storage.begin(), acquire.storage.end());
+        acquisitions_.push_back(acquire);
+        emitBlock(statement.body, locals);
+        acquisitions_.pop_back();
+        storage_.resize(previousSize);
+        if (lease)
+            output_ << lease->code << "->publish();\n";
+        output_ << "}\n";
+    }
+
+    void emitLexicalRelease(const Statement& cleanup, const Locals& locals, const ForeignCall& release)
+    {
         if (cleanup.kind == "assign") {
             if (cleanup.target->kind != "name")
                 refuse(cleanup.offset, "release status must be stored in a local");
@@ -692,14 +796,6 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
                 refuse(cleanup.offset, "C release status must be captured");
             output_ << release.value.code << ";\n";
         }
-        output_ << "}};\n";
-        const auto previousSize = storage_.size();
-        storage_.insert(storage_.end(), acquire.storage.begin(), acquire.storage.end());
-        acquisitions_.push_back(acquire);
-        emitBlock(statement.body, locals);
-        acquisitions_.pop_back();
-        storage_.resize(previousSize);
-        output_ << "}\n";
     }
 
     void emitBorrow(const Statement& statement, Locals locals)
@@ -742,7 +838,9 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     std::map<std::string, const CInteropImport*> imports_;
     std::vector<std::string> storage_;
     std::vector<ForeignCall> acquisitions_;
+    const CInteropImport* entryLease_ = nullptr;
     unsigned borrowDepth_ = 0;
+    bool leaseSite_ = false;
 };
 
 }

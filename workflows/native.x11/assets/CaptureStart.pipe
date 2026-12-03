@@ -1,0 +1,48 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "X11/Xlib.h";
+    include "PointerSampleFixture.h";
+    opaque Display;
+
+    constant cint False;
+    constant cint GrabSuccess;
+    constant cint GrabModeAsync;
+    constant cuint PointerMotionMask;
+    constant culong None;
+    constant culong CurrentTime;
+    constant cint PROOF_OK;
+    constant cint PROOF_GRAB_DENIED;
+    constant cint PROOF_CANCELLED;
+
+    acquire XUngrabPointer cint XGrabPointer(Ptr<Display> display, culong window, cint ownerEvents,
+        cuint eventMask, cint pointerMode, cint keyboardMode, culong confineTo, culong cursor, culong time) succeeds == GrabSuccess;
+    release cint XUngrabPointer(Ptr<Display> display, culong time);
+    cint ProofIsCancelled(Ptr<Display> display);
+}
+
+public Class CaptureStart {
+    public static cint Run(LeaseStart<XGrabPointer> capture, Ptr<Display> display, culong window, cint exhaustBudget) {
+        cint cancelled = ProofIsCancelled(display);
+        if (cancelled != False)
+            return PROOF_CANCELLED;
+
+        cint grabStatus = 0;
+        using lease (capture, grabStatus = XGrabPointer(display, window, False, PointerMotionMask, GrabModeAsync,
+                                                        GrabModeAsync, None, None, CurrentTime)) {
+            cancelled = ProofIsCancelled(display);
+            if (cancelled != False)
+                return PROOF_CANCELLED;
+
+            while (exhaustBudget != False) {
+            }
+        } finally {
+            XUngrabPointer(display, CurrentTime);
+        }
+        if (grabStatus != GrabSuccess)
+            return PROOF_GRAB_DENIED;
+
+        return PROOF_OK;
+    }
+}

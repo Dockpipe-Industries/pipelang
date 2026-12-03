@@ -95,8 +95,9 @@ checkpoint before releasing an acquired resource.
 
 A successful status-returning acquisition can outlive a synchronous call when
 it has one opaque owner pointer as its first argument, with scalar arguments
-after it. Its release takes the same owner pointer and constant scalar
-arguments and returns either `void` or `cint`. Use `LeaseStart<Acquisition>` as
+after it. Its release takes the same owner pointer and uses admitted integer
+literals or C constants for scalar arguments. It returns either `void` or
+`cint`. Use `LeaseStart<Acquisition>` as
 the first parameter of the start entry and `Lease<Acquisition>` as the first
 parameter of each bounded frame entry. Pass the installed SDK's include
 directory with `--c-interop-include`.
@@ -116,9 +117,12 @@ requests publication. The SDK publishes a token only if the start entry then
 returns zero. A denied acquisition arms no release. A return from inside the
 body, a start failure, or a compiler budget or access failure rolls back an
 armed acquisition. The compiler allows one lease acquisition site per start
-entry. Frame entries can pass `capture.Owner` to checked C imports. The owner
-pointer comes from the acquisition. `endLease(capture)` requests release after
-the frame has unwound its lexical resource scopes.
+entry. Start and frame entries reserve the lease's release symbol because
+the C declarations give the compiler no resource identity beyond the checked
+owner, acquisition, and release. Lexical resources in the same entry use a
+different release symbol. Frame entries can pass `capture.Owner` to checked
+C imports. The owner pointer comes from the acquisition. `endLease(capture)`
+requests release after the frame has unwound its lexical resource scopes.
 
 The host creates a nonmovable
 `pipelang::native::NativeLeaseOwner<Display, &AcquirePointer>` from

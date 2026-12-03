@@ -19,7 +19,7 @@ trap 'rm -rf -- "$build"' EXIT
 objects=()
 for unit in native_app_runtime native_app_launcher native_host native_host_value \
     native_composition NativeAtomics NativeBytes NativeConcurrentDictionaries NativeConcurrentSequences \
-    NativeDictionaries NativeFloating NativeParallel NativeReceiverStorage NativeSequences; do
+    NativeDictionaries NativeFloating NativeParallel NativeProcess NativeReceiverStorage NativeSequences; do
     object="$build/$unit.o"
     /usr/bin/xcrun --sdk macosx clang++ -std=c++20 -O2 -mmacosx-version-min=11.0 \
         -I "$sdk_source/include" -c "$sdk_source/$unit.cpp" -o "$object"

@@ -20,7 +20,7 @@ fi
 # Keep the largest runtime units and their line information within the compiler memory limits.
 for unit in native_app_runtime native_app_launcher native_host native_host_value \
     native_composition NativeAtomics NativeBytes NativeConcurrentDictionaries NativeConcurrentSequences \
-    NativeDictionaries NativeFloating NativeParallel NativeReceiverStorage NativeSequences; do
+    NativeDictionaries NativeFloating NativeParallel NativeProcess NativeReceiverStorage NativeSequences; do
     optimization=-O1
     compile_options=()
     if [[ "$unit" == native_app_runtime || "$unit" == native_host ]]; then
@@ -32,7 +32,7 @@ for unit in native_app_runtime native_app_launcher native_host native_host_value
 done
 runtime_objects=("$proof/native_app_runtime.o" "$proof/native_host_value.o" "$proof/NativeAtomics.o" "$proof/NativeBytes.o"
     "$proof/NativeConcurrentDictionaries.o" "$proof/NativeConcurrentSequences.o"
-    "$proof/NativeDictionaries.o" "$proof/NativeFloating.o" "$proof/NativeParallel.o" "$proof/NativeReceiverStorage.o"
+    "$proof/NativeDictionaries.o" "$proof/NativeFloating.o" "$proof/NativeParallel.o" "$proof/NativeProcess.o" "$proof/NativeReceiverStorage.o"
     "$proof/NativeSequences.o")
 
 verify_fixture() {

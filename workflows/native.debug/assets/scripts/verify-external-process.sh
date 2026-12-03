@@ -30,7 +30,7 @@ jq -n --arg root "$process_library" --arg digest "$digest" '{
 /usr/bin/as --64 "$assets/entry.s" -o "$proof/tool work/entry.o"
 runtime="$PWD/sdk/pipeview/model/native"
 fixture_sources=("$runtime/src/NativeProcess.cpp" "$assets/ExternalProcessFixture.cpp")
-fixture_flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -I "$runtime/include" -I "$runtime/src")
+fixture_flags=("-Wl,--wrap=kill" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -I "$runtime/include" -I "$runtime/src")
 "$cxx" "${fixture_flags[@]}" -O2 "${fixture_sources[@]}" -o "$proof/child"
 (cd "$proof/ownership" && "$proof/child")
 "$cxx" "${fixture_flags[@]}" -O1 -g1 -fno-omit-frame-pointer -fno-pie -no-pie \

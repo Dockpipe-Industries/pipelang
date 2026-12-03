@@ -5,6 +5,7 @@
 
 #if defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
 #define PIPELANG_LINUX_PROCESS_API
+#include "NativeProcessReaper.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -15,6 +16,7 @@
 #include <spawn.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <system_error>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -36,6 +38,7 @@ ProcessResult outcome(ProcessOutcome status, int error = 0)
 constexpr std::size_t maximumArgumentBytes = 1024 * 1024;
 constexpr auto maximumTimeout = std::chrono::hours(24);
 constexpr auto pollInterval = std::chrono::milliseconds(10);
+constexpr auto reapGrace = std::chrono::milliseconds(250);
 using Clock = std::chrono::steady_clock;
 
 class Descriptor {
@@ -189,14 +192,19 @@ private:
 
 class Child {
 public:
-    explicit Child(pid_t pid) : pid_(pid) {}
+    explicit Child(NativeProcessReaper& reaper) : reaper_(reaper), slot_(reaper_.claim()) {}
     Child(const Child&) = delete;
     Child& operator=(const Child&) = delete;
     ~Child()
     {
         if (pid_ > 0)
             finish();
+        if (slot_)
+            reaper_.release(*slot_);
     }
+
+    bool admitted() const { return slot_.has_value(); }
+    void started(pid_t pid) { pid_ = pid; }
 
     int observe(siginfo_t& status)
     {
@@ -220,23 +228,41 @@ public:
             return 0;
 
         const int groupResult = ::kill(-pid_, SIGKILL);
-        int error = groupResult < 0 && errno != ESRCH ? errno : 0;
+        const int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
         // The child can leave the initial group. It still belongs to this owner.
-        if (::kill(pid_, SIGKILL) < 0 && errno != ESRCH && error == 0)
-            error = errno;
+        const int directResult = ::kill(pid_, SIGKILL);
+        const int directError = directResult < 0 && errno != ESRCH ? errno : 0;
 
-        pid_t waited;
-        do {
-            waited = ::waitpid(pid_, nullptr, 0);
-        } while (waited < 0 && errno == EINTR);
-        if (waited < 0 && error == 0)
-            error = errno;
+        const auto deadline = Clock::now() + reapGrace;
+        int waitError = 0;
+        while (true) {
+            const auto wait = tryReapProcess(pid_);
+            if (wait.finished) {
+                pid_ = -1;
+                const int signalError = directError ? directError : groupError;
+                return signalError ? signalError : wait.error;
+            }
+            waitError = wait.error;
+            if (directError || waitError || Clock::now() >= deadline)
+                break;
+            std::this_thread::sleep_until(std::min(deadline, Clock::now() + pollInterval));
+        }
+
+        reaper_.defer(*slot_, pid_);
+        slot_.reset();
         pid_ = -1;
-        return error;
+
+        if (directError)
+            return directError;
+        if (groupError)
+            return groupError;
+        return waitError ? waitError : ETIMEDOUT;
     }
 
 private:
-    pid_t pid_;
+    NativeProcessReaper& reaper_;
+    std::optional<std::size_t> slot_;
+    pid_t pid_ = -1;
 };
 
 bool validPath(std::string_view path)
@@ -357,13 +383,23 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
 
     if (cancellation.is_cancelled())
         return outcome(ProcessOutcome::Cancelled);
+    NativeProcessReaper* reaper;
+    try {
+        reaper = &NativeProcessReaper::instance();
+    } catch (const std::system_error& failure) {
+        return outcome(ProcessOutcome::LaunchFailed, failure.code().value());
+    }
+    Child child(*reaper);
+    if (!child.admitted())
+        return outcome(ProcessOutcome::LaunchFailed, EAGAIN);
+
     const auto deadline = Clock::now() + timeout;
     pid_t pid = -1;
     error = ::posix_spawn(&pid, values.front().c_str(), &setup.files, &setup.attributes, argv.data(), environ);
     if (error != 0)
         return outcome(ProcessOutcome::LaunchFailed, error);
 
-    Child child(pid);
+    child.started(pid);
     output.writer.reset();
     diagnostic.writer.reset();
     return monitor(child, output, diagnostic, deadline, static_cast<std::size_t>(stdoutLimit),

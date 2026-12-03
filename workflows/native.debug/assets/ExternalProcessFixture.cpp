@@ -20,6 +20,21 @@
 #include <unistd.h>
 
 namespace {
+bool denyProcessSignals = false;
+}
+
+extern "C" int __real_kill(pid_t pid, int signal);
+
+extern "C" int __wrap_kill(pid_t pid, int signal)
+{
+    if (denyProcessSignals && signal == SIGKILL) {
+        errno = EPERM;
+        return -1;
+    }
+    return __real_kill(pid, signal);
+}
+
+namespace {
 
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
@@ -66,6 +81,13 @@ int childMain(std::span<char*> arguments)
     if (mode == "signal") {
         ::raise(SIGTERM);
         return 2;
+    }
+    if (mode == "signal-denied") {
+        writeAll(STDOUT_FILENO, std::to_string(::getpid()));
+        const auto deadline = std::chrono::steady_clock::now() + 4s;
+        while (!fs::exists("release-child") && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(5ms);
+        return 0;
     }
     if (mode == "descendant") {
         const auto pid = ::fork();
@@ -136,12 +158,37 @@ void checkPartialLaunch(std::string_view executable, std::string_view cwd)
     noChild();
 }
 
+void checkDeniedSignal(std::string_view executable, const fs::path& cwd)
+{
+    const auto release = cwd / "release-child";
+    denyProcessSignals = true;
+    const auto result = runProcess(executable, std::array<std::string_view, 1>{"signal-denied"},
+                                   cwd.string(), 500, 32, 32, {});
+    denyProcessSignals = false;
+    check(result.outcome == ProcessOutcome::TimedOut && result.cleanupError == EPERM,
+          "a refused SIGKILL did not preserve timeout and report EPERM");
+
+    const auto pid = static_cast<pid_t>(std::stoi(result.standardOutput.bytes));
+    check(::kill(pid, 0) == 0, "timeout did not return while the child was still running");
+    const int marker = ::open(release.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC | O_EXCL, 0600);
+    check(marker >= 0, "could not release the deferred child");
+    ::close(marker);
+
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (::kill(pid, 0) == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(5ms);
+    check(::kill(pid, 0) < 0 && errno == ESRCH, "deferred child did not exit and get reaped");
+    noChild();
+    fs::remove(release);
+}
+
 void verify(std::string_view executable)
 {
     const auto cwd = fs::current_path().string();
     const auto descriptors = openDescriptors();
 
     checkPartialLaunch(executable, cwd);
+    checkDeniedSignal(executable, cwd);
     const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});
     check(failed.outcome == ProcessOutcome::LaunchFailed && failed.systemError == ENOENT,
           "working-directory failure was reported as a child exit");

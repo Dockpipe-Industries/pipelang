@@ -54,14 +54,18 @@ if a descendant holds a writer. Descendants that leave the process group may
 outlive the invocation. The SDK does not act as their reaper or as a sandbox.
 The host must leave its child wait status available. A concurrent catch-all
 reaper or ignored SIGCHLD is incompatible with that ownership contract.
-The deadline covers monitoring after the launch request and is checked during
-stream draining. Kernel launch and final reap are synchronous and may take
-longer if the kernel cannot complete an operation promptly.
+The deadline covers monitoring and starts immediately before the launch
+request. Kernel launch itself is synchronous. Cleanup allows up to 250 ms
+to reap the child in the calling invocation. If the OS refuses to signal the
+child or it remains waitable only later, the SDK closes both pipes, reports
+`cleanupError` and retains wait ownership in a background reaper. The child
+may continue running until it exits or the OS completes termination. The SDK
+reserves one of 128 wait slots per active or deferred child. When all slots
+are occupied, launch fails with `EAGAIN`.
 
-The API returns only after the cleanup attempt. It exposes no open process
-handle or deferred caller obligations. Resource scope work in #91 can build on
-the same rule of preserving the primary outcome and reporting cleanup
-separately.
+The API exposes no process handle or caller cleanup obligation. Resource scope
+work in #91 can build on the same rule of preserving the primary outcome and
+reporting cleanup separately.
 
 The Linux proof lives in `workflows/native.debug`. The standalone PipeLang
 runner verifies the selected SDK, compiles an object, links and executes it,
@@ -69,5 +73,5 @@ and checks that an unbound `XGetEventData` call produces the expected source
 diagnostic without an object. It also verifies literal arguments and bounded
 dual-stream capture. A hosted PipeLang probe cancels a running tool through an
 explicit caller token. The companion C++ fixture probes descriptor exhaustion,
-reaping, timeout, live cancellation, and descendant-held pipes in normal and
+reaping after a refused signal, timeout, live cancellation, and descendant-held pipes in normal and
 ASan/UBSan builds.

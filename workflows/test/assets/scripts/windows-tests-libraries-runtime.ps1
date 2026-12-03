@@ -103,7 +103,7 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
 }
 if ($runtimeSelection -eq 'all') {
     foreach ($fixture in @('extended_collections', 'parallel_runtime', 'concurrent_runtime', 'synchronization_runtime', 'lazy_task_scope', 'synchronous_host_scope', 'initialization_budget_runtime', 'execution_segments_runtime', 'object_runtime', 'object_transaction', 'bounded_calls_runtime', 'async_finally_runtime')) {
-        Compile-SelectedFixture $fixture (Join-Path $script:SourceRoot "tests/native-models/$fixture.cpp") (Join-Path $sdk 'include') $sdk $tools
+        Compile-SelectedFixture $fixture (Join-Path $script:SourceRoot "tests/native-models/$fixture.cpp") (Join-Path $sdk 'include') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
     }
-    Compile-SelectedFixture 'async_finally_storage_runtime' (Join-Path $script:SourceRoot 'tests/native-models/AsyncFinallyStorageTests.cpp') (Join-Path $sdk 'include') $sdk $tools
+    Compile-SelectedFixture 'async_finally_storage_runtime' (Join-Path $script:SourceRoot 'tests/native-models/AsyncFinallyStorageTests.cpp') (Join-Path $sdk 'include') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
 }

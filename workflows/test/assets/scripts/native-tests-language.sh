@@ -2,7 +2,7 @@
 language_platform="$PIPELANG_NATIVE_PLATFORM/$(uname -m)"
 language_normal_deadline=900
 case "$language_platform" in
-    linux/x86_64|linux/aarch64|macos/x86_64) language_normal_deadline=2 ;;
+    linux/x86_64|linux/aarch64|macos/x86_64|macos/arm64) language_normal_deadline=2 ;;
 esac
 compile_language_fixture() {
     language_sanitizer_deadline=900

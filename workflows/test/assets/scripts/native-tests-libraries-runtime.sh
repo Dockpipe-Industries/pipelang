@@ -1,4 +1,5 @@
 # shellcheck shell=sh
+libraries_platform="$PIPELANG_NATIVE_PLATFORM/$(uname -m)"
 run_testing_contract() {
     contract_budget_file=$1
     shift
@@ -99,14 +100,16 @@ case " $fixture_selection " in
             for json_test in json_contracts json_native_contracts json_maximum_input_contracts \
                 json_string_index_contracts json_string_index_source_contracts json_typed_codec_contracts; do
                 json_deadline=900
-                if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
-                    IFS= read -r json_deadline < "$json_build/test-timeouts/$json_test.seconds"
-                elif [ "$PIPELANG_NATIVE_PLATFORM" = macos ] && [ "$(uname -m)" = x86_64 ]; then
-                    json_deadline=3
-                    if [ "$json_mode" = sanitizer ] && [ "$json_test" = json_maximum_input_contracts ]; then
-                        json_deadline=8
-                    fi
-                fi
+                case "$libraries_platform" in
+                    linux/*) IFS= read -r json_deadline < "$json_build/test-timeouts/$json_test.seconds" ;;
+                    macos/arm64) json_deadline=3 ;;
+                    macos/x86_64)
+                        json_deadline=3
+                        if [ "$json_mode" = sanitizer ] && [ "$json_test" = json_maximum_input_contracts ]; then
+                            json_deadline=8
+                        fi
+                        ;;
+                esac
                 unit_with_deadline "$json_deadline" "json-library-$json_test-$json_mode-run" /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$json_build/$json_test"
@@ -116,10 +119,20 @@ case " $fixture_selection " in
 esac
 case "$runtime_selection" in
     all)
+        library_normal_deadline=900
+        library_sanitizer_deadline=900
+        case "$libraries_platform" in
+            linux/x86_64|macos/x86_64|macos/arm64)
+                library_normal_deadline=2
+                library_sanitizer_deadline=3
+                ;;
+        esac
         for fixture in extended_collections parallel_runtime concurrent_runtime synchronization_runtime lazy_task_scope synchronous_host_scope initialization_budget_runtime execution_segments_runtime object_runtime object_transaction bounded_calls_runtime async_finally_runtime; do
-            compile_fixture "$fixture" "tests/native-models/$fixture.cpp" "$sdk/include"
+            compile_fixture_with_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
+                "$fixture" "tests/native-models/$fixture.cpp" "$sdk/include"
         done
-        compile_fixture async_finally_storage_runtime tests/native-models/AsyncFinallyStorageTests.cpp "$sdk/include"
+        compile_fixture_with_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
+            async_finally_storage_runtime tests/native-models/AsyncFinallyStorageTests.cpp "$sdk/include"
         ;;
     none) ;;
 esac

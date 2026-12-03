@@ -300,11 +300,21 @@ Generation, C++ compilation and nested build proofs keep their own watchdogs.
 [First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
 [repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
 
+Two macOS ARM64 runs measured maxima of 0.271 s for language fixtures, 0.148 s
+for extended fixtures, 0.102 s for projects and 0.149 s for generic runtime
+fixtures. These tests use 2 s normal and 3 s with ASan/UBSan. The six direct
+JSON contracts use 3 s in either mode after a maximum of 0.696 s. Testing uses
+the same deadlines as macOS Intel after a maximum of 0.163 s. The 26 generic
+runtime runs also use 2 s normal and 3 s with sanitizers on Linux x64, macOS
+Intel and Windows x64. Their slowest measured run was 0.698 s.
+[First macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719),
+[repeat macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690).
+
 ### Test deadline inventory
 
 | Entry point | Test deadline owner | Remaining calibration |
 | --- | --- | --- |
-| `workflows/test` and the hosted native matrix | POSIX and Windows fixture launchers for language, extended, projects, compiler, and libraries-runtime | macOS ARM64 and the remaining platform-specific fixtures, linked-mode fixtures, and tests embedded in compiler oracles |
+| `workflows/test` and the hosted native matrix | POSIX and Windows fixture launchers for language, extended, projects, compiler, and libraries-runtime | Remaining platform-specific fixtures, linked-mode fixtures, and tests embedded in compiler oracles |
 | Linux JSON normal and ASan/UBSan jobs | `tests/json` CTest properties for the separate parser, writer, and typed workloads | Repeat measurements for execution resource budgets outside Linux x64 normal |
 | Standalone CTest projects | Each project's test properties, including `tests/testing`, `tests/compile-resource-profile`, native DI and lifecycle, native model views, Qt context and metadata, crypto and file streams, workspace I/O, the C# ABI bridge, and settings examples | Per-mode receipts for the projects and platforms still using a default or an outer watchdog |
 | `workflows/build`, `workflows/check`, and `workflows/release` | Native containment probes, build and package proof steps, and installed-SDK smoke tests | Per-test ceilings for nested proof commands that currently share a stage deadline |

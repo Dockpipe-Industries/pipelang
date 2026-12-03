@@ -2,7 +2,7 @@
 projects_normal_deadline=900
 projects_sanitizer_deadline=900
 case "$PIPELANG_NATIVE_PLATFORM/$(uname -m)" in
-    linux/x86_64|linux/aarch64)
+    linux/x86_64|linux/aarch64|macos/arm64)
         projects_normal_deadline=2
         projects_sanitizer_deadline=3
         ;;

@@ -331,12 +331,12 @@ private:
         line("friend class Scope;", 1);
         for (const auto index : graph.exports)
             line("friend class " + exportName(graph.services[index]) + "Handle;", 1);
+        const std::string unusedInputs = inputParameters(graph, ServiceLifetime::Singleton).empty() ? " (void)pl_inputs_; " : "";
         line("Root(std::shared_ptr<pipelang::di::ExecutionOwner> owner, std::shared_ptr<pipelang::di::ScopeExecution> execution, RootInputs inputs)", 1);
-        line(": pl_owner_(std::move(owner)), pl_execution_(std::move(execution)), pl_inputs_(std::move(inputs)) {}", 2);
+        line(": pl_owner_(std::move(owner)), pl_execution_(std::move(execution)), pl_inputs_(std::move(inputs)) {" + unusedInputs + "}", 2);
         line("std::shared_ptr<pipelang::di::ExecutionOwner> pl_owner_;", 1);
         line("std::shared_ptr<pipelang::di::ScopeExecution> pl_execution_;", 1);
-        line(inputParameters(graph, ServiceLifetime::Singleton).empty()
-            ? "[[maybe_unused]] RootInputs pl_inputs_;" : "RootInputs pl_inputs_;", 1);
+        line("RootInputs pl_inputs_;", 1);
         line("RootCache pl_cache_;", 1);
         line("Retained pl_retained_;", 1);
         line("};");
@@ -359,12 +359,12 @@ private:
         line("friend class Root;", 1);
         for (const auto index : graph.exports)
             line("friend class " + exportName(graph.services[index]) + "Handle;", 1);
+        const std::string unusedInputs = inputParameters(graph, ServiceLifetime::Scoped).empty() ? " (void)pl_inputs_; " : "";
         line("Scope(std::shared_ptr<Root> root, ScopeInputs inputs)", 1);
-        line(": pl_root_(std::move(root)), pl_inputs_(std::move(inputs)) {}", 2);
+        line(": pl_root_(std::move(root)), pl_inputs_(std::move(inputs)) {" + unusedInputs + "}", 2);
         line("std::shared_ptr<Root> pl_root_;", 1);
         line("std::shared_ptr<pipelang::di::ScopeExecution> pl_execution_;", 1);
-        line(inputParameters(graph, ServiceLifetime::Scoped).empty()
-            ? "[[maybe_unused]] ScopeInputs pl_inputs_;" : "ScopeInputs pl_inputs_;", 1);
+        line("ScopeInputs pl_inputs_;", 1);
         line("ScopeCache pl_cache_;", 1);
         line("Retained pl_retained_;", 1);
         line("};");

@@ -1,5 +1,5 @@
 name: pipelang-native-x11
-description: Verify checked Xlib calls and synchronous native borrows against an installed Linux x64 SDK.
+description: Verify checked Xlib calls, native borrows and owner-thread leases against an installed Linux x64 SDK.
 platforms: [deb]
 vault: none
 docker_preflight: false

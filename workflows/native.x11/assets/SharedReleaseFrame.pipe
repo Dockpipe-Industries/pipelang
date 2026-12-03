@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "SharedReleaseFixture.h";
+    opaque ProofSlots;
+
+    acquire ProofReleaseSlot cint ProofAcquirePrimary(Ptr<ProofSlots> owner, cint slot) succeeds == 0;
+    acquire ProofReleaseSlot cint ProofAcquireSecondary(Ptr<ProofSlots> owner, cint slot) succeeds == 0;
+    release void ProofReleaseSlot(Ptr<ProofSlots> owner, cint slot, bool flush, float amount) identifies(slot);
+}
+
+public Class SharedReleaseFrame {
+    public static cint Run(Lease<ProofAcquirePrimary> lease, cint slot) {
+        cint status = 1;
+        using (status = ProofAcquireSecondary(lease.Owner, slot)) {
+        } finally {
+            ProofReleaseSlot(lease.Owner, 2, true, -1.25);
+        }
+
+        return status;
+    }
+}

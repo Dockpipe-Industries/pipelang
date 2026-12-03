@@ -1,0 +1,131 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "X11/Xlib.h";
+    include "X11/extensions/XInput2.h";
+    include "PointerSampleFixture.h";
+    opaque Display;
+
+    layout XEvent(192, 8) {
+        XGenericEventCookie xcookie = 0;
+    }
+    layout XGenericEventCookie(56, 8) {
+        cint type = 0;
+        Ptr<Display> display = 24;
+        cint extension = 32;
+        cint evtype = 36;
+        ErasedPtr<XIRawEvent> data = 48;
+    }
+    layout XIRawEvent(96, 8) {
+        cint type = 0;
+        Ptr<Display> display = 24;
+        cint extension = 32;
+        cint evtype = 36;
+        XIValuatorState valuators = 64;
+        Ptr<float> raw_values = 88;
+    }
+    layout XIValuatorState(24, 8) {
+        cint mask_len = 0;
+        Ptr<byte> mask = 8;
+    }
+    layout ProofMotion(16, 8) {
+        float x = 0;
+        float y = 8;
+    }
+
+    constant cint False;
+    constant cint GrabSuccess;
+    constant cint GenericEvent;
+    constant cint XI_RawMotion;
+    constant cint PROOF_OK;
+    constant cint PROOF_COOKIE_DENIED;
+    constant cint PROOF_CANCELLED;
+    constant cint PROOF_MALFORMED_EVENT;
+    constant cint PROOF_FOCUS_LOST;
+    constant cint PROOF_ESCAPE;
+    constant cint PROOF_WINDOW_CLOSED;
+
+    acquire XUngrabPointer cint XGrabPointer(Ptr<Display> display, culong window, cint ownerEvents,
+        cuint eventMask, cint pointerMode, cint keyboardMode, culong confineTo, culong cursor, culong time) succeeds == GrabSuccess;
+    release cint XUngrabPointer(Ptr<Display> display, culong time);
+    acquire XFreeEventData cint XGetEventData(Ptr<Display> display, Ref<XGenericEventCookie> cookie) succeeds != False;
+    release void XFreeEventData(Ptr<Display> display, Ref<XGenericEventCookie> cookie);
+    cint ProofIsCancelled(Ptr<Display> display);
+}
+
+public Class CaptureFrame {
+    public static cint Run(Lease<XGrabPointer> capture, cint eventOutcome, cint exhaustBudget,
+                           cint xiOpcode, Ref<XEvent> event, Ref<ProofMotion> sample) {
+        if (eventOutcome == PROOF_FOCUS_LOST || eventOutcome == PROOF_ESCAPE || eventOutcome == PROOF_WINDOW_CLOSED) {
+            endLease(capture);
+            return eventOutcome;
+        }
+
+        cint cancelled = ProofIsCancelled(capture.Owner);
+        if (cancelled != False) {
+            endLease(capture);
+            return PROOF_CANCELLED;
+        }
+        if (event.xcookie.type != GenericEvent || event.xcookie.display != capture.Owner ||
+            event.xcookie.extension != xiOpcode || event.xcookie.evtype != XI_RawMotion)
+            return PROOF_MALFORMED_EVENT;
+
+        cint received = 0;
+        float x = 0.0;
+        float y = 0.0;
+        using (received = XGetEventData(capture.Owner, addressOf(event.xcookie))) {
+            cancelled = ProofIsCancelled(capture.Owner);
+            if (cancelled != False) {
+                endLease(capture);
+                return PROOF_CANCELLED;
+            }
+
+            while (exhaustBudget != False) {
+            }
+
+            borrow (XIRawEvent raw = event.xcookie.data) {
+                if (raw.type != GenericEvent || raw.display != capture.Owner ||
+                    raw.extension != xiOpcode || raw.evtype != XI_RawMotion)
+                    return PROOF_MALFORMED_EVENT;
+
+                borrow (View<byte> mask = raw.valuators.mask, raw.valuators.mask_len, 32) {
+                    cint count = 0;
+                    cint index = 0;
+                    while (index < mask.Length) {
+                        count = count + popCount(toInt(mask.At(index)));
+                        index = index + 1;
+                    }
+
+                    if (mask.Length != 0) {
+                        cint first = toInt(mask.At(0));
+                        borrow (View<float> values = raw.raw_values, count, 256) {
+                            cint valueIndex = 0;
+                            if ((first & 1) != 0) {
+                                x = values.At(valueIndex);
+                                valueIndex = valueIndex + 1;
+                            }
+                            if ((first & 2) != 0)
+                                y = values.At(valueIndex);
+                        }
+                    }
+                }
+            }
+
+            cancelled = ProofIsCancelled(capture.Owner);
+            if (cancelled != False) {
+                endLease(capture);
+                return PROOF_CANCELLED;
+            }
+        } finally {
+            XFreeEventData(capture.Owner, addressOf(event.xcookie));
+        }
+
+        if (received == False)
+            return PROOF_COOKIE_DENIED;
+
+        sample.x = x;
+        sample.y = y;
+        return PROOF_OK;
+    }
+}

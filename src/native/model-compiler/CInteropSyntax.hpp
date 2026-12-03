@@ -23,6 +23,7 @@ struct CInteropImport {
     std::string release;
     std::string successOperator;
     Expr successValue;
+    std::string resourceKey;
     bool releases = false;
 };
 

@@ -301,6 +301,26 @@ void refusesUnknownMembers() {
     }) == analysis, "compiled project and editor analysis reported different diagnostics");
 }
 
+void directNominalAnnotations(const Json& analysis) {
+    const auto& target = typeNamed(analysis, "Library.NativeHost");
+    std::set<std::size_t> offsets;
+    for (const auto& symbol : analysis.at("symbols")) {
+        if (symbol.at("kind") != "type-use" || symbol.at("name") != "NativeHost")
+            continue;
+
+        require(symbol.at("path") == "app/App.pipe" && symbol.at("length") == 10 &&
+            symbol.at("declaration") == false && symbol.at("definition") == target,
+            "type annotation lost its exact source and compiler-resolved definition");
+        offsets.insert(symbol.at("offset").get<std::size_t>());
+    }
+
+    const std::set<std::size_t> expected{
+        entry.find("NativeHost host;"),
+        entry.find("NativeHost host)")
+    };
+    require(offsets == expected, "field and parameter type occurrence anchors differ");
+}
+
 void jsonCodecMemberBudget() {
     auto budget = resourceBudget();
     budget.declarations = 512;
@@ -387,6 +407,7 @@ int main() {
         require(analysis.at("ok") == true && analysis.at("diagnostics").empty(),
             "checked compiler intelligence analysis failed");
         signaturesAndTypes(analysis);
+        directNominalAnnotations(analysis);
         exactCallGraph(analysis);
         refusesUnknownMembers();
         outputBudget();

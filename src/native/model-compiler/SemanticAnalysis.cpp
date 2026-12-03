@@ -53,6 +53,8 @@ public:
                 const auto offset = fieldNameOffset(field);
                 add(field.name, field.type, "field", offset, true,
                     Binding{offset, 0, source_->source.size(), source_->path});
+                if (declaration.typeParameters.empty() && declaration.genericSourceName.empty())
+                    addNominalTypeUse(field.type, offset);
             }
 
             for (const auto& method : declaration.methods) {
@@ -73,6 +75,8 @@ public:
                                           method.endOffset, source_->path};
                     bindings.emplace(parameter.name, binding);
                     add(parameter.name, parameter.type, "parameter", parameter.offset, true, binding);
+                    if (method.typeParameters.empty() && method.sourceName.find('<') == std::string::npos)
+                        addNominalTypeUse(parameter.type, parameter.offset);
                 }
                 expression(method.baseConstructor, bindings);
                 for (const auto& initializer : method.fieldInitializers)
@@ -295,6 +299,28 @@ private:
                 result = token.start;
         }
         return result;
+    }
+
+    void addNominalTypeUse(const Type& type, std::size_t nameOffset) {
+        const auto definition = nominalTypes_.find(type.name);
+        if (definition == nominalTypes_.end() || !definition->second.at("type_parameters").empty())
+            return;
+
+        const auto name = tokenIndex(*tokens_, nameOffset);
+        if (name == 0 || name == tokens_->size())
+            return;
+
+        // A direct nominal annotation ends in its authored type identifier.
+        // Generic arguments, nullable suffixes and substitutions need their own spans.
+        const auto& token = tokens_->at(name - 1);
+        const auto& target = definition->second;
+        if (token.kind != "identifier" || token.literal != target.at("name"))
+            return;
+
+        add(token.literal, type, "type-use", token.start, false,
+            Binding{target.at("offset").get<std::size_t>(), token.start,
+                    token.end, target.at("path").get<std::string>()},
+            {{"definition", target}});
     }
 
     void add(const std::string& name, const Type& type, const std::string& kind,

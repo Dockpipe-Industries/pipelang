@@ -46,10 +46,19 @@ done
     "$assets/SystemLink.cpp" "$work/pointer-sample-release.o" -lX11 -o "$work/system-link"
 env -i "$work/system-link"
 
+# glibc declares getpid noexcept in C++. Include an unused constant in the
+# same source to exercise warning-as-error builds with Clang.
+header_controls="$work/header-controls.pipe"
+sed -e '/    opaque Display;/i\    include "unistd.h";' \
+    -e '/    constant cint False;/a\    constant cint True;' \
+    -e '/    cint ProofIsCancelled/a\    cint getpid();' \
+    "$source" > "$header_controls"
+compile "$header_controls" release "$work/header-controls.o"
+
 check_refusal() {
-    local label=$1 pattern=$2 rewrite=$3
+    local label=$1 pattern=$2 rewrite=$3 input=${4:-$source}
     local target="$work/refused-$label.o"
-    sed "$rewrite" "$source" > "$work/$label.pipe"
+    sed "$rewrite" "$input" > "$work/$label.pipe"
     if compile "$work/$label.pipe" release "$target" > "$work/$label.log" 2>&1; then
         printf 'Unexpectedly compiled %s\n' "$label" >&2
         exit 1
@@ -61,6 +70,8 @@ check_refusal() {
 check_refusal wrong-size 'C layout mismatch for XEvent' 's/layout XEvent(192, 8)/layout XEvent(184, 8)/'
 check_refusal wrong-field 'C layout mismatch for XGenericEventCookie.data' 's/data = 48/data = 40/'
 check_refusal wrong-signature 'C signature mismatch for XUngrabPointer' 's/release cint XUngrabPointer(Ptr<Display> display, culong time)/release cint XUngrabPointer(Ptr<Display> display, cint time)/;s/XUngrabPointer(display, CurrentTime)/XUngrabPointer(display, 0)/'
+check_refusal wrong-noexcept-signature 'C signature mismatch for getpid' \
+    's/cint getpid()/cuint getpid()/' "$header_controls"
 check_refusal wrong-argument 'C argument type mismatch for XGrabPointer' 's/(display, window, False, PointerMotionMask/(display, window, False, 0/'
 check_refusal wrong-storage 'C argument type mismatch for XGetEventData' 's/XGetEventData(display, addressOf(event.xcookie))/XGetEventData(display, addressOf(event))/'
 check_refusal wrong-owner-release 'finally must release the same native owner and storage' \

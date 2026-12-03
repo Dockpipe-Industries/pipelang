@@ -190,6 +190,14 @@ template<class Cleanup> struct pl_cleanup {
     Cleanup cleanup;
     ~pl_cleanup() noexcept { cleanup(); }
 };
+template<class Cleanup> pl_cleanup(Cleanup) -> pl_cleanup<Cleanup>;
+
+template<class Function> struct pl_c_signature {
+    using type = Function;
+};
+template<class Return, class... Arguments> struct pl_c_signature<Return(Arguments...) noexcept> {
+    using type = Return(Arguments...);
+};
 [[maybe_unused]] bool pl_overlapping_storage(
     const void* left, std::size_t left_size, const void* right, std::size_t right_size)
 {
@@ -254,7 +262,7 @@ template<class Cleanup> struct pl_cleanup {
             const auto cpp = cppType(constant.type, constant.offset);
             output_ << "static_assert(std::in_range<" << cpp << ">(" << constant.name
                     << "), \"C constant out of range: " << constant.name << "\");\n"
-                    << "constexpr " << cpp << " pl_constant_" << constant.name << " = static_cast<"
+                    << "[[maybe_unused]] constexpr " << cpp << " pl_constant_" << constant.name << " = static_cast<"
                     << cpp << ">(" << constant.name << ");\n";
             constants_.emplace(constant.name, Value{constant.type, "pl_constant_" + constant.name});
         }
@@ -278,9 +286,10 @@ template<class Cleanup> struct pl_cleanup {
                     output_ << ", ";
                 output_ << cppType(parameter.type, parameter.offset);
             }
-            output_ << ");\nstatic_assert(std::is_same_v<decltype(" << method.name << "), pl_signature_"
-                    << method.name << ">, \"C signature mismatch for " << method.name << "\");\n"
-                    << "extern \"C\" pl_signature_" << method.name << ' ' << method.name << ";\n";
+            output_ << ");\nstatic_assert(std::is_same_v<pl_c_signature<decltype(" << method.name
+                    << ")>::type, pl_signature_" << method.name << ">, \"C signature mismatch for "
+                    << method.name << "\");\n"
+                    << "extern \"C\" decltype(" << method.name << ") " << method.name << ";\n";
         }
         for (const auto& import : source_.imports) {
             if (import.release.empty())
@@ -616,7 +625,7 @@ template<class Cleanup> struct pl_cleanup {
             const auto test = scalarValue(statement.expression, locals);
             if (test.type != cBool)
                 refuse(statement.offset, "expected a Boolean C interop condition");
-            output_ << statement.kind << " (" << test.code << ") {\n";
+            output_ << statement.kind << " (static_cast<bool>(" << test.code << ")) {\n";
             if (statement.kind == "while")
                 output_ << "pl_tick();\n";
             emitBlock(statement.body, locals);

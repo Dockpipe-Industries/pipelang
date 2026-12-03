@@ -238,3 +238,8 @@ were below 0.091 s. The local default GCC build of the async-finally sanitizer
 fixture hit its compiler watchdog under memory pressure. The same local
 translation unit compiled in 40.68 s with the installed conservative GCC
 memory profile, and its runtime contract passed.
+
+The Linux x64 projects shard applies 2 s normal and 3 s ASan/UBSan deadlines
+to 29 runtime executions. Paired local GCC 11.4 and hosted GCC 13.3 runs
+observed maxima of 0.102 s normal and 0.164 s with sanitizers. The project
+generation, compiler and link commands keep their own watchdogs. [Hosted projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988669).

@@ -16,4 +16,7 @@ foreach(target pipelang_qt_binding_generator pipelang-qt-bindc pipelang-qt-bindi
 endforeach()
 enable_testing()
 add_test(NAME QtBindingMetadata COMMAND pipelang-qt-binding-tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+    set_tests_properties(QtBindingMetadata PROPERTIES TIMEOUT 2)
+endif()
 install(TARGETS pipelang-qt-bindc RUNTIME DESTINATION bin)

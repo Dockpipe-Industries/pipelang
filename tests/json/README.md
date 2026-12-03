@@ -261,3 +261,29 @@ retained proof disk were 984 MiB and 903 MiB respectively. [ARM64 sanitizer job]
 The broader Linux ARM64 `libraries-runtime` shard also passed in 35m15s,
 including its directly launched JSON contracts and execution audits.
 [ARM64 libraries-runtime job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902822991).
+
+When hosted normal ARM64 CI runs the matched profile, it checks the largest
+result from the five installed runs for each budget. The two calibration runs
+used Ubuntu 24.04, Neoverse-N2 and GCC 13.3. Timings are per-input means
+reported by the benchmark process. Peak and post-cleanup RSS use KiB.
+
+| Workload and metric | Highest observed | Maximum |
+| --- | ---: | ---: |
+| 4 MiB ASCII string, render time | 4,101 µs | 6,500 µs |
+| 4 MiB ASCII string, peak RSS | 30,624 KiB | 45,056 KiB |
+| 4 MiB ASCII string, post-cleanup RSS | 15,712 KiB | 24,576 KiB |
+| 4 MiB numeric array, peak RSS | 442,948 KiB | 491,520 KiB |
+| 1 MiB generated Hello codec, decode time | 8,150 µs | 14,000 µs |
+| 1 MiB generated Hello codec, peak RSS | 17,812 KiB | 20,480 KiB |
+
+Replaying the paired baseline reports through these ceilings fails on ASCII
+rendering, numeric-array peak RSS and generated-codec peak RSS. CI exposes
+the measured value and maximum and retains the raw report when a budget fails.
+[First ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+A third hosted report on PR head `24f76e7` passed all six ceilings when replayed
+through the budget checker. Median 4 MiB rendering was 17.492 → 4.098 ms, and
+median 1 MiB generated decode was 8.576 → 8.002 ms. The largest installed
+render and decode samples were 4.184 and 8.423 ms, respectively.
+[Third ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690/job/143965768258).

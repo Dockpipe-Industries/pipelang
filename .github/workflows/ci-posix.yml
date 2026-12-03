@@ -81,6 +81,17 @@ jobs:
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - name: Report native build and test timings
+        env:
+          PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_NATIVE_TIMINGS_REPORT: ${{ runner.temp }}/native-build-timings.csv
+          PIPELANG_NATIVE_TIMINGS_PLATFORM: ${{ runner.os }}-${{ inputs.architecture }}
+          PIPELANG_NATIVE_TIMINGS_SHARD: toolchain-build
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/native-timings.config.yml
+          echo 'Native build timings BEGIN'
+          cat "$PIPELANG_NATIVE_TIMINGS_REPORT"
+          echo 'Native build timings END'
       - name: Archive the installed SDK and workflow executables
         id: bundle
         run: |

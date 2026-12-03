@@ -1,6 +1,14 @@
 # shellcheck shell=sh
+projects_normal_deadline=900
+projects_sanitizer_deadline=900
+case "$PIPELANG_NATIVE_PLATFORM/$(uname -m)" in
+    linux/x86_64|linux/aarch64|macos/arm64)
+        projects_normal_deadline=2
+        projects_sanitizer_deadline=3
+        ;;
+esac
 unit native-numeric-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --native-numeric-fixture "$sdk" "$proof/native-numeric"
-compile_fixture native-numeric "$proof/native-numeric/main.cpp" "$proof/native-numeric/generated"
+compile_fixture_with_deadlines "$projects_normal_deadline" "$projects_sanitizer_deadline" native-numeric "$proof/native-numeric/main.cpp" "$proof/native-numeric/generated"
 case " $fixture_selection " in
     *" all "*|*" native-numeric "*)
         if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
@@ -17,11 +25,11 @@ case " $fixture_selection " in
                     -DACTIVE_SANITIZERS="$active_sanitizers"
                 unit "active-numeric-$active_mode-build" "$PIPELANG_CMAKE" --build "$active_build" --parallel 1
                 if [ "$active_mode" = sanitizer ]; then
-                    unit active-numeric-sanitizer-run /usr/bin/env \
+                    unit_with_deadline "$projects_sanitizer_deadline" active-numeric-sanitizer-run /usr/bin/env \
                         ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
                         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$active_build/active_numeric"
                 else
-                    unit active-numeric-normal-run "$active_build/active_numeric"
+                    unit_with_deadline "$projects_normal_deadline" active-numeric-normal-run "$active_build/active_numeric"
                 fi
             done
         else
@@ -40,12 +48,12 @@ case " $fixture_selection " in
             unit "structured-values-$structured_mode-build" "$PIPELANG_CMAKE" --build "$structured_build" --parallel 1
             for structured_executable in structured_values structured_headers; do
                 if [ "$structured_mode" = sanitizer ]; then
-                    unit "structured-values-$structured_executable-sanitizer-run" /usr/bin/env \
+                    unit_with_deadline "$projects_sanitizer_deadline" "structured-values-$structured_executable-sanitizer-run" /usr/bin/env \
                         ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                         "$structured_build/$structured_executable"
                 else
-                    unit "structured-values-$structured_executable-normal-run" "$structured_build/$structured_executable"
+                    unit_with_deadline "$projects_normal_deadline" "structured-values-$structured_executable-normal-run" "$structured_build/$structured_executable"
                 fi
             done
         done
@@ -62,12 +70,12 @@ case " $fixture_selection " in
             unit "fixed-arrays-$fixed_array_mode-build" "$PIPELANG_CMAKE" --build "$fixed_array_build" --parallel 1
             for fixed_array_executable in fixed_arrays fixed_array_headers; do
                 if [ "$fixed_array_mode" = sanitizer ]; then
-                    unit "fixed-arrays-$fixed_array_executable-sanitizer-run" /usr/bin/env \
+                    unit_with_deadline "$projects_sanitizer_deadline" "fixed-arrays-$fixed_array_executable-sanitizer-run" /usr/bin/env \
                         ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                         "$fixed_array_build/$fixed_array_executable"
                 else
-                    unit "fixed-arrays-$fixed_array_executable-normal-run" "$fixed_array_build/$fixed_array_executable"
+                    unit_with_deadline "$projects_normal_deadline" "fixed-arrays-$fixed_array_executable-normal-run" "$fixed_array_build/$fixed_array_executable"
                 fi
             done
         done
@@ -84,12 +92,12 @@ case " $fixture_selection " in
             unit "for-loops-$for_loop_mode-build" "$PIPELANG_CMAKE" --build "$for_loop_build" --parallel 1
             for for_loop_executable in for_loops for_loop_headers; do
                 if [ "$for_loop_mode" = sanitizer ]; then
-                    unit "for-loops-$for_loop_executable-sanitizer-run" /usr/bin/env \
+                    unit_with_deadline "$projects_sanitizer_deadline" "for-loops-$for_loop_executable-sanitizer-run" /usr/bin/env \
                         ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                         "$for_loop_build/$for_loop_executable"
                 else
-                    unit "for-loops-$for_loop_executable-normal-run" "$for_loop_build/$for_loop_executable"
+                    unit_with_deadline "$projects_normal_deadline" "for-loops-$for_loop_executable-normal-run" "$for_loop_build/$for_loop_executable"
                 fi
             done
         done
@@ -106,17 +114,17 @@ case " $fixture_selection " in
                 -DOBSERVATION_SANITIZERS="$observation_sanitizers"
             unit "ordinary-observation-$observation_mode-build" "$PIPELANG_CMAKE" --build "$observation_build" --parallel 1
             if [ "$observation_mode" = sanitizer ]; then
-                unit ordinary-observation-sanitizer-run /usr/bin/env \
+                unit_with_deadline "$projects_sanitizer_deadline" ordinary-observation-sanitizer-run /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$observation_build/ordinary_observation"
             else
-                unit ordinary-observation-normal-run "$observation_build/ordinary_observation"
+                unit_with_deadline "$projects_normal_deadline" ordinary-observation-normal-run "$observation_build/ordinary_observation"
             fi
         done
         ;;
 esac
 unit project-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --project-fixture "$sdk" "$proof/project"
-compile_fixture project "$proof/project/main.cpp" "$proof/project/generated"
+compile_fixture_with_deadlines "$projects_normal_deadline" "$projects_sanitizer_deadline" project "$proof/project/main.cpp" "$proof/project/generated"
 case " $fixture_selection " in
     *" all "*|*" compiled-project "*)
         executed_fixtures="$executed_fixtures compiled-project"
@@ -127,12 +135,12 @@ case " $fixture_selection " in
             unit "compiled-owner-$owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
                 --compiled-owner-prepare "$sdk" "$owner_fixture" "$owner_mode"
             if [ "$owner_mode" = sanitizer ]; then
-                unit compiled-owner-sanitizer-run /usr/bin/env \
+                unit_with_deadline "$projects_sanitizer_deadline" compiled-owner-sanitizer-run /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                     "$owner_fixture/consumer-build/owner_consumer"
             else
-                unit compiled-owner-normal-run "$owner_fixture/consumer-build/owner_consumer"
+                unit_with_deadline "$projects_normal_deadline" compiled-owner-normal-run "$owner_fixture/consumer-build/owner_consumer"
             fi
         done
         if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
@@ -141,12 +149,12 @@ case " $fixture_selection " in
                 unit "linked-runtime-owner-$linked_owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
                     --linked-runtime-prepare "$sdk" "$linked_owner_fixture" "$linked_owner_mode"
                 if [ "$linked_owner_mode" = sanitizer ]; then
-                    unit linked-runtime-owner-sanitizer-run /usr/bin/env \
+                    unit_with_deadline "$projects_sanitizer_deadline" linked-runtime-owner-sanitizer-run /usr/bin/env \
                         ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
                         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                         "$linked_owner_fixture/consumer-build/linked_owner_consumer"
                 else
-                    unit linked-runtime-owner-normal-run \
+                    unit_with_deadline "$projects_normal_deadline" linked-runtime-owner-normal-run \
                         "$linked_owner_fixture/consumer-build/linked_owner_consumer"
                 fi
             done
@@ -159,7 +167,7 @@ case " $fixture_selection " in
             --compiled-project-policy "$proof/compiled-project/sanitizer" sanitizer
         unit compiled-project-sanitizer-build cmake --build "$proof/compiled-project/sanitizer" --parallel 1
         for executable in consumer types_consumer compiled_peer; do
-            unit "compiled-project-$executable-sanitizer-run" /usr/bin/env \
+            unit_with_deadline "$projects_sanitizer_deadline" "compiled-project-$executable-sanitizer-run" /usr/bin/env \
                 ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 "$proof/compiled-project/sanitizer/$executable"
@@ -169,7 +177,7 @@ case " $fixture_selection " in
             -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release -DPURE_HOST_SANITIZERS=ON
         unit pure-host-project-sanitizer-build cmake --build "$proof/compiled-project/pure-host-values/sanitizer" --parallel 1
         for executable in pure_header_only_test pure_compiled_test; do
-            unit "pure-host-project-$executable-sanitizer-run" /usr/bin/env \
+            unit_with_deadline "$projects_sanitizer_deadline" "pure-host-project-$executable-sanitizer-run" /usr/bin/env \
                 ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 "$proof/compiled-project/pure-host-values/sanitizer/$executable"

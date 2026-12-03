@@ -1,6 +1,6 @@
 $numericProof = Join-Path $proof 'native-numeric'
 Invoke-Unit 'native-numeric-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @('--native-numeric-fixture', $sdk, $numericProof)
-Compile-SelectedFixture 'native-numeric' (Join-Path $numericProof 'main.cpp') (Join-Path $numericProof 'generated') $sdk $tools
+Compile-SelectedFixture 'native-numeric' (Join-Path $numericProof 'main.cpp') (Join-Path $numericProof 'generated') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
 if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'native-numeric') {
     $observationProject = Join-Path $numericProof 'observation'
     foreach ($observationMode in @('normal', 'sanitizer')) {
@@ -21,12 +21,14 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'native-nu
             $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
             $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
         }
-        Invoke-Unit "ordinary-observation-$observationMode-run" (Join-Path $observationBuild 'ordinary_observation.exe') @()
+        $timeout = 2
+        if ($observationMode -eq 'sanitizer') { $timeout = 3 }
+        Invoke-Unit "ordinary-observation-$observationMode-run" (Join-Path $observationBuild 'ordinary_observation.exe') @() -Timeout $timeout
     }
 }
 $projectProof = Join-Path $proof 'project'
 Invoke-Unit 'project-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @('--project-fixture', $sdk, $projectProof)
-Compile-SelectedFixture 'project' (Join-Path $projectProof 'main.cpp') (Join-Path $projectProof 'generated') $sdk $tools
+Compile-SelectedFixture 'project' (Join-Path $projectProof 'main.cpp') (Join-Path $projectProof 'generated') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
 if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-project') {
     $script:executedFixtures += 'compiled-project'
     $compiledProject = Join-Path $proof 'compiled-project'
@@ -42,7 +44,9 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
         }
         $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
         $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
-        Invoke-Unit "compiled-owner-$ownerMode-run" (Join-Path $ownerConsumer 'owner_consumer.exe') @()
+        $timeout = 2
+        if ($ownerMode -eq 'sanitizer') { $timeout = 3 }
+        Invoke-Unit "compiled-owner-$ownerMode-run" (Join-Path $ownerConsumer 'owner_consumer.exe') @() -Timeout $timeout
     }
     $compiledSanitizer = Join-Path $compiledProject 'sanitizer'
     Invoke-Unit 'compiled-project-sanitizer-configure' $tools.cmake @('-S', $compiledProject,
@@ -57,6 +61,6 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
     $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
     $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
     foreach ($executable in @('consumer', 'types_consumer', 'compiled_peer')) {
-        Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @()
+        Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @() -Timeout 3
     }
 }

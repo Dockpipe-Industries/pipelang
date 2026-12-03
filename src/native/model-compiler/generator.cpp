@@ -1821,6 +1821,8 @@ private:
             throw Diagnostic("Result propagation must be lowered in its owning callable", value->offset);
         if (value->resolution == "cancellation_none")
             return "pipelang::model::CancellationToken{}";
+        if (value->resolution == "process_run")
+            throw Diagnostic("Process.Run requires the direct native backend", value->offset);
         if (value->resolution == "floating_environment_observe")
             return "pipelang::model::observeFloatingEnvironment()";
         if (numericEmission_ && value->type.name == "FixedArray" &&

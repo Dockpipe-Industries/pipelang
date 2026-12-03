@@ -1,0 +1,16 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Processes",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "ProcessOutcome.pipe",
+      "sha256": "1a100a116345ec20610264ed71f2ae346aebd779850d96a34751770d064a183d"
+    },
+    {
+      "path": "ProcessResult.pipe",
+      "sha256": "112cf7c3439e2e3cd2b8c6211db4e450d467f4ea801e7cd964fe22000618e415"
+    }
+  ]
+}

@@ -329,3 +329,9 @@ in the normal profile. Assignment order uses 3 s with ASan/UBSan. Five runs
 per workload and mode on GCC 11.4 produced maxima of 0.055 s for Qt metadata
 and 0.065 s normal and 0.066 s with sanitizers for assignment order. The
 assignment fixture used the verified installed SDK in both modes.
+
+The six standalone Linux x64 DI and lifecycle tests use 2 s in the header-only
+and compiled profiles and 4 s with ASan/UBSan. Five repetitions of each test
+and profile with the verified installed SDK on GCC 11.4 measured maxima of
+0.240 s normal and 0.962 s with sanitizers. The DI workflow's CTest log records
+the maximum beside the test output, including when a test times out.

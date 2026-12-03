@@ -45,7 +45,7 @@ for profile in header compiled sanitizer; do
             -DDI_BUILD_BENCHMARK="$measure" -DDI_BUILD_LIFECYCLE_BENCHMARK="$measure"
         unit "$suite-$profile-build" /usr/bin/cmake --build "$build" --parallel 1
         unit "$suite-$profile-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 /usr/bin/ctest --test-dir "$build" --output-on-failure
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 /usr/bin/ctest --test-dir "$build" --verbose --no-tests=error
         if [[ "$measure" == ON ]]; then
             executable=pipelang-di-benchmark
             [[ "$suite" != lifecycle ]] || executable=pipelang-lifecycle-benchmark

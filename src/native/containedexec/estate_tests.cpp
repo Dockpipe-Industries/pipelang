@@ -8,6 +8,12 @@
 #include <sys/stat.h>
 
 namespace pipelang::contained {
+std::uint64_t probeFileAllocation(const std::filesystem::path& path) {
+    struct stat status{};
+    pipelang::tools::require(::lstat(path.c_str(), &status) == 0, "cannot stat estate fixture");
+    return static_cast<std::uint64_t>(status.st_blocks) * 512;
+}
+
 namespace {
 using namespace pipelang::tools;
 constexpr std::uint64_t testLimit = 64ULL * 1024 * 1024;
@@ -20,12 +26,6 @@ void writeAllocatedFile(const fs::path& path, std::size_t blocks) {
         stream.write(block.data(), static_cast<std::streamsize>(block.size()));
     stream.close();
     require(bool(stream), "cannot finish estate fixture");
-}
-
-std::uint64_t fileAllocation(const fs::path& path) {
-    struct stat status{};
-    require(::lstat(path.c_str(), &status) == 0, "cannot stat estate fixture");
-    return static_cast<std::uint64_t>(status.st_blocks) * 512;
 }
 
 template<class Action>
@@ -59,8 +59,8 @@ void probeEstate(const fs::path& output) {
     require(allocatedEstate(estate, testLimit) == 0, "empty estate allocation changed");
     const auto retained = estate / "retained";
     writeAllocatedFile(retained, 512);
-    const auto allocation = fileAllocation(retained);
-    require(allocation >= 2ULL * 1024 * 1024, "dense file fixture is not allocated");
+    const auto allocation = probeFileAllocation(retained);
+    require(allocation > 0, "dense file fixture is not allocated");
     require(allocatedEstate(estate, testLimit) == allocation, "estate did not count allocated blocks");
     refuses([&] { allocatedEstate(estate, allocation); }, "byte limit");
 

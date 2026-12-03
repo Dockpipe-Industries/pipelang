@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(pipelang_cpp_emitter LANGUAGES CXX)
+project(pipelang_cpp_emitter LANGUAGES C CXX)
+
+if(NOT TARGET pipelang_toolchain_sha256)
+    add_subdirectory(../support/hash toolchain-hash)
+endif()
 
 set(PIPELANG_JSON_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nlohmann/json.hpp")
 if(NOT EXISTS "${PIPELANG_JSON_HEADER}")
@@ -36,6 +40,7 @@ add_executable(pipelang-cpp-emitter
     sha256.cpp
 )
 target_compile_features(pipelang-cpp-emitter PRIVATE cxx_std_17)
+target_link_libraries(pipelang-cpp-emitter PRIVATE pipelang_toolchain_sha256)
 set_target_properties(pipelang-cpp-emitter PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(pipelang-cpp-emitter PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party"

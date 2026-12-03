@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21.1)
-project(PipeLangModel VERSION 0.1.0 LANGUAGES CXX)
+project(PipeLangModel VERSION 0.1.0 LANGUAGES C CXX)
 
 include(cmake/NativeCompilerProfile.cmake)
 include(cmake/PipeLangModelCompileResources.cmake)
@@ -19,6 +19,8 @@ add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/model-compiler"
     "${CMAKE_CURRENT_BINARY_DIR}/model-compiler")
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/model-view-compiler"
     "${CMAKE_CURRENT_BINARY_DIR}/model-view-compiler")
+add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/support/hash"
+    "${CMAKE_CURRENT_BINARY_DIR}/toolchain-hash")
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/sdk-tools"
     "${CMAKE_CURRENT_BINARY_DIR}/sdk-tools")
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/containedexec"
@@ -113,6 +115,9 @@ endif()
 install(FILES "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/nlohmann/LICENSE.MIT"
     "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/nlohmann/PROVENANCE.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/licenses/nlohmann-json")
+install(FILES "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/tf-psa-crypto/LICENSE"
+    "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/tf-psa-crypto/PROVENANCE.json"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/licenses/tf-psa-crypto")
 install(FILES "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/yaml-cpp/LICENSE"
     "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party/yaml-cpp/PROVENANCE.json"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/licenses/yaml-cpp")

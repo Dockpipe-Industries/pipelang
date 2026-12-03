@@ -39,12 +39,28 @@ struct ReleaseStatus {
     int value;
 };
 
+struct ResourceKey {
+    unsigned position = 0;
+    std::uint64_t value = 0;
+
+    bool overlaps(ResourceKey other) const noexcept
+    {
+        return position == 0 || position != other.position || value == other.value;
+    }
+};
+
 template<class Owner>
 struct Resource {
     using Release = ReleaseStatus (*)(Owner*) noexcept;
 
     Owner* owner = nullptr;
     Release release = nullptr;
+    ResourceKey key;
+
+    bool conflicts(Owner* candidate, ResourceKey candidateKey) const noexcept
+    {
+        return release && owner == candidate && key.overlaps(candidateKey);
+    }
 
     std::optional<int> close() noexcept
     {
@@ -62,12 +78,12 @@ struct Resource {
 
 }
 
-template<class Owner, auto Acquisition>
+template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseOwner;
 
-template<class Owner, auto Acquisition>
+template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseStart {
-    friend class NativeLeaseOwner<Owner, Acquisition>;
+    friend class NativeLeaseOwner<Owner, Acquisition, Release>;
     using Resource = lease_detail::Resource<Owner>;
 
     NativeLeaseStart() = default;
@@ -80,37 +96,46 @@ class NativeLeaseStart {
 public:
     // Called by the checked generated entry.
     bool canAcquire() const noexcept { return !resource_.release; }
-    void arm(Owner* owner, typename Resource::Release release) noexcept
+    bool conflicts(Owner* owner, lease_detail::ResourceKey key) const noexcept
     {
-        resource_ = {owner, release};
+        return resource_.conflicts(owner, key);
+    }
+    void arm(Owner* owner, typename Resource::Release release, lease_detail::ResourceKey key) noexcept
+    {
+        resource_ = {owner, release, key};
     }
     void publish() noexcept { publish_ = true; }
 };
 
-template<class Owner, auto Acquisition>
+template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseFrame {
-    friend class NativeLeaseOwner<Owner, Acquisition>;
+    friend class NativeLeaseOwner<Owner, Acquisition, Release>;
+    using Resource = lease_detail::Resource<Owner>;
 
-    explicit NativeLeaseFrame(Owner* owner) noexcept : owner_(owner) {}
+    explicit NativeLeaseFrame(const Resource& resource) noexcept : resource_(resource) {}
     NativeLeaseFrame(const NativeLeaseFrame&) = delete;
     NativeLeaseFrame& operator=(const NativeLeaseFrame&) = delete;
 
-    Owner* const owner_;
+    const Resource& resource_;
     bool end_ = false;
 
 public:
     // Called by the checked generated entry.
-    Owner* owner() const noexcept { return owner_; }
+    Owner* owner() const noexcept { return resource_.owner; }
+    bool conflicts(Owner* owner, lease_detail::ResourceKey key) const noexcept
+    {
+        return resource_.conflicts(owner, key);
+    }
     void end() noexcept { end_ = true; }
 };
 
-template<class Owner, auto Acquisition>
+template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseOwner {
     using Resource = lease_detail::Resource<Owner>;
 
 public:
-    using StartContext = NativeLeaseStart<Owner, Acquisition>;
-    using FrameContext = NativeLeaseFrame<Owner, Acquisition>;
+    using StartContext = NativeLeaseStart<Owner, Acquisition, Release>;
+    using FrameContext = NativeLeaseFrame<Owner, Acquisition, Release>;
 
     class Token {
         friend class NativeLeaseOwner;
@@ -170,7 +195,7 @@ public:
             return {status};
 
         Invocation invocation(busy_);
-        FrameContext context(resource_.owner);
+        FrameContext context(resource_);
         const auto thread = pthread_self();
         static_assert(noexcept(entry(thread, &context, std::forward<Arguments>(arguments)...)));
         const int outcome = entry(thread, &context, std::forward<Arguments>(arguments)...);

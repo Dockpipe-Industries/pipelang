@@ -183,6 +183,10 @@ public:
                     import.successOperator = current().literal;
                     advance();
                     import.successValue = expression();
+                } else if (import.releases && take("identifies")) {
+                    expect("(");
+                    import.resourceKey = identifier();
+                    expect(")");
                 }
                 result.imports.push_back(std::move(import));
             }

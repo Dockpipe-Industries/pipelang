@@ -123,6 +123,24 @@ check_lease_refusal lease-borrow-end CaptureFrame 'endLease requires a live fram
     's/cint count = 0;/endLease(capture); cint count = 0;/'
 check_lease_refusal lease-expired-view CaptureFrame 'unknown or expired C interop name mask' \
     's/sample.x = x;/sample.x = mask.At(0);/'
+check_lease_refusal resource-key-missing SharedReleaseStart 'resource key requires a matching integer or Boolean parameter' \
+    's/identifies(slot)/identifies(missing)/'
+check_lease_refusal lease-success-boolean SharedReleaseStart 'C acquisition success requires a cint constant or literal' \
+    's/succeeds == 0/succeeds == true/'
+check_lease_refusal release-mutable-key SharedReleaseStart 'C release scalar arguments must be literals or C constants' \
+    's/ProofReleaseSlot(owner, 1,/ProofReleaseSlot(owner, slot,/'
+
+sed 's/ProofReleaseSlot(lease.Owner, 2,/ProofReleaseSlot(lease.Owner, 1,/' \
+    "$assets/SharedReleaseFrame.pipe" > "$work/shared-release-conflict.pipe"
+for profile in debug release; do
+    compile_lease "$assets/SharedReleaseStart.pipe" SharedReleaseStart shared_release_start "$profile" "$work/shared-start.o"
+    compile_lease "$assets/SharedReleaseFrame.pipe" SharedReleaseFrame shared_release_frame "$profile" "$work/shared-frame.o"
+    compile_lease "$work/shared-release-conflict.pipe" SharedReleaseFrame shared_release_conflict "$profile" "$work/shared-conflict.o"
+    "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -I "$assets" -I "$sdk/include" \
+        "$assets/SharedRelease.cpp" "$work/shared-start.o" "$work/shared-frame.o" "$work/shared-conflict.o" \
+        -o "$work/shared-release-$profile"
+    env -i "$work/shared-release-$profile"
+done
 
 last_good="$work/pointer-sample-release.o"
 sha256sum "$last_good" > "$work/last-good.sha256"

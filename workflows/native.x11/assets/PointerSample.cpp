@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-using CaptureOwner = pipelang::native::NativeLeaseOwner<Display, &XGrabPointer>;
+using CaptureOwner = pipelang::native::NativeLeaseOwner<Display, &XGrabPointer, &XUngrabPointer>;
 
 extern "C" int x11_capture_start(pthread_t, CaptureOwner::StartContext*, Display*, Window, int) noexcept;
 extern "C" int x11_capture_frame(pthread_t, CaptureOwner::FrameContext*, int, int, int, XEvent*, ProofMotion*) noexcept;

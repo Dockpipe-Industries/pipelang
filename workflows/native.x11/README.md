@@ -38,6 +38,10 @@ stale and wrong-thread tokens, and repeated close attempts. It also forces
 start and frame budget exhaustion, injects failure before lease publication,
 and checks that a failed release does not replace the terminal frame outcome.
 Both compiler profiles run these checks against the same pinned SDK.
+The shared-release fixture keeps one slot leased while a frame independently
+acquires and releases another slot through the same release function. It
+rejects a mismatched or overlapping key before acquisition and checks Boolean
+and floating-point cleanup literals against the C signature.
 
 Run on Linux x64 with an installed NativeObject SDK, C++20, development headers
 for Xlib and XI2, and GNU-compatible linker wrapping. Set the SDK digest from

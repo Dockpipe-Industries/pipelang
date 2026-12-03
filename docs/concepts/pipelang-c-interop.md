@@ -67,9 +67,9 @@ using (received = GetData(display, addressOf(event.cookie))) {
 A successful acquire installs cleanup before the body can return, hit a bounds
 check, or exhaust the execution budget. Failed acquisition skips both body and
 cleanup. A nonvoid release status must be captured in an existing scalar
-local. Release uses the same owner and mutable storage, with constant scalar
-arguments. Nested resources unwind in reverse order. The scope needs no
-general-purpose asynchronous resource contract.
+local. Release uses the same owner and mutable storage. Scalar release
+arguments are literals or C constants. Nested resources unwind in reverse
+order. The scope needs no general-purpose asynchronous resource contract.
 [PipeLang #91](https://github.com/Dockpipe-Industries/pipelang/issues/91)
 
 A borrow must come from storage belonging to an active acquisition or through
@@ -95,9 +95,9 @@ checkpoint before releasing an acquired resource.
 
 A successful status-returning acquisition can outlive a synchronous call when
 it has one opaque owner pointer as its first argument, with scalar arguments
-after it. Its release takes the same owner pointer and uses admitted integer
-literals or C constants for scalar arguments. It returns either `void` or
-`cint`. Use `LeaseStart<Acquisition>` as
+after it. Its release takes the same owner pointer and uses scalar literals
+or C constants for scalar arguments. It returns either `void` or `cint`.
+Use `LeaseStart<Acquisition>` as
 the first parameter of the start entry and `Lease<Acquisition>` as the first
 parameter of each bounded frame entry. Pass the installed SDK's include
 directory with `--c-interop-include`.
@@ -117,15 +117,29 @@ requests publication. The SDK publishes a token only if the start entry then
 returns zero. A denied acquisition arms no release. A return from inside the
 body, a start failure, or a compiler budget or access failure rolls back an
 armed acquisition. The compiler allows one lease acquisition site per start
-entry. Start and frame entries reserve the lease's release symbol because
-the C declarations give the compiler no resource identity beyond the checked
-owner, acquisition, and release. Lexical resources in the same entry use a
-different release symbol. Frame entries can pass `capture.Owner` to checked
-C imports. The owner pointer comes from the acquisition. `endLease(capture)`
-requests release after the frame has unwound its lexical resource scopes.
+entry. Frame entries can pass `capture.Owner` to checked C imports. The owner
+pointer comes from the acquisition. `endLease(capture)` requests release
+after the frame has unwound its lexical resource scopes.
+
+When a release function can independently release several resources for one
+owner, its declaration can name the argument that identifies the resource.
+
+```pipe
+acquire ReleaseSlot cint AcquireSlot(Ptr<Device> owner, cint slot) succeeds == 0;
+release void ReleaseSlot(Ptr<Device> owner, cint slot, bool flush) identifies(slot);
+```
+
+The API must guarantee that distinct values identify independent resources
+for that owner. Every matching acquire import declares a parameter with the
+same name and integer or Boolean type. Before a checked call acquires the
+resource, it compares the acquire key with the cleanup key. A keyed lexical
+scope may share the lease's release function when it addresses a different
+resource. A mismatch or an overlapping live lease returns the invalid
+access outcome before the lexical acquisition. Without a declared key, the
+lease reserves its release function within the start and frame entries.
 
 The host creates a nonmovable
-`pipelang::native::NativeLeaseOwner<Display, &AcquirePointer>` from
+`pipelang::native::NativeLeaseOwner<Display, &AcquirePointer, &ReleasePointer>` from
 `<pipelang/native_lease.hpp>` on the native owner thread. It calls `start`
 with the generated start entry and its arguments, then passes the returned
 token and a generated frame entry to `frame`. The host keeps one owner per

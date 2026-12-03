@@ -139,7 +139,7 @@ private:
             const auto& owner = acquire.declaration.parameters.front().type.arguments.front();
             const auto context = type.name == "LeaseStart" ? "NativeLeaseStart" : "NativeLeaseFrame";
             return "pipelang::native::" + std::string(context) + '<' + cppType(owner, offset) +
-                ", &::" + acquire.declaration.name + ">*";
+                ", &::" + acquire.declaration.name + ", &::" + acquire.release + ">*";
         }
         refuse(offset, "unsupported type " + type.text());
     }
@@ -327,6 +327,8 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
             const auto release = imports_.find(import.release);
             if (release == imports_.end() || !release->second->releases)
                 refuse(import.declaration.offset, "acquisition requires a declared release symbol");
+            if (!release->second->resourceKey.empty())
+                validateResourceKey(import, *release->second);
             if (!statusConstant(import.successValue) || scalarValue(import.successValue, {}).type != cInt)
                 refuse(import.successValue->offset, "C acquisition success requires a cint constant or literal");
         }
@@ -335,6 +337,46 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     bool statusConstant(const Expr& node) const
     {
         return node->kind == "integer" || (node->kind == "name" && constants_.contains(node->text));
+    }
+
+    bool stableReleaseArgument(const Expr& node) const
+    {
+        if (statusConstant(node) || node->kind == "boolean" || node->kind == "float")
+            return true;
+        if (node->kind != "unary" || node->text != "-")
+            return false;
+
+        const auto& operand = node->children.front();
+        return operand->kind == "integer" || operand->kind == "float";
+    }
+
+    std::size_t resourceKeyIndex(const CInteropImport& import, const std::string& name) const
+    {
+        const auto& parameters = import.declaration.parameters;
+        const auto found = std::ranges::find(parameters, name, &Field::name);
+        if (found == parameters.end() || !scalar(found->type) || is(found->type, "float"))
+            refuse(import.declaration.offset, "resource key requires a matching integer or Boolean parameter: " + name);
+
+        return static_cast<std::size_t>(found - parameters.begin());
+    }
+
+    void validateResourceKey(const CInteropImport& acquire, const CInteropImport& release) const
+    {
+        const auto& acquireParameters = acquire.declaration.parameters;
+        const auto& releaseParameters = release.declaration.parameters;
+        const auto ownerAndScalars = [](const auto& parameters) {
+            return !parameters.empty() && wraps(parameters.front().type, "Ptr") &&
+                std::ranges::all_of(parameters.begin() + 1, parameters.end(),
+                    [](const auto& parameter) { return scalar(parameter.type); });
+        };
+        if (!ownerAndScalars(acquireParameters) || !ownerAndScalars(releaseParameters) ||
+            acquireParameters.front().type != releaseParameters.front().type)
+            refuse(acquire.declaration.offset, "keyed C resources require one opaque owner followed by scalars");
+
+        const auto releaseKey = resourceKeyIndex(release, release.resourceKey);
+        const auto acquireKey = resourceKeyIndex(acquire, release.resourceKey);
+        if (acquireParameters[acquireKey].type != releaseParameters[releaseKey].type)
+            refuse(acquire.declaration.offset, "acquisition and release resource keys must have the same C type");
     }
 
     void bind(Locals& locals, const std::string& name, Value value, std::size_t offset) const
@@ -383,6 +425,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
             if (startsLease || usesLease) {
                 value.kind = startsLease ? ValueKind::LeaseStart : ValueKind::LeaseFrame;
                 entryLease_ = &leaseAcquisition(parameter.type, parameter.offset);
+                leaseContext_ = name;
             } else if (wraps(parameter.type, "Ptr")) {
                 value.kind = ValueKind::Handle;
             } else if (wraps(parameter.type, "Ref")) {
@@ -725,7 +768,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
         for (std::size_t index = 1; index < cleanup.expression->children.size(); ++index) {
             const auto& argument = cleanup.expression->children[index];
             const auto value = expression(argument, locals);
-            if (value.kind == ValueKind::Scalar && !statusConstant(argument))
+            if (value.kind == ValueKind::Scalar && !stableReleaseArgument(argument))
                 refuse(argument->offset, "C release scalar arguments must be literals or C constants");
         }
 
@@ -736,7 +779,8 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
             refuse(acquisition.offset, "the same native resource is already acquired");
 
         const bool isLease = statement.kind == "native_lease";
-        if (!isLease && entryLease_ && acquire.import->release == entryLease_->release)
+        const bool sharesRelease = !isLease && entryLease_ && acquire.import->release == entryLease_->release;
+        if (sharesRelease && release.import->resourceKey.empty())
             refuse(statement.offset, "a lease entry cannot acquire its leased resource lexically");
 
         const Value* lease = nullptr;
@@ -755,6 +799,21 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
             output_ << "if (!" << lease->code << "->canAcquire()) throw pl_invalid_access{};\n";
         }
 
+        std::string resourceKey = "{}";
+        if (!release.import->resourceKey.empty()) {
+            const auto& name = release.import->resourceKey;
+            const auto acquireIndex = resourceKeyIndex(*acquire.import, name) + 1;
+            const auto releaseIndex = resourceKeyIndex(*release.import, name) + 1;
+            const auto acquireKey = scalarValue(acquisition.expression->children[acquireIndex], locals);
+            const auto releaseKey = scalarValue(cleanup.expression->children[releaseIndex], locals);
+            output_ << "if (" << acquireKey.code << " != " << releaseKey.code << ") throw pl_invalid_access{};\n";
+            resourceKey = '{' + std::to_string(releaseIndex) + ", static_cast<std::uint64_t>(" + releaseKey.code + ")}";
+            if (sharesRelease) {
+                const auto owner = expression(cleanup.expression->children[1], locals);
+                output_ << "if (" << leaseContext_ << "->conflicts(" << owner.code << ", " << resourceKey
+                        << ")) throw pl_invalid_access{};\n";
+            }
+        }
         assign(acquisition, locals, acquire.value);
         const auto status = scalarValue(acquisition.target, locals);
         const auto success = scalarValue(acquire.import->successValue, {});
@@ -768,7 +827,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
                 output_ << release.value.code << ";\nreturn {false, 0};\n";
             else
                 output_ << "return {true, " << release.value.code << "};\n";
-            output_ << "});\n";
+            output_ << "}, " << resourceKey << ");\n";
         } else {
             output_ << "const pl_cleanup pl_release_guard{[&]() noexcept {\n";
             emitLexicalRelease(cleanup, locals, release);
@@ -839,6 +898,7 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
     std::vector<std::string> storage_;
     std::vector<ForeignCall> acquisitions_;
     const CInteropImport* entryLease_ = nullptr;
+    std::string leaseContext_;
     unsigned borrowDepth_ = 0;
     bool leaseSite_ = false;
 };

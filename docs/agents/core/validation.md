@@ -275,3 +275,11 @@ maximum-input test, whose observed maximum was 2.945 s.
 [repeat macOS Intel runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940670788),
 [first Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902822991),
 [repeat Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143937047114).
+
+The Windows x64 compiler and projects shards use paired hosted timings for 86
+direct test runs. The observed maxima were 0.216 s normal and 0.316 s with
+sanitizers, excluding the class-inheritance sanitizer test at 1.067 s. The
+ceilings are 2 s normal and 3 s with sanitizers, with 5 s for that exception.
+Generation, C++ compilation and nested build proofs keep their own watchdogs.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).

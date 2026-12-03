@@ -763,11 +763,11 @@ template<class Return, class... Arguments> struct pl_c_signature<Return(Argument
             const auto& owner = locals.at(acquire.owners.front());
             output_ << lease->code << "->arm(" << owner.code << ", +[]("
                     << cppType(owner.type, statement.offset) << ' ' << owner.code
-                    << ") noexcept -> std::optional<int> {\n";
+                    << ") noexcept -> pipelang::native::lease_detail::ReleaseStatus {\n";
             if (release.value.kind == ValueKind::Void)
-                output_ << release.value.code << ";\nreturn {};\n";
+                output_ << release.value.code << ";\nreturn {false, 0};\n";
             else
-                output_ << "return " << release.value.code << ";\n";
+                output_ << "return {true, " << release.value.code << "};\n";
             output_ << "});\n";
         } else {
             output_ << "const pl_cleanup pl_release_guard{[&]() noexcept {\n";

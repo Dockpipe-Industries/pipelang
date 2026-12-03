@@ -33,9 +33,15 @@ inline std::uint64_t threadIdentity() noexcept
     return identity;
 }
 
+// The generated object and its host can use different C++ standard libraries.
+struct ReleaseStatus {
+    bool reported;
+    int value;
+};
+
 template<class Owner>
 struct Resource {
-    using Release = std::optional<int> (*)(Owner*) noexcept;
+    using Release = ReleaseStatus (*)(Owner*) noexcept;
 
     Owner* owner = nullptr;
     Release release = nullptr;
@@ -44,8 +50,11 @@ struct Resource {
     {
         const auto callback = std::exchange(release, nullptr);
         const auto address = std::exchange(owner, nullptr);
-        if (callback)
-            return callback(address);
+        if (callback) {
+            const auto status = callback(address);
+            if (status.reported)
+                return status.value;
+        }
 
         return {};
     }

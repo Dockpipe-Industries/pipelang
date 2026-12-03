@@ -40,6 +40,8 @@ public:
                 isSynchronizationHandle(declaration.name) || declaration.name == "ContextOwner")
                 fail("duplicate or reserved type '" + declaration.name + "'", declaration.offset);
             types_[declaration.name] = &declaration;
+            if (declaration.sourceName == "PipeLang.Processes.ProcessResult")
+                processResult_ = &declaration;
         }
         const bool exportsConstants = std::any_of(program_.declarations.begin(), program_.declarations.end(), [](const auto& owner) {
             return std::any_of(owner.constants.begin(), owner.constants.end(), [](const auto& value) { return value.visible; });
@@ -1600,6 +1602,26 @@ private:
             node->resolution = "floating_environment_observe";
             return unsignedType;
         }
+        if (receiver->kind == "name" && receiver->text == "Process" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Process.Run requires an ordinary native project", node->offset);
+            if (target->text != "Run")
+                fail("unknown Process operation", target->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("Process.Run requires a nonparallel effect outside a constructor", node->offset);
+            if (!processResult_)
+                fail("Process.Run requires the PipeLang.Processes SDK source library", node->offset);
+            arguments(node, {{stringType, "executable", true, node->offset},
+                {Type{"Array", {stringType}}, "arguments", true, node->offset},
+                {stringType, "workingDirectory", true, node->offset},
+                {integerType, "timeoutMilliseconds", true, node->offset},
+                {integerType, "stdoutLimit", true, node->offset},
+                {integerType, "stderrLimit", true, node->offset},
+                {cancellationType, "cancellation", true, node->offset}});
+            node->resolution = "process_run";
+            return nominal(*processResult_);
+        }
         auto* qualifiedOwner = qualifiedCallOwner(receiver);
         if (qualifiedOwner && qualifiedOwner->kind == "Class") {
             const auto* staticCandidate = overload(*qualifiedOwner, target->text, node);
@@ -2244,6 +2266,8 @@ private:
             }
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "process_run")
+                fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
                 fail("parallel helpers cannot use qualified pure or static calls", node->offset);
             if (!statelessWorkerValue(node->type) || node->resolution == "field" ||
@@ -2296,6 +2320,8 @@ private:
                 return;
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "process_run")
+                fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
                 fail("parallel helpers cannot use qualified pure or static calls", node->offset);
             if (node->type.name == "ContextOwner" || node->resolution.starts_with("context_"))
@@ -2933,6 +2959,7 @@ private:
     std::size_t callEdges_ = 0;
     std::size_t callIdentityBytes_ = 0;
     Program& program_;
+    const Declaration* processResult_ = nullptr;
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;

@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.UnboundToolCall;
+
+public Class Probe {
+    public static int Sample(int cookie) {
+        return XGetEventData(cookie);
+    }
+}

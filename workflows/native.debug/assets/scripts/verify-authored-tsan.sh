@@ -53,7 +53,7 @@ rg -m 1 'WARNING: ThreadSanitizer: data race' "$proof/control.output"
 
 objects=()
 for source in native_app_runtime native_host native_host_value NativeAtomics NativeBytes NativeDictionaries \
-    NativeFloating NativeParallel NativeReceiverStorage NativeSequences NativeConcurrentSequences \
+    NativeFloating NativeParallel NativeProcess NativeReceiverStorage NativeSequences NativeConcurrentSequences \
     NativeConcurrentDictionaries; do
     object="$proof/$source.o"
     optimization=-O1

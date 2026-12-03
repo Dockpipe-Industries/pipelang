@@ -1,0 +1,110 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ExternalTools;
+import PipeLang.Processes;
+
+public Class Runner {
+    private static bool Succeeded(ProcessResult result) {
+        return result.outcome == ProcessOutcome.Exited && result.exitCode == 0 && result.cleanupError == 0;
+    }
+
+    public static Result<void,string> Run(Array<string> inputs, CancellationToken token) {
+        string workingDirectory = inputs.At(0);
+        string verifier = inputs.At(1);
+        string installedSdk = inputs.At(2);
+        string installedManifest = inputs.At(3);
+        string installedDigest = inputs.At(4);
+        string compiler = inputs.At(5);
+        string llc = inputs.At(6);
+        string validSource = inputs.At(7);
+        string invalidSource = inputs.At(8);
+        string child = inputs.At(9);
+
+        var verify = Array<string>.Create(7, "");
+        verify.Set(0, "verify");
+        verify.Set(1, "--prefix");
+        verify.Set(2, installedSdk);
+        verify.Set(3, "--manifest");
+        verify.Set(4, installedManifest);
+        verify.Set(5, "--sha256");
+        verify.Set(6, installedDigest);
+        var verified = Process.Run(verifier, verify, workingDirectory, 5000, 4096, 4096, token);
+        if (!Succeeded(verified))
+            return Result<void,string>.Failure("installed SDK verification failed");
+
+        var compile = Array<string>.Create(10, "");
+        compile.Set(0, "--source");
+        compile.Set(1, validSource);
+        compile.Set(2, "--entry");
+        compile.Set(3, "Select.Selection.Select");
+        compile.Set(4, "--target");
+        compile.Set(5, "linux-x64");
+        compile.Set(6, "--llc");
+        compile.Set(7, llc);
+        compile.Set(8, "--output");
+        compile.Set(9, "./select.o");
+        var compiled = Process.Run(compiler, compile, workingDirectory, 5000, 4096, 4096, token);
+        if (!Succeeded(compiled))
+            return Result<void,string>.Failure("positive object compile failed: " + compiled.stderr.DecodeUtf8());
+
+        var link = Array<string>.Create(4, "");
+        link.Set(0, "-o");
+        link.Set(1, "selected tool");
+        link.Set(2, "entry.o");
+        link.Set(3, "select.o");
+        if (!Succeeded(Process.Run("/usr/bin/ld", link, workingDirectory, 5000, 4096, 4096, token)))
+            return Result<void,string>.Failure("link failed");
+
+        var noArguments = Array<string>.Create(0, "");
+        if (!Succeeded(Process.Run(workingDirectory + "/selected tool", noArguments, workingDirectory, 5000, 4096, 4096, token)))
+            return Result<void,string>.Failure("linked executable failed");
+
+        compile.Set(1, invalidSource);
+        compile.Set(3, "NativeProof.UnboundToolCall.Probe.Sample");
+        compile.Set(9, "./refused.o");
+        var refused = Process.Run(compiler, compile, workingDirectory, 5000, 4096, 4096, token);
+        var diagnostic = ByteBuffer.FromUtf8("no exact matching method overload for 'XGetEventData'");
+        if (refused.outcome != ProcessOutcome.Exited || refused.exitCode == 0 || refused.cleanupError != 0 ||
+            refused.stderrTruncated || refused.stderr.IndexOf(diagnostic, 0) < 0)
+            return Result<void,string>.Failure("expected compiler diagnostic was absent");
+
+        var missing = Process.Run(workingDirectory + "/missing executable", compile, workingDirectory, 5000, 4096, 4096, token);
+        if (missing.outcome != ProcessOutcome.LaunchFailed || missing.systemError == 0 || missing.stderr.Length != 0)
+            return Result<void,string>.Failure("launch failure was reported as a compiler diagnostic");
+
+        var literalArguments = Array<string>.Create(4, "");
+        literalArguments.Set(0, "literal");
+        literalArguments.Set(2, "two words");
+        literalArguments.Set(3, ";$(false)*'&|");
+        var literal = Process.Run(child, literalArguments, workingDirectory, 5000, 128, 128, token);
+        if (literal.outcome != ProcessOutcome.Exited || literal.exitCode != 127 || literal.cleanupError != 0 ||
+            literal.stdout.DecodeUtf8() != "literal-out" || literal.stderr.DecodeUtf8() != "literal-err")
+            return Result<void,string>.Failure("literal argv, cwd, environment or exit 127 changed");
+
+        var floodArguments = Array<string>.Create(1, "flood");
+        var flood = Process.Run(child, floodArguments, workingDirectory, 5000, 13, 9, token);
+        if (!Succeeded(flood) || !flood.stdoutTruncated || !flood.stderrTruncated ||
+            flood.stdout.DecodeUtf8() != "ooooooooooooo" || flood.stderr.DecodeUtf8() != "eeeeeeeee")
+            return Result<void,string>.Failure("dual-stream output did not finish with independent capture bounds");
+
+        var timeArguments = Array<string>.Create(1, "timeout");
+        var timed = Process.Run(child, timeArguments, workingDirectory, 250, 16, 16, token);
+        if (timed.outcome != ProcessOutcome.TimedOut || timed.cleanupError != 0)
+            return Result<void,string>.Failure("timeout did not return after cleanup");
+
+        return Result<void,string>.Success();
+    }
+}
+
+public model Class CancellationProbe {
+    public CancellationProbe() {}
+
+    public Result<int,string> Run(string child, string workingDirectory, CancellationToken token) {
+        var arguments = Array<string>.Create(1, "cancel");
+        var result = Process.Run(child, arguments, workingDirectory, 4000, 64, 128, token);
+        if (result.outcome != ProcessOutcome.Cancelled || result.cleanupError != 0 ||
+            result.stdout.Length != 64 || result.stderr.Length != 128)
+            return Result<int,string>.Failure("the caller token did not interrupt and reap the running tool");
+
+        return Result<int,string>.Success(42);
+    }
+}

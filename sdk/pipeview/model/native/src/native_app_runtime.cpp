@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include "NativeParallel.hpp"
+#include "NativeProcess.hpp"
 
 #include <array>
 #include <atomic>
@@ -2312,6 +2313,56 @@ extern "C" void pipelang_native_v19_leave_source_call(void* opaque) noexcept
 extern "C" std::int32_t pipelang_native_v19_charge(void* opaque, std::uint64_t count) noexcept
 {
     return invokeOperation(opaque, [count](RuntimeFrame& frame) { frame.budget.chargeSteps(count); });
+}
+
+extern "C" std::int32_t pipelang_native_v19_process_run(void* opaque, const TextView* executable,
+    const ArrayView* arguments, const OwnedShape* textShape, const TextView* directory,
+    std::int64_t timeout, std::int64_t stdoutLimit, std::int64_t stderrLimit,
+    const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        std::int64_t outcome;
+        std::int64_t exitCode;
+        std::int64_t signal;
+        std::int64_t systemError;
+        std::int64_t cleanupError;
+        std::uint64_t stdoutTruncated;
+        std::uint64_t stderrTruncated;
+        ByteView stdoutBytes;
+        ByteView stderrBytes;
+    };
+    static_assert(sizeof(ResultFields) == 13 * sizeof(std::uint64_t));
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        ProcessResult result;
+        if (arguments->count > maximumProcessArguments) {
+            result.outcome = ProcessOutcome::InvalidRequest;
+        } else {
+            std::vector<std::string_view> values;
+            values.reserve(arguments->count);
+            for (std::uint64_t index = 0; index < arguments->count; ++index) {
+                const auto item = frame.lists.arrayElement(*arguments, *textShape, static_cast<std::int64_t>(index));
+                TextView text{};
+                std::memcpy(&text, item.data(), sizeof(text));
+                values.push_back(borrowText(&text));
+            }
+            auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+            if (token)
+                cancellation = CancellationToken::combine(std::move(cancellation), *token);
+            result = runProcess(borrowText(executable), values, borrowText(directory), timeout, stdoutLimit,
+                                stderrLimit, cancellation);
+        }
+        auto& bytes = frame.lists.bytes();
+        const auto protectedBlocks = frame.segment.protectedByteBlocks();
+        const ResultFields fields{
+            static_cast<std::int64_t>(result.outcome), result.exitCode, result.signal, result.systemError,
+            result.cleanupError,
+            result.standardOutput.truncated, result.standardError.truncated,
+            bytes.append({}, NativeBytes::borrowed(result.standardOutput.bytes), protectedBlocks),
+            bytes.append({}, NativeBytes::borrowed(result.standardError.bytes), protectedBlocks),
+        };
+        std::memcpy(output, &fields, sizeof(fields));
+    });
 }
 
 extern "C" std::int32_t pipelang_native_v19_cancellation_requested(const void* token) noexcept

@@ -1550,6 +1550,34 @@ private:
                 return {type, static_cast<std::int64_t>(ordinal - members.begin())};
             }
         }
+        if (expression->resolution == "process_run") {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("Process.Run requires a native application invocation", expression->offset);
+            const auto type = layouts_.type(expression->type, expression->offset);
+            const auto& layout = layouts_[type];
+            const std::array expectedFields{
+                ValueField{"outcome", ScalarType::Enum}, ValueField{"exitCode", ScalarType::Integer},
+                ValueField{"signal", ScalarType::Integer}, ValueField{"systemError", ScalarType::Integer},
+                ValueField{"cleanupError", ScalarType::Integer},
+                ValueField{"stdoutTruncated", ScalarType::Boolean}, ValueField{"stderrTruncated", ScalarType::Boolean},
+                ValueField{"stdout", ScalarType::ByteBuffer}, ValueField{"stderr", ScalarType::ByteBuffer},
+            };
+            const std::array<std::string_view, 8> outcomes{
+                "Exited", "LaunchFailed", "TimedOut", "Cancelled", "Signalled", "InvalidRequest", "Failed", "Unsupported",
+            };
+            if (type != ScalarType::Record ||
+                !std::ranges::equal(layout.fields, expectedFields, [](const auto& actual, const auto& expected) {
+                    return actual.name == expected.name && actual.type.kind == expected.type.kind;
+                }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, outcomes)) {
+                throw Diagnostic("Process.Run requires the installed ProcessResult layout", expression->offset);
+            }
+
+            auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back(
+                {expression->offset, ProcessCall{result, type, std::move(arguments)}});
+            return {type, result};
+        }
         if (expression->resolution == "constant")
             return unconvertedValue(expression->constantValue, bindings, block);
         if (expression->resolution == "float_bits") {
@@ -4556,6 +4584,9 @@ private:
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
             2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
         if (function.usesRuntime()) {
+            // A process invocation stages two text views and one array view.
+            if (scratch.processResultWords != 0)
+                stackWords += scratch.processResultWords + 6;
             stackWords += function.childResultWords + scratch.listElementWords + scratch.recordFieldWords +
                 scratch.arrayElementWords + (scratch.arrayElementWords ? 2 : 0) +
                 scratch.sequenceValueWords + (scratch.sequenceValueWords ? 3 : 0) +

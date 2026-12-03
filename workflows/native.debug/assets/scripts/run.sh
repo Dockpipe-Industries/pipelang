@@ -142,6 +142,10 @@ runtime_source="$PWD/examples/native/CollectionsAsync.pipe"
 unit stage-runtime-sdk /bin/bash "$assets/scripts/stage-runtime-sdk.sh" \
     "$compiler" "$build/libpipelang_native_app_runtime.a" "$proof/runtime-sdk" \
     "$build/native-app-runtime-compiler" "$build/sdk-tools/pipelang-sdk-tool"
+unit stage-process-source-sdk /bin/bash "$assets/scripts/stage-process-source-sdk.sh" "$build" "$proof/process-source-sdk"
+unit native-external-process /bin/bash "$assets/scripts/verify-external-process.sh" \
+    "$build" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/external-process" "$proof/process-source-sdk" \
+    "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")"
 unit stage-native-cmake-package /bin/bash "$assets/scripts/stage-native-cmake-package.sh" "$build" "$proof/cmake-sdk"
 unit native-cmake-executable /bin/bash "$assets/scripts/verify-cmake-native-executable.sh" \
     "$(<"$proof/cmake-sdk/package-directory")" "$proof/runtime-sdk" \

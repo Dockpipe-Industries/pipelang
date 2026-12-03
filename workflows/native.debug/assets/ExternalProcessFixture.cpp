@@ -1,0 +1,222 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NativeProcess.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace {
+
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+using pipelang::model::CancellationSource;
+using pipelang::native_app_v19::ProcessOutcome;
+using pipelang::native_app_v19::runProcess;
+
+void check(bool condition, std::string_view problem)
+{
+    if (!condition)
+        throw std::runtime_error(std::string(problem));
+}
+
+void writeAll(int descriptor, std::string_view bytes)
+{
+    while (!bytes.empty()) {
+        const auto count = ::write(descriptor, bytes.data(), bytes.size());
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            std::exit(2);
+        bytes.remove_prefix(static_cast<std::size_t>(count));
+    }
+}
+
+int childMain(std::span<char*> arguments)
+{
+    const std::string_view mode = arguments.front();
+    if (mode == "literal") {
+        check(arguments.size() == 4 && arguments[1][0] == '\0' && std::string_view(arguments[2]) == "two words" &&
+              std::string_view(arguments[3]) == ";$(false)*'&|", "shell text or empty argument changed");
+        const char* cwd = std::getenv("PIPELANG_EXPECTED_CWD");
+        check(cwd && fs::current_path() == cwd, "working directory or inherited environment changed");
+        char input;
+        check(::read(STDIN_FILENO, &input, 1) == 0, "stdin should be at EOF");
+        writeAll(STDOUT_FILENO, "literal-out");
+        writeAll(STDERR_FILENO, "literal-err");
+        return 127;
+    }
+    if (mode == "descriptors") {
+        check(::fcntl(90, F_GETFD) < 0 && errno == EBADF, "an unrelated parent descriptor was inherited");
+        return 0;
+    }
+    if (mode == "signal") {
+        ::raise(SIGTERM);
+        return 2;
+    }
+    if (mode == "descendant") {
+        const auto pid = ::fork();
+        check(pid >= 0, "could not fork fixture descendant");
+        if (pid == 0) {
+            ::sleep(4);
+            ::_exit(0);
+        }
+        writeAll(STDOUT_FILENO, "parent-exited");
+        return 0;
+    }
+    const std::string output(4096, 'o');
+    const std::string diagnostic(4096, 'e');
+    if (mode == "cancel") {
+        writeAll(STDOUT_FILENO, output);
+        writeAll(STDERR_FILENO, diagnostic);
+        const int marker = ::open("writing", O_CREAT | O_WRONLY | O_CLOEXEC | O_EXCL, 0600);
+        check(marker >= 0, "could not create cancellation marker");
+        ::close(marker);
+    }
+    for (int iteration = 0; iteration < 512; ++iteration) {
+        writeAll(STDOUT_FILENO, output);
+        writeAll(STDERR_FILENO, diagnostic);
+        if (mode == "cancel")
+            std::this_thread::sleep_for(5ms);
+    }
+    if (mode == "timeout")
+        std::this_thread::sleep_for(4s);
+    return 0;
+}
+
+std::size_t openDescriptors()
+{
+    return static_cast<std::size_t>(std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator{}));
+}
+
+void noChild()
+{
+    check(::waitpid(-1, nullptr, WNOHANG) < 0 && errno == ECHILD, "owned child was left running or waitable");
+}
+
+void checkPartialLaunch(std::string_view executable, std::string_view cwd)
+{
+    rlimit original{};
+    check(::getrlimit(RLIMIT_NOFILE, &original) == 0, "could not read descriptor limit");
+    auto limited = original;
+    limited.rlim_cur = std::min<rlim_t>(64, original.rlim_cur);
+    check(::setrlimit(RLIMIT_NOFILE, &limited) == 0, "could not apply fixture descriptor limit");
+
+    std::vector<int> fillers;
+    while (true) {
+        const int fd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            break;
+        fillers.push_back(fd);
+    }
+    check(errno == EMFILE && fillers.size() >= 2, "could not fill the fixture descriptor table");
+    for (int count = 0; count < 2; ++count) {
+        ::close(fillers.back());
+        fillers.pop_back();
+    }
+    const auto result = runProcess(executable, {}, cwd, 500, 10, 10, {});
+    for (const int fd : fillers)
+        ::close(fd);
+    check(::setrlimit(RLIMIT_NOFILE, &original) == 0, "could not restore descriptor limit");
+    check(result.outcome == ProcessOutcome::LaunchFailed && result.systemError == EMFILE,
+          "partial pipe setup did not report launch failure");
+    noChild();
+}
+
+void verify(std::string_view executable)
+{
+    const auto cwd = fs::current_path().string();
+    const auto descriptors = openDescriptors();
+
+    checkPartialLaunch(executable, cwd);
+    const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});
+    check(failed.outcome == ProcessOutcome::LaunchFailed && failed.systemError == ENOENT,
+          "working-directory failure was reported as a child exit");
+    noChild();
+
+    const auto invalid = runProcess("no-path-lookup", {}, cwd, 500, 10, 10, {});
+    check(invalid.outcome == ProcessOutcome::InvalidRequest, "relative executable was accepted");
+    const auto nul = runProcess(executable, std::array{std::string_view{"x\0y", 3}}, cwd, 500, 10, 10, {});
+    check(nul.outcome == ProcessOutcome::InvalidRequest, "embedded NUL was accepted");
+
+    const int inherited = ::fcntl(STDOUT_FILENO, F_DUPFD, 90);
+    check(inherited == 90, "could not reserve the fixture descriptor");
+    const auto descriptorsClosed = runProcess(executable, std::array<std::string_view, 1>{"descriptors"},
+                                              cwd, 1000, 32, 500, {});
+    ::close(inherited);
+    check(descriptorsClosed.outcome == ProcessOutcome::Exited && descriptorsClosed.exitCode == 0 &&
+          descriptorsClosed.cleanupError == 0, "an unrelated descriptor leaked to the child");
+    noChild();
+
+    const auto flood = runProcess(executable, std::array<std::string_view, 1>{"flood"}, cwd, 5000, 0, 13, {});
+    check(flood.outcome == ProcessOutcome::Exited && flood.exitCode == 0 && flood.cleanupError == 0 &&
+          flood.standardOutput.bytes.empty() && flood.standardOutput.truncated &&
+          flood.standardError.bytes == "eeeeeeeeeeeee" && flood.standardError.truncated,
+          "zero capacity or independent capture failed");
+    noChild();
+
+    const auto signal = runProcess(executable, std::array<std::string_view, 1>{"signal"}, cwd, 1000, 18, 18, {});
+    check(signal.outcome == ProcessOutcome::Signalled && signal.signal == SIGTERM && signal.cleanupError == 0,
+          "signal was reported as an exit code");
+    noChild();
+
+    const auto timed = runProcess(executable, std::array<std::string_view, 1>{"timeout"}, cwd, 200, 64, 128, {});
+    check(timed.outcome == ProcessOutcome::TimedOut && timed.cleanupError == 0, "timeout or reap failed");
+    noChild();
+
+    CancellationSource source;
+    bool sawOutput = false;
+    const auto marker = fs::path(cwd) / "writing";
+    std::jthread canceller([&] {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (!fs::exists(marker) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(5ms);
+        sawOutput = fs::exists(marker);
+        source.cancel();
+    });
+    const auto cancelled = runProcess(executable, std::array<std::string_view, 1>{"cancel"}, cwd, 4000, 64, 128, source.token());
+    canceller.join();
+    check(sawOutput && cancelled.outcome == ProcessOutcome::Cancelled && cancelled.cleanupError == 0 &&
+          cancelled.standardOutput.bytes == std::string(64, 'o') &&
+          cancelled.standardError.bytes == std::string(128, 'e'),
+          "live cancellation lost admitted output or failed to reap the direct child");
+    noChild();
+    fs::remove(marker);
+
+    const auto before = runProcess(executable, std::array<std::string_view, 1>{"cancel"}, cwd, 1000, 0, 0, source.token());
+    check(before.outcome == ProcessOutcome::Cancelled && !fs::exists(marker), "pre-cancelled call started a child");
+
+    const auto descendant = runProcess(executable, std::array<std::string_view, 1>{"descendant"}, cwd, 2000, 100, 100, {});
+    check(descendant.outcome == ProcessOutcome::Exited && descendant.cleanupError == 0 &&
+          descendant.standardOutput.bytes == "parent-exited", "descendant-held pipe extended the invocation");
+    noChild();
+    check(openDescriptors() == descriptors, "an invocation leaked descriptors");
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    try {
+        if (argc > 1)
+            return childMain(std::span(argv + 1, static_cast<std::size_t>(argc - 1)));
+        verify(fs::canonical(argv[0]).string());
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

@@ -173,6 +173,12 @@ struct ByteCall {
     std::vector<Operand> arguments;
 };
 
+struct ProcessCall {
+    Register result;
+    NativeType resultType;
+    std::vector<Operand> arguments;
+};
+
 struct ConstructResult {
     Register result;
     NativeType type;
@@ -514,7 +520,7 @@ struct Instruction {
     using Operation = std::variant<Load, Store, Compare, DirectCall, HostCall, AllocateObject, ReadField, WriteField, TextLiteral, TextCall,
                  ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall,
                  CheckedInteger, UInt32Compute,
-                 FloatingCompute, FloatingCall, ByteLength, ByteCall, BudgetStep,
+                 FloatingCompute, FloatingCall, ByteLength, ByteCall, ProcessCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
                  BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,
@@ -691,6 +697,7 @@ struct RuntimeScratch {
     bool capturesError = false;
     bool textCalls = false;
     bool byteCalls = false;
+    std::size_t processResultWords = 0;
     bool byteFieldWrites = false;
 };
 
@@ -756,6 +763,8 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
                 scratch.capturesError = true;
             } else if (std::holds_alternative<TextCall>(instruction.operation)) {
                 scratch.textCalls = true;
+            } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {
+                scratch.processResultWords = valueWords(call->resultType, layouts);
             } else if (std::holds_alternative<ByteCall>(instruction.operation)) {
                 scratch.byteCalls = true;
             } else if (const auto* write = std::get_if<WriteField>(&instruction.operation)) {

@@ -171,6 +171,12 @@ if [ "$runtime_linkage" = linked ]; then
     done
 fi
 compile_fixture() {
+    compile_fixture_with_deadlines 900 900 "$@"
+}
+compile_fixture_with_deadlines() {
+    normal_deadline=$1
+    sanitizer_deadline=$2
+    shift 2
     name=$1
     source=$2
     generated=$3
@@ -179,15 +185,9 @@ compile_fixture() {
         *" all "*|*" $name "*) ;;
         *) return ;;
     esac
-    normal_deadline=900
-    sanitizer_deadline=900
-    if [ "$runtime_linkage" = header-only ]; then
-        case "$name" in
-            semantics|synchronous-host|initialization-budget|list-reads|fundamentals|uint32|uint32-integer-only|iteration|async-composition|failure-cleanup)
-                normal_deadline=2
-                sanitizer_deadline=3
-                ;;
-        esac
+    if [ "$runtime_linkage" = linked ]; then
+        normal_deadline=900
+        sanitizer_deadline=900
     fi
     executed_fixtures="$executed_fixtures $name"
     mkdir "$proof/$name-runtime"

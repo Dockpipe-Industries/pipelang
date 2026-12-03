@@ -14,15 +14,15 @@ done
 for suite in $compat_suites; do
     case "$suite" in
         protocol)
-            compile_fixture semantics tests/native-models/semantics.cpp "$proof/protocol"
-            compile_fixture synchronous-host tests/native-models/synchronous_host.cpp "$proof/protocol"
-            compile_fixture initialization-budget tests/native-models/initialization_budget.cpp "$proof/protocol"
-            compile_fixture list-reads tests/native-models/list_reads.cpp "$proof/protocol"
+            compile_fixture_with_deadlines 2 3 semantics tests/native-models/semantics.cpp "$proof/protocol"
+            compile_fixture_with_deadlines 2 3 synchronous-host tests/native-models/synchronous_host.cpp "$proof/protocol"
+            compile_fixture_with_deadlines 2 3 initialization-budget tests/native-models/initialization_budget.cpp "$proof/protocol"
+            compile_fixture_with_deadlines 2 3 list-reads tests/native-models/list_reads.cpp "$proof/protocol"
             ;;
         fundamentals)
-            compile_fixture fundamentals tests/native-models/fundamentals.cpp "$proof/fundamentals"
-            compile_fixture uint32 tests/native-models/uint32.cpp "$proof/fundamentals"
-            compile_fixture uint32-integer-only tests/native-models/uint32_integer_only.cpp "$proof/fundamentals"
+            compile_fixture_with_deadlines 2 3 fundamentals tests/native-models/fundamentals.cpp "$proof/fundamentals"
+            compile_fixture_with_deadlines 2 3 uint32 tests/native-models/uint32.cpp "$proof/fundamentals"
+            compile_fixture_with_deadlines 2 3 uint32-integer-only tests/native-models/uint32_integer_only.cpp "$proof/fundamentals"
             cxx_unit uint32-integer-fast-build -std=c++20 -pthread -Wall -Wextra -Werror -O2 -ffast-math \
                 -I"$sdk/include" -I"$proof/fundamentals" tests/native-models/uint32_integer_only.cpp -o "$proof/uint32-integer-fast"
             linux_x64_test_unit 2 uint32-integer-fast-run "$proof/uint32-integer-fast"
@@ -30,8 +30,8 @@ for suite in $compat_suites; do
                 --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp"
             ;;
 
-        iteration) compile_fixture iteration tests/native-models/iteration-tests.cpp "$proof/iteration" ;;
-        async-composition) compile_fixture async-composition tests/native-models/async-composition.cpp "$proof/async-composition" ;;
-        failure-cleanup) compile_fixture failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
+        iteration) compile_fixture_with_deadlines 2 3 iteration tests/native-models/iteration-tests.cpp "$proof/iteration" ;;
+        async-composition) compile_fixture_with_deadlines 2 3 async-composition tests/native-models/async-composition.cpp "$proof/async-composition" ;;
+        failure-cleanup) compile_fixture_with_deadlines 2 3 failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
     esac
 done

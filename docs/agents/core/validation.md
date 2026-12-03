@@ -219,3 +219,8 @@ in normal mode and 3 s under ASan/UBSan. The separate fast-math UInt32 fixture
 uses 2 s. Paired local GCC 11.4 and hosted GCC 13.3 runs observed maxima of
 0.108 s normal and 0.409 s under sanitizers. These ceilings apply to runtime
 execution and allow for startup and trace overhead. [Hosted language shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988529).
+
+The Linux x64 extended shard applies the same 2 s normal and 3 s ASan/UBSan
+ceilings to its 22 header-only fixtures. Local and hosted repetitions observed
+a maximum of 0.118 s normal and 0.608 s under sanitizers, both in the object
+list-read fixture. [Hosted extended shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988476).

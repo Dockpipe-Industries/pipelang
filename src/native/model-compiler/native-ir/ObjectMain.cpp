@@ -54,6 +54,13 @@ int main(int argc, char** argv)
         const fs::path sourceRoot = arguments.optional("--source-root");
         const fs::path projectEntry = arguments.optional("--project-entry");
         const fs::path sourceLibraries = arguments.optional("--source-libraries");
+        const tools::SourceLibrarySdk sourceSdk{arguments.optional("--sdk-prefix"),
+            arguments.optional("--sdk-manifest"), arguments.optional("--sdk-manifest-sha256")};
+        const bool selectsSourceSdk = !sourceSdk.prefix.empty() || !sourceSdk.manifest.empty() ||
+            !sourceSdk.manifestHash.empty();
+        tools::require(!selectsSourceSdk || (!sourceLibraries.empty() && !sourceSdk.prefix.empty() &&
+            !sourceSdk.manifest.empty() && !sourceSdk.manifestHash.empty()),
+            "installed source libraries require --source-libraries, --sdk-prefix, --sdk-manifest and --sdk-manifest-sha256 together");
         const auto entry = arguments.take("--entry");
         const fs::path output = arguments.take("--output");
         const fs::path requestedLlc = arguments.take("--llc");
@@ -155,7 +162,7 @@ int main(int argc, char** argv)
                 ? models::moduleIdentityFromStem(sourceFile.stem().string()) : std::move(header.module);
         } else {
             project = tools::SourceProject::load(projectRoot, sourceRoot.empty() ? fs::path("src") : sourceRoot,
-                                                 projectEntry, sourceLibraries);
+                                                 projectEntry, sourceLibraries, sourceSdk);
         }
 
         const auto& sources = project ? project->modules() : standalone;

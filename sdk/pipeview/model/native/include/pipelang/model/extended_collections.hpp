@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include "collection.hpp"
+#include <initializer_list>
 #include <algorithm>
 #include <cstddef>
 #include <memory>
@@ -237,6 +238,13 @@ public:
         Array result;
         for (std::int64_t index = 0; index < size; ++index)
             result.items_.append(initial);
+        return result;
+    }
+
+    static Array fromValues(std::initializer_list<T> values) {
+        Array result;
+        for (const auto& value : values)
+            result.items_.append(value);
         return result;
     }
 

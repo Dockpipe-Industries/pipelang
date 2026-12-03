@@ -242,6 +242,12 @@ struct CollectionCall {
     std::optional<Operand> index;
 };
 
+struct ArrayLiteral {
+    Register result;
+    NativeType array;
+    std::vector<Operand> elements;
+};
+
 struct ArrayCall {
     native_app_v19::ArrayOperation operation;
     Register result;
@@ -518,7 +524,7 @@ using SynchronizationOperation = std::variant<
 
 struct Instruction {
     using Operation = std::variant<Load, Store, Compare, DirectCall, HostCall, AllocateObject, ReadField, WriteField, TextLiteral, TextCall,
-                 ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall,
+                 ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall, ArrayLiteral,
                  CheckedInteger, UInt32Compute,
                  FloatingCompute, FloatingCall, ByteLength, ByteCall, ProcessCall, BudgetStep,
                  SynchronizationOperation,
@@ -733,6 +739,10 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
                 if (dictionary->result)
                     scratch.dictionaryValueWords = std::max(scratch.dictionaryValueWords,
                         valueWords(dictionary->result->type, layouts));
+            } else if (const auto* literal = std::get_if<ArrayLiteral>(&instruction.operation)) {
+                const auto element = layouts[literal->array.layout].fields.front().type;
+                const auto words = valueWords(element, layouts) * literal->elements.size();
+                scratch.arrayElementWords = std::max(scratch.arrayElementWords, words);
             } else if (const auto* array = std::get_if<ArrayCall>(&instruction.operation)) {
                 const auto element = layouts[array->array.layout].fields.front().type;
                 scratch.arrayElementWords = std::max(scratch.arrayElementWords, valueWords(element, layouts));

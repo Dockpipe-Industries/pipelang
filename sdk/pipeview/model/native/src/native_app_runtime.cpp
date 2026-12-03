@@ -2730,6 +2730,9 @@ static void applyArrayOperation(NativeLists& lists, ArrayOperation operation, co
     case ArrayOperation::Create:
         view = lists.createArray(element, index, item);
         return;
+    case ArrayOperation::FromElements:
+        view = lists.arrayFromElements(element, index, item);
+        return;
     case ArrayOperation::At: {
         const auto value = lists.arrayElement(view, element, index);
         std::memcpy(output, value.data(), value.size());

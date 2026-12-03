@@ -758,6 +758,15 @@ private:
             result = make("null", "null", token.start);
         } else if (take("this")) {
             result = make("this", "this", token.start);
+        } else if (take("[")) {
+            std::vector<Expr> elements;
+            if (!is("]")) {
+                do {
+                    elements.push_back(expression());
+                } while (take(",") && !is("]"));
+            }
+            expect("]");
+            result = make("collection_literal", "", token.start, std::move(elements));
         } else if (take("(")) {
             result = expression();
             expect(")");

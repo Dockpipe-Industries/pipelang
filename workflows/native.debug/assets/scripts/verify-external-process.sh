@@ -27,6 +27,91 @@ jq -n --arg root "$process_library" --arg digest "$digest" '{
     libraries: [{root: $root, descriptor: "library.json", sha256: $digest}]
 }' > "$proof/references.json"
 
+jq -n --arg sdk "$installed_digest" '{
+    protocol: "pipelang.source-library-references.v1",
+    libraries: [{sdk_library: "PipeLang.Processes", sdk_manifest_sha256: $sdk}]
+}' > "$proof/installed-references.json"
+
+manifest_relative=${installed_manifest#"$installed_sdk/"}
+relocated="$proof/relocated SDK"
+cp -a "$installed_sdk" "$relocated"
+
+project_info() {
+    local prefix=$1 manifest_hash=$2 references=$3
+    env -i PATH=/no-tools "$sdk_tool" project-info --sdk-prefix "$prefix" \
+        --sdk-manifest "$prefix/$manifest_relative" --sdk-manifest-sha256 "$manifest_hash" \
+        --project-root "$proof/project" --source-root src --entry Entry.pipe --source-libraries "$references"
+}
+reject_reference() {
+    local diagnostic=$1
+    shift
+    if project_info "$@" > "$proof/refused.output" 2> "$proof/refused.stderr"; then
+        printf 'Unexpectedly admitted an installed SDK library: %s\n' "$diagnostic" >&2
+        exit 1
+    fi
+    grep -F "$diagnostic" "$proof/refused.stderr"
+}
+
+for prefix in "$installed_sdk" "$relocated"; do
+    project_info "$prefix" "$installed_digest" "$proof/installed-references.json" > "$proof/project-info.json"
+    jq -e --arg sdk "$installed_digest" --arg descriptor "$digest" '
+        .project.source_libraries == [.project.source_libraries[0]] and
+        (.project.source_libraries[0] |
+            .name == "PipeLang.Processes" and .descriptor_sha256 == $descriptor and .sdk_manifest_sha256 == $sdk)
+    ' "$proof/project-info.json" > /dev/null
+done
+jq '.libraries[0].sdk_library = "PipeLang.Missing"' "$proof/installed-references.json" > "$proof/missing.json"
+reject_reference 'installed SDK library is missing: PipeLang.Missing' "$relocated" "$installed_digest" "$proof/missing.json"
+jq --arg digest "$(printf '%064d' 0)" '.libraries[0].sdk_manifest_sha256 = $digest' \
+    "$proof/installed-references.json" > "$proof/wrong-sdk.json"
+reject_reference 'installed SDK manifest pin does not match source library PipeLang.Processes' \
+    "$relocated" "$installed_digest" "$proof/wrong-sdk.json"
+
+relocated_processes="$relocated/${process_library#"$installed_sdk/"}"
+process_source=$(jq -r '.sources[0].path' "$relocated_processes/library.json")
+printf '\n' >> "$relocated_processes/src/$process_source"
+reject_reference 'installed SDK content differs from its pinned manifest' \
+    "$relocated" "$installed_digest" "$proof/installed-references.json"
+cp "$process_library/src/$process_source" "$relocated_processes/src/$process_source"
+
+ambiguous="$proof/ambiguous SDK"
+cp -a "$relocated" "$ambiguous"
+ambiguous_processes="$ambiguous/${process_library#"$installed_sdk/"}"
+cp -a "$ambiguous_processes" "$(dirname "$ambiguous_processes")/duplicate-processes"
+mapfile -t roots < <(jq -r '.roots[]' "$installed_manifest")
+"$sdk_tool" manifest --prefix "$ambiguous" --manifest "$ambiguous/$manifest_relative" \
+    --roots "${roots[@]}" "${manifest_relative%/*}/libraries/duplicate-processes" \
+    > /dev/null
+ambiguous_digest=$(sha256sum "$ambiguous/$manifest_relative" | cut -d ' ' -f 1)
+jq --arg sdk "$ambiguous_digest" '.libraries[0].sdk_manifest_sha256 = $sdk' \
+    "$proof/installed-references.json" > "$proof/ambiguous.json"
+reject_reference 'ambiguous installed SDK library identity: PipeLang.Processes' \
+    "$ambiguous" "$ambiguous_digest" "$proof/ambiguous.json"
+
+cat > "$proof/BadCollectionLiteral.pipe" <<'PIPE'
+module BadCollectionLiteral;
+public Class Probe {
+    public static int Pick(Array<int> values) { return values.Length; }
+    public static int Pick(List<int> values) { return values.Count; }
+    public static int Run() { RETURN_EXPRESSION }
+}
+PIPE
+reject_literal() {
+    local body=$1 diagnostic=$2
+    sed "s/RETURN_EXPRESSION/$body/" "$proof/BadCollectionLiteral.pipe" > "$proof/RejectedLiteral.pipe"
+    if "$object_compiler" --target linux-x64 --entry BadCollectionLiteral.Probe.Run \
+        --source "$proof/RejectedLiteral.pipe" --llc "$llc" --output "$proof/rejected.o" \
+        > "$proof/refused.output" 2> "$proof/refused.stderr"; then
+        printf 'Unexpectedly admitted a collection literal: %s\n' "$diagnostic" >&2
+        exit 1
+    fi
+    grep -F "$proof/RejectedLiteral.pipe:5: $diagnostic" "$proof/refused.stderr"
+    test ! -e "$proof/rejected.o"
+}
+reject_literal 'var missing = []; return 0;' 'collection literal requires an explicit Array<T> or List<T> target type'
+reject_literal 'Array<int> wrong = ["text"]; return 0;' 'expected int, got string'
+reject_literal 'return Pick([]);' 'ambiguous collection literal target type'
+
 /usr/bin/as --64 "$assets/entry.s" -o "$proof/tool work/entry.o"
 runtime="$PWD/sdk/pipeview/model/native"
 fixture_sources=("$runtime/src/NativeProcess.cpp" "$assets/ExternalProcessFixture.cpp")
@@ -39,9 +124,14 @@ fixture_flags=("-Wl,--wrap=kill" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pt
 printf '%s\n' 'Normal and sanitized process ownership checks passed.'
 
 for profile in debug release; do
+    prefix=$installed_sdk
+    if [[ $profile == release ]]; then
+        prefix=$relocated
+    fi
     app="$proof/runner-$profile"
     "$object_compiler" --executable --target linux-x64 --profile "$profile" --entry NativeProof.ExternalTools.Runner.Run \
-        --project-root "$proof/project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
+        --project-root "$proof/project" --project-entry Entry.pipe --source-libraries "$proof/installed-references.json" \
+        --sdk-prefix "$prefix" --sdk-manifest "$prefix/$manifest_relative" --sdk-manifest-sha256 "$installed_digest" \
         --llc "$llc" --linker /usr/bin/ld --link-sdk "$sdk" --link-sdk-sha256 "$link_digest" --output "$app"
     env -i PATH=/no-tools PIPELANG_EXPECTED_CWD="$proof/tool work" "$app" "$proof/tool work" "$sdk_tool" \
         "$installed_sdk" "$installed_manifest" "$installed_digest" "$object_compiler" "$llc" \

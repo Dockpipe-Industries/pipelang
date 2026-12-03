@@ -847,6 +847,30 @@ private:
         }
     }
 
+    void emitInstruction(const ArrayLiteral& literal, std::size_t offset)
+    {
+        const auto sequence = runtimeCalls_++;
+        const auto name = registerName(literal.result);
+        const auto element = layouts_[literal.array.layout].fields.front().type;
+        const auto words = valueWords(element, layouts_);
+        for (std::size_t index = 0; index < literal.elements.size(); ++index) {
+            const auto& operand = literal.elements[index];
+            const auto item = name + ".item" + std::to_string(index);
+            const auto value = integerField(operand, item, offset);
+            output_ << "  " << item << ".address = getelementptr i64, ptr %arrayElement, i64 " << index * words << '\n'
+                    << "  store " << fieldStorageType(operand.type) << ' ' << value << ", ptr " << item << ".address\n";
+        }
+        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_"
+                << (function_.usesRuntime() ? "array(ptr %runtime, i32 " : "hosted_initialization_array(ptr %arena, i32 ")
+                << static_cast<std::int32_t>(native_app_v19::ArrayOperation::FromElements)
+                << ", ptr " << ownedShapeName(literal.array)
+                << ", ptr %arrayView, i64 " << literal.elements.size() << ", ptr %arrayElement, ptr null)";
+        checkConstructionOperation(sequence, offset);
+        output_ << "  " << name << " = load " << llvmType(literal.array) << ", ptr %arrayView";
+        location(offset);
+        output_ << '\n';
+    }
+
     void emitInstruction(const ArrayCall& call, std::size_t offset)
     {
         const auto sequence = runtimeCalls_++;

@@ -901,8 +901,22 @@ private:
     Method* overload(const std::vector<Method*>& methods, const std::string& name, const Expr& node,
                      const std::string& diagnosticName = {}) {
         std::vector<Type> actual;
-        for (std::size_t index = 1; index < node->children.size(); ++index)
-            actual.push_back(expression(node->children[index]));
+        for (std::size_t index = 1; index < node->children.size(); ++index) {
+            const auto& argument = node->children[index];
+            actual.push_back(needsCollectionTarget(argument) ? Type{} : expression(argument));
+        }
+        const auto matchesParameter = [&](std::size_t index, const Type& expected, bool exact) {
+            if (actual[index].name.empty())
+                return collectionLiteralTarget(expected);
+            return exact ? actual[index] == expected : assignable(actual[index], expected);
+        };
+        const auto rejectAmbiguousLiteral = [&](const Method& first, const Method& second) {
+            for (std::size_t index = 0; index < actual.size(); ++index) {
+                if (actual[index].name.empty() && first.parameters[index].type != second.parameters[index].type)
+                    fail("ambiguous collection literal target type; declare an explicit Array<T> or List<T>",
+                         node->children[index + 1]->offset);
+            }
+        };
         Method* selected = nullptr;
         for (auto* candidatePointer : methods) {
             auto& candidate = *candidatePointer;
@@ -910,11 +924,13 @@ private:
                 continue;
             bool matches = true;
             for (std::size_t index = 0; index < actual.size(); ++index)
-                matches = matches && candidate.parameters[index].type == actual[index];
+                matches = matches && matchesParameter(index, candidate.parameters[index].type, true);
             if (!matches)
                 continue;
-            if (selected)
+            if (selected) {
+                rejectAmbiguousLiteral(*selected, candidate);
                 fail("ambiguous exact method overload", node->offset);
+            }
             selected = &candidate;
         }
         if (!selected) {
@@ -924,10 +940,11 @@ private:
                     continue;
                 bool matches = true;
                 for (std::size_t index = 0; index < actual.size(); ++index)
-                    matches = matches && assignable(actual[index], candidate.parameters[index].type);
+                    matches = matches && matchesParameter(index, candidate.parameters[index].type, false);
                 if (!matches)
                     continue;
                 if (selected) {
+                    rejectAmbiguousLiteral(*selected, candidate);
                     const bool nullable = std::any_of(candidate.parameters.begin(), candidate.parameters.end(),
                         [](const Field& parameter) { return parameter.type.name == "Optional"; });
                     fail(nullable ? "ambiguous nullable method overload" : "ambiguous source interface upcast overload", node->offset);
@@ -935,10 +952,18 @@ private:
                 selected = &candidate;
             }
         }
-        if (!selected)
+        if (!selected) {
+            for (std::size_t index = 0; index < actual.size(); ++index) {
+                if (actual[index].name.empty())
+                    fail("collection literal requires an unambiguous Array<T> or List<T> target type",
+                         node->children[index + 1]->offset);
+            }
             fail("no exact matching method overload for '" + (diagnosticName.empty() ? name : diagnosticName) + "'", node->offset);
+        }
         for (std::size_t index = 0; index < actual.size(); ++index) {
-            if (actual[index] != selected->parameters[index].type)
+            if (actual[index].name.empty())
+                sameExpression(node->children[index + 1], selected->parameters[index].type);
+            else if (actual[index] != selected->parameters[index].type)
                 node->children[index + 1]->convertTo = selected->parameters[index].type;
         }
         return selected;
@@ -947,8 +972,15 @@ private:
         if (!assignable(actual, expected))
             fail("expected " + expected.displayText() + ", got " + actual.displayText(), offset);
     }
+    static bool collectionLiteralTarget(const Type& expected) {
+        return (expected.name == "Array" || expected.name == "List") && expected.arguments.size() == 1;
+    }
+    static bool needsCollectionTarget(const Expr& node) {
+        return node->kind == "collection_literal" || (node->kind == "conditional" &&
+            (needsCollectionTarget(node->children[1]) || needsCollectionTarget(node->children[2])));
+    }
     Type sameExpression(const Expr& node, const Type& expected, bool allowAwait = false) {
-        const auto actual = expression(node, allowAwait);
+        const auto actual = expression(node, allowAwait, false, &expected);
         same(actual, expected, node->offset);
         if (actual != expected)
             node->convertTo = expected;
@@ -1050,11 +1082,21 @@ private:
         node->owner = owner_->name;
     }
 
-    Type expression(const Expr& node, bool allowAwait = false, bool allowServiceCall = false) {
+    Type expression(const Expr& node, bool allowAwait = false, bool allowServiceCall = false,
+                    const Type* expected = nullptr) {
         if (node->kind == "member" && explicitModelMember(node))
             bindModelMember(node);
         Type result;
-        if (node->kind == "propagate") {
+        if (node->kind == "collection_literal") {
+            if (!expected || !collectionLiteralTarget(*expected))
+                fail("collection literal requires an explicit Array<T> or List<T> target type", node->offset);
+            type(*expected, node->offset);
+            if (node->children.size() > pipelang::model::maximumListElements)
+                fail("collection literal exceeds the collection element limit", node->offset);
+            for (const auto& element : node->children)
+                sameExpression(element, expected->arguments.front());
+            result = *expected;
+        } else if (node->kind == "propagate") {
             if (!method_ || method_->constructor)
                 fail("Result propagation requires a Result-returning method", node->offset);
             if (finallyDepth_ != 0)
@@ -1233,6 +1275,12 @@ private:
             }
         } else if (node->kind == "conditional") {
             same(expression(node->children[0]), booleanType, node->children[0]->offset);
+            if (expected && collectionLiteralTarget(*expected) && needsCollectionTarget(node)) {
+                sameExpression(node->children[1], *expected);
+                sameExpression(node->children[2], *expected);
+                node->type = *expected;
+                return node->type;
+            }
             result = expression(node->children[1]);
             const auto alternative = expression(node->children[2]);
             if (result.name == "$null" && alternative.name != "$null") {
@@ -2608,7 +2656,7 @@ private:
                 if (method_->constructor)
                     fail("constructor returns are not supported; initialize all services and fields", statement.offset);
                 const Type expected = method_->asynchronous ? method_->result.arguments[0] : method_->result;
-                const auto actual = statement.expression ? expression(statement.expression) : voidType;
+                const auto actual = statement.expression ? expression(statement.expression, false, false, &expected) : voidType;
                 same(actual, expected, statement.offset);
                 if (statement.expression && actual != expected)
                     statement.expression->convertTo = expected;

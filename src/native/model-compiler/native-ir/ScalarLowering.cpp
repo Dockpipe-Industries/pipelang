@@ -1614,6 +1614,27 @@ private:
         }
         if ((function_.usesRuntime() || function_.construction()) && expression->kind == "propagate")
             return propagateResult(expression, bindings, block).value();
+        if ((function_.usesRuntime() || function_.construction()) && expression->kind == "collection_literal") {
+            const auto type = layouts_.type(expression->type, expression->offset);
+            Operand collection{type, ZeroValue{}};
+            if (expression->children.empty())
+                return collection;
+            if (expression->type.name == "Array") {
+                auto elements = evaluateOperands(expression->children, bindings, block);
+                const Register result{registers_++};
+                function_.blocks[block].instructions.push_back({expression->offset,
+                    ArrayLiteral{result, type, std::move(elements)}});
+                return {type, result};
+            }
+            const auto elements = evaluateOperands(expression->children, bindings, block);
+            for (const auto& element : elements) {
+                const Register result{registers_++};
+                function_.blocks[block].instructions.push_back({expression->offset,
+                    ListAppend{result, collection, element}});
+                collection = {type, result};
+            }
+            return collection;
+        }
         if (expression->resolution == "collection_construct" && expression->type == byteBufferType &&
             expression->children.front()->text == "Empty")
             return {ScalarType::ByteBuffer, ZeroValue{}};

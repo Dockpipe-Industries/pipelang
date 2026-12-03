@@ -208,6 +208,42 @@ is the admission authority, including its version identity and complete source
 inventory. The provisioner creates the references file for its own filesystem;
 absolute targets are not reusable library source configuration.
 
+### Libraries from a pinned installed SDK
+
+A project can commit a relocatable reference for a library shipped by the
+selected SDK, such as `PipeLang.Processes`. Replace `SDK_MANIFEST_SHA256` with the
+exact lowercase SHA-256 of the installed SDK manifest.
+
+```json
+{
+  "protocol": "pipelang.source-library-references.v1",
+  "libraries": [
+    {
+      "sdk_library": "PipeLang.Processes",
+      "sdk_manifest_sha256": "SDK_MANIFEST_SHA256"
+    }
+  ]
+}
+```
+
+Use the same reference file in each checkout or SDK location. For `pipelang build`
+and `pipelang-objectc`, pass `--source-libraries FILE` together with the
+absolute `--sdk-prefix` and `--sdk-manifest` paths and
+`--sdk-manifest-sha256`. The native executable's link SDK is still selected
+with `--link-sdk` and `--link-sdk-sha256`. When using the installed
+`PipeLangModel` CMake package, `SOURCE_LIBRARIES` uses that package's
+SDK selection. The reference pins the SDK independently of its location.
+Path-and-digest and installed-SDK entries can coexist in one file.
+
+The resolver looks for `libraries/<directory>/library.json` entries beside the
+selected SDK manifest in its verified inventory. It matches the exact descriptor
+name, rejects case-folded duplicates, and admits the source inventory using the
+descriptor's pinned digest. `pipelang-sdk-tool project-info` records the library
+name, version, descriptor digest, and SDK manifest digest.
+
+### Source library descriptor
+
+
 ```json
 {
   "protocol": "pipelang.source-library.v1",

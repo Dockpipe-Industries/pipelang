@@ -260,6 +260,17 @@ observed maxima of 1.273 s and 1.017 s. The Windows sanitizer maxima were
 [First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
 [repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
 
+The Linux ARM64 and macOS Intel compiler shards use 2 s normal and 3 s
+sanitizer ceilings for the direct fixture executions with two completed
+timing receipts. Class inheritance under sanitizers gets 25 s on Linux
+ARM64 and 5 s on macOS Intel after maxima of 14.149 s and 1.793 s. The two
+Linux ARM64 execution-segment DI variants get 6 s under sanitizers after a
+maximum of 2.140 s. Compiler-intelligence and source-formatting tests use
+3 s and 2 s, respectively. The repeat matrix was superseded before the later
+compiler fixtures finished. Their ceilings need a second timing sample.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
 The Windows x64 runtime shard uses the two hosted library samples to time its
 direct JSON and Testing runs. JSON executions have a 3 s ceiling, including
 the separately launched aggregate sanitizer cases. The maximal input sanitizer

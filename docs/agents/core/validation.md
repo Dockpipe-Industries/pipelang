@@ -244,6 +244,11 @@ to 29 runtime executions. Paired local GCC 11.4 and hosted GCC 13.3 runs
 observed maxima of 0.102 s normal and 0.164 s with sanitizers. The project
 generation, compiler and link commands keep their own watchdogs. [Hosted projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988669).
 
+The Linux ARM64 projects shard uses the same ceilings for its 27 direct test
+runs. Two hosted runs observed maxima of 0.079 s normal and 0.350 s with
+sanitizers. [First Linux ARM64 projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat Linux ARM64 projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
 Two successful hosted runs of these shards support language and extended deadlines for
 Linux ARM64, macOS Intel and Windows x64. The general fixture ceilings are
 2 s normal and 3 s with ASan/UBSan. Linux ARM64 sanitizer exceptions are

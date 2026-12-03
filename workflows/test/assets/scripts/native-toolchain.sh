@@ -179,6 +179,16 @@ compile_fixture() {
         *" all "*|*" $name "*) ;;
         *) return ;;
     esac
+    normal_deadline=900
+    sanitizer_deadline=900
+    if [ "$runtime_linkage" = header-only ]; then
+        case "$name" in
+            semantics|synchronous-host|initialization-budget|list-reads|fundamentals|uint32|uint32-integer-only|iteration|async-composition|failure-cleanup)
+                normal_deadline=2
+                sanitizer_deadline=3
+                ;;
+        esac
+    fi
     executed_fixtures="$executed_fixtures $name"
     mkdir "$proof/$name-runtime"
     if [ "$runtime_linkage" = linked ]; then
@@ -189,7 +199,7 @@ compile_fixture() {
         cxx_unit "$name-build" -std=c++20 -pthread -Wall -Wextra -Werror -O2 \
             -I"$sdk/include" -I"$generated" "$source" "$@" -o "$proof/$name-runtime/test"
     fi
-    unit "$name-run" "$proof/$name-runtime/test"
+    linux_x64_test_unit "$normal_deadline" "$name-run" "$proof/$name-runtime/test"
     if [ "$runtime_linkage" = linked ]; then
         cxx_unit "$name-sanitizer-build" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g1 \
             -fsanitize=address,undefined -fno-omit-frame-pointer -DPIPELANG_MODEL_LINKED_RUNTIME=1 \
@@ -200,7 +210,7 @@ compile_fixture() {
             -fsanitize=address,undefined -fno-omit-frame-pointer -I"$sdk/include" -I"$generated" \
             "$source" "$@" -o "$proof/$name-runtime/test-sanitized"
     fi
-    unit "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+    linux_x64_test_unit "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$proof/$name-runtime/test-sanitized"
 }
 case "$test_shard" in

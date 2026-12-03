@@ -218,3 +218,35 @@ Each sample runs five times, alternating which version runs first. The
 archive digests beside the timing and process memory measurements. The normal
 hosted ARM64 JSON job runs this comparison for pull requests that change the
 reader or writer sources and preserve the public JSON headers.
+
+### Hosted Linux ARM64 measurements
+
+A four-vCPU Ubuntu 24.04 ARM64 runner with Neoverse-N2 cores and GCC 13.3
+compared `8e866c4` with merge tree `0dd593a`. Both versions used the same
+installed codec implementation and fixture inputs. The archive comparison
+completed five process runs per version for each workload. [ARM64 job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902823117).
+
+Durations are median milliseconds per input, before → after.
+
+| Native input | Setup | Parse | Render | Write | Reader cleanup | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NET-201 control, 8,784 bytes | 7.710 → 0.003 | 0.087 → 0.098 | 0.039 → 0.021 | 0.007 → 0.006 | 1.918 → 0.010 | 35.2 → 3.3 |
+| 100,000 zeros, 200,002 bytes | 8.294 → 0.047 | 5.697 → 11.313 | 1.345 → 1.369 | 27.298 → 27.672 | 2.769 → 2.228 | 35.6 → 23.7 |
+| 2,097,151 zeros, 4 MiB | 145.227 → 1.005 | 125.856 → 238.178 | 33.850 → 36.198 | 26.980 → 27.666 | 55.640 → 48.593 | 523.2 → 432.6 |
+| One ASCII string, 4 MiB | 8.919 → 0.316 | 31.139 → 32.393 | 17.518 → 4.090 | 10.028 → 10.042 | 2.016 → 0.310 | 57.9 → 29.9 |
+
+At the numeric-array boundary, the sum of the median setup, parse and cleanup
+times improved from 327 to 288 ms. Moving the arena's page faults into parsing
+accounts for longer parse times on the large node-heavy inputs. Post-cleanup RSS
+changed by at most 8 KiB across the four native workloads.
+
+| Typed Hello input | Native parse (µs) | Typed decode (µs) | Typed encode (µs) | DTO/output cleanup (µs) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 73 bytes | 1.15 → 1.15 | 6.26 → 5.41 | 2.83 → 2.79 | 0.050 → 0.048 | 3,556 → 3,428 |
+| 131,072 bytes | 892 → 851 | 1,019 → 979 | 409 → 413 | 0.179 → 0.173 | 5,680 → 5,424 |
+| 1,048,576 bytes | 6,824 → 6,828 | 8,398 → 7,943 | 3,389 → 3,399 | 0.433 → 0.417 | 21,908 → 17,812 |
+
+The installed normal ARM64 workflow passed all 12 registered tests. Source
+generation took 0.93 s, C++ compilation took 263.94 s and the test unit took
+0.46 s. The C++ build unit peaked at 616 MiB of cgroup memory. Sampled peak and
+retained proof disk were about 259 MiB each.

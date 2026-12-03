@@ -213,3 +213,9 @@ bounded by `Native test timings BEGIN` and `Native test timings END` lines.
 The two Linux x64 compile-resource-profile consumers each passed in under
 0.01 s in the default, partitioned and conservative-GCC configurations.
 CTest gives each consumer 2 s, independently of the configure and build deadlines.
+
+The Linux x64 language shard gives the ten header-only runtime fixtures 2 s
+in normal mode and 3 s under ASan/UBSan. The separate fast-math UInt32 fixture
+uses 2 s. Paired local GCC 11.4 and hosted GCC 13.3 runs observed maxima of
+0.108 s normal and 0.409 s under sanitizers. These ceilings apply to runtime
+execution and allow for startup and trace overhead. [Hosted language shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988529).

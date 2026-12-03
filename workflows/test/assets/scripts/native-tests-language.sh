@@ -25,7 +25,7 @@ for suite in $compat_suites; do
             compile_fixture uint32-integer-only tests/native-models/uint32_integer_only.cpp "$proof/fundamentals"
             cxx_unit uint32-integer-fast-build -std=c++20 -pthread -Wall -Wextra -Werror -O2 -ffast-math \
                 -I"$sdk/include" -I"$proof/fundamentals" tests/native-models/uint32_integer_only.cpp -o "$proof/uint32-integer-fast"
-            unit uint32-integer-fast-run "$proof/uint32-integer-fast"
+            linux_x64_test_unit 2 uint32-integer-fast-run "$proof/uint32-integer-fast"
             unit numeric-guards "$build/sdk-tools/pipelang-extended-tests" \
                 --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp"
             ;;

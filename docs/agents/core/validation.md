@@ -254,3 +254,12 @@ observed maxima of 1.273 s and 1.017 s. The Windows sanitizer maxima were
 0.536 s for the language group and 0.702 s for extended.
 [First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
 [repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+The Windows x64 runtime shard uses the two hosted library samples to time its
+direct JSON and Testing runs. JSON executions have a 3 s ceiling, including
+the separately launched aggregate sanitizer cases. The maximal input sanitizer
+case uses 6 s after an observed maximum of 1.842 s. Testing and scoped probes
+use 2 s normal and 5 s with ASan/UBSan, with an observed sanitizer maximum of
+1.015 s. Async Testing uses 4 s normal and 6 s with sanitizers, preserving room
+for its bounded observer. [First Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143907200634),
+[repeat Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940810285).

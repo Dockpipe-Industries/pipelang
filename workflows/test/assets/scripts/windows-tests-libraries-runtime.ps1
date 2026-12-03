@@ -24,8 +24,9 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'testing
             $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
             $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
         }
-        Invoke-Unit "testing-library-$testingMode-run" (Join-Path $testingBuild 'testing_contracts.exe') @()
-        Invoke-Unit "testing-probe-library-$testingMode-run" (Join-Path $testingBuild 'testing_probe_contracts.exe') @()
+        $testingTimeout = if ($testingMode -eq "sanitizer") { 5 } else { 2 }
+        Invoke-Unit "testing-library-$testingMode-run" (Join-Path $testingBuild 'testing_contracts.exe') @() -Timeout $testingTimeout
+        Invoke-Unit "testing-probe-library-$testingMode-run" (Join-Path $testingBuild 'testing_probe_contracts.exe') @() -Timeout $testingTimeout
     }
 }
 if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'testing_async_library') {
@@ -54,7 +55,8 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'testing
             $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
             $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
         }
-        Invoke-Unit "testing-async-library-$testingMode-run" (Join-Path $testingBuild 'testing_async_contracts.exe') @()
+        $testingTimeout = if ($testingMode -eq "sanitizer") { 6 } else { 4 }
+        Invoke-Unit "testing-async-library-$testingMode-run" (Join-Path $testingBuild 'testing_async_contracts.exe') @() -Timeout $testingTimeout
     }
 }
 if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_library') {
@@ -85,12 +87,16 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
             'json_contracts', 'json_native_contracts', 'json_maximum_input_contracts',
             'json_string_index_contracts', 'json_string_index_source_contracts', 'json_typed_codec_contracts')) {
             $jsonExecutable = Join-Path $jsonBuild "$jsonTest.exe"
+            $jsonTimeout = 3
+            if ($jsonMode -eq "sanitizer" -and $jsonTest -eq "json_maximum_input_contracts") {
+                $jsonTimeout = 6
+            }
             if ($jsonMode -eq 'sanitizer' -and $jsonTest -in @('json_native_contracts', 'json_string_index_contracts')) {
                 # Measure each aggregate ceiling in a fresh sanitizer process.
-                Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @('operations')
-                Invoke-Unit "json-library-$jsonTest-aggregate-$jsonMode-run" $jsonExecutable @('aggregate')
+                Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @('operations') -Timeout $jsonTimeout
+                Invoke-Unit "json-library-$jsonTest-aggregate-$jsonMode-run" $jsonExecutable @('aggregate') -Timeout $jsonTimeout
             } else {
-                Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @()
+                Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @() -Timeout $jsonTimeout
             }
         }
     }

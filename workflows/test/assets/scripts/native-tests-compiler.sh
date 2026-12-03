@@ -6,8 +6,8 @@ for fixture in ClassInheritance ClassModules; do
     unit "$fixture-verify" "$class_oracle" --verify "$proof/class-inheritance/$fixture.expected.json" "$proof/class-inheritance/$fixture.actual.json"
 done
 compile_fixture class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
-unit compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
-unit source-formatting "$build/model-compiler/pipelang-source-formatting-tests"
+linux_x64_test_unit 3 compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
+linux_x64_test_unit 2 source-formatting "$build/model-compiler/pipelang-source-formatting-tests"
 
 unit generic-member-generate "$build/model-compiler/pipelang-generic-member-compiler-tests" "$PWD" "$proof/generic-member"
 compile_fixture generic_member_calls tests/native-models/generic_member_calls_runtime.cpp "$proof/generic-member"
@@ -124,7 +124,7 @@ fi
 compile_fixture empty_interfaces_compiled "$empty_source" "$empty_interfaces/compiled" "$@"
 compile_fixture empty_interfaces_compiled_types "$empty_types" "$empty_interfaces/compiled"
 unit async-finally-scaling-compiler "$build/model-compiler/pipelang-async-finally-scaling-compiler-tests" "$PWD" "$proof/async-finally-scaling"
-unit async-finally-storage "$build/model-compiler/pipelang-async-finally-storage-tests"
+linux_x64_test_unit 2 async-finally-storage "$build/model-compiler/pipelang-async-finally-storage-tests"
 unit loop-flow-generate "$build/model-compiler/pipelang-loop-flow-compiler-tests" "$PWD" "$proof/loop-flow"
 compile_fixture loop_flow_objects tests/native-models/loop_flow_source.cpp "$proof/loop-flow/objects"
 compile_fixture loop_flow_project tests/native-models/loop_flow_source.cpp "$proof/loop-flow/project" \

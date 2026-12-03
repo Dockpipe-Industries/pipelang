@@ -184,3 +184,32 @@ attempt. Use completed samples from the same platform, mode and unit when
 calibrating deadlines. The elapsed values include contained-unit startup and
 teardown. Build, generation and audit receipts remain identifiable by their
 unit names so they can be excluded from runtime deadline calibration.
+
+The Linux x64 Testing library contracts use the same deadlines in CTest and
+the direct runtime shard. Five contained repetitions per mode on GCC 11.4
+measured these maximum wall times, including the unit shell and containment
+overhead.
+
+| Executable | Normal observation / deadline | ASan/UBSan observation / deadline |
+| --- | ---: | ---: |
+| `testing_contracts` | 0.056 s / 2 s | 0.081 s / 3 s |
+| `testing_probe_contracts` | 0.078 s / 2 s | 0.316 s / 3 s |
+| `testing_async_contracts` | 0.117 s / 4 s | 0.251 s / 5 s |
+
+The async ceilings also allow the fixture's bounded 3-second observer to
+return its own failure before the test is terminated.
+
+The Linux x64 native build and compiler shard also time their self-contained
+oracle executables separately. Five contained GCC 11.4 repetitions found a
+maximum of 0.163 s for compiler intelligence and 0.097 s among the ten
+composition, DI and object-root tests, source formatting and async-finally
+storage. The compiler intelligence budget is 3 s. The other twelve budgets
+are 2 s. These ceilings leave room for scheduler and execution tracing overhead.
+
+The pinned macOS ARM64 reusable workflow runs the checked-out test scripts.
+The macOS test launcher therefore emits the same timing CSV in its CI log,
+bounded by `Native test timings BEGIN` and `Native test timings END` lines.
+
+The two Linux x64 compile-resource-profile consumers each passed in under
+0.01 s in the default, partitioned and conservative-GCC configurations.
+CTest gives each consumer 2 s, independently of the configure and build deadlines.

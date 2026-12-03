@@ -1,4 +1,14 @@
 # shellcheck shell=sh
+run_testing_contract() {
+    contract_budget_file=$1
+    shift
+    contract_deadline=900
+    if [ -f "$contract_budget_file" ]; then
+        IFS= read -r contract_deadline < "$contract_budget_file"
+    fi
+    unit_with_deadline "$contract_deadline" "$@"
+}
+
 case " $fixture_selection " in
     *" all "*|*" testing_library "*)
         executed_fixtures="$executed_fixtures testing_library"
@@ -19,15 +29,19 @@ case " $fixture_selection " in
             unit "testing-library-$testing_mode-build" "$PIPELANG_CMAKE" --build "$testing_build" \
                 --target testing_contracts testing_probe_contracts --parallel 1
             if [ "$testing_mode" = sanitizer ]; then
-                unit testing-library-sanitizer-run /usr/bin/env \
+                run_testing_contract "$testing_build/test-timeouts/testing_contracts.seconds" \
+                    testing-library-sanitizer-run /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$testing_build/testing_contracts"
-                unit testing-probe-library-sanitizer-run /usr/bin/env \
+                run_testing_contract "$testing_build/test-timeouts/testing_probe_contracts.seconds" \
+                    testing-probe-library-sanitizer-run /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$testing_build/testing_probe_contracts"
             else
-                unit testing-library-normal-run "$testing_build/testing_contracts"
-                unit testing-probe-library-normal-run "$testing_build/testing_probe_contracts"
+                run_testing_contract "$testing_build/test-timeouts/testing_contracts.seconds" \
+                    testing-library-normal-run "$testing_build/testing_contracts"
+                run_testing_contract "$testing_build/test-timeouts/testing_probe_contracts.seconds" \
+                    testing-probe-library-normal-run "$testing_build/testing_probe_contracts"
             fi
         done
         ;;
@@ -52,11 +66,13 @@ case " $fixture_selection " in
             unit "testing-async-library-$testing_mode-build" "$PIPELANG_CMAKE" --build "$testing_build" \
                 --target testing_async_contracts --parallel 1
             if [ "$testing_mode" = sanitizer ]; then
-                unit testing-async-library-sanitizer-run /usr/bin/env \
+                run_testing_contract "$testing_build/test-timeouts/testing_async_contracts.seconds" \
+                    testing-async-library-sanitizer-run /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$testing_build/testing_async_contracts"
             else
-                unit testing-async-library-normal-run "$testing_build/testing_async_contracts"
+                run_testing_contract "$testing_build/test-timeouts/testing_async_contracts.seconds" \
+                    testing-async-library-normal-run "$testing_build/testing_async_contracts"
             fi
         done
         ;;

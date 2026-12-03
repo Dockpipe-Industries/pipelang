@@ -80,3 +80,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/profile-policy.json"
 enable_testing()
 add_test(NAME header_consumer COMMAND header_consumer)
 add_test(NAME compiled_consumer COMMAND compiled_consumer)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+    set_tests_properties(header_consumer compiled_consumer PROPERTIES TIMEOUT 2)
+endif()

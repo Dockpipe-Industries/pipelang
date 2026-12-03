@@ -67,6 +67,15 @@ if [ "${1:-}" != --inside ]; then
         PIPELANG_NATIVE_FIXTURE_SELECTION="${PIPELANG_NATIVE_FIXTURE_SELECTION-all}" \
         PIPELANG_CXX_RESOURCE_PROFILE="${PIPELANG_CXX_RESOURCE_PROFILE-system}" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
+    if [ "$PIPELANG_NATIVE_PLATFORM" = macos ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+        timing_report="$PIPELANG_NATIVE_COMPAT_PROOF/native-test-timings.csv"
+        "$PIPELANG_CMAKE" "-DPROOF=$PIPELANG_NATIVE_COMPAT_PROOF" "-DREPORT=$timing_report" \
+            "-DPLATFORM=macOS-$(uname -m)" "-DSHARD=$test_shard" \
+            -P "$platform_directory/native-test-timings.cmake"
+        printf '%s\n' 'Native test timings BEGIN'
+        cat "$timing_report"
+        printf '%s\n' 'Native test timings END'
+    fi
     exit
 fi
 if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
@@ -105,14 +114,7 @@ unit_with_deadline() {
         echo "$unit_name: passed"
         return
     fi
-    if [ "$deadline" -ne 900 ] && [ -f "$prefix.accounting.json" ] && [ -f "$prefix.json" ]; then
-        LC_ALL=C awk -v workload="$unit_name" -v platform="Linux/$(uname -m)" -v limit="$deadline" '
-            /"error": "native process or protocol stream timed out"/ { timed_out = 1 }
-            /"elapsed_s":/ { elapsed = $2; sub(/,$/, "", elapsed) }
-            END { if (timed_out) printf "%s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
-                platform, workload, elapsed, limit }
-        ' "$prefix.accounting.json" "$prefix.json" >&2
-    fi
+    report_native_test_timeout "$deadline" "$unit_name" "$prefix"
     tail -c 6000 "$prefix.output" >&2
     tail -c 3000 "$prefix.launcher.log" >&2
     exit 1

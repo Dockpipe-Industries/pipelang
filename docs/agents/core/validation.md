@@ -352,3 +352,9 @@ and compiled profiles and 4 s with ASan/UBSan. Five repetitions of each test
 and profile with the verified installed SDK on GCC 11.4 measured maxima of
 0.240 s normal and 0.962 s with sanitizers. The DI workflow's CTest log records
 the maximum beside the test output, including when a test times out.
+
+The Linux x64 SDK build runs the generated companion and scalar executables
+with 2 s deadlines. The installed build and five contained replays of each
+executable took at most 0.068 s, including execution tracing. Hosted builds
+report these and the other contained phases as the `toolchain-build` timing
+group, with one elapsed value per phase or test unit.

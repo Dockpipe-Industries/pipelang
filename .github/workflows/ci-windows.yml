@@ -31,6 +31,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Report native build and test timings
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'native-build-timings.csv'
+          cmake "-DPROOF=$env:PIPELANG_NATIVE_TOOLCHAIN_PROOF" "-DREPORT=$report" `
+            '-DPLATFORM=Windows-x64' '-DSHARD=toolchain-build' `
+            -P workflows/test/assets/scripts/native-test-timings.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output 'Native build timings BEGIN'
+          Get-Content -LiteralPath $report
+          Write-Output 'Native build timings END'
       - name: Archive the installed SDK and workflow executables
         id: bundle
         run: |

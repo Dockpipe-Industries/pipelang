@@ -112,7 +112,8 @@ The contained Linux JSON proof has sampled peak and retained disk ceilings of
 384 MiB in normal mode and 2 GiB in sanitizer mode. The earlier job receipts
 sampled up to 259 MiB and 1,410 MiB on the two architectures. Keep the independent
 8 GiB containment cap. Peak disk is the maximum of the containment runner's
-periodic allocation samples. Retained disk is the allocated size after the job.
+initial, periodic and workload-exit allocation samples. Retained disk is the
+allocated size after the job.
 The cgroup account also reports peak memory for generation, build and tests.
 
 The Linux x64 normal workflow enables a resource regression test against its

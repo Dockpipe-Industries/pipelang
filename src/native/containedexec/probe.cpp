@@ -53,6 +53,10 @@ int workload(const std::string& mode, const fs::path& marker) {
         pipelang::contained::churnEstate(marker.parent_path() / "publisher-churn");
         return 0;
     }
+    if (mode == "estate-complete") {
+        atomicWrite(marker.string() + ".allocation", std::string(2U << 20, 'x'));
+        return 0;
+    }
     if (mode == "estate-grow") {
         atomicWrite(marker.parent_path() / "allocation", std::string(2U << 20, 'x'));
     }
@@ -109,7 +113,12 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
         }
         return receipt;
     };
-    unit("normal", true);
+    const auto normal = unit("normal", true);
+    const auto completed = unit("estate-complete", true);
+    const auto initialAllocation = normal.at("allocated_bytes").get<std::uint64_t>();
+    require(completed.at("allocated_bytes").get<std::uint64_t>() >= initialAllocation + (2U << 20)
+            && completed.at("peak_allocated_bytes") >= completed.at("allocated_bytes"),
+        "proof estate did not account for the completed workload allocation");
     unit("estate-scanner", true);
     unit("estate-churn", true);
     const auto error = unit("error", false);

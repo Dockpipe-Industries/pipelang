@@ -263,6 +263,7 @@ int execute(const Request& request, const fs::path& executable) {
                                     monitor, request.output.string() + (request.job ? ".output" : ".manager.output"));
         report["exit"] = result.exit;
         report["outcome"] = result.exit == 0 ? "completed" : "failed";
+        sampleEstate();
         if (!request.job) {
             const auto accounting = parseJson(readFile(request.output.string() + ".accounting.json", 65536));
             group = accounting.at("cgroup").get<std::string>();

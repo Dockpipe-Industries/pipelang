@@ -310,6 +310,18 @@ Intel and Windows x64. Their slowest measured run was 0.698 s.
 [First macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719),
 [repeat macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690).
 
+The same macOS ARM64 matrices covered 75 direct compiler-shard runs. The
+fixture ceilings are 2 s normal and 3 s with sanitizers. Class inheritance was
+the slowest fixture at 0.248 s normal and 0.398 s with sanitizers. The compiler
+intelligence, formatting, and async-finally storage executables use 3 s, 2 s,
+and 2 s, respectively.
+
+The complete paired Linux x64 compiler reports also covered 75 direct runs.
+They use the same ceilings as macOS ARM64, with 5 s for class inheritance
+under sanitizers after a maximum of 1.300 s. The other sanitizer runs were
+at or below 0.127 s. [First Linux x64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat Linux x64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
 ### Test deadline inventory
 
 | Entry point | Test deadline owner | Remaining calibration |

@@ -74,6 +74,9 @@ jobs:
           xcrun --find clang++
           xcrun --sdk macosx --show-sdk-version
           cmake --version
+          # Keep workflow scratch under the Actions runner’s per-job cleanup.
+          scratch=$(mktemp -d "$RUNNER_TEMP/pipelang-scratch.XXXXXXXX")
+          printf 'TMPDIR=%s\n' "$scratch" >> "$GITHUB_ENV"
       - &dockpipe
         name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake

@@ -281,3 +281,9 @@ rendering, numeric-array peak RSS and generated-codec peak RSS. CI exposes
 the measured value and maximum and retains the raw report when a budget fails.
 [First ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
 [repeat ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+A third hosted report on PR head `24f76e7` passed all six ceilings when replayed
+through the budget checker. Median 4 MiB rendering was 17.492 → 4.098 ms, and
+median 1 MiB generated decode was 8.576 → 8.002 ms. The largest installed
+render and decode samples were 4.184 and 8.423 ms, respectively.
+[Third ARM64 measurement](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690/job/143965768258).

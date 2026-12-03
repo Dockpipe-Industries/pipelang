@@ -79,7 +79,10 @@ private:
                 return;
 
             for (auto& pid : children_) {
-                if (pid > 0 && tryReapProcess(pid).finished)
+                if (pid <= 0)
+                    continue;
+                const auto wait = tryReapProcess(pid);
+                if (wait.finished)
                     pid = 0;
             }
             ready_.wait_for(lock, stop, std::chrono::milliseconds(25), [] { return false; });

@@ -80,6 +80,31 @@ std::string metadata(const fs::path& path, std::size_t& indexedBytes) {
     return bytes;
 }
 
+std::map<std::string, Json> installedLibraryReferences(const SourceLibrarySdk& sdk, std::size_t& indexedBytes) {
+    const auto inventory = verifyManifest(sdk.prefix, sdk.manifest, sdk.manifestHash);
+    const auto directory = sdk.manifest.lexically_relative(sdk.prefix).parent_path() / "libraries";
+    std::map<std::string, Json> references;
+    for (const auto& file : inventory.at("files")) {
+        const fs::path descriptorPath = file.at("path").get<std::string>();
+        if (descriptorPath.filename() != "library.json" || descriptorPath.parent_path().parent_path() != directory)
+            continue;
+        const auto bytes = metadata(sdk.prefix / descriptorPath, indexedBytes);
+        require(sha256(bytes) == file.at("sha256"),
+                "installed SDK library descriptor SHA256 mismatch: " + descriptorPath.generic_string());
+        const auto descriptor = parseJson(bytes, models::resourceBudget().indexedBytes);
+        exactObject(descriptor, {"protocol", "name", "version", "source_root", "sources"}, {}, "installed SDK library descriptor");
+        require(descriptor.at("protocol") == "pipelang.source-library.v1",
+                "unsupported installed SDK library descriptor protocol");
+        const auto name = text(descriptor.at("name"), "installed SDK library name", 256);
+        Json reference{{"root", (sdk.prefix / descriptorPath.parent_path()).generic_string()},
+                       {"descriptor", descriptorPath.filename().generic_string()}, {"sha256", file.at("sha256")},
+                       {"name", name}};
+        require(references.emplace(foldedName(name), std::move(reference)).second,
+                "ambiguous installed SDK library identity: " + name);
+    }
+    return references;
+}
+
 struct IndexedSource {
     fs::path path;
     std::string identity;
@@ -89,7 +114,8 @@ struct IndexedSource {
 }
 
 SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& sourceRoot,
-                                  const fs::path& entry, const fs::path& sourceLibraries) {
+                                  const fs::path& entry, const fs::path& sourceLibraries,
+                                  const SourceLibrarySdk& sdk) {
     admitPath(projectRoot, true);
     portablePath(sourceRoot.generic_string());
     portablePath(entry.generic_string());
@@ -129,8 +155,32 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
         require(libraries.is_array() && !libraries.empty() && libraries.size() <= result.budget_.indexedFiles,
                 "source libraries indexed_files resource budget exceeded; configure indexed_files");
         std::map<std::string, Json> orderedLibraries;
-        for (const auto& reference : libraries) {
-            exactObject(reference, {"root", "descriptor", "sha256"}, {}, "source library reference");
+        std::optional<std::map<std::string, Json>> installedReferences;
+        for (const auto& authoredReference : libraries) {
+            auto reference = authoredReference;
+            if (authoredReference.contains("sdk_library")) {
+                exactObject(authoredReference, {"sdk_library", "sdk_manifest_sha256"}, {}, "installed SDK library reference");
+                const auto identity = text(authoredReference.at("sdk_library"), "installed SDK library identity", 256);
+                const auto expectedSdk = text(authoredReference.at("sdk_manifest_sha256"), "source library SDK manifest hash");
+                exactHash(expectedSdk);
+                require(!sdk.prefix.empty() && !sdk.manifest.empty() && !sdk.manifestHash.empty(),
+                        "installed SDK library " + identity + " requires a selected checksum-pinned SDK");
+                require(sdk.manifestHash == expectedSdk,
+                        "installed SDK manifest pin does not match source library " + identity);
+                if (!installedReferences) {
+                    installedReferences = installedLibraryReferences(sdk, indexedBytes);
+                    result.sdk_ = sdk;
+                    result.dependencies_.push_back(sdk.manifest);
+                }
+                const auto found = installedReferences->find(foldedName(identity));
+                require(found != installedReferences->end() && found->second.at("name") == identity,
+                        "installed SDK library is missing: " + identity);
+                reference = found->second;
+                reference.erase("name");
+                reference["sdk_manifest_sha256"] = expectedSdk;
+            } else {
+                exactObject(reference, {"root", "descriptor", "sha256"}, {}, "source library reference");
+            }
             const fs::path root = text(reference.at("root"), "source library root", 4096);
             admitPath(root, true);
             const auto descriptorName = text(reference.at("descriptor"), "source library descriptor", 4096);
@@ -153,6 +203,8 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
                        (character >= '0' && character <= '9') || character == '.' || character == '_' || character == '-';
             }) && name != "." && name != "..", "source library name must be a portable identity");
+            require(!authoredReference.contains("sdk_library") || authoredReference.at("sdk_library") == name,
+                    "installed SDK library identity changed during admission");
             require(orderedLibraries.emplace(foldedName(name), Json{{"reference", reference}, {"descriptor", descriptor}}).second,
                     "duplicate source library name");
             result.dependencies_.push_back(descriptorPath);
@@ -199,6 +251,8 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
             result.libraries_.push_back({{"name", name}, {"version", descriptor.at("version")}, {"root", root.generic_string()},
                 {"source_root", sourceRootName}, {"descriptor", reference.at("descriptor")},
                 {"descriptor_sha256", reference.at("sha256")}});
+            if (reference.contains("sdk_manifest_sha256"))
+                result.libraries_.back()["sdk_manifest_sha256"] = reference.at("sdk_manifest_sha256");
         }
         std::sort(result.dependencies_.begin(), result.dependencies_.end());
         require(std::adjacent_find(result.dependencies_.begin(), result.dependencies_.end()) == result.dependencies_.end(),
@@ -352,6 +406,8 @@ Json SourceProject::receipt() const {
     if (!sourceLibraries_.empty()) {
         result["source_libraries_sha256"] = sourceLibrariesHash_;
         result["source_libraries"] = libraries_;
+        if (!sdk_.manifestHash.empty())
+            result["source_library_sdk_sha256"] = sdk_.manifestHash;
     }
     require(result.dump().size() <= budget_.outputBytes,
             "project receipt output_bytes resource budget exceeded; configure output_bytes");
@@ -377,7 +433,7 @@ Json SourceProject::information() const {
 
 void SourceProject::verifyUnchanged() const {
     const models::ScopedResourceBudget scope(budget_);
-    const auto current = load(projectRoot_, sourceRoot_, entryPath_, sourceLibraries_);
+    const auto current = load(projectRoot_, sourceRoot_, entryPath_, sourceLibraries_, sdk_);
     require(current.dependencies_ == dependencies_ && current.receipt() == receipt(),
             "project index or source inputs changed during compilation");
 }
@@ -387,7 +443,7 @@ Json projectInformation(const fs::path& prefix, const fs::path& manifest,
                         const fs::path& sourceRoot, const fs::path& entry,
                         const fs::path& sourceLibraries) {
     verifyManifest(prefix, manifest, manifestHash);
-    const auto project = SourceProject::load(projectRoot, sourceRoot, entry, sourceLibraries);
+    const auto project = SourceProject::load(projectRoot, sourceRoot, entry, sourceLibraries, {prefix, manifest, manifestHash});
     project.verifyUnchanged();
     verifyManifest(prefix, manifest, manifestHash);
     return project.information();

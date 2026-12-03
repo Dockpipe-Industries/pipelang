@@ -78,7 +78,7 @@ struct ArrayView {
 };
 static_assert(sizeof(ArrayView) == 16);
 
-enum class ArrayOperation : std::int32_t { Create, At, Set };
+enum class ArrayOperation : std::int32_t { Create, At, Set, FromElements };
 
 struct SequenceView {
     std::uint64_t block;

@@ -1797,3 +1797,27 @@ GDB stopped at a mapped `.pipe` source line and read a local variable before
 and after assignment. These are toolchain probes. PipeLang lowering, executable
 linking, runtime ABI and platform execution require separate proof with emitted
 PipeLang programs.
+
+## Typed collection literals
+
+Array and list literals use square brackets and an explicit target type supplied
+by an assignment, a return type, or a parameter with a unique collection type.
+A trailing comma is permitted. The element expressions run once in source order.
+
+```pipelang
+Array<string> arguments = ["--output", "two words", ""];
+Array<string> noArguments = [];
+List<int> readings = [3, 5];
+readings.Add(8);
+```
+
+The result has the same ownership, limits, and operations as an array created
+with `Array<T>.Create` or a list initialized with `List<T>.Empty` and `Add`.
+Use an explicitly typed local to resolve an overloaded call that offers multiple
+collection target types. A `var` initializer alone provides no target.
+
+The runtime-backed direct native executable and hosted initialization paths
+lower literals to the existing owned collection representations. Generated C++
+uses the same checked literals with the model runtime. The restricted scalar
+object and active-host numeric export profiles retain their existing admission
+rules.

@@ -202,7 +202,7 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
     }
     std::optional<SourceProject> project;
     if (!projectRoot.empty()) {
-        project.emplace(SourceProject::load(projectRoot, sourceRoot, entry, sourceLibraries));
+        project.emplace(SourceProject::load(projectRoot, sourceRoot, entry, sourceLibraries, {prefix, manifest, manifestHash}));
         for (const auto& input : planning ? std::vector<fs::path>{} : project->dependencies()) {
             const auto relative = input.lexically_relative(output).generic_string();
             require(input != output && (relative.empty() || relative == ".." || relative.starts_with("../")),

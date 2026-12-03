@@ -2,6 +2,7 @@
 #pragma once
 #include "result.hpp"
 #include "limits.hpp"
+#include <initializer_list>
 #include <cstdint>
 #include <atomic>
 #include <functional>
@@ -246,6 +247,12 @@ template<class T>
 class List {
 public:
     static List Empty() { return {}; }
+    static List fromValues(std::initializer_list<T> values) {
+        List result;
+        for (const auto& value : values)
+            result.add(value);
+        return result;
+    }
     void add(T value) {
         using pipelang::model::validate;
         validate(value);

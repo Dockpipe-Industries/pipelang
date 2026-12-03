@@ -31,17 +31,13 @@ public Class Runner {
         if (!Succeeded(verified))
             return Result<void,string>.Failure("installed SDK verification failed");
 
-        var compile = Array<string>.Create(10, "");
-        compile.Set(0, "--source");
-        compile.Set(1, validSource);
-        compile.Set(2, "--entry");
-        compile.Set(3, "Select.Selection.Select");
-        compile.Set(4, "--target");
-        compile.Set(5, "linux-x64");
-        compile.Set(6, "--llc");
-        compile.Set(7, llc);
-        compile.Set(8, "--output");
-        compile.Set(9, "./select.o");
+        Array<string> compile = [
+            "--source", validSource,
+            "--entry", "Select.Selection.Select",
+            "--target", "linux-x64",
+            "--llc", llc,
+            "--output", "./select.o",
+        ];
         var compiled = Process.Run(compiler, compile, workingDirectory, 5000, 4096, 4096, token);
         if (!Succeeded(compiled))
             return Result<void,string>.Failure("positive object compile failed: " + compiled.stderr.DecodeUtf8());
@@ -54,7 +50,7 @@ public Class Runner {
         if (!Succeeded(Process.Run("/usr/bin/ld", link, workingDirectory, 5000, 4096, 4096, token)))
             return Result<void,string>.Failure("link failed");
 
-        var noArguments = Array<string>.Create(0, "");
+        Array<string> noArguments = [];
         if (!Succeeded(Process.Run(workingDirectory + "/selected tool", noArguments, workingDirectory, 5000, 4096, 4096, token)))
             return Result<void,string>.Failure("linked executable failed");
 
@@ -71,11 +67,8 @@ public Class Runner {
         if (missing.outcome != ProcessOutcome.LaunchFailed || missing.systemError == 0 || missing.stderr.Length != 0)
             return Result<void,string>.Failure("launch failure was reported as a compiler diagnostic");
 
-        var literalArguments = Array<string>.Create(4, "");
-        literalArguments.Set(0, "literal");
-        literalArguments.Set(2, "two words");
-        literalArguments.Set(3, ";$(false)*'&|");
-        var literal = Process.Run(child, literalArguments, workingDirectory, 5000, 128, 128, token);
+        var literal = Process.Run(child, ["literal", "", "two words", ";$(false)*'&|"],
+                                  workingDirectory, 5000, 128, 128, token);
         if (literal.outcome != ProcessOutcome.Exited || literal.exitCode != 127 || literal.cleanupError != 0 ||
             literal.stdout.DecodeUtf8() != "literal-out" || literal.stderr.DecodeUtf8() != "literal-err")
             return Result<void,string>.Failure("literal argv, cwd, environment or exit 127 changed");
@@ -91,7 +84,25 @@ public Class Runner {
         if (timed.outcome != ProcessOutcome.TimedOut || timed.cleanupError != 0)
             return Result<void,string>.Failure("timeout did not return after cleanup");
 
+        Counter counter = new Counter();
+        List<int> counts = [counter.Next(), counter.Next()];
+        Array<int> ordered = [counter.Next(), counter.Next()];
+        List<int> copy = counts;
+        counts.Add(42);
+        if (counts.Count != 3 || counts.At(0) != 1 || counts.At(1) != 2 ||
+            counts.At(2) != 42 || copy.Count != 2 || ordered.At(0) != 3 || ordered.At(1) != 4 || counter.Next() != 5)
+            return Result<void,string>.Failure("list literal ordering or ownership changed");
+
         return Result<void,string>.Success();
+    }
+}
+
+public Class Counter {
+    private int value = 0;
+
+    public int Next() {
+        value = value + 1;
+        return value;
     }
 }
 

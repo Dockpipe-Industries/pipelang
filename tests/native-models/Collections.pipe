@@ -32,7 +32,7 @@ public Class CollectionModel {
     }
 
     public pure bool ArrayCopies() {
-        Array<CollectionValue> original = Array<CollectionValue>.Create(2, CollectionValue(1, "original"));
+        Array<CollectionValue> original = [CollectionValue(1, "original"), CollectionValue(1, "original")];
         Array<CollectionValue> copy = original;
         copy.Set(0, CollectionValue(9, "copy"));
         int total = 0;

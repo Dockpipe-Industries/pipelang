@@ -108,6 +108,20 @@ public:
         return arrays_.import(element, staged, count, total);
     }
 
+    ArrayView arrayFromElements(const OwnedShape& element, std::int64_t count, const void* values)
+    {
+        if (count < 0 || count > static_cast<std::int64_t>(model::maximumListElements))
+            throw model::ExecutionFailure("array size outside admitted range");
+        const auto* words = static_cast<const std::uint64_t*>(values);
+        auto total = NativeArrays::empty();
+        for (std::size_t index = 0; index < static_cast<std::size_t>(count); ++index) {
+            total = model::collections_detail::appendOwnership(total,
+                arrayItemCost(element, words + index * element.words));
+        }
+        return arrays_.import(element, {words, static_cast<std::size_t>(count) * element.words},
+                              static_cast<std::size_t>(count), total);
+    }
+
     void validateFixedArray(const OwnedShape& shape, const void* value) const
     {
         if (shape.kind != OwnedKind::FixedArray)

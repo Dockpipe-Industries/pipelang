@@ -1819,6 +1819,15 @@ private:
     std::string expressionValue(const Expr& value) {
         if (value->kind == "propagate")
             throw Diagnostic("Result propagation must be lowered in its owning callable", value->offset);
+        if (!numericEmission_ && value->kind == "collection_literal") {
+            auto literal = cpp(value->type) + "::fromValues({";
+            for (std::size_t index = 0; index < value->children.size(); ++index) {
+                if (index != 0)
+                    literal += ", ";
+                literal += expression(value->children[index]);
+            }
+            return literal + "})";
+        }
         if (value->resolution == "cancellation_none")
             return "pipelang::model::CancellationToken{}";
         if (value->resolution == "process_run")

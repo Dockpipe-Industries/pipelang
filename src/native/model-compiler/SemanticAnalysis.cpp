@@ -314,7 +314,8 @@ private:
         // Generic arguments, nullable suffixes and substitutions need their own spans.
         const auto& token = tokens_->at(name - 1);
         const auto& target = definition->second;
-        if (token.kind != "identifier" || token.literal != target.at("name"))
+        const auto& targetName = target.at("name").get_ref<const std::string&>();
+        if (token.kind != "identifier" || token.literal != targetName)
             return;
 
         add(token.literal, type, "type-use", token.start, false,

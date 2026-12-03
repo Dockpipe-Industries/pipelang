@@ -202,3 +202,19 @@ Both runs verified the installed SDK before and after testing. The six direct
 native shard JSON commands also passed in both modes. Their normal execution
 traces passed the existing audits. Forced CTest and direct-unit timeouts both
 failed with the workload, platform, mode, elapsed time and maximum.
+
+### Reproduce the matched profile
+
+After a successful installed normal JSON workflow, set
+`PIPELANG_JSON_BASELINE_SOURCE` to a checkout of the comparison revision with
+the same public JSON headers. Keep the installed toolchain and normal JSON
+proof settings. Set `PIPELANG_JSON_PROFILE_PROOF` to a fresh absolute path
+outside the source tree, then run
+`"$DOCKPIPE_BIN" --workflow-file workflows/test/json-profile.config.yml`.
+The baseline archive is compiled with the same release toolchain. Both codec
+drivers link one generated C++ archive from the installed normal build.
+Each sample runs five times, alternating which version runs first. The
+`profile.txt` report identifies the Git revisions, toolchain and fixture and
+archive digests beside the timing and process memory measurements. The normal
+hosted ARM64 JSON job runs this comparison for pull requests that change the
+reader or writer sources and preserve the public JSON headers.

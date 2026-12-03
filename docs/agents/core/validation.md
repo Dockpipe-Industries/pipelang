@@ -178,3 +178,9 @@ assignment order, Qt contexts and bindings, and the settings example.
 The debug and optional language/runtime workflows also invoke contract
 executables directly. Those entry points still use their existing outer
 containment or CTest policies.
+
+Native shard jobs upload a unit timing CSV for each platform, shard and run
+attempt. Use completed samples from the same platform, mode and unit when
+calibrating deadlines. The elapsed values include contained-unit startup and
+teardown. Build, generation and audit receipts remain identifiable by their
+unit names so they can be excluded from runtime deadline calibration.

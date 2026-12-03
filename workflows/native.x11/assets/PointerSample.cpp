@@ -53,7 +53,7 @@ struct Fixture {
     const pthread_t owner = pthread_self();
     std::vector<Call> calls;
     std::unique_ptr<Payload> payload;
-    XEvent event{};
+    XEvent event{.xcookie = {}};
     bool grabbed = false;
     bool cancelled = false;
     bool checkedAcquired = false;

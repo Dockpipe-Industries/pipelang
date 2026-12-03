@@ -310,6 +310,11 @@ Intel and Windows x64. Their slowest measured run was 0.698 s.
 [First macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719),
 [repeat macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690).
 
+The same generic runtime fixtures use 2 s normal and 3 s with ASan/UBSan in
+the Linux x64 linked-runtime profile. The installed-SDK linked run and three
+contained replays produced 104 successful runs, with maxima of 0.190 s normal
+and 0.601 s with sanitizers. Normal executions retain their execution audit.
+
 The same macOS ARM64 matrices covered 75 direct compiler-shard runs. The
 fixture ceilings are 2 s normal and 3 s with sanitizers. Class inheritance was
 the slowest fixture at 0.248 s normal and 0.398 s with sanitizers. The compiler

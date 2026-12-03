@@ -182,6 +182,14 @@ compile_fixture_with_linux_x64_deadlines() {
     compile_fixture_with_deadlines "$@"
 }
 compile_fixture_with_deadlines() {
+    if [ "$runtime_linkage" = linked ]; then
+        shift 2
+        compile_fixture_with_profile_deadlines 900 900 "$@"
+    else
+        compile_fixture_with_profile_deadlines "$@"
+    fi
+}
+compile_fixture_with_profile_deadlines() {
     normal_deadline=$1
     sanitizer_deadline=$2
     shift 2
@@ -193,10 +201,6 @@ compile_fixture_with_deadlines() {
         *" all "*|*" $name "*) ;;
         *) return ;;
     esac
-    if [ "$runtime_linkage" = linked ]; then
-        normal_deadline=900
-        sanitizer_deadline=900
-    fi
     executed_fixtures="$executed_fixtures $name"
     mkdir "$proof/$name-runtime"
     if [ "$runtime_linkage" = linked ]; then

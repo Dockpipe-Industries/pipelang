@@ -121,17 +121,17 @@ case "$runtime_selection" in
     all)
         library_normal_deadline=900
         library_sanitizer_deadline=900
-        case "$libraries_platform" in
-            linux/x86_64|macos/x86_64|macos/arm64)
+        case "$libraries_platform/$runtime_linkage" in
+            linux/x86_64/*|macos/x86_64/header-only|macos/arm64/header-only)
                 library_normal_deadline=2
                 library_sanitizer_deadline=3
                 ;;
         esac
         for fixture in extended_collections parallel_runtime concurrent_runtime synchronization_runtime lazy_task_scope synchronous_host_scope initialization_budget_runtime execution_segments_runtime object_runtime object_transaction bounded_calls_runtime async_finally_runtime; do
-            compile_fixture_with_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
+            compile_fixture_with_profile_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
                 "$fixture" "tests/native-models/$fixture.cpp" "$sdk/include"
         done
-        compile_fixture_with_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
+        compile_fixture_with_profile_deadlines "$library_normal_deadline" "$library_sanitizer_deadline" \
             async_finally_storage_runtime tests/native-models/AsyncFinallyStorageTests.cpp "$sdk/include"
         ;;
     none) ;;

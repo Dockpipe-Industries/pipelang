@@ -50,3 +50,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(testing_probe_contracts PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME testing_probe_contracts COMMAND testing_probe_contracts)
+
+include("../LinuxTestDeadline.cmake")
+pipelang_linux_x64_test_deadline(testing_contracts 2 3)
+pipelang_linux_x64_test_deadline(testing_probe_contracts 2 3)

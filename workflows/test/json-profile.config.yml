@@ -1,0 +1,8 @@
+name: pipelang-json-profile
+description: Compare baseline and installed Linux JSON performance.
+docker_preflight: false
+steps:
+  - id: json-profile
+    kind: host
+    cwd: repo
+    cmd: /bin/sh workflows/test/assets/scripts/json-profile.sh

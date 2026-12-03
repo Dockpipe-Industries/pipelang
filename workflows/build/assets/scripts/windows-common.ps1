@@ -214,8 +214,9 @@ function Get-WindowsBuildContext {
     return [ordered]@{ proof = $proof; build = $build; sdk = (Join-Path $proof 'sdk'); runner = $runner; tools = $tools }
 }
 function Invoke-Unit([string] $Name, [string] $Executable, [string[]] $ToolArguments, [int] $Timeout = 900) {
-    $hasTestDeadline = $Timeout -lt 900 -and $Name -match "-run$"
+    $configuredTimeout = $Timeout
     $Timeout = Get-BoundedTimeout $Timeout
+    $hasTestDeadline = $configuredTimeout -lt 900 -and $Timeout -eq $configuredTimeout
     $prefix = Join-Path $script:Proof "units/$Name"
     $arguments = @('unit', '--output', $prefix, '--estate', $script:Proof, '--timeout', "$Timeout", '--', $Executable) + $ToolArguments
     $previousPreference = $ErrorActionPreference
@@ -235,7 +236,7 @@ function Invoke-Unit([string] $Name, [string] $Executable, [string[]] $ToolArgum
             if ($receipt.error -ceq "native process or protocol stream timed out") {
                 $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
                 $mode = if ($Name.EndsWith("-sanitizer-run")) { "sanitizer" } else { "normal" }
-                throw "Windows/$arch $mode $Name exceeded its test budget (elapsed $($receipt.elapsed_s) s, maximum $Timeout s)"
+                throw "Windows/$arch $mode $Name exceeded its test budget (elapsed $($receipt.elapsed_s) s, maximum $configuredTimeout s)"
             }
         }
         throw "Native unit failed: $Name"

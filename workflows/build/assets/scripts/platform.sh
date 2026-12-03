@@ -65,10 +65,14 @@ report_native_test_timeout() {
     if [ ! -f "$accounting_receipt" ]; then
         accounting_receipt=/dev/null
     fi
-    LC_ALL=C awk -v workload="$2" -v platform="$(uname -s)/$(uname -m)" -v limit="$1" '
+    case "$2" in
+        *-sanitizer-run) test_mode=sanitizer ;;
+        *) test_mode=normal ;;
+    esac
+    LC_ALL=C awk -v workload="$2" -v platform="$(uname -s)/$(uname -m)" -v mode="$test_mode" -v limit="$1" '
         /"error": "native process or protocol stream timed out"/ { timed_out = 1 }
         /"elapsed_s":/ { elapsed = $2; sub(/,$/, "", elapsed) }
-        END { if (timed_out) printf "%s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
-            platform, workload, elapsed, limit }
+        END { if (timed_out) printf "%s %s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
+            platform, mode, workload, elapsed, limit }
     ' "$accounting_receipt" "$3.json" >&2
 }

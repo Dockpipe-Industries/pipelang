@@ -41,5 +41,34 @@ reject_input "$proof/fifo" nonregular file.not_regular
     "$runtime/src/NativeFileInput.cpp" -o "$proof/ownership"
 "$proof/ownership" "$proof/empty" "$proof/first" "$proof/missing"
 
+# The previous accounting admitted this recursive stack with the file scratch omitted.
+cat > "$proof/RecursiveFileRead.pipe" <<'PIPE'
+module NativeProof.FileStack;
+
+public Class App {
+    private static Result<int,string> Read(int remaining, CancellationToken token) {
+        FixedArray<int,500> slots = FixedArray<int,500>.Create(1);
+        if (remaining == 0) {
+            var bytes = try File.ReadBytes("input", 4, token);
+            return Result<int,string>.Success(bytes.Length + slots.At(0));
+        }
+
+        int child = try Read(remaining - 1, token);
+        return Result<int,string>.Success(child + slots.At(0));
+    }
+
+    public static Result<int,string> Run(int remaining, CancellationToken token) {
+        return Read(remaining, token);
+    }
+}
+PIPE
+status=0
+"$sdk/pipelang-objectc" --source "$proof/RecursiveFileRead.pipe" --entry NativeProof.FileStack.App.Run \
+    --runtime --llc "$llc" --output "$proof/recursive-file-read.o" \
+    > "$proof/recursive-file-read.log" 2>&1 || status=$?
+test "$status" -eq 1
+test ! -e "$proof/recursive-file-read.o"
+grep -F "native recursive call chain exceeds the stack storage limit" "$proof/recursive-file-read.log"
+
 sha256sum "$cli" "$sdk/pipelang-objectc" "$sdk/link-sdk.json" "$proof/consumer/Entry.pipe" \
     > "$proof/inputs.sha256"

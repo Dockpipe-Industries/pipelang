@@ -4615,6 +4615,8 @@ private:
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
             2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
         if (function.usesRuntime()) {
+            if (scratch.fileResultWords != 0)
+                stackWords += scratch.fileResultWords + sizeof(native_app_v19::TextView) / sizeof(std::uint64_t);
             // A process invocation stages two text views and one array view.
             if (scratch.processResultWords != 0)
                 stackWords += scratch.processResultWords + 6;

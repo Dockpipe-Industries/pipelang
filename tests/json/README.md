@@ -256,3 +256,7 @@ generation took 1.09 s, C++ compilation took 750.75 s and the test unit took
 377.62 s. The maximum-input test took 218.10 s within its 330 s deadline.
 The C++ build unit peaked at 702 MiB of cgroup memory. Sampled peak and
 retained proof disk were 984 MiB and 903 MiB respectively. [ARM64 sanitizer job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902823048).
+
+The broader Linux ARM64 `libraries-runtime` shard also passed in 35m15s,
+including its directly launched JSON contracts and execution audits.
+[ARM64 libraries-runtime job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902822991).

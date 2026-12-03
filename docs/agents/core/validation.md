@@ -224,3 +224,10 @@ The Linux x64 extended shard applies the same 2 s normal and 3 s ASan/UBSan
 ceilings to its 22 header-only fixtures. Local and hosted repetitions observed
 a maximum of 0.118 s normal and 0.608 s under sanitizers, both in the object
 list-read fixture. [Hosted extended shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988476).
+
+Eight Linux x64 compiler-shard runtime fixtures have matched local GCC 11.4
+and hosted GCC 13.3 timing samples. The seven generic member, static method,
+variable inference, bounded call and member-binding executions use 2 s normal
+and 3 s with ASan/UBSan. Their measured maxima were 0.067 s and 0.108 s.
+The class-inheritance fixture ran in at most 0.256 s normal and 1.300 s under
+sanitizers, so it uses 2 s and 5 s. [Hosted compiler shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988450).

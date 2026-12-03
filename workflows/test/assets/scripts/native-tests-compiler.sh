@@ -5,14 +5,14 @@ for fixture in ClassInheritance ClassModules; do
     unit "$fixture-transport" "$class_oracle" --transport "$sdk/bin/pipelang-modelc" "$proof/class-inheritance/$fixture.request.json" "$proof/class-inheritance/$fixture.actual.json"
     unit "$fixture-verify" "$class_oracle" --verify "$proof/class-inheritance/$fixture.expected.json" "$proof/class-inheritance/$fixture.actual.json"
 done
-compile_fixture class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
+compile_fixture_with_deadlines 2 5 class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
 linux_x64_test_unit 3 compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
 linux_x64_test_unit 2 source-formatting "$build/model-compiler/pipelang-source-formatting-tests"
 
 unit generic-member-generate "$build/model-compiler/pipelang-generic-member-compiler-tests" "$PWD" "$proof/generic-member"
-compile_fixture generic_member_calls tests/native-models/generic_member_calls_runtime.cpp "$proof/generic-member"
-compile_fixture static_methods_objects tests/native-models/static_methods_source.cpp "$proof/generic-member/static-objects"
-compile_fixture static_methods_project tests/native-models/static_methods_source.cpp "$proof/generic-member/static-project" \
+compile_fixture_with_deadlines 2 3 generic_member_calls tests/native-models/generic_member_calls_runtime.cpp "$proof/generic-member"
+compile_fixture_with_deadlines 2 3 static_methods_objects tests/native-models/static_methods_source.cpp "$proof/generic-member/static-objects"
+compile_fixture_with_deadlines 2 3 static_methods_project tests/native-models/static_methods_source.cpp "$proof/generic-member/static-project" \
     -DPIPELANG_STATIC_PROJECT=1
 set -- "$proof/generic-member/static-compiled"/Implementation_*.cpp
 if [ ! -f "$1" ]; then
@@ -22,8 +22,8 @@ fi
 compile_fixture static_methods_compiled tests/native-models/static_methods_source.cpp "$proof/generic-member/static-compiled" \
     -DPIPELANG_STATIC_PROJECT=1 "$@"
 unit var-inference-generate "$build/model-compiler/pipelang-var-inference-compiler-tests" "$PWD" "$proof/var-inference"
-compile_fixture var_inference_objects tests/native-models/var_inference_source.cpp "$proof/var-inference/objects"
-compile_fixture var_inference_project tests/native-models/var_inference_source.cpp "$proof/var-inference/project" \
+compile_fixture_with_deadlines 2 3 var_inference_objects tests/native-models/var_inference_source.cpp "$proof/var-inference/objects"
+compile_fixture_with_deadlines 2 3 var_inference_project tests/native-models/var_inference_source.cpp "$proof/var-inference/project" \
     -DPIPELANG_VAR_PROJECT=1
 set -- "$proof/var-inference/compiled"/Implementation_*.cpp
 if [ ! -f "$1" ]; then
@@ -33,7 +33,7 @@ fi
 compile_fixture var_inference_compiled tests/native-models/var_inference_source.cpp "$proof/var-inference/compiled" \
     -DPIPELANG_VAR_PROJECT=1 "$@"
 unit bounded-calls-generate "$build/model-compiler/pipelang-bounded-calls-compiler-tests" "$PWD" "$proof/bounded-calls"
-compile_fixture bounded_calls_objects tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/objects"
+compile_fixture_with_deadlines 2 3 bounded_calls_objects tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/objects"
 compile_fixture bounded_calls_project tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/project" \
     -DPIPELANG_BOUNDED_PROJECT=1
 # The oracle requires a fresh output directory and emits every declared implementation unit.
@@ -46,7 +46,7 @@ fi
 compile_fixture bounded_calls_compiled tests/native-models/bounded_calls_source.cpp "$proof/bounded-calls/compiled" \
     -DPIPELANG_BOUNDED_PROJECT=1 "$@"
 unit member-bindings-generate "$build/model-compiler/pipelang-member-bindings-compiler-tests" "$PWD" "$proof/member-bindings"
-compile_fixture member_bindings_objects tests/native-models/member_bindings_source.cpp "$proof/member-bindings/objects"
+compile_fixture_with_deadlines 2 3 member_bindings_objects tests/native-models/member_bindings_source.cpp "$proof/member-bindings/objects"
 compile_fixture member_bindings_project tests/native-models/member_bindings_source.cpp "$proof/member-bindings/project" \
     -DPIPELANG_BINDING_PROJECT=1
 # Link every implementation emitted into the fresh compiler-oracle output.

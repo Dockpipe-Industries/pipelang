@@ -1,4 +1,22 @@
 # shellcheck shell=sh
+language_platform="$PIPELANG_NATIVE_PLATFORM/$(uname -m)"
+language_normal_deadline=900
+case "$language_platform" in
+    linux/x86_64|linux/aarch64|macos/x86_64|macos/arm64) language_normal_deadline=2 ;;
+esac
+compile_language_fixture() {
+    language_sanitizer_deadline=900
+    if [ "$language_normal_deadline" -ne 900 ]; then
+        language_sanitizer_deadline=3
+    fi
+    case "$language_platform/$1" in
+        linux/aarch64/fundamentals) language_sanitizer_deadline=20 ;;
+        linux/aarch64/uint32) language_sanitizer_deadline=120 ;;
+        macos/x86_64/uint32) language_sanitizer_deadline=5 ;;
+    esac
+    compile_fixture_with_deadlines "$language_normal_deadline" "$language_sanitizer_deadline" "$@"
+}
+
 unit cxx-resource-profile-contracts "$PIPELANG_CMAKE" \
     "-DSDK_PREFIX=$sdk" "-DSOURCE_ROOT=$PWD" \
     "-DOUTPUT_ROOT=$proof/compile-resource-profile-contracts" \
@@ -14,24 +32,24 @@ done
 for suite in $compat_suites; do
     case "$suite" in
         protocol)
-            compile_fixture_with_deadlines 2 3 semantics tests/native-models/semantics.cpp "$proof/protocol"
-            compile_fixture_with_deadlines 2 3 synchronous-host tests/native-models/synchronous_host.cpp "$proof/protocol"
-            compile_fixture_with_deadlines 2 3 initialization-budget tests/native-models/initialization_budget.cpp "$proof/protocol"
-            compile_fixture_with_deadlines 2 3 list-reads tests/native-models/list_reads.cpp "$proof/protocol"
+            compile_language_fixture semantics tests/native-models/semantics.cpp "$proof/protocol"
+            compile_language_fixture synchronous-host tests/native-models/synchronous_host.cpp "$proof/protocol"
+            compile_language_fixture initialization-budget tests/native-models/initialization_budget.cpp "$proof/protocol"
+            compile_language_fixture list-reads tests/native-models/list_reads.cpp "$proof/protocol"
             ;;
         fundamentals)
-            compile_fixture_with_deadlines 2 3 fundamentals tests/native-models/fundamentals.cpp "$proof/fundamentals"
-            compile_fixture_with_deadlines 2 3 uint32 tests/native-models/uint32.cpp "$proof/fundamentals"
-            compile_fixture_with_deadlines 2 3 uint32-integer-only tests/native-models/uint32_integer_only.cpp "$proof/fundamentals"
+            compile_language_fixture fundamentals tests/native-models/fundamentals.cpp "$proof/fundamentals"
+            compile_language_fixture uint32 tests/native-models/uint32.cpp "$proof/fundamentals"
+            compile_language_fixture uint32-integer-only tests/native-models/uint32_integer_only.cpp "$proof/fundamentals"
             cxx_unit uint32-integer-fast-build -std=c++20 -pthread -Wall -Wextra -Werror -O2 -ffast-math \
                 -I"$sdk/include" -I"$proof/fundamentals" tests/native-models/uint32_integer_only.cpp -o "$proof/uint32-integer-fast"
-            linux_x64_test_unit 2 uint32-integer-fast-run "$proof/uint32-integer-fast"
+            unit_with_deadline "$language_normal_deadline" uint32-integer-fast-run "$proof/uint32-integer-fast"
             unit numeric-guards "$build/sdk-tools/pipelang-extended-tests" \
                 --numeric-guard "$sdk" "$proof/fundamentals/NumericDefaults.hpp"
             ;;
 
-        iteration) compile_fixture_with_deadlines 2 3 iteration tests/native-models/iteration-tests.cpp "$proof/iteration" ;;
-        async-composition) compile_fixture_with_deadlines 2 3 async-composition tests/native-models/async-composition.cpp "$proof/async-composition" ;;
-        failure-cleanup) compile_fixture_with_deadlines 2 3 failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
+        iteration) compile_language_fixture iteration tests/native-models/iteration-tests.cpp "$proof/iteration" ;;
+        async-composition) compile_language_fixture async-composition tests/native-models/async-composition.cpp "$proof/async-composition" ;;
+        failure-cleanup) compile_language_fixture failure-cleanup tests/native-models/failure-cleanup.cpp "$proof/failure-cleanup" ;;
     esac
 done

@@ -238,3 +238,123 @@ were below 0.091 s. The local default GCC build of the async-finally sanitizer
 fixture hit its compiler watchdog under memory pressure. The same local
 translation unit compiled in 40.68 s with the installed conservative GCC
 memory profile, and its runtime contract passed.
+
+The Linux x64 projects shard applies 2 s normal and 3 s ASan/UBSan deadlines
+to 29 runtime executions. Paired local GCC 11.4 and hosted GCC 13.3 runs
+observed maxima of 0.102 s normal and 0.164 s with sanitizers. The project
+generation, compiler and link commands keep their own watchdogs. [Hosted projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902988669).
+
+The Linux ARM64 projects shard uses the same ceilings for its 27 direct test
+runs. Two hosted runs observed maxima of 0.079 s normal and 0.350 s with
+sanitizers. [First Linux ARM64 projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat Linux ARM64 projects shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+Two successful hosted runs of these shards support language and extended deadlines for
+Linux ARM64, macOS Intel and Windows x64. The general fixture ceilings are
+2 s normal and 3 s with ASan/UBSan. Linux ARM64 sanitizer exceptions are
+20 s for fundamentals, 120 s for UInt32 and 10 s for object list reads.
+Their observed maxima were 11.430 s, 71.201 s and 5.572 s, respectively.
+macOS Intel gives UInt32 and object list reads 5 s under sanitizers after
+observed maxima of 1.273 s and 1.017 s. The Windows sanitizer maxima were
+0.536 s for the language group and 0.702 s for extended.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+The Linux ARM64 and macOS Intel compiler shards use 2 s normal and 3 s
+sanitizer ceilings for the direct fixture executions with two completed
+timing receipts. Class inheritance under sanitizers gets 25 s on Linux
+ARM64 and 5 s on macOS Intel after maxima of 14.149 s and 1.793 s. The two
+Linux ARM64 execution-segment DI variants get 6 s under sanitizers after a
+maximum of 2.140 s. Compiler-intelligence and source-formatting tests use
+3 s and 2 s, respectively. The repeat matrix was superseded before the later
+compiler fixtures finished. Their ceilings need a second timing sample.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+The Windows x64 runtime shard uses the two hosted library samples to time its
+direct JSON and Testing runs. JSON executions have a 3 s ceiling, including
+the separately launched aggregate sanitizer cases. The maximal input sanitizer
+case uses 6 s after an observed maximum of 1.842 s. Testing and scoped probes
+use 2 s normal and 5 s with ASan/UBSan, with an observed sanitizer maximum of
+1.015 s. Async Testing uses 4 s normal and 6 s with sanitizers, preserving room
+for its bounded observer. [First Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143907200634),
+[repeat Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940810285).
+
+Two macOS Intel and Linux ARM64 runtime-shard samples also support deadlines
+for the three Testing library executables. macOS Intel's observed maxima were
+0.314 s normal and 0.603 s with sanitizers. It uses the same deadlines as Linux
+x64. Linux ARM64's sanitizer scoped-probe and async maxima were 1.570 s and
+1.789 s. Their ceilings are 5 s and 6 s, with the other limits matching Linux
+x64. macOS Intel's six direct JSON tests use 3 s, with 8 s for the sanitizer
+maximum-input test, whose observed maximum was 2.945 s.
+[First macOS Intel runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143906955909),
+[repeat macOS Intel runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940670788),
+[first Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902822991),
+[repeat Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143937047114).
+
+The Windows x64 compiler and projects shards use paired hosted timings for 86
+direct test runs. The observed maxima were 0.216 s normal and 0.316 s with
+sanitizers, excluding the class-inheritance sanitizer test at 1.067 s. The
+ceilings are 2 s normal and 3 s with sanitizers, with 5 s for that exception.
+Generation, C++ compilation and nested build proofs keep their own watchdogs.
+[First hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat hosted matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+Two macOS ARM64 runs measured maxima of 0.271 s for language fixtures, 0.148 s
+for extended fixtures, 0.102 s for projects and 0.149 s for generic runtime
+fixtures. These tests use 2 s normal and 3 s with ASan/UBSan. The six direct
+JSON contracts use 3 s in either mode after a maximum of 0.696 s. Testing uses
+the same deadlines as macOS Intel after a maximum of 0.163 s. The 26 generic
+runtime runs also use 2 s normal and 3 s with sanitizers on Linux x64, macOS
+Intel and Windows x64. Their slowest measured run was 0.698 s.
+[First macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719),
+[repeat macOS ARM64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47019578690).
+
+The same generic runtime fixtures use 2 s normal and 3 s with ASan/UBSan in
+the Linux x64 linked-runtime profile. The installed-SDK linked run and three
+contained replays produced 104 successful runs, with maxima of 0.190 s normal
+and 0.601 s with sanitizers. Normal executions retain their execution audit.
+
+The same macOS ARM64 matrices covered 75 direct compiler-shard runs. The
+fixture ceilings are 2 s normal and 3 s with sanitizers. Class inheritance was
+the slowest fixture at 0.248 s normal and 0.398 s with sanitizers. The compiler
+intelligence, formatting, and async-finally storage executables use 3 s, 2 s,
+and 2 s, respectively.
+
+The complete paired Linux x64 compiler reports also covered 75 direct runs.
+They use the same ceilings as macOS ARM64, with 5 s for class inheritance
+under sanitizers after a maximum of 1.300 s. The other sanitizer runs were
+at or below 0.127 s. [First Linux x64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332),
+[repeat Linux x64 matrix](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719).
+
+### Test deadline inventory
+
+| Entry point | Test deadline owner | Remaining calibration |
+| --- | --- | --- |
+| `workflows/test` and the hosted native matrix | POSIX and Windows fixture launchers for language, extended, projects, compiler, and libraries-runtime | Remaining platform-specific fixtures, linked-mode fixtures, and tests embedded in compiler oracles |
+| Linux JSON normal and ASan/UBSan jobs | `tests/json` CTest properties for the separate parser, writer, and typed workloads | Repeat measurements for execution resource budgets outside Linux x64 normal |
+| Standalone CTest projects | Each project's test properties, including `tests/testing`, `tests/compile-resource-profile`, native DI and lifecycle, native model views, Qt context and metadata, crypto and file streams, workspace I/O, the C# ABI bridge, and settings examples | Per-mode receipts for the projects and platforms still using a default or an outer watchdog |
+| `workflows/build`, `workflows/check`, and `workflows/release` | Native containment probes, build and package proof steps, and installed-SDK smoke tests | Per-test ceilings for nested proof commands that currently share a stage deadline |
+| `workflows/native.debug`, `workflows/context.check`, `workflows/di.check`, and `workflows/foundation.check` | The qualification workflow and any CTest project it runs | Runtime ceilings for individual checks currently sharing a watchdog with generation, compilation, linking, or debugger setup |
+| `workflows/crypto.build`, `workflows/sqlite.build`, and `workflows/tls.build` | Optional dependency qualification and its installed-consumer tests | Separate calibrated deadlines for consumer and upstream test execution where the workflow includes them |
+
+Use successful timing receipts from the owning platform and mode when adding a
+ceiling. Keep build watchdogs and whole-job deadlines in their owning workflows.
+
+Standalone Linux x64 CTest gives Qt binding metadata and assignment order 2 s
+in the normal profile. Assignment order uses 3 s with ASan/UBSan. Five runs
+per workload and mode on GCC 11.4 produced maxima of 0.055 s for Qt metadata
+and 0.065 s normal and 0.066 s with sanitizers for assignment order. The
+assignment fixture used the verified installed SDK in both modes.
+
+The six standalone Linux x64 DI and lifecycle tests use 2 s in the header-only
+and compiled profiles and 4 s with ASan/UBSan. Five repetitions of each test
+and profile with the verified installed SDK on GCC 11.4 measured maxima of
+0.240 s normal and 0.962 s with sanitizers. The DI workflow's CTest log records
+the maximum beside the test output, including when a test times out.
+
+The Linux x64 SDK build runs the generated companion and scalar executables
+with 2 s deadlines. The installed build and five contained replays of each
+executable took at most 0.068 s, including execution tracing. Hosted builds
+report these and the other contained phases as the `toolchain-build` timing
+group, with one elapsed value per phase or test unit.

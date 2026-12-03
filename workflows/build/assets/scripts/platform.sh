@@ -58,13 +58,21 @@ linux_x64_test_unit() {
 }
 
 report_native_test_timeout() {
-    if [ "$1" -eq 900 ] || [ ! -f "$3.accounting.json" ] || [ ! -f "$3.json" ]; then
+    if [ "$1" -eq 900 ] || [ ! -f "$3.json" ]; then
         return 0
     fi
-    LC_ALL=C awk -v workload="$2" -v platform="Linux/$(uname -m)" -v limit="$1" '
+    accounting_receipt="$3.accounting.json"
+    if [ ! -f "$accounting_receipt" ]; then
+        accounting_receipt=/dev/null
+    fi
+    case "$2" in
+        *-sanitizer-run) test_mode=sanitizer ;;
+        *) test_mode=normal ;;
+    esac
+    LC_ALL=C awk -v workload="$2" -v platform="$(uname -s)/$(uname -m)" -v mode="$test_mode" -v limit="$1" '
         /"error": "native process or protocol stream timed out"/ { timed_out = 1 }
         /"elapsed_s":/ { elapsed = $2; sub(/,$/, "", elapsed) }
-        END { if (timed_out) printf "%s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
-            platform, workload, elapsed, limit }
-    ' "$3.accounting.json" "$3.json" >&2
+        END { if (timed_out) printf "%s %s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
+            platform, mode, workload, elapsed, limit }
+    ' "$accounting_receipt" "$3.json" >&2
 }

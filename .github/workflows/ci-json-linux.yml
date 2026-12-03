@@ -120,8 +120,13 @@ jobs:
           export PIPELANG_JSON_PROFILE_PROOF="$RUNNER_TEMP/pipelang-json-profile"
           "$DOCKPIPE_BIN" --workflow-file workflows/test/json-profile.config.yml
           echo "available=true" >> "$GITHUB_OUTPUT"
-      - name: Upload the matched ARM64 measurement
+      - name: Enforce hosted ARM64 JSON performance budgets
         if: steps.arm64-profile.outputs.available == 'true'
+        env:
+          PIPELANG_JSON_PROFILE_REPORT: ${{ runner.temp }}/pipelang-json-profile/profile.txt
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/test/json-arm64-profile-budget.config.yml'
+      - name: Upload the matched ARM64 measurement
+        if: always() && steps.arm64-profile.outputs.available == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: json-profile-arm64-${{ github.run_attempt }}

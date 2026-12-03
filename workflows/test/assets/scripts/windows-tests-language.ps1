@@ -23,21 +23,21 @@ foreach ($suite in $suites) {
         continue
     }
     $fixture = $fixtures[$suite]
-    Compile-SelectedFixture $fixture[0] (Join-Path $script:SourceRoot "tests/native-models/$($fixture[1])") (Join-Path $proof $suite) $sdk $tools
+    Compile-SelectedFixture $fixture[0] (Join-Path $script:SourceRoot "tests/native-models/$($fixture[1])") (Join-Path $proof $suite) $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
     if ($suite -eq 'fundamentals') {
         $generated = Join-Path $proof 'fundamentals'
-        Compile-SelectedFixture 'uint32' (Join-Path $script:SourceRoot 'tests/native-models/uint32.cpp') $generated $sdk $tools
-        Compile-SelectedFixture 'uint32-integer-only' (Join-Path $script:SourceRoot 'tests/native-models/uint32_integer_only.cpp') $generated $sdk $tools
+        Compile-SelectedFixture 'uint32' (Join-Path $script:SourceRoot 'tests/native-models/uint32.cpp') $generated $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
+        Compile-SelectedFixture 'uint32-integer-only' (Join-Path $script:SourceRoot 'tests/native-models/uint32_integer_only.cpp') $generated $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
         $fast = Join-Path $proof 'uint32-integer-fast.exe'
         Invoke-CxxUnit 'uint32-integer-fast-build' $tools @('-std=c++20', '-pthread', '-Wall', '-Wextra', '-Werror',
             '-O2', '-static', '-ffast-math', "-I$sdk/include", "-I$generated",
             (Join-Path $script:SourceRoot 'tests/native-models/uint32_integer_only.cpp'), '-o', $fast)
-        Invoke-Unit 'uint32-integer-fast-run' $fast @()
+        Invoke-Unit 'uint32-integer-fast-run' $fast @() -Timeout 2
     }
     if ($suite -eq 'protocol') {
-        Compile-SelectedFixture 'synchronous-host' (Join-Path $script:SourceRoot 'tests/native-models/synchronous_host.cpp') (Join-Path $proof $suite) $sdk $tools
-        Compile-SelectedFixture 'initialization-budget' (Join-Path $script:SourceRoot 'tests/native-models/initialization_budget.cpp') (Join-Path $proof $suite) $sdk $tools
-        Compile-SelectedFixture 'list-reads' (Join-Path $script:SourceRoot 'tests/native-models/list_reads.cpp') (Join-Path $proof $suite) $sdk $tools
+        Compile-SelectedFixture 'synchronous-host' (Join-Path $script:SourceRoot 'tests/native-models/synchronous_host.cpp') (Join-Path $proof $suite) $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
+        Compile-SelectedFixture 'initialization-budget' (Join-Path $script:SourceRoot 'tests/native-models/initialization_budget.cpp') (Join-Path $proof $suite) $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
+        Compile-SelectedFixture 'list-reads' (Join-Path $script:SourceRoot 'tests/native-models/list_reads.cpp') (Join-Path $proof $suite) $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
     }
 }
 if ($suites -contains 'fundamentals') {

@@ -42,5 +42,5 @@ endif()
 enable_testing()
 add_test(NAME testing_async_contracts COMMAND testing_async_contracts)
 
-include("../LinuxTestDeadline.cmake")
-pipelang_linux_x64_test_deadline(testing_async_contracts 4 5)
+include("../TestingDeadline.cmake")
+pipelang_testing_deadline(testing_async_contracts 4 5 6)

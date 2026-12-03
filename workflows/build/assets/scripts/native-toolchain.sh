@@ -114,11 +114,11 @@ unit operation-tests "$build/legacy-compiler/pipelang-operation-tests" "$proof/o
 unit companion-tests "$build/sdk-tools/pipelang-companion-tests" "$PWD" "$proof/sdk" "$proof/companion-tests"
 unit companion-generated-build "$PIPELANG_CXX" -std=c++17 -Wall -Wextra -Werror -O2 \
     -I"$proof/companion-tests" "$proof/companion-tests/emitted_probe.cpp" -o "$proof/companion-tests/emitted-probe"
-unit companion-generated-run "$proof/companion-tests/emitted-probe"
+linux_x64_test_unit 2 companion-generated-run "$proof/companion-tests/emitted-probe"
 unit scalar-tests "$build/scalar-compiler/pipelang-scalar-tests" "$PWD" "$proof/sdk" "$proof/scalar-tests"
 unit scalar-generated-build "$PIPELANG_CXX" -std=c++17 -Wall -Wextra -Werror -O2 \
     "$proof/scalar-tests/generated/runtime.cpp" -o "$proof/scalar-tests/generated/runtime-test"
-unit scalar-generated-run "$proof/scalar-tests/generated/runtime-test"
+linux_x64_test_unit 2 scalar-generated-run "$proof/scalar-tests/generated/runtime-test"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_NATIVE_TRACE_EXEC:-0}" = 1 ]; then
     PIPELANG_NATIVE_TRACE_EXEC=0
     for trace in "$proof"/units/*.exec; do

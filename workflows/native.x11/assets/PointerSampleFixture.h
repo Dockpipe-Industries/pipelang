@@ -19,6 +19,9 @@ typedef struct {
 #define PROOF_CANCELLED 3
 #define PROOF_UNGRAB_FAILED 4
 #define PROOF_MALFORMED_EVENT 5
+#define PROOF_FOCUS_LOST 6
+#define PROOF_ESCAPE 7
+#define PROOF_WINDOW_CLOSED 8
 
 int ProofIsCancelled(Display* display);
 int x11_pointer_sample(pthread_t owner, Display* display, Window window, int xiOpcode, XEvent* event, ProofMotion* motion)

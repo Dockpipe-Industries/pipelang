@@ -183,6 +183,10 @@ public:
                     import.successOperator = current().literal;
                     advance();
                     import.successValue = expression();
+                } else if (import.releases && take("identifies")) {
+                    expect("(");
+                    import.resourceKey = identifier();
+                    expect(")");
                 }
                 result.imports.push_back(std::move(import));
             }
@@ -587,8 +591,13 @@ private:
         Statement result;
         result.offset = current().start;
         if (cInteropSyntax_ && take("using")) {
-            result.kind = "native_using";
+            const bool lease = take("lease");
+            result.kind = lease ? "native_lease" : "native_using";
             expect("(");
+            if (lease) {
+                result.name = identifier();
+                expect(",");
+            }
             result.initialization.push_back(simpleStatement(")", false));
             result.body = block();
             expect("finally");

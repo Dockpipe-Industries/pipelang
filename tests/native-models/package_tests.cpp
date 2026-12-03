@@ -1,11 +1,44 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../../src/native/sdk-tools/package.hpp"
+#include <array>
 #include <iostream>
 #include "windows_junction.hpp"
 
 namespace {
 using namespace pipelang::tools;
 Json cases = Json::array();
+
+void testHashes(const fs::path& output) {
+    struct Vector {
+        const char* name;
+        std::string input;
+        const char* digest;
+    };
+
+    std::string binary;
+    for (unsigned value = 0; value < 256; ++value)
+        binary.push_back(static_cast<char>(value));
+
+    const std::array vectors{
+        Vector{"empty", "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        Vector{"55-bytes", std::string(55, 'a'), "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"},
+        Vector{"56-bytes", std::string(56, 'a'), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"},
+        Vector{"63-bytes", std::string(63, 'a'), "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"},
+        Vector{"64-bytes", std::string(64, 'a'), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"},
+        Vector{"65-bytes", std::string(65, 'a'), "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"},
+        Vector{"binary", binary, "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"},
+        Vector{"million-a", std::string(1000000, 'a'), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"},
+    };
+
+    for (const auto& vector : vectors) {
+        const auto path = output / "sha256" / vector.name;
+        atomicWrite(path, vector.input);
+        require(sha256(vector.input) == vector.digest, "SHA256 memory vector differs: " + path.string());
+        require(fileHash(path) == vector.digest, "SHA256 file vector differs: " + path.string());
+        cases.push_back({{"id", std::string("sha256/") + vector.name}, {"outcome", "passed"}});
+    }
+}
+
 template<class Action>
 void refuses(const std::string& name, Action action) {
     bool refused = false;
@@ -118,6 +151,7 @@ int main(int argc, char** argv) {
         const fs::path output = argv[1];
         require(output.is_absolute() && !fs::exists(output), "package proof must be fresh and absolute");
         fs::create_directories(output);
+        testHashes(output);
         test(output);
         std::cout << cases.size() << " C++ package cases passed\n";
         return 0;

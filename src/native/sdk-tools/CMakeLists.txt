@@ -16,6 +16,7 @@ option(PIPELANG_BUILD_NATIVE_OBJECT_PROOF "Include the PipeLang native object co
 if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
     add_executable(pipelang-objectc
         ../model-compiler/native-ir/ApplicationLink.cpp
+        ../model-compiler/native-ir/CInteropObject.cpp
         ../model-compiler/native-ir/ObjectMain.cpp
         ../model-compiler/native-ir/ScalarLowering.cpp
         ../model-compiler/native-ir/LlvmIrEmitter.cpp

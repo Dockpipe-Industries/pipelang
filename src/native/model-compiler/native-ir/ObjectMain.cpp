@@ -2,6 +2,7 @@
 #include "ScalarFunction.hpp"
 #include "Target.hpp"
 #include "ApplicationLink.hpp"
+#include "CInteropObject.hpp"
 #include "../composition.hpp"
 #include "../CompositionPlanner.hpp"
 #include "../CompositionFactoryProfile.hpp"
@@ -63,7 +64,11 @@ int main(int argc, char** argv)
             "installed source libraries require --source-libraries, --sdk-prefix, --sdk-manifest and --sdk-manifest-sha256 together");
         const auto entry = arguments.take("--entry");
         const fs::path output = arguments.take("--output");
-        const fs::path requestedLlc = arguments.take("--llc");
+        const fs::path cInteropCxx = arguments.optional("--c-interop-cxx");
+        const auto cInteropIncludes = arguments.repeated("--c-interop-include");
+        const auto cInteropSymbol = arguments.optional("--c-interop-symbol");
+        const bool cInterop = !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
+        const fs::path requestedLlc = cInterop ? arguments.optional("--llc") : arguments.take("--llc");
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
@@ -114,6 +119,29 @@ int main(int argc, char** argv)
                 "native object output for " + targetName + " must use " + std::string(target.extension));
         }
         tools::require(profile == "debug" || profile == "release", "native profile must be debug or release");
+        if (cInterop) {
+            tools::require(cInteropCxx.is_absolute() && !cInteropSymbol.empty(),
+                "C interop requires an absolute --c-interop-cxx and --c-interop-symbol");
+            requirePublicSymbol(cInteropSymbol, "--c-interop-symbol");
+            tools::require(targetName == "linux-x64" && models::native_ir::hostTargetName() == "linux-x64" &&
+                !sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
+                modelExports.empty() && !runtime && !sourceTrace && requestedLlc.empty() &&
+                numericSymbols.empty() && numericEnvironments.empty() && hostSymbol.empty() &&
+                hostConstructor.empty() && hostComposition.empty() && hostMethods.empty() &&
+                !exposeSnapshot && !allowMultipleTasks && !exposeObjectReferences,
+                "C interop requires a standalone source and host Linux x64 relocatable object");
+            tools::require(fs::weakly_canonical(sourceFile) != fs::weakly_canonical(output),
+                "C interop output cannot overwrite the source");
+            auto& fragment = standalone.emplace_back();
+            fragment.path = sourceFile.filename().string();
+            fragment.source = tools::readFile(sourceFile, 64U << 10);
+            const auto object = models::native_ir::compileCInteropObject(fragment.source, entry,
+                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes);
+            tools::require(tools::readFile(sourceFile, 64U << 10) == fragment.source,
+                "native source changed during compilation");
+            tools::atomicWrite(fs::absolute(output), object);
+            return 0;
+        }
         tools::require(numericSymbols.size() <= 1, "duplicate argument --numeric-symbol");
         const bool numeric = !numericSymbols.empty();
         tools::require(numericEnvironments.size() <= 1, "duplicate argument --native-numeric-environment");

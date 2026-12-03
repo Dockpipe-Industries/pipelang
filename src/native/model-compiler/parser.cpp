@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "CInteropSyntax.hpp"
 
 #include <cctype>
 #include <charconv>
@@ -111,6 +112,102 @@ public:
         }
         return result;
     }
+    CInteropSource cInterop() {
+        cInteropSyntax_ = true;
+        CInteropSource result;
+        auto header = moduleHeader();
+        if (header.module.empty() || !header.imports.empty())
+            fail("C interop requires an explicit module without PipeLang imports");
+        expect("extern");
+        expect("C");
+        expect("{");
+        while (!take("}")) {
+            if (take("include")) {
+                if (current().kind != "text")
+                    fail("expected a quoted C header path");
+                result.headers.push_back(current().literal);
+                advance();
+            } else if (take("opaque")) {
+                result.opaqueTypes.push_back(identifier());
+            } else if (take("layout")) {
+                CInteropLayout layout{};
+                layout.offset = current().start;
+                layout.name = identifier();
+                expect("(");
+                layout.size = cInteropExtent(4096);
+                expect(",");
+                layout.alignment = cInteropExtent(64);
+                expect(")");
+                expect("{");
+                while (!take("}")) {
+                    CInteropField field{};
+                    field.declaration.offset = current().start;
+                    field.declaration.type = type();
+                    field.declaration.name = identifier();
+                    expect("=");
+                    field.byteOffset = cInteropExtent(4096);
+                    expect(";");
+                    layout.fields.push_back(std::move(field));
+                }
+                result.layouts.push_back(std::move(layout));
+                continue;
+            } else if (take("constant")) {
+                const auto offset = current().start;
+                auto constantType = type();
+                result.constants.push_back(Field{std::move(constantType), identifier(), true, offset});
+            } else {
+                CInteropImport import;
+                if (take("acquire"))
+                    import.release = identifier();
+                else
+                    import.releases = take("release");
+                auto& method = import.declaration;
+                method.offset = current().start;
+                method.result = type();
+                method.name = identifier();
+                expect("(");
+                if (!take(")")) {
+                    do {
+                        const auto offset = current().start;
+                        auto parameterType = type();
+                        method.parameters.push_back(Field{std::move(parameterType), identifier(), true, offset});
+                        if (method.parameters.size() > parameterLimit_)
+                            fail("C import parameter limit exceeded");
+                    } while (take(","));
+                    expect(")");
+                }
+                if (!import.release.empty()) {
+                    expect("succeeds");
+                    if (!is("==") && !is("!="))
+                        fail("C acquisition status requires == or !=");
+                    import.successOperator = current().literal;
+                    advance();
+                    import.successValue = expression();
+                }
+                result.imports.push_back(std::move(import));
+            }
+            expect(";");
+        }
+
+        result.program = program();
+        if (!result.program.module.empty() || !result.program.imports.empty())
+            fail("C interop module and imports must precede the C declarations");
+        result.program.module = std::move(header.module);
+        return result;
+    }
+
+    std::size_t cInteropExtent(std::size_t limit) {
+        if (current().kind != "integer")
+            fail("expected a C interop size, alignment or offset literal");
+        std::size_t result = 0;
+        const auto& literal = current().literal;
+        const auto parsed = std::from_chars(literal.data(), literal.data() + literal.size(), result);
+        if (parsed.ec != std::errc{} || parsed.ptr != literal.data() + literal.size() || result > limit)
+            fail("C interop size, alignment or offset exceeds its limit");
+        advance();
+        return result;
+    }
+
     Program program() {
         auto result = moduleHeader();
         while (!atEnd()) {
@@ -489,6 +586,32 @@ private:
         DepthGuard depthGuard{statementDepth_};
         Statement result;
         result.offset = current().start;
+        if (cInteropSyntax_ && take("using")) {
+            result.kind = "native_using";
+            expect("(");
+            result.initialization.push_back(simpleStatement(")", false));
+            result.body = block();
+            expect("finally");
+            result.cleanup = block();
+            return result;
+        }
+        if (cInteropSyntax_ && take("borrow")) {
+            result.kind = "native_borrow";
+            expect("(");
+            result.type = type();
+            result.name = identifier();
+            expect("=");
+            result.expression = expression();
+            if (result.type.name == "View") {
+                expect(",");
+                result.target = expression();
+                expect(",");
+                result.type.fixedExtent = cInteropExtent(4096);
+            }
+            expect(")");
+            result.body = block();
+            return result;
+        }
         if (take("lock")) {
             result.kind = "lock";
             expect("(");
@@ -823,6 +946,7 @@ private:
     }
     std::vector<native::Token> tokens_;
     bool objectSyntax_ = false;
+    bool cInteropSyntax_ = false;
     std::size_t parameterLimit_ = 32;
     bool projectSyntax_ = false;
     std::size_t memberLimit_ = authoredMemberLimit;
@@ -858,6 +982,14 @@ Program parse(const std::string& source, bool objectSyntax, std::size_t paramete
 
 Program parseGeneratedJsonCodec(const std::string& source) {
     return parseWithLimits(source, true, 32, true, jsonCodecMemberLimit, jsonCodecTypeNestingLimit);
+}
+
+CInteropSource parseCInterop(const std::string& source) {
+    constexpr std::size_t maximumTokens = 8192;
+    auto lexed = native::lex(source, native::NumericSyntax::Binary64, maximumTokens);
+    if (lexed.failure)
+        throw Diagnostic(lexed.failure->message, lexed.failure->start);
+    return Parser(std::move(lexed.tokens), true, 32, false).cInterop();
 }
 
 std::string moduleIdentityFromStem(const std::string& stem) {

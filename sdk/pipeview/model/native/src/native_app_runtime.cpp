@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include "NativeParallel.hpp"
+#include "NativeFileInput.hpp"
 #include "NativeProcess.hpp"
 
 #include <array>
@@ -2313,6 +2314,33 @@ extern "C" void pipelang_native_v19_leave_source_call(void* opaque) noexcept
 extern "C" std::int32_t pipelang_native_v19_charge(void* opaque, std::uint64_t count) noexcept
 {
     return invokeOperation(opaque, [count](RuntimeFrame& frame) { frame.budget.chargeSteps(count); });
+}
+
+extern "C" std::int32_t pipelang_native_v19_file_read(void* opaque, const TextView* path,
+    std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        ResultHeader header;
+        ByteView bytes;
+    };
+    static_assert(sizeof(ResultFields) == sizeof(ResultHeader) + sizeof(ByteView));
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+        if (token)
+            cancellation = CancellationToken::combine(std::move(cancellation), *token);
+
+        const auto result = readFileBytes(borrowText(path), maximumBytes, cancellation);
+        ResultFields fields{{ResultTag::Success, {}}, {}};
+        if (result.is_success()) {
+            fields.bytes = frame.lists.bytes().append({}, NativeBytes::borrowed(NativeBytes::asText(result.value().values())),
+                frame.segment.protectedByteBlocks());
+        } else {
+            fields.header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
+            fields.header.error = frame.textStorage.retainError(result.error());
+        }
+        std::memcpy(output, &fields, sizeof(fields));
+    });
 }
 
 extern "C" std::int32_t pipelang_native_v19_process_run(void* opaque, const TextView* executable,

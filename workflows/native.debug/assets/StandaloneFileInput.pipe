@@ -1,0 +1,26 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.StandaloneFileInput;
+
+public Class App {
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Length != 3)
+            return Result<int,string>.Failure("expected two input paths and an input mode");
+
+        string path = arguments.At(0);
+        string mode = arguments.At(2);
+        if (mode == "oversized" || mode == "nonregular") {
+            int limit = mode == "oversized" ? 3 : 4;
+            var unexpected = try File.ReadBytes(path, limit, token);
+            return Result<int,string>.Failure("unexpected read of " + string.FromInt(unexpected.Length) + " bytes");
+        }
+
+        var first = try File.ReadBytes(path, 4, token);
+        var rejected = File.ReadBytes(path, 3, token);
+        if (!rejected.IsFailure || rejected.Error != "file.input_limit")
+            return Result<int,string>.Failure("expected a typed input limit failure");
+        var second = try File.ReadBytes(arguments.At(1), 4, token);
+        if (first.DecodeUtf8() != "pipe" || second.DecodeUtf8() != "sdk")
+            return Result<int,string>.Failure("reads must produce independent owned byte buffers");
+        return Result<int,string>.Success(first.Length + second.Length);
+    }
+}

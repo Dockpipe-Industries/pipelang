@@ -765,6 +765,29 @@ The M6 steps used the repository's CMake build and SDK packaging tools in bounde
 Review terminal sessions. The full declared macOS build and release workflows
 have additional assertions beyond these sessions.
 
+## Bounded file input
+
+A direct-native project can call `File.ReadBytes(path, maximumBytes, token)`.
+It returns `Result<ByteBuffer,string>`. On success the caller owns the
+bytes, and the runtime has already closed the file. The limit is inclusive,
+between zero and the SDK's 1 MiB `ByteBuffer` ceiling. Files larger than the
+limit return `file.input_limit` with no partial value. An EOF probe detects
+growth beyond the limit.
+
+The caller supplies the path. Relative paths resolve from the process working
+directory. The POSIX implementation accepts regular files, refuses a symbolic
+link in the final path component, and otherwise uses the process's filesystem
+permissions and ordinary parent-directory resolution. Other failures are
+`file.invalid_path`, `file.invalid_limit`, `file.open_failed`, `file.stat_failed`,
+`file.not_regular`, and `file.read_failed`. Windows returns `file.unsupported`.
+
+The read checks the explicit token and the active task's cancellation.
+Cancellation observed at the read boundary returns
+`Cancelled("file.cancelled")` and releases the file. Cancellation is
+cooperative between OS operations, so a supervising process can still impose an
+independent timeout. Use the read from ordinary effectful code outside
+constructors and parallel workers.
+
 ## Native executables in CMake
 
 The installed `pipelang build` command forwards source, target, and link

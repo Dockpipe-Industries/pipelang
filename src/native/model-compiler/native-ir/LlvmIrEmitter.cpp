@@ -465,6 +465,10 @@ private:
         emitHostScratch(scratch);
         emitTextScratch(scratch);
         emitByteScratch(scratch);
+        if (scratch.fileResultWords != 0) {
+            output_ << "  %filePath = alloca %pipe.text\n"
+                       "  %fileResult = alloca [" << scratch.fileResultWords << " x i64], align 8\n";
+        }
         if (scratch.processResultWords != 0) {
             output_ << "  %processExecutable = alloca %pipe.text\n"
                        "  %processDirectory = alloca %pipe.text\n"
@@ -2424,6 +2428,20 @@ private:
         output_ << '\n';
     }
 
+    void emitInstruction(const FileReadCall& call, std::size_t offset)
+    {
+        const auto status = runtimeCalls_++;
+        output_ << "  store %pipe.text " << operandName(call.path) << ", ptr %filePath\n"
+                << "  %status" << status << " = call i32 @pipelang_native_v19_file_read(ptr %runtime"
+                << ", ptr %filePath, i64 " << operandName(call.maximumBytes)
+                << ", ptr " << operandName(call.cancellation) << ", ptr %fileResult)";
+        checkRuntimeStatus(status, offset);
+        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+                << ", ptr %fileResult";
+        location(offset);
+        output_ << '\n';
+    }
+
     void emitInstruction(const ProcessCall& call, std::size_t offset)
     {
         const auto& arguments = call.arguments;
@@ -3489,6 +3507,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_hosted_uint32(ptr, i32, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
+               << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_run(ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_initialization_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"

@@ -21,6 +21,7 @@ package="$prefix/$libdir/cmake/PipeLangModel"
 /usr/bin/cmake --install "$build" --prefix "$prefix" --component PipeLangNativeExecutable
 install -m 0644 "$build/PipeLangModelConfig.cmake" "$build/PipeLangModelConfigVersion.cmake" "$package/"
 install -D -m 0755 "$build/sdk-tools/pipelang-sdk-tool" "$prefix/$bindir/pipelang-sdk-tool"
+install -D -m 0755 "$build/legacy-compiler/pipelang" "$prefix/$bindir/pipelang"
 object_compiler="$datadir/pipelang-model/native-application/pipelang-objectc"
 install -D -m 0755 "$build/sdk-tools/pipelang-objectc" "$prefix/$object_compiler"
 printf '%s\n' "$package" > "$prefix/package-directory"

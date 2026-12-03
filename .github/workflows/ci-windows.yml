@@ -73,9 +73,24 @@ jobs:
       - name: Test through DockPipe
         env:
           PIPELANG_NATIVE_TEST_SHARD: ${{ matrix.shard }}
+          PIPELANG_NATIVE_COMPAT_PROOF: ${{ runner.temp }}/pipelang-native-tests
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Report native test timings
+        if: always()
+        run: |
+          cmake "-DPROOF=$env:RUNNER_TEMP/pipelang-native-tests" "-DREPORT=$env:RUNNER_TEMP/native-test-timings.csv" `
+            "-DPLATFORM=Windows-x64" "-DSHARD=${{ matrix.shard }}" `
+            -P workflows/test/assets/scripts/native-test-timings.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload native test timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-timings-windows-2022-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-test-timings.csv
+          retention-days: 7
   package:
     needs: build
     runs-on: windows-2022

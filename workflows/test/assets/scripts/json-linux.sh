@@ -39,6 +39,8 @@ if [ "${1:-}" != --inside ]; then
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_JSON_TEST_MODE="$mode" PIPELANG_CXX_RESOURCE_PROFILE="$profile" \
         sh "$0" --inside "$workspace"
+    "$PIPELANG_CMAKE" "-DJSON_PROOF=$workspace" "-DJSON_ARCH=$(uname -m)" "-DJSON_MODE=$mode" \
+        -P "$script_directory/json-proof-budget.cmake"
     cat "$workspace/test.output"
     exit
 fi
@@ -51,6 +53,15 @@ unit() {
     shift
     if ! "$runner" unit --output "$proof/$name" --estate "$proof" --timeout 900 -- \
         "$@" > "$proof/$name.launcher.log" 2>&1; then
+        if [ "$name" = test ] && [ -f "$proof/$name.output" ]; then
+            LC_ALL=C awk -v platform="Linux/$(uname -m)" -v mode="$mode" '
+                /Test timeout computed to be:/ { maximum = $NF }
+                /\*\*\*Timeout[[:space:]]/ {
+                    printf "%s %s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
+                        platform, mode, $4, $(NF - 1), maximum
+                }
+            ' "$proof/$name.output" >&2
+        fi
         tail -c 6000 "$proof/$name.output" >&2
         tail -c 3000 "$proof/$name.launcher.log" >&2
         exit 1
@@ -59,13 +70,20 @@ unit() {
 
 digest=$(sha256sum "$manifest" | cut -d' ' -f1)
 unit sdk-verify "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$digest"
+resource_regression=OFF
+if [ "$mode" = normal ] && [ "$(uname -m)" = x86_64 ]; then
+    resource_regression=ON
+fi
+
 unit configure "$PIPELANG_CMAKE" -S "$PWD/tests/json" -B "$build" \
     "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_CXX_COMPILER=$PIPELANG_CXX" \
+    "-DPIPELANG_JSON_RESOURCE_REGRESSION=$resource_regression" \
     "-DPipeLangModel_CXX_RESOURCE_PROFILE=$profile" \
     -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG' \
     "-DPIPELANG_JSON_SANITIZERS=$sanitizers"
+unit generate "$PIPELANG_CMAKE" --build "$build" --target json_model_generate --parallel 1
 unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
 unit test /usr/bin/env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-    /usr/bin/ctest --test-dir "$build" --output-on-failure --no-tests=error --output-junit "$proof/results.xml"
+    /usr/bin/ctest --test-dir "$build" --parallel 1 --verbose --no-tests=error --output-junit "$proof/results.xml"
 unit sdk-verify-after "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$digest"

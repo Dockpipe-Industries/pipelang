@@ -41,6 +41,14 @@ if(PIPELANG_JSON_SANITIZERS)
     if(NOT DEFINED PipeLangModel_JSON_READER_SOURCE_DIRECTORY)
         message(FATAL_ERROR "Selected SDK does not provide immutable native JSON reader sources")
     endif()
+    set(sanitizer_debug -g)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # Keep function and line information for sanitizer stacks. Full local
+        # variable debug records increased time and memory in generated C++.
+        set(sanitizer_debug -g1)
+    endif()
+    set(sanitizer_compile_options
+        -O1 "${sanitizer_debug}" -fsanitize=address,undefined -fno-omit-frame-pointer)
 
     set(json_sources "${PipeLangModel_JSON_READER_SOURCE_DIRECTORY}")
     file(SHA256 "${json_sources}/third_party/nlohmann/json.hpp" json_header_sha256)
@@ -55,8 +63,7 @@ if(PIPELANG_JSON_SANITIZERS)
         PRIVATE "${json_sources}/third_party")
     target_compile_features(json_instrumented_reader PUBLIC cxx_std_20)
     set_target_properties(json_instrumented_reader PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    target_compile_options(json_instrumented_reader PRIVATE
-        -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(json_instrumented_reader PRIVATE ${sanitizer_compile_options})
     target_link_options(json_instrumented_reader INTERFACE -fsanitize=address,undefined)
     _pipelang_model_resolve_cxx_resource_profile(resource_profile resource_response resource_digest resource_dependency)
     _pipelang_model_apply_cxx_resource_profile(json_instrumented_reader
@@ -66,7 +73,7 @@ if(PIPELANG_JSON_SANITIZERS)
     endif()
     set(json_reader json_instrumented_reader)
 
-    target_compile_options(json_model INTERFACE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(json_model INTERFACE ${sanitizer_compile_options})
     target_link_options(json_model INTERFACE -fsanitize=address,undefined)
 endif()
 
@@ -99,7 +106,7 @@ foreach(target IN ITEMS json_native_contracts json_maximum_input_contracts json_
         json_value_render_contracts json_document_writer_contracts json_wire_input_contracts)
     target_link_libraries(${target} PRIVATE "${json_reader}")
     if(PIPELANG_JSON_SANITIZERS)
-        target_compile_options(${target} PRIVATE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_compile_options(${target} PRIVATE ${sanitizer_compile_options})
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
 endforeach()
@@ -113,23 +120,52 @@ foreach(target IN ITEMS json_contracts json_native_contracts json_maximum_input_
     endif()
 endforeach()
 enable_testing()
-add_test(NAME json_contracts COMMAND json_contracts)
-add_test(NAME json_typed_codec_contracts COMMAND json_typed_codec_contracts)
-add_test(NAME json_native_contracts COMMAND json_native_contracts)
-add_test(NAME json_maximum_input_contracts COMMAND json_maximum_input_contracts)
 
-add_test(NAME json_string_index_contracts COMMAND json_string_index_contracts)
-add_test(NAME json_string_index_source_contracts COMMAND json_string_index_source_contracts)
+# Linux CI timings and headroom are recorded in README.md.
+function(add_json_contract target normal_seconds sanitizer_seconds arm64_sanitizer_seconds)
+    add_test(NAME "${target}" COMMAND "${target}" ${ARGN})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+            AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|aarch64|arm64)$")
+        if(NOT PIPELANG_JSON_SANITIZERS)
+            set(seconds "${normal_seconds}")
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+            set(seconds "${arm64_sanitizer_seconds}")
+        else()
+            set(seconds "${sanitizer_seconds}")
+        endif()
+        set_tests_properties("${target}" PROPERTIES TIMEOUT "${seconds}")
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/test-timeouts/${target}.seconds"
+            CONTENT "${seconds}\n")
+    endif()
+endfunction()
 
-add_test(NAME json_value_render_contracts COMMAND json_value_render_contracts)
-add_test(NAME json_value_render_source_contracts COMMAND json_value_render_source_contracts)
-
-add_test(NAME json_document_writer_contracts COMMAND json_document_writer_contracts)
-add_test(NAME json_document_writer_source_contracts COMMAND json_document_writer_source_contracts
+#                                             normal  x64 ASan  ARM64 ASan
+add_json_contract(json_contracts                   3         8        120)
+add_json_contract(json_typed_codec_contracts       3         3          5)
+add_json_contract(json_native_contracts            3         3         25)
+add_json_contract(json_maximum_input_contracts      3         8        330)
+add_json_contract(json_string_index_contracts      3         3         90)
+add_json_contract(json_string_index_source_contracts 3       3          8)
+add_json_contract(json_value_render_contracts      3         3         40)
+add_json_contract(json_value_render_source_contracts 3       3          5)
+add_json_contract(json_document_writer_contracts   3         3          5)
+add_json_contract(json_document_writer_source_contracts 3    3          5
     "${CMAKE_CURRENT_BINARY_DIR}/json-document-writer-source-out.json")
+add_json_contract(json_wire_input_contracts        3         3          5)
+add_json_contract(json_wire_source_contracts       3         3          5)
 
-add_test(NAME json_wire_input_contracts COMMAND json_wire_input_contracts)
-add_test(NAME json_wire_source_contracts COMMAND json_wire_source_contracts)
+option(PIPELANG_JSON_RESOURCE_REGRESSION "Run the calibrated Linux x64 release JSON resource workloads" OFF)
+if(PIPELANG_JSON_RESOURCE_REGRESSION)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$"
+            OR PIPELANG_JSON_SANITIZERS OR NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+        message(FATAL_ERROR "JSON resource regression workloads require the Linux x64 normal release profile")
+    endif()
+    add_executable(json_resource_regression ResourceRegression.cpp)
+    target_compile_features(json_resource_regression PRIVATE cxx_std_20)
+    target_link_libraries(json_resource_regression PRIVATE PipeLang::JsonReader)
+    add_json_contract(json_resource_regression 3 3 5 "${CMAKE_CURRENT_BINARY_DIR}/net-201-control.json")
+    set_tests_properties(json_resource_regression PROPERTIES LABELS "json;json-native-library;json-resource-boundary")
+endif()
 
 # The direct native application ABI is validated by workflows/native.debug.
 # These labels describe the installed CMake consumer's own test boundaries.

@@ -41,3 +41,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 enable_testing()
 add_test(NAME testing_async_contracts COMMAND testing_async_contracts)
+
+include("../LinuxTestDeadline.cmake")
+pipelang_linux_x64_test_deadline(testing_async_contracts 4 5)

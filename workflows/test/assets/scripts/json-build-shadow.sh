@@ -18,6 +18,7 @@ fingerprint() {
     dpkg-query -W -f='${binary:Package}\t${Version}\n' | LC_ALL=C sort
     git ls-files -z -- tests/json workflows/test/json.config.yml \
         workflows/test/assets/scripts/json-linux.sh workflows/test/assets/scripts/json-build-shadow.sh \
+        workflows/test/assets/scripts/json-proof-budget.cmake \
         workflows/build/assets/scripts/platform.sh tooling/bootstrap-dockpipe.cmake \
         .github/workflows/ci.yml .github/workflows/ci-posix.yml .github/workflows/ci-json-linux.yml |
         xargs -0 -r sha256sum

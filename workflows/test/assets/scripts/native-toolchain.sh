@@ -67,6 +67,15 @@ if [ "${1:-}" != --inside ]; then
         PIPELANG_NATIVE_FIXTURE_SELECTION="${PIPELANG_NATIVE_FIXTURE_SELECTION-all}" \
         PIPELANG_CXX_RESOURCE_PROFILE="${PIPELANG_CXX_RESOURCE_PROFILE-system}" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
+    if [ "$PIPELANG_NATIVE_PLATFORM" = macos ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+        timing_report="$PIPELANG_NATIVE_COMPAT_PROOF/native-test-timings.csv"
+        "$PIPELANG_CMAKE" "-DPROOF=$PIPELANG_NATIVE_COMPAT_PROOF" "-DREPORT=$timing_report" \
+            "-DPLATFORM=macOS-$(uname -m)" "-DSHARD=$test_shard" \
+            -P "$platform_directory/native-test-timings.cmake"
+        printf '%s\n' 'Native test timings BEGIN'
+        cat "$timing_report"
+        printf '%s\n' 'Native test timings END'
+    fi
     exit
 fi
 if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
@@ -81,6 +90,11 @@ expected=$(sha256sum "$manifest" | cut -d' ' -f1)
 mkdir "$proof/units"
 printf '%s\n' "$test_shard" > "$proof/test-shard.txt"
 unit() {
+    unit_with_deadline 900 "$@"
+}
+unit_with_deadline() {
+    deadline=$1
+    shift
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
@@ -96,10 +110,11 @@ unit() {
             set -- /bin/sh "$platform_directory/../../../build/assets/scripts/trace-executions.sh" "$prefix.exec" "$@"
            fi ;;
     esac
-    if "$runner" unit --output "$prefix" --estate "$proof" --timeout 900 -- "$@" > "$prefix.launcher.log" 2>&1; then
+    if "$runner" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
         echo "$unit_name: passed"
         return
     fi
+    report_native_test_timeout "$deadline" "$unit_name" "$prefix"
     tail -c 6000 "$prefix.output" >&2
     tail -c 3000 "$prefix.launcher.log" >&2
     exit 1
@@ -156,6 +171,12 @@ if [ "$runtime_linkage" = linked ]; then
     done
 fi
 compile_fixture() {
+    compile_fixture_with_deadlines 900 900 "$@"
+}
+compile_fixture_with_deadlines() {
+    normal_deadline=$1
+    sanitizer_deadline=$2
+    shift 2
     name=$1
     source=$2
     generated=$3
@@ -164,6 +185,10 @@ compile_fixture() {
         *" all "*|*" $name "*) ;;
         *) return ;;
     esac
+    if [ "$runtime_linkage" = linked ]; then
+        normal_deadline=900
+        sanitizer_deadline=900
+    fi
     executed_fixtures="$executed_fixtures $name"
     mkdir "$proof/$name-runtime"
     if [ "$runtime_linkage" = linked ]; then
@@ -174,7 +199,7 @@ compile_fixture() {
         cxx_unit "$name-build" -std=c++20 -pthread -Wall -Wextra -Werror -O2 \
             -I"$sdk/include" -I"$generated" "$source" "$@" -o "$proof/$name-runtime/test"
     fi
-    unit "$name-run" "$proof/$name-runtime/test"
+    linux_x64_test_unit "$normal_deadline" "$name-run" "$proof/$name-runtime/test"
     if [ "$runtime_linkage" = linked ]; then
         cxx_unit "$name-sanitizer-build" -std=c++20 -pthread -Wall -Wextra -Werror -O1 -g1 \
             -fsanitize=address,undefined -fno-omit-frame-pointer -DPIPELANG_MODEL_LINKED_RUNTIME=1 \
@@ -185,7 +210,7 @@ compile_fixture() {
             -fsanitize=address,undefined -fno-omit-frame-pointer -I"$sdk/include" -I"$generated" \
             "$source" "$@" -o "$proof/$name-runtime/test-sanitized"
     fi
-    unit "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+    linux_x64_test_unit "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$proof/$name-runtime/test-sanitized"
 }
 case "$test_shard" in

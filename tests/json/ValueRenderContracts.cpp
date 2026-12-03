@@ -83,7 +83,9 @@ void fragmentsAndCancellation() {
 
     received = 0;
     refuse([&] { reader.render(root, {text.size() - 16}, collect); }, "json.render.byte_limit");
-    require(received != 0 && received < text.size(), "bounded failure leaves only earlier fragments");
+    constexpr std::size_t fragmentBytes = 4096;
+    require(received == (text.size() - 16) / fragmentBytes * fragmentBytes,
+            "bounded failure leaves every complete fragment before the limit");
 
     received = 0;
     const auto bytes = reader.render(root, {text.size()}, collect);

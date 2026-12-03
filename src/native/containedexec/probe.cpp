@@ -3,10 +3,13 @@
 namespace pipelang::contained {
 void probeEstate(const std::filesystem::path& output);
 void churnEstate(const std::filesystem::path& root);
+std::uint64_t probeFileAllocation(const std::filesystem::path& path);
 }
 #include <chrono>
 #include <csignal>
+#include <cstring>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <thread>
 #ifndef _WIN32
@@ -40,6 +43,15 @@ void assertLimits(bool coordinator) {
             counter(aggregate / "memory.swap.max") == 0 &&
             counter(aggregate / "pids.max") == 384, "probe found incorrect aggregate limits");
 }
+void writeEstatePayload(const fs::path& path) {
+    std::string payload(2U << 20, '\0');
+    std::mt19937 generator(0x5a71eU);
+    for (std::size_t offset = 0; offset < payload.size(); offset += sizeof(std::uint32_t)) {
+        const std::uint32_t word = generator();
+        std::memcpy(payload.data() + offset, &word, sizeof(word));
+    }
+    atomicWrite(path, payload);
+}
 int workload(const std::string& mode, const fs::path& marker) {
     assertLimits(false);
     atomicWrite(marker, "verified workload started\n");
@@ -53,8 +65,12 @@ int workload(const std::string& mode, const fs::path& marker) {
         pipelang::contained::churnEstate(marker.parent_path() / "publisher-churn");
         return 0;
     }
+    if (mode == "estate-complete") {
+        writeEstatePayload(marker.string() + ".allocation");
+        return 0;
+    }
     if (mode == "estate-grow") {
-        atomicWrite(marker.parent_path() / "allocation", std::string(2U << 20, 'x'));
+        writeEstatePayload(marker.parent_path() / "allocation");
     }
     if (mode == "error")
         return 17;
@@ -109,7 +125,14 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
         }
         return receipt;
     };
-    unit("normal", true);
+    const auto normal = unit("normal", true);
+    const auto completed = unit("estate-complete", true);
+    const auto initialAllocation = normal.at("allocated_bytes").get<std::uint64_t>();
+    const auto payloadAllocation = pipelang::contained::probeFileAllocation(output / "estate-complete.marker.allocation");
+    require(payloadAllocation > 0
+            && completed.at("allocated_bytes").get<std::uint64_t>() >= initialAllocation + payloadAllocation
+            && completed.at("peak_allocated_bytes") >= completed.at("allocated_bytes"),
+        "proof estate did not account for the completed workload allocation");
     unit("estate-scanner", true);
     unit("estate-churn", true);
     const auto error = unit("error", false);

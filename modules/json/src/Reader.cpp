@@ -253,8 +253,9 @@ struct Tree {
     std::pmr::monotonic_buffer_resource memory;
     std::pmr::deque<Node> nodes;
 
+    // Objects allocated from the arena initialize their own storage.
     explicit Tree(std::size_t retainedBytes)
-        : storage(std::make_unique<std::byte[]>(retainedBytes)),
+        : storage(std::make_unique_for_overwrite<std::byte[]>(retainedBytes)),
           memory(storage.get(), retainedBytes, std::pmr::null_memory_resource()), nodes(&memory) {}
 };
 

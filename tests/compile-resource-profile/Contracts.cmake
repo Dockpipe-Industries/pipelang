@@ -188,12 +188,12 @@ configure(default unset unset success)
 verify_commands("${OUTPUT_ROOT}/default build" system)
 run(default-build "${CMAKE_COMMAND}" -E env --unset=PIPELANG_CXX_RESOURCE_PROFILE
     "${CMAKE_COMMAND}" --build "${OUTPUT_ROOT}/default build" --config Release --parallel 1)
-run(default-run "${ctest_command}" --test-dir "${OUTPUT_ROOT}/default build" -C Release --output-on-failure)
+run(default-run "${ctest_command}" --test-dir "${OUTPUT_ROOT}/default build" -C Release --verbose)
 configure(partitioned unset unset success -DPIPELANG_PROFILE_TEST_PARTITIONED=ON -DCMAKE_UNITY_BUILD=OFF)
 verify_commands("${OUTPUT_ROOT}/partitioned build" system)
 run(partitioned-build "${CMAKE_COMMAND}" -E env --unset=PIPELANG_CXX_RESOURCE_PROFILE
     "${CMAKE_COMMAND}" --build "${OUTPUT_ROOT}/partitioned build" --config Release --parallel 1)
-run(partitioned-run "${ctest_command}" --test-dir "${OUTPUT_ROOT}/partitioned build" -C Release --output-on-failure)
+run(partitioned-run "${ctest_command}" --test-dir "${OUTPUT_ROOT}/partitioned build" -C Release --verbose)
 configure(batch-target-opt-out unset unset success -DPIPELANG_PROFILE_TEST_DISABLE_BATCH=ON)
 verify_commands("${OUTPUT_ROOT}/batch-target-opt-out build" system)
 configure(batch-header-refused unset unset "BATCH_IMPLEMENTATIONS requires COMPILATION COMPILED"

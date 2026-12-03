@@ -55,16 +55,22 @@ DOCKPIPE_EVENT_LOG="$proof/operation-events.jsonl"
 export DOCKPIPE_EVENT_LOG
 mkdir "$proof/units"
 unit() {
+    unit_with_deadline 900 "$@"
+}
+unit_with_deadline() {
+    deadline=$1
+    shift
     name=$1
     shift
     prefix="$proof/units/$name"
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_NATIVE_TRACE_EXEC:-0}" = 1 ]; then
         set -- /bin/sh "$platform_directory/trace-executions.sh" "$prefix.exec" "$@"
     fi
-    if "$runner" unit --output "$prefix" --estate "$proof" --timeout 900 -- "$@" > "$prefix.launcher.log" 2>&1; then
+    if "$runner" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
         echo "$name: passed"
         return
     fi
+    report_native_test_timeout "$deadline" "$name" "$prefix"
     tail -c 6000 "$prefix.output" >&2
     tail -c 3000 "$prefix.launcher.log" >&2
     exit 1
@@ -90,16 +96,16 @@ unit inventory "$proof/sdk/bin/pipelang-sdk-tool" inventory --source-root "$PWD"
 unit sdk-tests "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/sdk" "$proof/sdk-tests"
 unit resource-budget-tests "$build/sdk-tools/pipelang-resource-budget-tests" "$proof/resource-budget-tests"
 unit resource-budget-sdk-tests "$build/sdk-tools/pipelang-resource-budget-tests" --sdk "$proof/sdk" "$proof/resource-budget-sdk-tests"
-unit composition-planner-tests "$build/sdk-tools/pipelang-composition-planner-tests"
-unit composition-lifecycle-tests "$build/sdk-tools/pipelang-composition-lifecycle-tests"
+linux_x64_test_unit 2 composition-planner-tests "$build/sdk-tools/pipelang-composition-planner-tests"
+linux_x64_test_unit 2 composition-lifecycle-tests "$build/sdk-tools/pipelang-composition-lifecycle-tests"
 unit composition-sdk-tests "$build/sdk-tools/pipelang-composition-sdk-tests" "$proof/sdk" "$proof/composition-sdk-tests"
-unit composition-factory-profile-tests "$build/sdk-tools/pipelang-composition-factory-profile-tests"
-unit di-scope-tests "$build/sdk-tools/pipelang-di-scope-tests"
-unit di-execution-tests "$build/sdk-tools/pipelang-di-execution-tests"
+linux_x64_test_unit 2 composition-factory-profile-tests "$build/sdk-tools/pipelang-composition-factory-profile-tests"
+linux_x64_test_unit 2 di-scope-tests "$build/sdk-tools/pipelang-di-scope-tests"
+linux_x64_test_unit 2 di-execution-tests "$build/sdk-tools/pipelang-di-execution-tests"
 for lifecycle_test in ResourceJournal AsyncScopeExecution TaskGroupRuntime OrdinaryExecutionAllocation; do
-    unit "di-$lifecycle_test-tests" "$build/sdk-tools/pipelang-di-$lifecycle_test-tests"
+    linux_x64_test_unit 2 "di-$lifecycle_test-tests" "$build/sdk-tools/pipelang-di-$lifecycle_test-tests"
 done
-unit object-root-set-tests "$build/sdk-tools/pipelang-object-root-set-tests"
+linux_x64_test_unit 2 object-root-set-tests "$build/sdk-tools/pipelang-object-root-set-tests"
 unit package-tests "$build/sdk-tools/pipelang-package-tests" "$proof/package-tests"
 unit legacy-compiler-tests "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-compiler-tests" "$proof/sdk/bin/pipelang-native"
 unit materialize-tests "$build/legacy-compiler/pipelang-materialize-tests" "$proof/materialize-tests" "$proof/sdk/bin/pipelang-native"

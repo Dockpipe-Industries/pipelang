@@ -94,6 +94,39 @@ jobs:
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/json.config.yml
+      - name: Select the matched ARM64 baseline
+        if: inputs.architecture == 'aarch64' && matrix.mode == 'normal' && github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .pipelang-json-baseline
+          sparse-checkout: modules/json
+          persist-credentials: false
+      - name: Measure changed JSON reader and writer code on ARM64
+        id: arm64-profile
+        if: inputs.architecture == 'aarch64' && matrix.mode == 'normal' && github.event_name == 'pull_request'
+        run: |
+          baseline="$GITHUB_WORKSPACE/.pipelang-json-baseline"
+          if diff -qr "$baseline/modules/json/src" modules/json/src; then
+            exit 0
+          else
+            test "$?" -eq 1
+          fi
+          if ! diff -qr "$baseline/modules/json/include" modules/json/include; then
+            echo "The matched archive benchmark requires compatible JSON headers"
+            exit 0
+          fi
+          export PIPELANG_JSON_BASELINE_SOURCE="$baseline"
+          export PIPELANG_JSON_PROFILE_PROOF="$RUNNER_TEMP/pipelang-json-profile"
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/json-profile.config.yml
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Upload the matched ARM64 measurement
+        if: steps.arm64-profile.outputs.available == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: json-profile-arm64-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pipelang-json-profile/profile.txt
+          retention-days: 7
       - name: Seal the successful JSON build as a candidate
         if: inputs.shadow && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.candidate.outputs.cache-hit != 'true' && steps.fingerprint.outcome == 'success'
         id: seal

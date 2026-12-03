@@ -124,9 +124,23 @@ jobs:
       - name: Test through DockPipe
         env:
           PIPELANG_NATIVE_TEST_SHARD: ${{ matrix.shard }}
+          PIPELANG_NATIVE_COMPAT_PROOF: ${{ runner.temp }}/pipelang-native-tests
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+      - name: Report native test timings
+        if: always()
+        run: |
+          cmake "-DPROOF=$RUNNER_TEMP/pipelang-native-tests" "-DREPORT=$RUNNER_TEMP/native-test-timings.csv" \
+            "-DPLATFORM=${{ runner.os }}-${{ inputs.architecture }}" "-DSHARD=${{ matrix.shard }}" \
+            -P workflows/test/assets/scripts/native-test-timings.cmake
+      - name: Upload native test timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-timings-${{ inputs.runner }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-test-timings.csv
+          retention-days: 7
   json:
     if: inputs.json
     needs: build

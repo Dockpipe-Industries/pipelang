@@ -47,3 +47,24 @@ run_native_job() {
         return "$native_job_result"
     fi
 }
+
+linux_x64_test_unit() {
+    test_deadline=$1
+    shift
+    if [ "$PIPELANG_NATIVE_PLATFORM" != linux ] || [ "$(uname -m)" != x86_64 ]; then
+        test_deadline=900
+    fi
+    unit_with_deadline "$test_deadline" "$@"
+}
+
+report_native_test_timeout() {
+    if [ "$1" -eq 900 ] || [ ! -f "$3.accounting.json" ] || [ ! -f "$3.json" ]; then
+        return 0
+    fi
+    LC_ALL=C awk -v workload="$2" -v platform="Linux/$(uname -m)" -v limit="$1" '
+        /"error": "native process or protocol stream timed out"/ { timed_out = 1 }
+        /"elapsed_s":/ { elapsed = $2; sub(/,$/, "", elapsed) }
+        END { if (timed_out) printf "%s %s exceeded its test budget (elapsed %s s, maximum %s s)\n",
+            platform, workload, elapsed, limit }
+    ' "$3.accounting.json" "$3.json" >&2
+}

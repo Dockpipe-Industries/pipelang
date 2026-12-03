@@ -263,3 +263,15 @@ use 2 s normal and 5 s with ASan/UBSan, with an observed sanitizer maximum of
 1.015 s. Async Testing uses 4 s normal and 6 s with sanitizers, preserving room
 for its bounded observer. [First Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143907200634),
 [repeat Windows runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940810285).
+
+Two macOS Intel and Linux ARM64 runtime-shard samples also support deadlines
+for the three Testing library executables. macOS Intel's observed maxima were
+0.314 s normal and 0.603 s with sanitizers. It uses the same deadlines as Linux
+x64. Linux ARM64's sanitizer scoped-probe and async maxima were 1.570 s and
+1.789 s. Their ceilings are 5 s and 6 s, with the other limits matching Linux
+x64. macOS Intel's six direct JSON tests use 3 s, with 8 s for the sanitizer
+maximum-input test, whose observed maximum was 2.945 s.
+[First macOS Intel runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143906955909),
+[repeat macOS Intel runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143940670788),
+[first Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47001253332/job/143902822991),
+[repeat Linux ARM64 runtime shard](https://github.com/Dockpipe-Industries/pipelang/actions/runs/47010966719/job/143937047114).

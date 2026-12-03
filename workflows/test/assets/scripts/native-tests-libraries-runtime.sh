@@ -101,6 +101,11 @@ case " $fixture_selection " in
                 json_deadline=900
                 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
                     IFS= read -r json_deadline < "$json_build/test-timeouts/$json_test.seconds"
+                elif [ "$PIPELANG_NATIVE_PLATFORM" = macos ] && [ "$(uname -m)" = x86_64 ]; then
+                    json_deadline=3
+                    if [ "$json_mode" = sanitizer ] && [ "$json_test" = json_maximum_input_contracts ]; then
+                        json_deadline=8
+                    fi
                 fi
                 unit_with_deadline "$json_deadline" "json-library-$json_test-$json_mode-run" /usr/bin/env \
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \

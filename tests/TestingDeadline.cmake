@@ -1,6 +1,9 @@
 # Record the same measured deadline in CTest and the direct native shard.
-function(pipelang_linux_x64_test_deadline name normal_seconds sanitizer_seconds)
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+function(pipelang_testing_deadline name normal_seconds sanitizer_seconds arm64_sanitizer_seconds)
+    set(platform "${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}")
+    if(platform MATCHES "^Linux/(aarch64|arm64)$")
+        set(sanitizer_seconds "${arm64_sanitizer_seconds}")
+    elseif(NOT platform MATCHES "^(Linux|Darwin)/(x86_64|amd64)$")
         return()
     endif()
     if(PIPELANG_TESTING_SANITIZERS)

@@ -87,11 +87,11 @@ continues to support its distinct `extern C` grammar and resource scopes.
 ## Qualification
 
 The Linux x64 native debug workflow's `native-installed-binding` unit builds a
-fixture provider against the installed ABI header, then builds and runs two
+fixture provider against the installed ABI header, then builds and runs
 source-only executables using the installed CLI. It checks binary and scalar
 round trips, reply ownership, typed failure, malformed lengths, foreign-thread
-poll rejection, and cancellation after entry followed by cleanup and a new
-call. The existing launcher accepts `--cancel-body-after-ms=MS` on Linux when
+poll rejection, reply ownership across async suspension, and cancellation
+after entry followed by cleanup and a new call. The existing launcher accepts `--cancel-body-after-ms=MS` on Linux when
 the entry accepts a body token. The test requires the provider's specific
 cancellation result to distinguish in-flight cancellation from rejection
 before entry. The unit also checks that invalid dependency inputs leave the

@@ -75,6 +75,8 @@ test "$("$app")" = 0
 cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
 test "$("$proof/cancel" --cancel-body-after-ms=150)" = 0
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
+test "$("$proof/async" --require-two-suspensions)" = 0
 
 expect_rejection() {
     local name=$1 problem=$2

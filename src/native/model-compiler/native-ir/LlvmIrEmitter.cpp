@@ -475,6 +475,10 @@ private:
                        "  %processArguments = alloca [2 x i64], align 8\n"
                        "  %processResult = alloca [" << scratch.processResultWords << " x i64], align 8\n";
         }
+        if (scratch.tcpResultWords != 0) {
+            output_ << "  %tcpBytes = alloca %pipe.bytes\n"
+                       "  %tcpResult = alloca [" << scratch.tcpResultWords << " x i64], align 8\n";
+        }
         if (scratch.byteFieldWrites)
             output_ << "  %byteField = alloca %pipe.bytes\n";
         if (scratch.recordFieldWords != 0)
@@ -2462,6 +2466,29 @@ private:
         output_ << '\n';
     }
 
+    void emitInstruction(const TcpCall& call, std::size_t offset)
+    {
+        const auto status = runtimeCalls_++;
+        const auto& bytes = call.slots[static_cast<std::size_t>(native_app_v19::TcpArgument::Bytes)];
+        const auto& token = call.slots[static_cast<std::size_t>(native_app_v19::TcpArgument::Cancellation)];
+        if (bytes)
+            output_ << "  store %pipe.bytes " << operandName(*bytes) << ", ptr %tcpBytes\n";
+
+        output_ << "  %status" << status << " = call i32 @pipelang_native_v19_tcp(ptr %runtime, i32 "
+                << static_cast<std::int32_t>(call.operation);
+        for (std::size_t index = 0; index < static_cast<std::size_t>(native_app_v19::TcpArgument::Bytes); ++index) {
+            const auto& argument = call.slots[index];
+            output_ << ", i64 " << (argument ? operandName(*argument) : "0");
+        }
+        output_ << ", ptr " << (bytes ? "%tcpBytes" : "null") << ", ptr "
+                << (token ? operandName(*token) : "null") << ", ptr %tcpResult)";
+        checkRuntimeStatus(status, offset);
+        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+                << ", ptr %tcpResult";
+        location(offset);
+        output_ << '\n';
+    }
+
     static std::int64_t resultTag(ResultKind kind)
     {
         using native_app_v19::ResultTag;
@@ -3508,6 +3535,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_run(ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_initialization_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"

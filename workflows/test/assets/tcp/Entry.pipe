@@ -1,0 +1,150 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Tcp;
+
+import PipeLang.Networking;
+
+public Class Entry {
+    public static int Run() {
+        int loopback = 2130706434;
+        var before = Tcp.OpenCount();
+        var setup = Tcp.DeadlineAfter(2000);
+        var listener = Tcp.Listen(loopback, 0, setup.deadline, CancellationToken.None);
+        if (listener.outcome != TcpOutcome.Success || listener.address != loopback || listener.port <= 0)
+            throw Error("ephemeral listener did not return the bound endpoint");
+
+        try {
+            var shortDeadline = Tcp.DeadlineAfter(40);
+            var stalledAccept = Tcp.Accept(listener.handle, shortDeadline.deadline, CancellationToken.None);
+            if (stalledAccept.outcome != TcpOutcome.TimedOut || Tcp.OpenCount().count != before.count + 1)
+                throw Error("stalled accept leaked a socket or missed its deadline");
+
+            var first = ByteBuffer.Empty();
+            first.Add(0u);
+            first.Add(255u);
+            var second = ByteBuffer.Empty();
+            second.Add(128u);
+            second.Add(1u);
+            Array<int> peers = [0, 1];
+
+            // Complete an exchange, time out mid-response, cancel a live read,
+            // then complete the same exchange on the same listener.
+            for (int scenario = 0; scenario < 4; scenario = scenario + 1) {
+                var clientHandle = Atomic<int>.Create(0);
+                var awaitCancellation = SemaphoreSlim.Create(0, 1);
+                var workerDeadline = Tcp.DeadlineAfter(2500);
+                int clientBudget = 2000;
+                if (scenario == 1)
+                    clientBudget = 350;
+                var clientDeadline = Tcp.DeadlineAfter(clientBudget);
+                parallel foreach (int peer in peers) {
+                    if (peer == 0) {
+                        var accepted = Tcp.Accept(listener.handle, workerDeadline.deadline, CancellationToken.None);
+                        if (accepted.outcome != TcpOutcome.Success || accepted.address < 2130706432 ||
+                            accepted.address > 2147483647 || accepted.port <= 0)
+                            throw Error("server failed to accept the loopback client");
+
+                        try {
+                            var start = Tcp.Write(accepted.handle, first, 0, first.Length, workerDeadline.deadline,
+                                                  CancellationToken.None);
+                            if (start.outcome != TcpOutcome.Success || start.count != first.Length)
+                                throw Error("server did not write the first binary fragment");
+
+                            if (scenario == 2) {
+                                if (!awaitCancellation.Wait(1500, CancellationToken.None))
+                                    throw Error("client never reached the cancellation point");
+                                var cancelBudget = Tcp.DeadlineAfter(400);
+                                var cancelled = Tcp.CancelPending(clientHandle.Load());
+                                while (cancelled.outcome == TcpOutcome.Idle &&
+                                       Tcp.DeadlineAfter(1).deadline <= cancelBudget.deadline) {
+                                    cancelled = Tcp.CancelPending(clientHandle.Load());
+                                }
+                                if (cancelled.outcome != TcpOutcome.Success)
+                                    throw Error("no live socket read was waiting for cancellation");
+                            }
+
+                            if (scenario == 0 || scenario == 3) {
+                                var reply = Tcp.Read(accepted.handle, 1, workerDeadline.deadline, CancellationToken.None);
+                                if (reply.outcome != TcpOutcome.Success || reply.bytes.At(0) != 255u)
+                                    throw Error("server did not read the client acknowledgement");
+                                var finish = Tcp.Write(accepted.handle, second, 0, second.Length, workerDeadline.deadline,
+                                                       CancellationToken.None);
+                                if (finish.outcome != TcpOutcome.Success || finish.count != second.Length)
+                                    throw Error("server did not write the final binary fragment");
+                            }
+
+                            var closure = Tcp.Read(accepted.handle, 1, workerDeadline.deadline, CancellationToken.None);
+                            if (closure.outcome != TcpOutcome.EndOfStream || closure.count != 0)
+                                throw Error("server did not observe peer closure");
+                        } finally {
+                            var closed = Tcp.Close(accepted.handle);
+                            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                                throw Error("server socket cleanup failed");
+                        }
+                    } else {
+                        var connected = Tcp.Connect(listener.address, listener.port, clientDeadline.deadline,
+                                                    CancellationToken.None);
+                        if (connected.outcome != TcpOutcome.Success || connected.address != loopback ||
+                            connected.port != listener.port)
+                            throw Error("client failed to connect to the selected endpoint");
+
+                        try {
+                            var head = Tcp.Read(connected.handle, 1, clientDeadline.deadline, CancellationToken.None);
+                            var tail = Tcp.Read(connected.handle, 1, clientDeadline.deadline, CancellationToken.None);
+                            if (head.outcome != TcpOutcome.Success || head.count != 1 || head.bytes.At(0) != 0u ||
+                                tail.outcome != TcpOutcome.Success || tail.count != 1 || tail.bytes.At(0) != 255u)
+                                throw Error("client lost binary data across partial reads");
+
+                            if (scenario == 2) {
+                                clientHandle.Store(connected.handle);
+                                awaitCancellation.Release();
+                            }
+                            if (scenario == 0 || scenario == 3) {
+                                var acknowledgement = Tcp.Write(connected.handle, first, 1, 1, clientDeadline.deadline,
+                                                                CancellationToken.None);
+                                if (acknowledgement.outcome != TcpOutcome.Success || acknowledgement.count != 1)
+                                    throw Error("client failed to write the selected byte range");
+                            }
+
+                            var cancellationLimit = Tcp.DeadlineAfter(750);
+                            var rest = Tcp.Read(connected.handle, 1, clientDeadline.deadline, CancellationToken.None);
+                            if (scenario == 1 && rest.outcome != TcpOutcome.TimedOut)
+                                throw Error("the original connect deadline did not bound the stalled read");
+                            if (scenario == 2 && (rest.outcome != TcpOutcome.Cancelled ||
+                                Tcp.DeadlineAfter(1).deadline > cancellationLimit.deadline))
+                                throw Error("live cancellation did not return a distinct outcome within 750 ms");
+                            if (scenario == 0 || scenario == 3) {
+                                var end = Tcp.Read(connected.handle, 1, clientDeadline.deadline, CancellationToken.None);
+                                if (rest.outcome != TcpOutcome.Success || rest.bytes.At(0) != 128u ||
+                                    end.outcome != TcpOutcome.Success || end.bytes.At(0) != 1u)
+                                    throw Error("client lost the final binary fragment");
+                            }
+                        } finally {
+                            var closed = Tcp.Close(connected.handle);
+                            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                                throw Error("client socket cleanup failed");
+                        }
+                    }
+                }
+
+                if (Tcp.OpenCount().count != before.count + 1)
+                    throw Error("exchange leaked a socket");
+            }
+        } finally {
+            var closed = Tcp.Close(listener.handle);
+            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                throw Error("listener cleanup failed");
+        }
+
+        var reboundDeadline = Tcp.DeadlineAfter(1000);
+        var rebound = Tcp.Listen(loopback, listener.port, reboundDeadline.deadline, CancellationToken.None);
+        if (rebound.outcome != TcpOutcome.Success || rebound.port != listener.port)
+            throw Error("explicit port binding failed after closing the ephemeral listener");
+        var released = Tcp.Close(rebound.handle);
+        if (released.outcome != TcpOutcome.Success || released.cleanupError != 0)
+            throw Error("explicit port listener cleanup failed");
+
+        if (Tcp.OpenCount().count != before.count)
+            throw Error("fixture leaked a listening descriptor");
+        return 0;
+    }
+}

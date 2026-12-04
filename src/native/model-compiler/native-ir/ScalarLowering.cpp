@@ -1560,6 +1560,39 @@ private:
                 {expression->offset, FileReadCall{result, type, arguments[0], arguments[1], arguments[2]}});
             return {type, result};
         }
+        if (expression->resolution == "tcp_call" || expression->resolution == "tcp_wait") {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("Tcp requires a native application invocation", expression->offset);
+            const auto type = layouts_.type(expression->type, expression->offset);
+            const auto& layout = layouts_[type];
+            const std::array expectedFields{
+                ValueField{"outcome", ScalarType::Enum}, ValueField{"handle", ScalarType::Integer},
+                ValueField{"address", ScalarType::Integer}, ValueField{"port", ScalarType::Integer},
+                ValueField{"count", ScalarType::Integer}, ValueField{"deadline", ScalarType::Integer},
+                ValueField{"systemError", ScalarType::Integer}, ValueField{"cleanupError", ScalarType::Integer},
+                ValueField{"bytes", ScalarType::ByteBuffer},
+            };
+            const std::array<std::string_view, 12> outcomes{
+                "Success", "EndOfStream", "TimedOut", "Cancelled", "PeerReset", "ConnectionRefused",
+                "InvalidRequest", "InvalidHandle", "Busy", "Idle", "Failed", "Unsupported",
+            };
+            if (type != ScalarType::Record ||
+                !std::ranges::equal(layout.fields, expectedFields, [](const auto& actual, const auto& expected) {
+                    return actual.name == expected.name && actual.type.kind == expected.type.kind;
+                }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, outcomes)) {
+                throw Diagnostic("Tcp requires the installed TcpResult layout", expression->offset);
+            }
+
+            const auto& spec = *native_app_v19::findTcpCall(expression->children.front()->text);
+            const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            const Register result{registers_++};
+            TcpCall call{result, type, spec.operation, {}};
+            std::size_t index = 0;
+            for (const auto slot : spec.arguments)
+                call.slots[static_cast<std::size_t>(slot)] = arguments[index++];
+            function_.blocks[block].instructions.push_back({expression->offset, std::move(call)});
+            return {type, result};
+        }
         if (expression->resolution == "process_run") {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("Process.Run requires a native application invocation", expression->offset);

@@ -1832,6 +1832,8 @@ private:
             return "pipelang::model::CancellationToken{}";
         if (value->resolution == "file_read_bytes")
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
+        if (value->resolution == "tcp_call" || value->resolution == "tcp_wait")
+            throw Diagnostic("Tcp requires the direct native backend", value->offset);
         if (value->resolution == "process_run")
             throw Diagnostic("Process.Run requires the direct native backend", value->offset);
         if (value->resolution == "floating_environment_observe")

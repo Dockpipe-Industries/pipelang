@@ -387,6 +387,12 @@ public:
     bool accept() { return SSL_accept(connection_.get()) == 1; }
     bool connect() { return SSL_connect(connection_.get()) == 1; }
     std::string_view protocol() { return SSL_get_version(connection_.get()); }
+    std::string_view group() {
+        const auto identity = SSL_get_negotiated_group(connection_.get());
+        const auto* name = OBJ_nid2sn(identity);
+        require(identity != NID_undef && name, "classical group object name");
+        return name;
+    }
 
 private:
     int socket_;
@@ -405,8 +411,10 @@ void verifyRawClient(const Fixture& fixture, int protocol, KeyExchange mode, Sta
     auto server = accepting.get();
     requireStatus(server.status, expected, "classical reference client");
     require(connected == (expected == Status::Success), "classical client expected handshake result");
-    if (server.stream)
+    if (server.stream) {
         require(client.protocol() == server.stream->peer().protocol, "classical protocol witness");
+        require(client.group() == server.stream->peer().group, "stable classical group object name");
+    }
 }
 
 void verifyRawServer(const Fixture& fixture, int protocol, Status expected) {

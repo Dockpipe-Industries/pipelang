@@ -20,6 +20,7 @@ struct Credentials {
 
 struct NegotiatedPeer {
     std::string protocol;
+    // OpenSSL object short name for identified groups, TLS name for provider-defined groups.
     std::string group;
     std::array<std::byte, 32> certificateSha256;
 };

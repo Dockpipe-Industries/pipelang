@@ -43,12 +43,16 @@ Status handshakeFailure(const SSL& connection, unsigned long error) {
 }
 
 std::string negotiatedGroup(SSL& connection) {
+    const auto identity = SSL_get_negotiated_group(&connection);
+    if (identity != NID_undef) {
+        if (const char* name = OBJ_nid2sn(identity))
+            return name;
+    }
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L
-    const char* name = SSL_get0_group_name(&connection);
-#else
-    const char* name = OBJ_nid2sn(SSL_get_negotiated_group(&connection));
+    if (const char* name = SSL_get0_group_name(&connection))
+        return name;
 #endif
-    return name ? name : "";
+    return {};
 }
 
 }

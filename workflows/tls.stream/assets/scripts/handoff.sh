@@ -80,7 +80,7 @@ jq -n --arg witness "$(digest "$proof/provider/libwitness.a")" \
         abi: "pipelang.native-dependency.v1",
         target: "linux-x64",
         archives: [
-            {path: "libwitness.a", sha256: $witness, operations: ["tls_handshake_witness"]},
+            {path: "libwitness.a", sha256: $witness, operations: ["tls_handshake_witness", "tls_witness_listening"]},
             {path: "libpipelang_tls.a", sha256: $tls, operations: []},
             {path: "libssl.a", sha256: $ssl, operations: []},
             {path: "libcrypto.a", sha256: $crypto, operations: []}
@@ -104,5 +104,4 @@ unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
     --entry NativeProof.TlsHandoff.Entry.Run --profile release --target linux-x64 --llc "$PIPELANG_TLS_LLC" \
     --linker /usr/bin/ld --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
     --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
-unit peers "$proof/peers" "$credentials/server.bundle" "$credentials/client.bundle"
-test "$(<"$proof/units/peers.output")" = 0
+unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"

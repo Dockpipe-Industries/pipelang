@@ -114,6 +114,17 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
     started.wait();
     std::this_thread::sleep_for(30ms);
     require(!finished.load(), "read did not remain live before token cancellation");
+    pipelang_dependency_request_v1 request{};
+    request.cancelled = [](const void*) -> std::int32_t { return 0; };
+    {
+        NativeTcpDependency scope(tcp, request);
+        std::int32_t descriptor = -1;
+        std::int64_t originalDeadline = 0;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_BUSY_V1 && descriptor == -1,
+                "transferred ownership while a TCP read was active");
+    }
+
     const auto cancelledAt = std::chrono::steady_clock::now();
     source.cancel();
     reader.join();
@@ -162,6 +173,10 @@ void consumingHandoff(NativeTcp& tcp, const TcpResult& listener)
         require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
                 PIPELANG_TCP_HANDOFF_SUCCESS_V1 && descriptor >= 0 && originalDeadline == end,
                 "handoff lost the connected stream or the original deadline");
+        std::int32_t duplicate = -1;
+        std::int64_t duplicateDeadline = 0;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &duplicate, &duplicateDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_TICKET_V1 && duplicate == -1, "consumed a TCP ticket twice");
     }
 
     require(call(tcp, TcpOperation::Close, client.handle).outcome == TcpOutcome::InvalidHandle,

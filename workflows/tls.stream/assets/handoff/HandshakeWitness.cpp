@@ -113,3 +113,25 @@ PIPELANG_DEFINE_DEPENDENCY_V1(tls_handshake_witness)
         failure(*reply, Status::TransportFailed);
     }
 }
+
+PIPELANG_DEFINE_DEPENDENCY_V1(tls_witness_listening)
+{
+    const auto port = request->scalar;
+    if (port < 1 || port > 65'535) {
+        failure(*reply, Status::InvalidArgument);
+        return;
+    }
+    std::array<char, 6> line{};
+    const auto formatted = std::to_chars(line.data(), line.data() + line.size() - 1, port);
+    if (formatted.ec != std::errc{}) {
+        failure(*reply, Status::InvalidArgument);
+        return;
+    }
+    *formatted.ptr = '\n';
+    const auto length = formatted.ptr - line.data() + 1;
+    if (::write(STDOUT_FILENO, line.data(), static_cast<std::size_t>(length)) != length) {
+        failure(*reply, Status::TransportFailed);
+        return;
+    }
+    *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, port, 0};
+}

@@ -1,0 +1,60 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module BindingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    public static int Run() {
+        ByteBuffer binary = ByteBuffer.Empty();
+        binary.Add(0u);
+        binary.Add(255u);
+        binary.Add(128u);
+        Result<NativePacket, NativeError> roundtrip =
+            Native.Call("fixture", NativePacket(42, binary), 64, CancellationToken.None);
+        if (!roundtrip.IsSuccess)
+            return 1;
+        NativePacket owned = roundtrip.Value;
+        if (owned.scalar != 42 || owned.bytes.Length != 3)
+            return 2;
+        if (owned.bytes.At(0) != 0u || owned.bytes.At(1) != 255u || owned.bytes.At(2) != 128u)
+            return 3;
+        Result<NativePacket, NativeError> failure =
+            Native.Call("fixture", NativePacket(-1, binary), 64, CancellationToken.None);
+        if (!failure.IsFailure || failure.Error.code != 73)
+            return 4;
+        Result<NativePacket, NativeError> invalid =
+            Native.Call("fixture", NativePacket(-2, binary), 64, CancellationToken.None);
+        if (!invalid.IsFailure || invalid.Error.code != -1)
+            return 5;
+        var wrongThread = Native.Call("fixture", NativePacket(-6, binary), 64,
+            CancellationToken.None);
+        if (!wrongThread.IsFailure || wrongThread.Error.code != -1)
+            return 6;
+        var badTag = Native.Call("fixture", NativePacket(-7, binary), 64,
+            CancellationToken.None);
+        if (!badTag.IsFailure || badTag.Error.code != -1)
+            return 7;
+
+        ByteBuffer replacement = ByteBuffer.FromUtf8("abc");
+        var next = Native.Call("fixture", NativePacket(8, replacement), 3,
+            CancellationToken.None);
+        if (!next.IsSuccess || next.Value.bytes.At(1) != 98u || owned.bytes.At(1) != 255u)
+            return 8;
+        return 0;
+    }
+
+    public static int CancelRun(CancellationToken token) {
+        ByteBuffer empty = ByteBuffer.Empty();
+        var stopped = Native.Call("fixture", NativePacket(-3, empty), 0, token);
+        if (!stopped.IsCancelled || stopped.Error.code != 74)
+            return 10;
+
+        var cleaned = Native.Call("fixture", NativePacket(-5, empty), 0, CancellationToken.None);
+        if (!cleaned.IsSuccess || cleaned.Value.scalar != 1)
+            return 11;
+
+        var next = Native.Call("fixture", NativePacket(12, empty), 0, CancellationToken.None);
+        if (!next.IsSuccess || next.Value.scalar != 12)
+            return 12;
+        return 0;
+    }
+}

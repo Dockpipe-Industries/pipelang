@@ -6,6 +6,8 @@
 
 namespace pipelang::models::native_ir {
 
+class NativeDependencySet;
+
 struct MacApplicationTools {
     tools::fs::path sysroot;
     std::string sdkVersion;
@@ -17,7 +19,8 @@ public:
     ApplicationLink(const Target& target, const tools::fs::path& sdk, std::string digest,
                     const tools::fs::path& linker, const tools::fs::path& output, const tools::fs::path& symbols,
                     MacApplicationTools mac);
-    void publish(std::string_view object, const std::function<void()>& verifySources) const;
+    void publish(std::string_view object, const std::function<void()>& verifySources,
+                 const NativeDependencySet* dependencies) const;
 
 private:
     bool verifySdk() const;

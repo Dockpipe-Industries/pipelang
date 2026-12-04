@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Native;
+
+public Record NativePacket {
+    public int scalar;
+    public ByteBuffer bytes;
+}

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "NativeDependencySignature.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -42,6 +43,10 @@ public:
             types_[declaration.name] = &declaration;
             if (declaration.sourceName == "PipeLang.Processes.ProcessResult")
                 processResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Native.NativePacket")
+                nativePacket_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Native.NativeError")
+                nativeError_ = &declaration;
         }
         const bool exportsConstants = std::any_of(program_.declarations.begin(), program_.declarations.end(), [](const auto& owner) {
             return std::any_of(owner.constants.begin(), owner.constants.end(), [](const auto& value) { return value.visible; });
@@ -1650,6 +1655,26 @@ private:
             node->resolution = "floating_environment_observe";
             return unsignedType;
         }
+        if (receiver->kind == "name" && receiver->text == "Native" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Native.Call requires an ordinary native project", node->offset);
+            if (target->text != "Call")
+                fail("unknown Native operation", target->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("Native.Call requires a nonparallel effect outside a constructor", node->offset);
+            if (!nativePacket_ || !nativeError_)
+                fail("Native.Call requires the PipeLang.Native SDK source library", node->offset);
+            const auto packet = nominal(*nativePacket_);
+            arguments(node, {{stringType, "operation", true, node->offset},
+                {packet, "request", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
+                {cancellationType, "cancellation", true, node->offset}});
+            const auto& operation = node->children[1];
+            if (operation->kind != "text" || !validNativeOperation(operation->text))
+                fail("Native.Call requires a literal operation identifier", operation->offset);
+            node->resolution = "native_dependency_call";
+            return Type{"Result", {packet, nominal(*nativeError_)}};
+        }
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
@@ -2328,6 +2353,8 @@ private:
             }
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "native_dependency_call")
+                fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "process_run")
@@ -2384,6 +2411,8 @@ private:
                 return;
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "native_dependency_call")
+                fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "process_run")
@@ -3026,6 +3055,8 @@ private:
     std::size_t callIdentityBytes_ = 0;
     Program& program_;
     const Declaration* processResult_ = nullptr;
+    const Declaration* nativePacket_ = nullptr;
+    const Declaration* nativeError_ = nullptr;
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;

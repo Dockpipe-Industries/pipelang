@@ -1560,6 +1560,24 @@ private:
                 {expression->offset, FileReadCall{result, type, arguments[0], arguments[1], arguments[2]}});
             return {type, result};
         }
+        if (expression->resolution.starts_with("workspace_")) {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("Workspace operations require a native application invocation", expression->offset);
+
+            using native_app_v19::WorkspaceOperation;
+            auto operation = WorkspaceOperation::Dispose;
+            if (expression->resolution == "workspace_create")
+                operation = WorkspaceOperation::Create;
+            else if (expression->resolution == "workspace_create_directory")
+                operation = WorkspaceOperation::CreateDirectory;
+
+            const auto type = layouts_.type(expression->type, expression->offset);
+            auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back(
+                {expression->offset, WorkspaceCall{operation, result, type, std::move(arguments)}});
+            return {type, result};
+        }
         if (expression->resolution == "process_run") {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("Process.Run requires a native application invocation", expression->offset);
@@ -4615,6 +4633,8 @@ private:
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
             2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
         if (function.usesRuntime()) {
+            if (scratch.workspaceResultWords != 0)
+                stackWords += scratch.workspaceResultWords + 2 * sizeof(native_app_v19::TextView) / sizeof(std::uint64_t);
             if (scratch.fileResultWords != 0)
                 stackWords += scratch.fileResultWords + sizeof(native_app_v19::TextView) / sizeof(std::uint64_t);
             // A process invocation stages two text views and one array view.

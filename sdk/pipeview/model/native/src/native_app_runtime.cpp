@@ -24,6 +24,7 @@
 #include "NativeParallel.hpp"
 #include "NativeFileInput.hpp"
 #include "NativeProcess.hpp"
+#include "NativeWorkspace.hpp"
 
 #include <array>
 #include <atomic>
@@ -74,6 +75,8 @@ public:
         : scope_(nullptr), budget_(budget)
     {
     }
+
+    NativeWorkspace& workspaces() { return workspaces_; }
 
     ~CleanupStack()
     {
@@ -147,6 +150,7 @@ private:
     CancellationToken cancellation_;
     std::optional<std::deque<Region>> regions_;
     NativeContextOwners contexts_;
+    NativeWorkspace workspaces_;
 };
 
 class InvocationText;
@@ -2340,6 +2344,46 @@ extern "C" std::int32_t pipelang_native_v19_file_read(void* opaque, const TextVi
             fields.header.error = frame.textStorage.retainError(result.error());
         }
         std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_workspace(void* opaque, WorkspaceOperation operation,
+    const TextView* path, const TextView* child, const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        ResultHeader header;
+        TextView path;
+    };
+    static_assert(sizeof(ResultFields) == sizeof(ResultHeader) + sizeof(TextView));
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto& workspaces = frame.cleanup.workspaces();
+        const auto perform = [&]() -> Result<std::string> {
+            if (operation == WorkspaceOperation::Dispose)
+                return workspaces.dispose(borrowText(path));
+
+            auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+            if (token)
+                cancellation = CancellationToken::combine(std::move(cancellation), *token);
+            if (operation == WorkspaceOperation::Create)
+                return workspaces.create(borrowText(path), cancellation);
+            if (operation == WorkspaceOperation::CreateDirectory)
+                return workspaces.createDirectory(borrowText(path), borrowText(child), cancellation);
+            throw ExecutionFailure("invalid native workspace operation");
+        };
+
+        const auto result = perform();
+        ResultFields fields{{ResultTag::Success, {}}, {}};
+        if (result.is_success()) {
+            fields.path = frame.textStorage.retainText(result.value());
+        } else {
+            fields.header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
+            fields.header.error = frame.textStorage.retainError(result.error());
+        }
+        if (operation == WorkspaceOperation::Dispose)
+            std::memcpy(output, &fields.header, sizeof(fields.header));
+        else
+            std::memcpy(output, &fields, sizeof(fields));
     });
 }
 

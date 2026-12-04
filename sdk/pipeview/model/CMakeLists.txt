@@ -58,7 +58,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         native/src/NativeAtomics.cpp native/src/NativeBytes.cpp native/src/NativeConcurrentDictionaries.cpp
         native/src/NativeConcurrentSequences.cpp native/src/NativeDictionaries.cpp
         native/src/NativeFileInput.cpp native/src/NativeFloating.cpp native/src/NativeParallel.cpp native/src/NativeProcess.cpp native/src/NativeReceiverStorage.cpp
-        native/src/NativeSequences.cpp)
+        native/src/NativeSequences.cpp native/src/NativeWorkspace.cpp)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_native_app_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)

@@ -146,6 +146,7 @@ public:
 
     int fd;
     bool listener;
+    std::int64_t deadline = 0;
     std::atomic<Activity> activity = Activity::Idle;
 };
 #else
@@ -156,7 +157,7 @@ NativeTcp::NativeTcp() = default;
 NativeTcp::~NativeTcp() = default;
 
 #if defined(__linux__)
-TcpResult NativeTcp::publish(std::unique_ptr<Socket> socket, TcpResult result)
+TcpResult NativeTcp::publish(std::unique_ptr<Socket> socket, TcpResult result, std::int64_t deadline)
 {
     std::lock_guard lock(mutex_);
     if (sockets_.size() < maximumSockets)
@@ -166,10 +167,34 @@ TcpResult NativeTcp::publish(std::unique_ptr<Socket> socket, TcpResult result)
         result.cleanupError = socket->close();
         return result;
     }
+    socket->deadline = deadline;
     sockets_.emplace(result.handle, std::move(socket));
     return result;
 }
 #endif
+
+TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, std::int64_t& deadline)
+{
+    descriptor = -1;
+    deadline = 0;
+#if defined(__linux__)
+    std::lock_guard lock(mutex_);
+    const auto found = sockets_.find(handle);
+    if (found == sockets_.end() || found->second->listener)
+        return TcpOutcome::InvalidHandle;
+    if (found->second->activity.load() != Activity::Idle)
+        return TcpOutcome::Busy;
+
+    auto& socket = *found->second;
+    deadline = socket.deadline;
+    descriptor = std::exchange(socket.fd, -1);
+    sockets_.erase(found);
+    return TcpOutcome::Success;
+#else
+    static_cast<void>(handle);
+    return TcpOutcome::Unsupported;
+#endif
+}
 
 TcpResult NativeTcp::invoke(const TcpRequest& request, const model::CancellationToken& cancellation)
 {
@@ -285,7 +310,7 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     TcpResult result;
     result.address = ntohl(address.sin_addr.s_addr);
     result.port = ntohs(address.sin_port);
-    return publish(std::move(socket), std::move(result));
+    return publish(std::move(socket), std::move(result), deadline);
 }
 
 TcpResult NativeTcp::transfer(const TcpRequest& request, const model::CancellationToken& cancellation)
@@ -339,7 +364,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
             if (peer->fd >= 0) {
                 result.address = ntohl(address.sin_addr.s_addr);
                 result.port = ntohs(address.sin_port);
-                return publish(std::move(peer), std::move(result));
+                return publish(std::move(peer), std::move(result), deadline);
             }
         } else {
             const auto transferred = operation == TcpOperation::Read

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeTcp.hpp"
+#include "NativeTcpDependency.hpp"
 
 #include <array>
 #include <atomic>
@@ -123,6 +124,58 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
     close(tcp, server.handle);
 }
 
+void consumingHandoff(NativeTcp& tcp, const TcpResult& listener)
+{
+    const auto end = deadline(tcp, 1500);
+    const auto client = call(tcp, TcpOperation::Connect, listener.address, listener.port, end);
+    const auto server = call(tcp, TcpOperation::Accept, listener.handle, 0, end);
+    require(client.outcome == TcpOutcome::Success && server.outcome == TcpOutcome::Success,
+            "could not establish the handoff transport");
+
+    bool cancelled = false;
+    pipelang_dependency_request_v1 request{};
+    request.cancellation_context = &cancelled;
+    request.cancelled = [](const void* flag) -> std::int32_t { return *static_cast<const bool*>(flag); };
+    std::int32_t descriptor = -1;
+    std::int64_t originalDeadline = 0;
+    require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+            PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a request outside the active native call");
+    {
+        NativeTcpDependency scope(tcp, request);
+        auto copiedRequest = request;
+        require(pipelang_dependency_take_tcp_v1(&copiedRequest, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a copied native request");
+        std::jthread foreign([&] {
+            std::int32_t foreignDescriptor = -1;
+            std::int64_t foreignDeadline = 0;
+            require(pipelang_dependency_take_tcp_v1(&request, client.handle, &foreignDescriptor, &foreignDeadline) ==
+                    PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a native call from another thread");
+        });
+        foreign.join();
+
+        require(pipelang_dependency_take_tcp_v1(&request, listener.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_TICKET_V1, "accepted a listener ticket as a connected stream");
+        cancelled = true;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_CANCELLED_V1, "accepted a cancelled handoff");
+        cancelled = false;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_SUCCESS_V1 && descriptor >= 0 && originalDeadline == end,
+                "handoff lost the connected stream or the original deadline");
+    }
+
+    require(call(tcp, TcpOperation::Close, client.handle).outcome == TcpOutcome::InvalidHandle,
+            "the old TCP ticket still owns the descriptor");
+    constexpr std::uint8_t payload = 0xFF;
+    require(::send(descriptor, &payload, 1, MSG_NOSIGNAL) == 1, "the transferred descriptor was not usable");
+    require(::close(descriptor) == 0, "the new owner could not release its descriptor");
+    const auto data = call(tcp, TcpOperation::Read, server.handle, 1, end);
+    const auto eof = call(tcp, TcpOperation::Read, server.handle, 1, end);
+    require(data.outcome == TcpOutcome::Success && data.bytes == std::vector<std::uint8_t>{payload} &&
+            eof.outcome == TcpOutcome::EndOfStream, "the peer did not observe the handed-off bytes and closure");
+    close(tcp, server.handle);
+}
+
 void cleanupAfterPrimaryFailure(NativeTcp& tcp)
 {
     const auto original = descriptors();
@@ -180,6 +233,8 @@ int main()
         require(descriptors() == original + 1, "reset pair leaked descriptors");
         backpressureAndCancellation(tcp, listener);
         require(descriptors() == original + 1, "cancelled or backpressured pair leaked descriptors");
+        consumingHandoff(tcp, listener);
+        require(descriptors() == original + 1, "TCP handoff leaked a descriptor");
         close(tcp, listener.handle);
         require(descriptors() == original, "closed listener leaked its descriptor");
 

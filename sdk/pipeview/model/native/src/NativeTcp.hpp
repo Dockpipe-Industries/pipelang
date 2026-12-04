@@ -48,9 +48,12 @@ public:
 
     TcpResult invoke(const TcpRequest& request, const model::CancellationToken& cancellation);
 
+    // On success ownership of the connected descriptor leaves this invocation's TCP table.
+    TcpOutcome takeConnectedStream(std::int64_t handle, int& descriptor, std::int64_t& deadline);
+
 private:
     class Socket;
-    TcpResult publish(std::unique_ptr<Socket> socket, TcpResult result);
+    TcpResult publish(std::unique_ptr<Socket> socket, TcpResult result, std::int64_t deadline);
     TcpResult open(const TcpRequest& request, const model::CancellationToken& cancellation);
     TcpResult transfer(const TcpRequest& request, const model::CancellationToken& cancellation);
     TcpResult closeOrCancel(const TcpRequest& request);

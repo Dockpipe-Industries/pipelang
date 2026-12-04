@@ -26,6 +26,7 @@
 #include "NativeFileInput.hpp"
 #include "NativeProcess.hpp"
 #include "NativeTcp.hpp"
+#include "NativeTcpDependency.hpp"
 
 #include <array>
 #include <atomic>
@@ -2372,7 +2373,10 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                 },
             };
             pipelang_dependency_reply_v1 reply{};
-            operation(&request, &reply);
+            {
+                NativeTcpDependency tcpScope(frame.textStorage.tcp(), request);
+                operation(&request, &reply);
+            }
 
             if (context.wrongThread.load(std::memory_order_relaxed)) {
                 std::memcpy(output, &fields, sizeof(fields));

@@ -86,8 +86,8 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
             "native dependency archive requires a lowercase SHA-256");
 
         const auto& operations = archive.at("operations");
-        require(operations.is_array() && !operations.empty() && operations.size() <= 128,
-            "native dependency archive requires 1 to 128 operations");
+        require(operations.is_array() && operations.size() <= 128,
+            "native dependency archive operations must be an array of up to 128 names");
         for (const auto& operation : operations) {
             const auto identifier = text(operation, "native dependency operation", 64);
             require(validNativeOperation(identifier) && operations_.insert(identifier).second,
@@ -95,6 +95,7 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
         }
         archives_.push_back({name, hash});
     }
+    require(!operations_.empty(), "native dependency manifest must declare at least one operation");
 }
 
 void NativeDependencySet::requireOperations(const std::set<std::string>& operations) const

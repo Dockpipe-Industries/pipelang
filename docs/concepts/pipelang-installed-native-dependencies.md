@@ -36,8 +36,11 @@ return after releasing resources and must never unwind across the C ABI.
 
 ## Install and select a provider
 
-Install a manifest beside one or more self-contained GNU-format static
-archives. List each operation once. Paths name sibling files.
+Install a manifest beside GNU-format static archives. List each operation once.
+Use an empty `operations` array for link-only dependencies such as a pinned
+cryptographic provider. The manifest must declare at least one operation.
+Paths name sibling files. All archives use the same target and participate in
+one linker group.
 
 ```json
 {
@@ -48,6 +51,11 @@ archives. List each operation once. Paths name sibling files.
       "path": "libprovider.a",
       "sha256": "<64 lowercase hex digits>",
       "operations": ["example"]
+    },
+    {
+      "path": "libsupport.a",
+      "sha256": "<64 lowercase hex digits>",
+      "operations": []
     }
   ]
 }

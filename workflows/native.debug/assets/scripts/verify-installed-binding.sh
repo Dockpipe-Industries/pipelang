@@ -13,10 +13,14 @@ mkdir -p "$proof/consumer/src" "$proof/provider"
 cp "$assets/src/Entry.pipe" "$proof/consumer/src/"
 source="$proof/consumer/src/Entry.pipe"
 archive="$proof/provider/libfixture.a"
+support_archive="$proof/provider/libfixture_support.a"
 manifest="$proof/provider/native.json"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$installed_sdk/include" \
     -c "$assets/Fixture.cpp" -o "$proof/fixture.o"
 /usr/bin/ar rcs "$archive" "$proof/fixture.o"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror \
+    -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
+/usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
 
 digest() {
     sha256sum "$1" | cut -d ' ' -f 1
@@ -29,6 +33,10 @@ write_manifest() {
   "abi": "$abi",
   "target": "$target",
   "archives": [{
+    "path": "libfixture_support.a",
+    "sha256": "$(digest "$support_archive")",
+    "operations": []
+  }, {
     "path": "libfixture.a",
     "sha256": "$(digest "$archive")",
     "operations": ["$operation"]
@@ -81,6 +89,17 @@ expect_rejection() {
 }
 
 expect_rejection missing-manifest 'missing installed native operation: fixture'
+
+cp "$support_archive" "$proof/support-reference.a"
+printf '\000' >> "$support_archive"
+expect_rejection support-drift 'native dependency archive checksum mismatch: libfixture_support.a' "${dependency[@]}"
+mv "$proof/support-reference.a" "$support_archive"
+
+sed '/"path": "libfixture_support.a"/,+3d' "$proof/reference.json" > "$manifest"
+expect_rejection missing-support 'undefined reference to' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+grep -Fq 'binding_fixture::copyPayload' "$proof/missing-support.log"
+cp "$proof/reference.json" "$manifest"
 expect_rejection manifest-drift 'native dependency manifest checksum mismatch' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$link_digest"
 write_manifest "$abi" linux-x64 other_operation
@@ -120,5 +139,5 @@ sed -i 's/Native.Call("fixture", NativePacket(42, binary)/Native.Call("fixture",
 expect_rejection source-signature 'got int' "${dependency[@]}"
 cp "$proof/reference.pipe" "$source"
 sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
-    "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$source" > "$proof/inputs.sha256"
+    "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"
 printf '%s\n' 'Installed native binding checks passed, including in-flight cancellation and cleanup.'

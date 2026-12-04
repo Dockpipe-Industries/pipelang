@@ -1,11 +1,15 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include <pipelang/native/dependency_v1.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <limits>
 #include <thread>
+
+namespace binding_fixture {
+
+void copyPayload(const uint8_t* source, uint64_t length, uint8_t* destination) noexcept;
+
+}
 
 namespace {
 
@@ -76,8 +80,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(fixture)
             return;
         }
         reply->scalar = request->scalar;
-        if (request->size > 0)
-            std::copy_n(request->bytes, request->size, request->output);
+        binding_fixture::copyPayload(request->bytes, request->size, request->output);
         reply->size = request->size;
         break;
     }

@@ -1,0 +1,8 @@
+name: pipelang-tls-handoff
+description: Exercise the native TLS ownership handoff from an installed PipeLang application
+docker_preflight: false
+steps:
+  - id: installed-tls-handoff
+    kind: host
+    cwd: repo
+    run: assets/scripts/handoff.sh

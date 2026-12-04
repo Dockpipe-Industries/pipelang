@@ -1,0 +1,57 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TlsHandoff;
+
+import PipeLang.Native;
+import PipeLang.Networking;
+
+public Class Entry {
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Length != 2)
+            return Result<int,string>.Failure("expected server and client credential bundle paths");
+
+        var serverCredentials = try File.ReadBytes(arguments.At(0), 786457, token);
+        var clientCredentials = try File.ReadBytes(arguments.At(1), 786457, token);
+        var deadline = Tcp.DeadlineAfter(4000);
+        var listener = Tcp.Listen(2130706433, 0, deadline.deadline, token);
+        if (listener.outcome != TcpOutcome.Success)
+            return Result<int,string>.Failure("failed to listen");
+
+        try {
+            Array<int> peers = [0, 1];
+            parallel foreach (int peer in peers) {
+                var connection = peer == 0
+                    ? Tcp.Accept(listener.handle, deadline.deadline, token)
+                    : Tcp.Connect(listener.address, listener.port, deadline.deadline, token);
+                if (connection.outcome != TcpOutcome.Success)
+                    throw Error("failed to open connected transport");
+
+                try {
+                    var credentials = serverCredentials;
+                    if (peer == 1)
+                        credentials = clientCredentials;
+
+                    var result = Native.Call("tls_handshake_witness", NativePacket(connection.handle, credentials), 64, token);
+                    if (!result.IsSuccess)
+                        throw Error("TLS provider rejected owned transport");
+
+                    if (result.Value.scalar != deadline.deadline)
+                        throw Error("TLS did not inherit the connect deadline");
+                    if (result.Value.bytes.DecodeUtf8() != "TLSv1.3 X25519MLKEM768")
+                        throw Error("TLS negotiated an unexpected exchange");
+                } finally {
+                    var oldTicket = Tcp.Close(connection.handle);
+                    if (oldTicket.outcome != TcpOutcome.InvalidHandle)
+                        throw Error("TCP ticket survived the TLS ownership transfer");
+                }
+            }
+
+            if (Tcp.OpenCount().count != 1)
+                return Result<int,string>.Failure("transferred stream remained in the TCP table");
+        } finally {
+            var closed = Tcp.Close(listener.handle);
+            if (closed.outcome != TcpOutcome.Success)
+                throw Error("failed to release listener");
+        }
+        return Result<int,string>.Success(0);
+    }
+}

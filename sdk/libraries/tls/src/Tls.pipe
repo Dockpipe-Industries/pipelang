@@ -48,6 +48,26 @@ public Class Tls {
         return Result<int,TlsError>.Success(response.Value.scalar);
     }
 
+    public static Result<TlsDigest,TlsDigestError> DigestToLimit(TlsSession session, int limit, CancellationToken token) {
+        if (limit < 0 || limit > 1099511627776)
+            return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError("tls.invalid_argument", 0));
+
+        var request = NativePacket(session.ticket, ByteBuffer.FromUtf8(string.FromInt(limit)));
+        var response = Native.Call("tls_digest", request, 32, token);
+        if (response.IsSuccess)
+            return Result<TlsDigest,TlsDigestError>.Success(TlsDigest(response.Value.scalar, response.Value.bytes));
+
+        int encoded = response.Error.code;
+        int bytesWritten = 0;
+        if (encoded >= 0)
+            bytesWritten = encoded / 1024;
+        if (response.IsCancelled)
+            return Result<TlsDigest,TlsDigestError>.Cancelled(TlsDigestError("tls.cancelled", bytesWritten));
+
+        var error = DecodeError(encoded % 1024);
+        return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError(error.code, bytesWritten));
+    }
+
     public static Result<void,TlsError> Close(TlsSession session, CancellationToken token) {
         return CloseResult(Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token));
     }
@@ -141,6 +161,8 @@ public Class Tls {
             return TlsError("tls.truncated");
         if (code == 113)
             return TlsError("tls.closed");
+        if (code == 114)
+            return TlsError("tls.input_limit");
         if (code == 202)
             return TlsError("tls.invalid_tcp_ticket");
         if (code == 203)

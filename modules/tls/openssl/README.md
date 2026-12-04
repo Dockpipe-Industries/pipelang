@@ -132,18 +132,21 @@ reusable 16 KiB binary pattern. It verifies hybrid negotiation and both peer
 fingerprints, the inherited deadline, stale ticket refusal, exactly 10 MiB
 and the first excess byte, live cancellation after partial consumption,
 a stalled handshake, wrong IP, untrusted server and absent or untrusted
-client credentials, followed by another successful transfer. Source reads
-and writes use the same installed ByteStreams adapter exercised by the C++
-transfer fixture. ASan/UBSan checks cover scoped resource publication, lease
+client credentials, followed by another successful transfer. The receiver
+invokes `Tls.DigestToLimit`, which uses the installed ByteStreams transfer
+with one 16 KiB chunk and a streaming SHA-256 sink. It returns only a digest
+and an accepted byte count. Both peer processes peaked at 7,131,136 bytes
+combined in the exact-limit workload cgroup. ASan/UBSan checks cover scoped resource publication, lease
 isolation, retirement, capacity, and invocation cleanup.
 
 | Installed source proof artifact | SHA-256 |
 | --- | --- |
-| SDK manifest | `cf68a1da7cffe8dc4bbdcfcec2eae9e56e2e3b6ad9dce17caeb5f71399cc5faa` |
-| Native dependency manifest | `fb2f55b01bc0d5532cd6dd38a5766951711144aab93a2c6ec3bebed2f435e6ef` |
-| TLS native archive | `2de5ae0b647fe0f41d88d10147b3c3574996d8e1a237a84e02e36a2823e4fa78` |
-| TLS ByteStreams archive | `866c7bb2e7447380331bd7fc72f2ceb4d54d38769fab3369a221f631ed70f01f` |
+| SDK manifest | `c24a77f30d0720e4e107f856132bf7c713e15fca877acbf829d52dced9e323b9` |
+| Native dependency manifest | `8f7c883d318131557046a04624ddf5336c2ebcd1a67bd534e4fc1e8410de79be` |
+| TLS native archive | `48d23e3020f8ed22fdff03bf66b056acdbf322d746cf9a4ef90a9017a198940c` |
+| TLS ByteStreams archive | `e339b7886ead74ab20badcee1793a76f74d1970f0e9e7908905f5e9e4ff50d11` |
 | TLS wrapper archive | `b1a13997b195bf5a073955f73f137fa4d53e930488c8db4c658cd9dc7d5c2db4` |
+| SDK ByteStreams archive | `71b95f0070faa491724677061523d3b35b1320846412e20ab52387fa39edb801` |
 | OpenSSL 3.5.10 static profile `libssl.a` | `36912980572b1ae03ea49db96eb93da6a610a5473ae997dd4469d3da6cb4b107` |
 | OpenSSL 3.5.10 static profile `libcrypto.a` | `b044167ce2ccb0a5f8070679b9f0a4a0ed83735635d523a324f51bed0ccbf662` |
 

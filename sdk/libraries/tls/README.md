@@ -15,6 +15,11 @@ sends the TLS shutdown marker and releases ownership. `Abort` releases
 ownership immediately. Invocation exit disposes outstanding native resources.
 Each call borrows its cancellation signal for the duration of the operation.
 
+Use `Tls.DigestToLimit` to validate a large binary stream in a bounded
+SHA-256 sink. Success reports the digest and an accepted byte count. Failure
+or cancellation reports the accepted prefix length. An excess byte after
+the limit fails the transfer and releases the session.
+
 The source library is part of the installed PipeLang SDK. To link an application,
 install the optional OpenSSL TLS package with `PIPELANG_TLS_WITH_BYTE_STREAMS=ON`
 and `PIPELANG_TLS_WITH_NATIVE_BINDING=ON`. Pin its native archive, the TLS and

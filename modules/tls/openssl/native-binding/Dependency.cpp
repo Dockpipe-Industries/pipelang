@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ConnectedTcpTransport.hpp"
+#include "DigestSink.hpp"
 
 #include <pipelang/native/dependency_resource_v1.h>
 #include <pipelang/native/tcp_handoff_v1.h>
@@ -144,6 +145,67 @@ void transfer(const pipelang_dependency_request_v1& request, pipelang_dependency
     }
 }
 
+constexpr std::int64_t transferScale = 1024;
+constexpr std::int64_t maximumDigestBytes = 1'099'511'627'776;
+
+void digest(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply)
+{
+    std::int64_t limit = 0;
+    if (request.size == 0 || request.size > 13 || request.output_capacity < 32) {
+        fail(reply, Status::InvalidArgument);
+        return;
+    }
+    const auto* input = reinterpret_cast<const char*>(request.bytes);
+    const auto parsed = std::from_chars(input, input + request.size, limit);
+    if (parsed.ec != std::errc{} || parsed.ptr != input + request.size || limit < 0 || limit > maximumDigestBytes) {
+        fail(reply, Status::InvalidArgument);
+        return;
+    }
+    auto* session = static_cast<Session*>(pipelang_dependency_borrow_v1(&request, &sessionType));
+    if (!session) {
+        fail(reply, Status::Closed);
+        return;
+    }
+
+    DigestSink sink;
+    if (!sink.initialize()) {
+        pipelang_dependency_retire_v1(&request);
+        fail(reply, Status::TransportFailed);
+        return;
+    }
+
+    const pipelang::model::ByteStreamContext context{
+        session->deadline, {}, request.cancellation_context, request.cancelled,
+    };
+    constexpr std::size_t chunk = 16 * 1024;
+    const auto transfer = pipelang::model::transferBytes(*session->stream, sink,
+        {chunk, static_cast<std::uint64_t>(limit)}, context);
+    if (!transfer.status.is_success()) {
+        pipelang_dependency_retire_v1(&request);
+        const auto error = transfer.status.error();
+        if (error == pipelang::model::ByteStreamError::InputLimit) {
+            reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 114, 0};
+        } else if (error == pipelang::model::ByteStreamError::Cancelled) {
+            fail(reply, Status::Cancelled);
+        } else if (error == pipelang::model::ByteStreamError::TimedOut) {
+            fail(reply, Status::TimedOut);
+        } else {
+            auto status = session->stream->lastStatus();
+            fail(reply, status == Status::Success ? Status::TransportFailed : status);
+        }
+        reply.scalar += static_cast<std::int64_t>(transfer.bytesWritten) * transferScale;
+        return;
+    }
+
+    if (!sink.finish(std::span<std::uint8_t, 32>(request.output, 32))) {
+        pipelang_dependency_retire_v1(&request);
+        fail(reply, Status::TransportFailed);
+        reply.scalar += static_cast<std::int64_t>(transfer.bytesWritten) * transferScale;
+        return;
+    }
+    reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, static_cast<std::int64_t>(transfer.bytesWritten), 32};
+}
+
 void finish(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply, bool graceful)
 {
     auto* session = static_cast<Session*>(pipelang_dependency_borrow_v1(&request, &sessionType));
@@ -200,4 +262,9 @@ PIPELANG_DEFINE_DEPENDENCY_V1(tls_close)
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_abort)
 {
     protect(request, reply, [](const auto& input, auto& output) { finish(input, output, false); });
+}
+
+PIPELANG_DEFINE_DEPENDENCY_V1(tls_digest)
+{
+    protect(request, reply, digest);
 }

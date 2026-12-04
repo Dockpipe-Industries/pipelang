@@ -43,7 +43,7 @@ public Class Entry {
         }
     }
 
-    private static void Send(TlsSession session, int total, bool cancel, CancellationToken token) {
+    private static void Send(TlsSession session, int total, bool excess, bool cancel, CancellationToken token) {
         SendPrefix(session, total, token);
         if (cancel) {
             var closure = Tls.Read(session, 1, token);
@@ -53,55 +53,36 @@ public Class Entry {
         }
 
         var closed = Tls.Close(session, token);
-        if (!closed.IsSuccess)
+        if (!closed.IsSuccess && (!excess || !closed.IsFailure || closed.Error.code != "tls.transport_failed"))
             throw Error("TLS close failed");
         var stale = Tls.Write(session, ByteBuffer.FromUtf8("x"), token);
         if (!stale.IsFailure || stale.Error.code != "tls.closed")
             throw Error("TLS session survived its close");
     }
 
-    private static void ReceivePrefix(TlsSession session, int limit, CancellationToken token) {
-        var pattern = Pattern();
-        int accepted = 0;
-        while (accepted < limit) {
-            int offset = accepted % pattern.Length;
-            int length = pattern.Length - offset;
-            if (length > limit - accepted)
-                length = limit - accepted;
-            var read = Tls.Read(session, length, token);
-            if (!read.IsSuccess || read.Value.Length < 1 || read.Value.Length > length)
-                throw Error("invalid bounded TLS read progress");
-            if (read.Value != pattern.Slice(offset, read.Value.Length))
-                throw Error("streamed bytes differed");
-            accepted = accepted + read.Value.Length;
-        }
+    private static Result<void,string> Receive(TlsSession session, int limit, bool excess, bool cancel, CancellationToken token) {
+        var expectedDigest = ByteBuffer.Empty();
+        if (!excess && !cancel)
+            expectedDigest = try File.ReadBytes("stream.sha256", 32, token);
 
-    }
-
-    private static void Receive(TlsSession session, int limit, bool excess, bool cancel, CancellationToken token) {
-        ReceivePrefix(session, limit, token);
+        var transfer = Tls.DigestToLimit(session, limit, token);
         if (cancel) {
-            var receipt = Native.Call("tls_witness_listening", NativePacket(limit, ByteBuffer.Empty()), 0, token);
-            if (!receipt.IsSuccess)
-                throw Error("failed to record the accepted prefix");
-            var blocked = Tls.Read(session, 1, token);
-            if (!blocked.IsCancelled)
-                throw Error("TLS did not cancel the live downstream read");
-            return;
+            if (!transfer.IsCancelled || transfer.Error.bytesWritten != 32768)
+                throw Error("TLS did not cancel after the expected downstream prefix");
+            return Result<void,string>.Success();
         }
-
-        var probe = Tls.Read(session, 1, token);
-        if (!probe.IsSuccess)
-            throw Error("TLS stream did not report a bounded terminal read");
         if (excess) {
-            if (probe.Value.Length != 1 || probe.Value.At(0) != 0u)
-                throw Error("missing excess byte");
-        } else if (probe.Value.Length != 0) {
-            throw Error("exact limit did not end with authenticated EOF");
+            if (!transfer.IsFailure || transfer.Error.code != "tls.input_limit" || transfer.Error.bytesWritten != limit)
+                throw Error("unexpected over-limit outcome from the bounded TLS transfer");
+            return Result<void,string>.Success();
         }
+        if (!transfer.IsSuccess || transfer.Value.bytesWritten != limit || transfer.Value.sha256 != expectedDigest)
+            throw Error("TLS digest did not match the exact binary stream");
+
         var released = Tls.Abort(session);
         if (!released.IsSuccess)
             throw Error("failed to release the receiving TLS owner");
+        return Result<void,string>.Success();
     }
 
     private static void ExpectConsumed(TcpResult transport) {
@@ -184,10 +165,7 @@ public Class Entry {
                 if (!opening.IsSuccess)
                     throw Error("TLS connect failed " + opening.Error.code);
                 Verify(opening.Value, connected, deadline, fingerprint.DecodeUtf8());
-                int requested = limit;
-                if (cancel)
-                    requested = 32768;
-                Receive(opening.Value, requested, excess, cancel, token);
+                try Receive(opening.Value, limit, excess, cancel, token);
             }
             if (Tcp.OpenCount().count != 0)
                 throw Error("transferred client stream stayed in the TCP table");
@@ -225,7 +203,7 @@ public Class Entry {
                             offered = offered + 1;
                         if (cancel)
                             offered = 32768;
-                        Send(opening.Value, offered, cancel, token);
+                        Send(opening.Value, offered, excess, cancel, token);
                     }
                 }
                 if (Tcp.OpenCount().count != 1)

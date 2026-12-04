@@ -377,7 +377,10 @@ public:
                 SSL_CTX_use_PrivateKey_file(context_.get(), key.c_str(), SSL_FILETYPE_PEM) == 1,
                 "raw peer mTLS credentials");
         connection_.reset(SSL_new(context_.get()));
-        require(connection_ && SSL_set_fd(connection_.get(), socket_) == 1, "raw peer transport");
+        std::unique_ptr<BIO, decltype(&BIO_free)> transport(BIO_new_fd(socket_, BIO_NOCLOSE), BIO_free);
+        require(connection_ && transport, "raw peer transport");
+        auto* owned = transport.release();
+        SSL_set_bio(connection_.get(), owned, owned);
         if (!server)
             require(X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(connection_.get()), "127.0.0.1") == 1, "raw client IP");
     }

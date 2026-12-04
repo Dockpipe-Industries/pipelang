@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Tls;
+
+public Record TlsDigest {
+    public int bytesWritten;
+    public ByteBuffer sha256;
+}

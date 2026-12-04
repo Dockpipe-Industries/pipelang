@@ -6,11 +6,19 @@
   "sources": [
     {
       "path": "Tls.pipe",
-      "sha256": "3940b9ef2265bb765e90e34af79b78f767a003e8dab41bff0a3217d209d12c2a"
+      "sha256": "f76f17cc1a391f6fdeb3db07961629c77928b7b648e6e53c45b009d33376510a"
     },
     {
       "path": "TlsCredentials.pipe",
       "sha256": "8773dfa7e3f4d256bf81ce87dec638bd23bbd8c605cad6c25d11810855e4576e"
+    },
+    {
+      "path": "TlsDigest.pipe",
+      "sha256": "f4678ffc7c5c9d5ca82ca106c4d5db30563262080e304c503db71fae3ec23867"
+    },
+    {
+      "path": "TlsDigestError.pipe",
+      "sha256": "4d50261dab6d4442f054023913f392214f73368f4ac3a03e4c3fe1608f8f95fc"
     },
     {
       "path": "TlsError.pipe",

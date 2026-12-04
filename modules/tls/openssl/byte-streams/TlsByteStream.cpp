@@ -37,7 +37,7 @@ TlsByteStream::TlsByteStream(std::unique_ptr<TlsStream> stream) : stream_(std::m
 
 model::ByteStreamIo TlsByteStream::readSome(std::span<std::uint8_t> buffer,
                                             const model::ByteStreamContext& context) {
-    return readSome(buffer, Operation{context.deadline, context.cancellation});
+    return readSome(buffer, Operation{context.deadline, context.cancellation, context.cancellationContext, context.cancellationProbe});
 }
 
 model::ByteStreamIo TlsByteStream::readSome(std::span<std::uint8_t> buffer, const Operation& operation) {
@@ -52,7 +52,7 @@ model::ByteStreamIo TlsByteStream::readSome(std::span<std::uint8_t> buffer, cons
 
 model::ByteStreamIo TlsByteStream::writeSome(std::span<const std::uint8_t> buffer,
                                              const model::ByteStreamContext& context) {
-    return writeSome(buffer, Operation{context.deadline, context.cancellation});
+    return writeSome(buffer, Operation{context.deadline, context.cancellation, context.cancellationContext, context.cancellationProbe});
 }
 
 model::ByteStreamIo TlsByteStream::writeSome(std::span<const std::uint8_t> buffer, const Operation& operation) {
@@ -71,7 +71,7 @@ model::ByteStreamStatus TlsByteStream::close() noexcept {
 }
 
 Status TlsByteStream::finish(const model::ByteStreamContext& context) {
-    return finish(Operation{context.deadline, context.cancellation});
+    return finish(Operation{context.deadline, context.cancellation, context.cancellationContext, context.cancellationProbe});
 }
 
 Status TlsByteStream::finish(const Operation& operation) {

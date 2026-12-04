@@ -1650,6 +1650,20 @@ private:
             node->resolution = "floating_environment_observe";
             return unsignedType;
         }
+        if (receiver->kind == "name" && receiver->text == "File" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("File.ReadBytes requires an ordinary native project", node->offset);
+            if (target->text != "ReadBytes")
+                fail("unknown File operation", target->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("File.ReadBytes requires a nonparallel effect outside a constructor", node->offset);
+            arguments(node, {{stringType, "path", true, node->offset},
+                {integerType, "maximumBytes", true, node->offset},
+                {cancellationType, "cancellation", true, node->offset}});
+            node->resolution = "file_read_bytes";
+            return Type{"Result", {byteBufferType, stringType}};
+        }
         if (receiver->kind == "name" && receiver->text == "Process" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
@@ -2314,6 +2328,8 @@ private:
             }
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "file_read_bytes")
+                fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
@@ -2368,6 +2384,8 @@ private:
                 return;
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution == "file_read_bytes")
+                fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")

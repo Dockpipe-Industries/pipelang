@@ -3119,7 +3119,8 @@ private:
             const auto found = std::find_if(exports.begin(), exports.end(), [&](const auto& item) {
                 return item.at("owner") == identity && item.at("name") == constant.name;
             });
-            line("inline static constexpr " + cpp(constant.type) + " " + constant.name + " = " +
+            const auto type = constant.type.name == "string" ? "std::string_view" : cpp(constant.type);
+            line("inline static constexpr " + type + " " + constant.name + " = " +
                 found->at("cpp_name").template get<std::string>() + ";", 1);
         }
 

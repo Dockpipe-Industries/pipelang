@@ -57,6 +57,22 @@ runs always qualify all five hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
 
+GitHub Actions keeps disposable native SDK archives, toolchains, installed SDKs,
+and build, test, check, JSON, and package proofs under the runner's job temp
+directory. Workflows pass it to fallback temporary-file operations through
+`TMPDIR` on POSIX and `TEMP`, `TMP`, and `TMPDIR` on Windows. On shared
+workers, each Actions registration needs its own runner work directory.
+The Actions runner clears its own temp directory between jobs, including after
+an interrupted job when the next job starts. Cleanup depends on the runner
+account being able to remove its files.
+
+SDK consumers verify and extract the local bundle before deleting the downloaded
+copy. Build and test artifacts already uploaded to GitHub, timings, and the
+explicit Linux JSON shadow cache keep their existing retention. Compare
+filesystem free space before download and after archive removal with the
+archive and restored-proof storage logged at extraction. On a shared disk,
+account for other active jobs when comparing filesystem snapshots.
+
 The build workflow includes the direct object compiler and the supported host's
 application runtime in the SDK by default. The release workflow packages the
 selected build and records both files in its manifest. Set

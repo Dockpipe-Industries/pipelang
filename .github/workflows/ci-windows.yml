@@ -23,6 +23,11 @@ jobs:
         run: |
           cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $scratch = Join-Path $env:RUNNER_TEMP ("pipelang-scratch-" + [Guid]::NewGuid().ToString("N"))
+          [void] [IO.Directory]::CreateDirectory($scratch)
+          foreach ($name in @("TEMP", "TMP", "TMPDIR")) {
+            "$name=$scratch" >> $env:GITHUB_ENV
+          }
           "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$env:RUNNER_TEMP/pipelang-native" >> $env:GITHUB_ENV
           "PIPELANG_CI_SDK_ARCHIVE=$env:RUNNER_TEMP/native-sdk.tar.gz" >> $env:GITHUB_ENV
       - name: Build and check through DockPipe
@@ -70,6 +75,11 @@ jobs:
     steps:
       - *checkout
       - *dockpipe
+      - &before_download
+        name: Measure disk space before SDK download
+        run: |
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))
+          "CI disk before SDK download: $($drive.AvailableFreeSpace) free bytes"
       - &download
         name: Download the exact SDK bundle from build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -110,6 +120,7 @@ jobs:
     steps:
       - *checkout
       - *dockpipe
+      - *before_download
       - *download
       - *restore
       - name: Package and test relocation through DockPipe

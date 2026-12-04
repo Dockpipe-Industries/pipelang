@@ -37,6 +37,16 @@ case "${1:-}" in
         ;;
     restore)
         : "${PIPELANG_CI_SDK_SHA256:?Pin the SDK archive SHA-256}"
+        : "${RUNNER_TEMP:?Select the Actions job temp directory}"
+        case "$RUNNER_TEMP" in
+            /*) ;;
+            *) echo "The Actions job temp directory must be absolute" >&2; exit 1 ;;
+        esac
+        if [ "$PIPELANG_CI_SDK_ARCHIVE" != "${RUNNER_TEMP%/}/native-sdk.tar.gz" ] ||
+            [ -L "$PIPELANG_CI_SDK_ARCHIVE" ]; then
+            echo "Native SDK restore requires the local job archive" >&2
+            exit 1
+        fi
         archive_digest=$(cmake -E sha256sum "$PIPELANG_CI_SDK_ARCHIVE")
         if [ "${archive_digest%% *}" != "$PIPELANG_CI_SDK_SHA256" ]; then
             echo 'Native SDK archive checksum differs from the build output' >&2
@@ -44,6 +54,11 @@ case "${1:-}" in
         fi
         mkdir "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
         tar -xzf "$PIPELANG_CI_SDK_ARCHIVE" -C "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+        printf 'CI SDK archive and extracted proof (allocated KiB):\n'
+        du -sk "$PIPELANG_CI_SDK_ARCHIVE" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+        rm -- "$PIPELANG_CI_SDK_ARCHIVE"
+        printf 'CI disk after SDK archive cleanup:\n'
+        df -Pk "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
         ;;
     *)
         echo 'Usage: ci-sdk-bundle.sh create|restore' >&2

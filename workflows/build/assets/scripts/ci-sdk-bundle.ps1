@@ -40,11 +40,23 @@ if ($Operation -eq 'Create') {
     return
 }
 
+$runnerTemp = Get-AbsolutePath (Get-RequiredEnvironment 'RUNNER_TEMP')
+$expectedArchive = Join-Path $runnerTemp 'native-sdk.tar.gz'
+if (![string]::Equals($archive, $expectedArchive, [StringComparison]::OrdinalIgnoreCase) -or
+    ((Get-Item -LiteralPath $archive).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw 'Native SDK restore requires the local job archive'
+}
+
 if ((Get-Sha256 $archive) -cne (Get-RequiredEnvironment 'PIPELANG_CI_SDK_SHA256')) {
     throw 'Native SDK archive checksum differs from the build output'
 }
 New-ProofDirectory $proof
 Invoke-Native $tar @('-xzf', $archive, '-C', $proof)
+$archiveBytes = (Get-Item -LiteralPath $archive).Length
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($proof))
+"CI SDK local archive: $archiveBytes bytes, free with extracted proof: $($drive.AvailableFreeSpace) bytes"
+Remove-Item -LiteralPath $archive
+"CI disk after SDK archive cleanup: $($drive.AvailableFreeSpace) free bytes"
 $tools = Get-WindowsTools "$proof-ci-tools"
 Write-JsonFile (Join-Path $proof 'windows-tools.json') $tools
 $runner = Join-Path $proof 'build/containedexec/pipelang-contained.exe'

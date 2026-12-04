@@ -14,6 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+: > server.stdout
 "$application" 0 > server.stdout 2> server.stderr &
 server=$!
 port=''

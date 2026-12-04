@@ -315,6 +315,10 @@ std::string constantLiteral(const Expr& expression) {
     return "std::bit_cast<double>(std::uint64_t{" + expression->resolution + "ULL})";
 }
 
+std::string constantCppName(const std::string& nameSpace, const Declaration& owner, const Field& constant) {
+    return nameSpace + "::constants::" + ownerIdentity(owner) + "::" + constant.name;
+}
+
 nlohmann::json constantsManifest(const Program& program, const std::string& nameSpace) {
     auto exports = nlohmann::json::array();
     std::set<std::string> namespaceNames;
@@ -326,7 +330,7 @@ nlohmann::json constantsManifest(const Program& program, const std::string& name
             if (!constant.visible)
                 continue;
             const auto& literal = constant.constantValue;
-            const auto cppName = nameSpace + "::constants::" + ownerIdentity(declaration) + "::" + constant.name;
+            const auto cppName = constantCppName(nameSpace, declaration, constant);
             locations.emplace(cppName, std::pair{constant.offset, declaration.module});
             std::size_t separator = 0;
             while ((separator = cppName.find("::", separator)) != std::string::npos) {

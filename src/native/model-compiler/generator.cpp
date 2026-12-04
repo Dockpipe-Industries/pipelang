@@ -3114,14 +3114,9 @@ private:
         for (const auto& constant : declaration.constants) {
             if (!constant.visible)
                 continue;
-            const auto exports = constantsManifest(program_, nameSpace_);
-            const auto identity = declaration.sourceName.empty() ? declaration.name : declaration.sourceName;
-            const auto found = std::find_if(exports.begin(), exports.end(), [&](const auto& item) {
-                return item.at("owner") == identity && item.at("name") == constant.name;
-            });
             const auto type = constant.type.name == "string" ? "std::string_view" : cpp(constant.type);
             line("inline static constexpr " + type + " " + constant.name + " = " +
-                found->at("cpp_name").template get<std::string>() + ";", 1);
+                constantCppName(nameSpace_, declaration, constant) + ";", 1);
         }
 
         line("struct State {", 1);

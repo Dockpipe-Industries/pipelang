@@ -102,53 +102,52 @@ The 3.5.10 normal and ASan/UBSan installed-consumer checks used PR #160 at
 `a649538cf77cd3ce8c709814bf4bbeec66771cc8` with SDK manifest SHA-256
 `46a4732b6b9f6bfd2894992cda8f8813a026e233e00e7c109f26f448edce55ce`.
 
-## Ordinary PipeLang integration
+## Ordinary PipeLang API
 
-- #155 supplies the checked ordinary native dependency binding and artifact
-  admission. Its provider receives a call-scoped byte view and cancellation
-  poll. The TLS integration still needs an owner transfer through this boundary.
-  [Binding PR #163](https://github.com/Dockpipe-Industries/pipelang/pull/163)
-- #157 supplies connected TCP ownership and the connect deadline. Integrate
-  by consuming its connected stream and forwarding the same monotonic
-  deadline and cancellation state through the transport boundary. The TCP SDK
-  exposes invocation-owned tickets and keeps the underlying socket owner private.
-  [TCP PR #161](https://github.com/Dockpipe-Industries/pipelang/pull/161)
-- #85 supplies the shared bounded stream contract and the source-level limit
-  and cancellation proof. Repeat the 10 MiB test against that contract from a
-  clean direct-native client and fixture authored in PipeLang.
-- #105 owns the cross-project trust and provider audit.
+Import `PipeLang.Tls` and use `Tls.Connect` or `Tls.Accept` with a connected
+TCP ticket and explicit in-memory `TlsCredentials`. On handoff, the original
+TCP ticket becomes invalid and the invocation owns the resulting TLS session.
+Use its bounded partial `Read` and `Write` operations, followed by `Close`
+or `Abort`. An empty successful read is authenticated EOF. An invocation
+disposes any session it still owns on exit. Calls share the original absolute
+TCP deadline and borrow cancellation for the duration of each native call.
 
-The contained proof covers the installed native provider, transport and shared
-byte-stream boundaries. The source-only PipeLang consumer, TCP ownership
-transfer and end-to-end connect deadline require the integration above.
+The installed binding uses the checked ABI from [PR #163](https://github.com/Dockpipe-Industries/pipelang/pull/163),
+the TCP owner from [PR #161](https://github.com/Dockpipe-Industries/pipelang/pull/161),
+and the bounded read/write endpoint contract from [PR #160](https://github.com/Dockpipe-Industries/pipelang/pull/160).
+The native resource table releases an uncommitted session when reply validation,
+cancellation or result publication prevents the caller from acquiring its ticket.
 
-## Direct-native handoff evidence
+Build the static provider from the pinned upstream archive through
+`workflows/tls.stream/provider.config.yml`. This profile disables dynamic
+loading and OpenSSL socket BIOs for the static PipeLang executable, whose
+owned TCP transport provides I/O. Build the SDK through
+`workflows/build/config.yml` and run `workflows/tls.stream/handoff.config.yml`
+with the installed SDK manifest and provider pins below. The workflow builds
+the optional TLS package and admits its native and support archives using
+the ordinary `pipelang build` dependency manifest.
 
-The integration checkout combines #85 at `a649538`, #157 at `86cf67d`, and
-#155 at `1123d8e`. The native provider consumes a connected TCP ticket from its
-active call scope. The host returns the descriptor and the original absolute
-monotonic deadline. The old ticket becomes invalid. The descriptor and the
-call-scoped cancellation poll remain inside the native provider.
+The Linux x64 source fixture uses two ordinary PipeLang processes and one
+reusable 16 KiB binary pattern. It verifies hybrid negotiation and both peer
+fingerprints, the inherited deadline, stale ticket refusal, exactly 10 MiB
+and the first excess byte, live cancellation after partial consumption,
+a stalled handshake, wrong IP, untrusted server and absent or untrusted
+client credentials, followed by another successful transfer. Source reads
+and writes use the same installed ByteStreams adapter exercised by the C++
+transfer fixture. ASan/UBSan checks cover scoped resource publication, lease
+isolation, retirement, capacity, and invocation cleanup.
 
-The contained `workflows/tls.stream/handoff.config.yml` run used two ordinary
-PipeLang processes. Their source bound an ephemeral listener, connected and
-accepted, invoked the named TLS effect, and compared the negotiated protocol,
-group, verified leaf fingerprint, and inherited deadline. The native witness
-exchanged a byte and the receiver observed authenticated EOF. The combined
-native TCP workflow also passed the descriptor, handoff, and ASan/UBSan cases.
-
-Build the provider with the pinned source archive through
-`workflows/tls.stream/provider.config.yml`. This static profile disables
-dynamic loading and OpenSSL socket BIOs because PipeLang supplies its own
-transport. The exact artifacts for the installed witness were:
-
-| Artifact | SHA-256 |
+| Installed source proof artifact | SHA-256 |
 | --- | --- |
-| Integrated SDK manifest | `12c4ab49268109acf7d07a7fe7d1edd988cf9f55531982532a6415d35ca8b469` |
+| SDK manifest | `cf68a1da7cffe8dc4bbdcfcec2eae9e56e2e3b6ad9dce17caeb5f71399cc5faa` |
+| Native dependency manifest | `fb2f55b01bc0d5532cd6dd38a5766951711144aab93a2c6ec3bebed2f435e6ef` |
+| TLS native archive | `2de5ae0b647fe0f41d88d10147b3c3574996d8e1a237a84e02e36a2823e4fa78` |
+| TLS ByteStreams archive | `866c7bb2e7447380331bd7fc72f2ceb4d54d38769fab3369a221f631ed70f01f` |
+| TLS wrapper archive | `b1a13997b195bf5a073955f73f137fa4d53e930488c8db4c658cd9dc7d5c2db4` |
 | OpenSSL 3.5.10 static profile `libssl.a` | `36912980572b1ae03ea49db96eb93da6a610a5473ae997dd4469d3da6cb4b107` |
 | OpenSSL 3.5.10 static profile `libcrypto.a` | `b044167ce2ccb0a5f8070679b9f0a4a0ed83735635d523a324f51bed0ccbf662` |
 
-The witness uses a single scoped native call. A reusable source-level TLS
-session still requires an invocation-owned lifetime across calls for bounded
-read, write, and close, plus the ordinary PipeLang failure and streaming
-fixtures.
+The provider proof also covers compatibility with the pinned OpenSSL 3.0.2
+fixture and downgrade refusals against classical-only TLS 1.3 and TLS 1.2
+peers. The cross-project trust review remains under #105, and PipeServe owns
+the product's HTTP policy and replay.

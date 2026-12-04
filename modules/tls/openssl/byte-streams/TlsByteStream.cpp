@@ -37,20 +37,32 @@ TlsByteStream::TlsByteStream(std::unique_ptr<TlsStream> stream) : stream_(std::m
 
 model::ByteStreamIo TlsByteStream::readSome(std::span<std::uint8_t> buffer,
                                             const model::ByteStreamContext& context) {
-    if (!stream_)
-        return model::ByteStreamIo::Failure(model::ByteStreamError::Closed);
-    const auto prefix = buffer.first(std::min(buffer.size(), TlsStream::MaxChunkBytes));
-    return convert(stream_->read(std::as_writable_bytes(prefix), {context.deadline, context.cancellation}),
-                   model::ByteStreamError::ReadFailed);
+    return readSome(buffer, Operation{context.deadline, context.cancellation});
+}
+
+model::ByteStreamIo TlsByteStream::readSome(std::span<std::uint8_t> buffer, const Operation& operation) {
+    IoResult result{Status::Closed};
+    if (stream_) {
+        const auto prefix = buffer.first(std::min(buffer.size(), TlsStream::MaxChunkBytes));
+        result = stream_->read(std::as_writable_bytes(prefix), operation);
+    }
+    lastStatus_ = result.status;
+    return convert(result, model::ByteStreamError::ReadFailed);
 }
 
 model::ByteStreamIo TlsByteStream::writeSome(std::span<const std::uint8_t> buffer,
                                              const model::ByteStreamContext& context) {
-    if (!stream_)
-        return model::ByteStreamIo::Failure(model::ByteStreamError::Closed);
-    const auto prefix = buffer.first(std::min(buffer.size(), TlsStream::MaxChunkBytes));
-    return convert(stream_->write(std::as_bytes(prefix), {context.deadline, context.cancellation}),
-                   model::ByteStreamError::WriteFailed);
+    return writeSome(buffer, Operation{context.deadline, context.cancellation});
+}
+
+model::ByteStreamIo TlsByteStream::writeSome(std::span<const std::uint8_t> buffer, const Operation& operation) {
+    IoResult result{Status::Closed};
+    if (stream_) {
+        const auto prefix = buffer.first(std::min(buffer.size(), TlsStream::MaxChunkBytes));
+        result = stream_->write(std::as_bytes(prefix), operation);
+    }
+    lastStatus_ = result.status;
+    return convert(result, model::ByteStreamError::WriteFailed);
 }
 
 model::ByteStreamStatus TlsByteStream::close() noexcept {
@@ -59,9 +71,13 @@ model::ByteStreamStatus TlsByteStream::close() noexcept {
 }
 
 Status TlsByteStream::finish(const model::ByteStreamContext& context) {
+    return finish(Operation{context.deadline, context.cancellation});
+}
+
+Status TlsByteStream::finish(const Operation& operation) {
     if (!stream_)
         return Status::Closed;
-    const auto result = stream_->close({context.deadline, context.cancellation});
+    const auto result = stream_->close(operation);
     stream_.reset();
     return result;
 }

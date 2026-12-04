@@ -27,6 +27,7 @@
 #include "NativeProcess.hpp"
 #include "NativeTcp.hpp"
 #include "NativeTcpDependency.hpp"
+#include "NativeDependencyResources.hpp"
 
 #include <array>
 #include <atomic>
@@ -226,6 +227,7 @@ public:
           receiverStorage_(receiverStorage), trace_(trace), tcp_(sharedTcp ? sharedTcp : &ownedTcp_) {}
 
     NativeTcp& tcp() { return *tcp_; }
+    NativeDependencyResources& dependencyResources() { return dependencyResources_; }
 
     TextView retainError(std::string message)
     {
@@ -345,6 +347,7 @@ private:
     SourceTrace* trace_;
     NativeTcp ownedTcp_;
     NativeTcp* tcp_;
+    NativeDependencyResources dependencyResources_;
     ReceiverTextBorrows receiverBorrows_;
     std::map<const std::uint64_t*, CachedReceiverValue> receiverValues_;
     std::size_t receiverValueWords_ = 0;
@@ -2373,6 +2376,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                 },
             };
             pipelang_dependency_reply_v1 reply{};
+            NativeDependencyResources::Call resourceCall(frame.textStorage.dependencyResources(), request);
             {
                 NativeTcpDependency tcpScope(frame.textStorage.tcp(), request);
                 operation(&request, &reply);
@@ -2392,6 +2396,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                     fields.scalar = reply.scalar;
                     const auto value = NativeBytes::asText(std::span(buffer).first(reply.size));
                     fields.bytes = arena.append({}, NativeBytes::borrowed(value), frame.segment.protectedByteBlocks());
+                    resourceCall.commit(reply.scalar);
                 }
             } else if ((reply.outcome == PIPELANG_DEPENDENCY_FAILURE_V1 ||
                         reply.outcome == PIPELANG_DEPENDENCY_CANCELLED_V1) &&

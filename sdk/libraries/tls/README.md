@@ -1,0 +1,26 @@
+# PipeLang TLS
+
+Import `PipeLang.Tls` in an ordinary Linux x64 direct-native application. Use
+`Tls.Connect` or `Tls.Accept` with a connected `Tcp` ticket and explicit PEM
+credentials. Set `TlsKeyExchange.RequireX25519MLKEM768` to require TLS 1.3 and
+that group. The client supplies the expected literal IP. The server requires
+a verified client certificate. The returned session exposes the verified leaf
+SHA-256, negotiated protocol and group, and inherited monotonic deadline.
+
+An accepted handoff invalidates the original TCP ticket and the invocation
+owns the new session. A request rejected before handoff leaves the TCP
+ticket with its caller. Use the same session for bounded partial `Read` and
+`Write` calls. An empty successful read reports authenticated EOF. `Close`
+sends the TLS shutdown marker and releases ownership. `Abort` releases
+ownership immediately. Invocation exit disposes outstanding native resources.
+Each call borrows its cancellation signal for the duration of the operation.
+
+The source library is part of the installed PipeLang SDK. To link an application,
+install the optional OpenSSL TLS package with `PIPELANG_TLS_WITH_BYTE_STREAMS=ON`
+and `PIPELANG_TLS_WITH_NATIVE_BINDING=ON`. Pin its native archive, the TLS and
+ByteStreams wrapper archives, and both static provider archives in the native
+dependency manifest. The installed workflow shows the manifest and the
+`pipelang build` command. HTTP framing, redirects, proxies and other HTTP
+policy belong to PipeServe.
+
+[Provider and installed qualification](../../../modules/tls/openssl/README.md)

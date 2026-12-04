@@ -1,0 +1,28 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Tls",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "Tls.pipe",
+      "sha256": "3940b9ef2265bb765e90e34af79b78f767a003e8dab41bff0a3217d209d12c2a"
+    },
+    {
+      "path": "TlsCredentials.pipe",
+      "sha256": "8773dfa7e3f4d256bf81ce87dec638bd23bbd8c605cad6c25d11810855e4576e"
+    },
+    {
+      "path": "TlsError.pipe",
+      "sha256": "77d068d15409e4400b48696ed5b3951d9cc0e042be8286a6ce9e5ddc24c3ac76"
+    },
+    {
+      "path": "TlsKeyExchange.pipe",
+      "sha256": "284423806d78a13ecf8abaded75320f393fb90b2a3bb960a1e51bb1460382477"
+    },
+    {
+      "path": "TlsSession.pipe",
+      "sha256": "d171c3b472f1a6502d87417c1ae498443505f8acf3b485078db58ef7aca43607"
+    }
+  ]
+}

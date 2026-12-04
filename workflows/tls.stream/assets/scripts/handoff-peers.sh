@@ -4,6 +4,7 @@ set -euo pipefail
 application=$1
 credentials=$2
 cd "$credentials"
+printf %s "${3:-exact}" > mode
 
 server=''
 cleanup() {
@@ -27,8 +28,12 @@ until [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; do
     sleep 0.02
 done
 test "$port" -le 65535
-test "$("$application" "$port")" = 0
+if [[ "${3:-exact}" == cancel ]]; then
+    test "$("$application" "$port" --cancel-body-after-ms=1500)" = $'32768\n0'
+else
+    test "$("$application" "$port")" = 0
+fi
 wait "$server"
 server=''
 test "$(tail -n 1 server.stdout)" = 0
-printf '%s\n' 'Source-authored client and server completed the hybrid TLS handoff'
+printf '%s\n' 'Source-authored peers completed the bounded hybrid TLS transfer'

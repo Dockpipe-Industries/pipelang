@@ -15,11 +15,18 @@ public:
     model::ByteStreamIo writeSome(std::span<const std::uint8_t>, const model::ByteStreamContext&) override;
     model::ByteStreamStatus close() noexcept override;
 
+    // Installed native callers borrow the operation's cancellation poll until return.
+    model::ByteStreamIo readSome(std::span<std::uint8_t>, const Operation&);
+    model::ByteStreamIo writeSome(std::span<const std::uint8_t>, const Operation&);
+    Status lastStatus() const noexcept { return lastStatus_; }
+
     // Use this before releasing an endpoint that must send close_notify.
     Status finish(const model::ByteStreamContext&);
+    Status finish(const Operation&);
 
 private:
     std::unique_ptr<TlsStream> stream_;
+    Status lastStatus_ = Status::Success;
 };
 
 }

@@ -46,42 +46,37 @@ unit verify-sdk "$tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "
 unit credentials /bin/bash "$assets/scripts/create-credentials.sh" "$proof/credentials"
 credentials="$proof/credentials"
 
-bundle() {
-    local role="$1" name="$2" input
-    printf '%s' "$role"
-    for input in "$credentials/trusted.pem" "$credentials/$name.pem" "$credentials/$name.key"; do
-        printf '%08d' "$(stat -c %s "$input")"
-        cat "$input"
-    done
-}
-bundle C client > "$credentials/client.bundle"
-bundle S server > "$credentials/server.bundle"
-
 unit configure /usr/bin/cmake -S "$PWD/modules/tls/openssl" -B "$proof/tls-build" \
     "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_INSTALL_PREFIX=$proof/tls-sdk" \
-    "-DOPENSSL_ROOT_DIR=$PIPELANG_TLS_OPENSSL_ROOT" \
+    "-DOPENSSL_ROOT_DIR=$PIPELANG_TLS_OPENSSL_ROOT" -DPIPELANG_TLS_WITH_NATIVE_BINDING=ON -DPIPELANG_TLS_WITH_BYTE_STREAMS=ON \
     "-DPIPELANG_TLS_OPENSSL_SSL_SHA256=$PIPELANG_TLS_OPENSSL_SSL_SHA256" \
     "-DPIPELANG_TLS_OPENSSL_CRYPTO_SHA256=$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
 unit build /usr/bin/cmake --build "$proof/tls-build" --parallel 1
 unit install /usr/bin/cmake --install "$proof/tls-build"
 unit witness /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
-    "-I$sdk/include" "-I$proof/tls-sdk/include" -c "$assets/handoff/HandshakeWitness.cpp" -o "$proof/witness.o"
+    "-I$sdk/include" "-I$proof/tls-sdk/include" -c "$assets/handoff/ListenerReady.cpp" -o "$proof/witness.o"
 mkdir -p "$proof/provider" "$proof/project/src"
 unit archive /usr/bin/ar rcs "$proof/provider/libwitness.a" "$proof/witness.o"
-unit stage-tls /usr/bin/cp "$proof/tls-sdk/lib/libpipelang_tls.a" "$proof/provider/"
+unit stage-tls /usr/bin/cp "$proof/tls-sdk/lib/libpipelang_tls.a" "$proof/tls-sdk/lib/libpipelang_tls_native.a" \
+    "$proof/tls-sdk/lib/libpipelang_tls_byte_streams.a" "$proof/provider/"
 unit stage-openssl /usr/bin/cp "$provider/libssl.a" "$provider/libcrypto.a" "$proof/provider/"
 test "$(digest "$proof/provider/libssl.a")" == "$PIPELANG_TLS_OPENSSL_SSL_SHA256"
 test "$(digest "$proof/provider/libcrypto.a")" == "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
 
 dependency="$proof/provider/native.json"
 jq -n --arg witness "$(digest "$proof/provider/libwitness.a")" \
+    --arg native "$(digest "$proof/provider/libpipelang_tls_native.a")" \
     --arg tls "$(digest "$proof/provider/libpipelang_tls.a")" \
+    --arg streams "$(digest "$proof/provider/libpipelang_tls_byte_streams.a")" \
     --arg ssl "$PIPELANG_TLS_OPENSSL_SSL_SHA256" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" '{
         abi: "pipelang.native-dependency.v1",
         target: "linux-x64",
         archives: [
-            {path: "libwitness.a", sha256: $witness, operations: ["tls_handshake_witness", "tls_witness_listening"]},
+            {path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening"]},
+            {path: "libpipelang_tls_native.a", sha256: $native,
+                operations: ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort"]},
             {path: "libpipelang_tls.a", sha256: $tls, operations: []},
+            {path: "libpipelang_tls_byte_streams.a", sha256: $streams, operations: []},
             {path: "libssl.a", sha256: $ssl, operations: []},
             {path: "libcrypto.a", sha256: $crypto, operations: []}
         ]
@@ -91,7 +86,8 @@ jq -n --arg pin "$PIPELANG_TLS_SDK_SHA256" '{
     protocol: "pipelang.source-library-references.v1",
     libraries: [
         {sdk_library: "PipeLang.Networking", sdk_manifest_sha256: $pin},
-        {sdk_library: "PipeLang.Native", sdk_manifest_sha256: $pin}
+        {sdk_library: "PipeLang.Native", sdk_manifest_sha256: $pin},
+        {sdk_library: "PipeLang.Tls", sdk_manifest_sha256: $pin}
     ]
 }' > "$proof/references.json"
 cp "$assets/handoff/Entry.pipe" "$proof/project/src/Entry.pipe"
@@ -105,3 +101,13 @@ unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
     --linker /usr/bin/ld --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
     --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
+unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over
+for scenario in wrong-ip untrusted-server missing-client untrusted-client stall cancel exact; do
+    unit "scenario-$scenario" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" "$scenario"
+done
+
+native="$PWD/sdk/pipeview/model/native"
+unit resource-sanitizer-build /usr/bin/c++ -std=c++20 -g1 -Wall -Wextra -Werror -pthread \
+    -fno-pie -no-pie -fsanitize=address,undefined "-I$sdk/include" "-I$native/src" \
+    "$assets/handoff/ResourceContracts.cpp" "$native/src/NativeDependencyResources.cpp" -o "$proof/resources"
+unit resource-sanitizer /usr/bin/env ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 "$proof/resources"

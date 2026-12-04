@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-namespace fixture {
+namespace pipelang::tls {
 
 class ConnectedTcpTransport final : public pipelang::tls::OwnedDuplex {
 public:

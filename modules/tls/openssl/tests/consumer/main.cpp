@@ -439,13 +439,18 @@ int main(int argc, char** argv) {
     verifyRawClient(fixture, TLS1_3_VERSION, Compatible, Status::Success);
     verifyStream(fixture, Compatible, Completion::ExactLimit);
     if (std::string_view(argv[2]) == "3.0.2") {
-        const auto sockets = makeSockets();
-        SocketTransport idle(sockets[0]);
-        auto result = TlsStream::connect(std::make_unique<SocketTransport>(sockets[1]), fixture.client(),
-                                         "127.0.0.1", Hybrid, deadline());
-        requireStatus(result.status, Status::ProviderUnsupported, "hybrid capability missing");
-        std::array<std::byte, 1> buffer;
-        requireStatus(idle.read(buffer, deadline()).status, Status::EndOfStream, "no hybrid wire traffic");
+        {
+            const auto sockets = makeSockets();
+            SocketTransport idle(sockets[0]);
+            auto result = TlsStream::connect(std::make_unique<SocketTransport>(sockets[1]), fixture.client(),
+                                             "127.0.0.1", Hybrid, deadline());
+            requireStatus(result.status, Status::ProviderUnsupported, "hybrid capability missing");
+            std::array<std::byte, 1> buffer;
+            requireStatus(idle.read(buffer, deadline()).status, Status::EndOfStream, "no hybrid wire traffic");
+        }
+        verifyStream(fixture, Compatible, Completion::OverLimit);
+        verifyStream(fixture, Compatible, Completion::Cancelled);
+        verifyStream(fixture, Compatible, Completion::ExactLimit);
     } else {
         verifyRawClient(fixture, TLS1_3_VERSION, Hybrid, Status::NoSharedGroup);
         verifyRawClient(fixture, TLS1_2_VERSION, Hybrid, Status::ProtocolMismatch);
@@ -455,6 +460,7 @@ int main(int argc, char** argv) {
         verifyStream(fixture, Hybrid, Completion::OverLimit);
         verifyStream(fixture, Hybrid, Completion::Cancelled);
         verifyStream(fixture, Hybrid, Completion::ExactLimit);
+        std::cout << "TLSv1.3 X25519MLKEM768 verified mTLS and classical downgrade refusal passed\n";
     }
     require(SocketTransport::active == 0, "all transport ownership released");
 #ifdef PIPELANG_TLS_TEST_BYTE_STREAMS

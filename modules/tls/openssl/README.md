@@ -98,19 +98,26 @@ shared cancellation token and deadline. `finish` sends the authenticated
 shutdown marker. The endpoint's context-free `close` releases ownership
 immediately. The focused workflow uses the same option to run the exact
 limit, over-limit and partial cancellation tests through `transferBytes`.
+The 3.5.10 normal and ASan/UBSan installed-consumer checks used PR #160 at
+`a649538cf77cd3ce8c709814bf4bbeec66771cc8` with SDK manifest SHA-256
+`46a4732b6b9f6bfd2894992cda8f8813a026e233e00e7c109f26f448edce55ce`.
 
 ## Ordinary PipeLang integration
 
 - #155 supplies the checked ordinary native dependency binding and artifact
-  admission for the PipeLang-facing API.
+  admission. Its provider receives a call-scoped byte view and cancellation
+  poll. The TLS integration still needs an owner transfer through this boundary.
+  [Binding PR #163](https://github.com/Dockpipe-Industries/pipelang/pull/163)
 - #157 supplies connected TCP ownership and the connect deadline. Integrate
   by consuming its connected stream and forwarding the same monotonic
-  deadline and cancellation state through the transport boundary.
+  deadline and cancellation state through the transport boundary. The TCP SDK
+  exposes invocation-owned tickets and keeps the underlying socket owner private.
+  [TCP PR #161](https://github.com/Dockpipe-Industries/pipelang/pull/161)
 - #85 supplies the shared bounded stream contract and the source-level limit
   and cancellation proof. Repeat the 10 MiB test against that contract from a
   clean direct-native client and fixture authored in PipeLang.
 - #105 owns the cross-project trust and provider audit.
 
-The current contained proof covers the installed C++ provider/transport
-boundary. The source-only PipeLang consumer, TCP ownership transfer and
-end-to-end connect deadline require the integration above.
+The contained proof covers the installed native provider, transport and shared
+byte-stream boundaries. The source-only PipeLang consumer, TCP ownership
+transfer and end-to-end connect deadline require the integration above.

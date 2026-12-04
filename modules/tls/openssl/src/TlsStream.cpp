@@ -14,6 +14,11 @@ namespace {
 
 constexpr std::string_view HybridGroup = "X25519MLKEM768";
 
+struct ErrorQueueScope {
+    ErrorQueueScope() { ERR_clear_error(); }
+    ~ErrorQueueScope() { ERR_clear_error(); }
+};
+
 Status handshakeFailure(const SSL& connection, unsigned long error) {
     if (SSL_get_verify_result(&connection) != X509_V_OK)
         return Status::PeerVerificationFailed;
@@ -207,9 +212,7 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
     if (const auto status = operation.check(); status != Status::Success)
         return {status, nullptr};
 
-    ERR_clear_error();
-    const auto clearErrors = [](void*) { ERR_clear_error(); };
-    const std::unique_ptr<void, decltype(clearErrors)> errorScope(transport.get(), clearErrors);
+    const ErrorQueueScope errorScope;
     std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context(
         SSL_CTX_new(server ? TLS_server_method() : TLS_client_method()), SSL_CTX_free);
     const bool hybrid = mode == KeyExchange::RequireX25519MLKEM768;

@@ -1560,9 +1560,19 @@ private:
                 {expression->offset, FileReadCall{result, type, arguments[0], arguments[1], arguments[2]}});
             return {type, result};
         }
-        if (expression->resolution == "process_run") {
+        if (expression->resolution.starts_with("process_")) {
+            const auto& resolution = expression->resolution;
+            ProcessOperation operation = ProcessOperation::Run;
+            if (resolution == "process_start")
+                operation = ProcessOperation::Start;
+            else if (resolution == "process_read_ready")
+                operation = ProcessOperation::ReadReady;
+            else if (resolution == "process_stop")
+                operation = ProcessOperation::Stop;
             if (!function_.usesRuntime() || function_.construction())
-                throw Diagnostic("Process.Run requires a native application invocation", expression->offset);
+                throw Diagnostic(operation == ProcessOperation::Run ?
+                    "Process.Run requires a native application invocation" :
+                    "Managed process operations require a native application invocation", expression->offset);
             const auto type = layouts_.type(expression->type, expression->offset);
             const auto& layout = layouts_[type];
             const std::array expectedFields{
@@ -1575,17 +1585,33 @@ private:
             const std::array<std::string_view, 8> outcomes{
                 "Exited", "LaunchFailed", "TimedOut", "Cancelled", "Signalled", "InvalidRequest", "Failed", "Unsupported",
             };
+            const std::array managedFields{
+                ValueField{"outcome", ScalarType::Enum}, ValueField{"handle", ScalarType::Integer},
+                ValueField{"exitCode", ScalarType::Integer}, ValueField{"signal", ScalarType::Integer},
+                ValueField{"systemError", ScalarType::Integer}, ValueField{"cleanupError", ScalarType::Integer},
+                ValueField{"stderrTruncated", ScalarType::Boolean}, ValueField{"line", ScalarType::ByteBuffer},
+                ValueField{"stderr", ScalarType::ByteBuffer},
+            };
+            const std::array<std::string_view, 12> managedOutcomes{
+                "Started", "Ready", "Stopped", "Exited", "Signalled", "TimedOut", "OutputLimit",
+                "Cancelled", "InvalidRequest", "LaunchFailed", "Failed", "Unsupported",
+            };
+            const std::span<const std::string_view> expectedOutcomes = operation == ProcessOperation::Run ?
+                std::span<const std::string_view>(outcomes) : std::span<const std::string_view>(managedOutcomes);
+            const auto& fields = operation == ProcessOperation::Run ? expectedFields : managedFields;
             if (type != ScalarType::Record ||
-                !std::ranges::equal(layout.fields, expectedFields, [](const auto& actual, const auto& expected) {
+                !std::ranges::equal(layout.fields, fields, [](const auto& actual, const auto& expected) {
                     return actual.name == expected.name && actual.type.kind == expected.type.kind;
-                }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, outcomes)) {
-                throw Diagnostic("Process.Run requires the installed ProcessResult layout", expression->offset);
+                }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, expectedOutcomes)) {
+                throw Diagnostic(operation == ProcessOperation::Run ?
+                    "Process.Run requires the installed ProcessResult layout" :
+                    "Managed process operations require the installed ManagedProcessResult layout", expression->offset);
             }
 
             auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
             const Register result{registers_++};
             function_.blocks[block].instructions.push_back(
-                {expression->offset, ProcessCall{result, type, std::move(arguments)}});
+                {expression->offset, ProcessCall{result, operation, type, std::move(arguments)}});
             return {type, result};
         }
         if (expression->resolution == "constant")

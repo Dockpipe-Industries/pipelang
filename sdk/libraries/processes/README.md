@@ -63,9 +63,71 @@ may continue running until it exits or the OS completes termination. The SDK
 reserves one of 128 wait slots per active or deferred child. When all slots
 are occupied, launch fails with `EAGAIN`.
 
-The API exposes no process handle or caller cleanup obligation. Resource scope
-work in #91 can build on the same rule of preserving the primary outcome and
-reporting cleanup separately.
+The blocking call completes its cleanup before returning. It shares the same
+128 wait slots with the live-child API.
+
+## Managed children
+
+The direct native SDK on Linux x64 also provides three blocking effects for
+managing a child while it is live.
+
+```pipelang
+var started = Process.Start(executable, arguments, directory,
+                            ["SERVICE_ROLE=runtime"], 4096, token);
+if (started.outcome != ManagedProcessOutcome.Started)
+    return ReportStartupFailure(started);
+
+var ready = started;
+var stopped = started;
+try {
+    ready = Process.ReadReady(started.handle, 4096, 12000, token);
+    // Exercise the service here after checking for Ready.
+} finally {
+    stopped = Process.Stop(started.handle, 8000, 5000);
+}
+return ReportResults(ready, stopped);
+```
+
+- `Start(executable, arguments, workingDirectory, environment, stderrLimit,
+  cancellation)` uses the same path, argument, and descriptor rules as
+  `Process.Run`. Its `Array<string>` environment contains literal `NAME=value`
+  entries and replaces the inherited environment. Use an empty array for an
+  empty environment. Empty names, missing separators, duplicate names, and NULs
+  are invalid. At most 1,024 entries and 1 MiB of environment storage are
+  admitted. The OS may enforce a lower total.
+- `ReadReady(handle, maximumBytes, timeoutMilliseconds, cancellation)` reads
+  the first LF-terminated stdout line, including when writes split the line.
+  The byte cap includes LF. The returned `ByteBuffer` excludes LF and preserves
+  every preceding byte. The timeout range is 1 ms to 24 hours and the cap is
+  1 byte to 1 MiB. A valid read attempt consumes the readiness operation for that
+  handle. Outcomes include `Ready`, `Exited`, `Signalled`, `TimedOut`,
+  `OutputLimit`, and `Cancelled`. Each attempt returns the bounded stderr
+  prefix observed so far. Start the readiness read promptly to free pipe
+  capacity. The runtime drains both streams in the background after the
+  attempt and keeps only the configured stderr prefix.
+- `Stop(handle, graceMilliseconds, reapMilliseconds)` consumes the handle and
+  returns the final bounded stderr prefix. A nonzero grace sends SIGTERM to the
+  group, then allows the configured window for all group members to exit.
+  When the grace expires, the runtime sends SIGKILL to the remaining group and
+  direct child and waits up to the reap limit. Zero grace starts with SIGKILL.
+  Both periods are capped at 24 hours, and the reap limit must be positive.
+  Cleanup runs without cancellation. `cleanupError` reports a signal, wait,
+  or pipe error separately from the readiness result. When reaping must be
+  deferred, the runtime retains wait ownership and reports the error.
+
+Every started handle belongs to the native frame that launched it. Synchronous
+helpers in that frame can use it. Handles returned to another invocation or
+used after `Stop` are invalid. Call `Stop` in `finally` and keep its result
+alongside the primary outcome. A frame that unwinds with outstanding handles
+closes their streams, sends SIGKILL, and transfers any unfinished waits to the
+shared reaper. Children that leave the process group have the same limitations
+as `Process.Run`. Other direct native platforms report `Unsupported` for the
+managed operations.
+
+The independent Linux proof uses two fixture services and a small native HTTP
+request fixture. The DockPipe MCP acceptance migration depends on the
+[installed external binding](https://github.com/Dockpipe-Industries/pipelang/issues/155)
+and the [PipeServe HTTP/mTLS client](https://github.com/Dockpipe-Industries/pipeserve/pull/18).
 
 The Linux proof lives in `workflows/native.debug`. The standalone PipeLang
 runner verifies the selected SDK, compiles an object, links and executes it,

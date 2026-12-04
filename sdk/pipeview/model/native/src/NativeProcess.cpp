@@ -1,5 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-#include "NativeProcess.hpp"
+#include "ManagedProcesses.hpp"
 
 #include <pipelang/model/byte_buffer.hpp>
 
@@ -8,6 +8,10 @@
 #include "NativeProcessReaper.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <map>
+#include <limits>
+#include <set>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -107,7 +111,7 @@ public:
 
     // At child completion or termination read only bytes already in the pipe.
     // A descendant holding the write end cannot extend the lifetime of this call.
-    int drainQueued(ProcessCapture& capture, std::size_t maximum)
+    int collectQueued(ProcessCapture& capture, std::size_t maximum)
     {
         if (reader.get() < 0)
             return 0;
@@ -126,8 +130,14 @@ public:
             append(capture, maximum, bytes.data(), static_cast<std::size_t>(count));
             queued -= static_cast<int>(count);
         }
-        reader.reset();
         return 0;
+    }
+
+    int drainQueued(ProcessCapture& capture, std::size_t maximum)
+    {
+        const int error = collectQueued(capture, maximum);
+        reader.reset();
+        return error;
     }
 
     Descriptor reader;
@@ -220,9 +230,20 @@ public:
         return error;
     }
 
+    int terminate() const noexcept
+    {
+        const int groupResult = ::kill(-pid_, SIGTERM);
+        const int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
+        if (groupResult == 0 && ::getpgid(pid_) == pid_)
+            return 0;
+
+        const int directResult = ::kill(pid_, SIGTERM);
+        return directResult < 0 && errno != ESRCH ? errno : groupError;
+    }
+
     // Keep the leader waitable until after signalling so its numeric PID
     // cannot be reused for an unrelated process group.
-    int finish() noexcept
+    int finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr) noexcept
     {
         if (pid_ < 0)
             return 0;
@@ -233,10 +254,10 @@ public:
         const int directResult = ::kill(pid_, SIGKILL);
         const int directError = directResult < 0 && errno != ESRCH ? errno : 0;
 
-        const auto deadline = Clock::now() + reapGrace;
+        const auto deadline = Clock::now() + limit;
         int waitError = 0;
         while (true) {
-            const auto wait = tryReapProcess(pid_);
+            const auto wait = tryReapProcess(pid_, status);
             if (wait.finished) {
                 pid_ = -1;
                 const int signalError = directError ? directError : groupError;
@@ -268,6 +289,33 @@ private:
 bool validPath(std::string_view path)
 {
     return !path.empty() && path.front() == '/' && path.find('\0') == std::string_view::npos;
+}
+
+bool copyArguments(std::string_view executable, std::span<const std::string_view> arguments,
+                   std::vector<std::string>& values)
+{
+    std::size_t argumentBytes = executable.size();
+    values.reserve(arguments.size() + 1);
+    values.emplace_back(executable);
+    for (const auto argument : arguments) {
+        if (argument.size() >= maximumArgumentBytes - argumentBytes ||
+            argument.find('\0') != std::string_view::npos) {
+            return false;
+        }
+        argumentBytes += argument.size() + 1;
+        values.emplace_back(argument);
+    }
+    return true;
+}
+
+std::vector<char*> pointers(std::vector<std::string>& values)
+{
+    std::vector<char*> argv;
+    argv.reserve(values.size() + 1);
+    for (auto& value : values)
+        argv.push_back(value.data());
+    argv.push_back(nullptr);
+    return argv;
 }
 
 ProcessResult monitor(Child& child, CapturePipe& output, CapturePipe& diagnostic,
@@ -352,23 +400,10 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
     if (cancellation.is_cancelled())
         return outcome(ProcessOutcome::Cancelled);
 
-    std::size_t argumentBytes = executable.size();
     std::vector<std::string> values;
-    values.reserve(arguments.size() + 1);
-    values.emplace_back(executable);
-    for (const auto argument : arguments) {
-        if (argument.size() >= maximumArgumentBytes - argumentBytes ||
-            argument.find('\0') != std::string_view::npos) {
-            return outcome(ProcessOutcome::InvalidRequest);
-        }
-        argumentBytes += argument.size() + 1;
-        values.emplace_back(argument);
-    }
-    std::vector<char*> argv;
-    argv.reserve(values.size() + 1);
-    for (auto& value : values)
-        argv.push_back(value.data());
-    argv.push_back(nullptr);
+    if (!copyArguments(executable, arguments, values))
+        return outcome(ProcessOutcome::InvalidRequest);
+    auto argv = pointers(values);
 
     CapturePipe output;
     CapturePipe diagnostic;
@@ -413,6 +448,337 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
     static_cast<void>(stderrLimit);
     static_cast<void>(cancellation);
     return outcome(ProcessOutcome::Unsupported);
+#endif
+}
+
+namespace {
+
+using ManagedOutcome = ManagedProcessOutcome;
+
+ManagedProcessResult managedOutcome(ManagedOutcome outcome, int error = 0)
+{
+    ManagedProcessResult result{};
+    result.outcome = outcome;
+    result.systemError = error;
+    return result;
+}
+
+#ifdef PIPELANG_LINUX_PROCESS_API
+
+struct ManagedChild {
+    explicit ManagedChild(NativeProcessReaper& reaper, std::size_t limit)
+        : child(reaper), stderrLimit(limit)
+    {
+        stderrCapture.bytes.reserve(limit);
+    }
+
+    ~ManagedChild()
+    {
+        stopDraining();
+        child.finish(std::chrono::milliseconds::zero());
+    }
+
+    void drainAfterReadiness()
+    {
+        drainer = std::jthread([this](std::stop_token stop) {
+            ProcessCapture discarded;
+            while (!stop.stop_requested()) {
+                if (output.reader.get() < 0 && diagnostic.reader.get() < 0)
+                    return;
+                if (const int error = pollStreams(pollInterval, discarded, 0)) {
+                    if (drainError == 0)
+                        drainError = error;
+                    return;
+                }
+            }
+        });
+    }
+
+    void stopDraining()
+    {
+        if (!drainer.joinable())
+            return;
+        drainer.request_stop();
+        drainer.join();
+    }
+
+    int pollStreams(std::chrono::milliseconds wait, ProcessCapture& line, std::size_t maximum)
+    {
+        std::array<pollfd, 2> streams{{{output.reader.get(), POLLIN, 0}, {diagnostic.reader.get(), POLLIN, 0}}};
+        const int ready = ::poll(streams.data(), streams.size(), static_cast<int>(wait.count()));
+        if (ready < 0)
+            return errno == EINTR ? 0 : errno;
+        if (streams[1].revents) {
+            if (const int error = diagnostic.receive(stderrCapture, stderrLimit))
+                return error;
+        }
+        if (streams[0].revents)
+            return output.receive(line, maximum);
+        return 0;
+    }
+
+    Child child;
+    CapturePipe output;
+    CapturePipe diagnostic;
+    std::size_t stderrLimit;
+    ProcessCapture stderrCapture;
+    bool readinessRead = false;
+    int drainError = 0;
+    std::jthread drainer;
+};
+
+bool validDuration(std::int64_t duration)
+{
+    return duration > 0 && std::chrono::milliseconds(duration) <= maximumTimeout;
+}
+
+bool copyEnvironment(std::span<const std::string_view> environment, std::vector<std::string>& values)
+{
+    std::set<std::string_view> names;
+    std::size_t totalBytes = 0;
+    for (const auto entry : environment) {
+        const auto separator = entry.find('=');
+        if (separator == 0 || separator == std::string_view::npos ||
+            entry.find('\0') != std::string_view::npos || entry.size() >= maximumArgumentBytes - totalBytes ||
+            !names.insert(entry.substr(0, separator)).second) {
+            return false;
+        }
+        totalBytes += entry.size() + 1;
+        values.emplace_back(entry);
+    }
+    return true;
+}
+
+std::int64_t nextManagedHandle()
+{
+    static std::atomic<std::int64_t> next{1};
+    auto handle = next.load(std::memory_order_relaxed);
+    while (handle < std::numeric_limits<std::int64_t>::max()) {
+        if (next.compare_exchange_weak(handle, handle + 1, std::memory_order_relaxed))
+            return handle;
+    }
+    return 0;
+}
+
+#endif
+
+}
+
+struct ManagedProcesses::Children {
+#ifdef PIPELANG_LINUX_PROCESS_API
+    std::map<std::int64_t, std::unique_ptr<ManagedChild>> live;
+#endif
+};
+
+ManagedProcesses::ManagedProcesses() = default;
+ManagedProcesses::~ManagedProcesses() = default;
+
+ManagedProcessResult ManagedProcesses::start([[maybe_unused]] std::string_view executable,
+    [[maybe_unused]] std::span<const std::string_view> arguments, [[maybe_unused]] std::string_view directory,
+    [[maybe_unused]] std::span<const std::string_view> environment, [[maybe_unused]] std::int64_t stderrLimit,
+    [[maybe_unused]] const model::CancellationToken& cancellation)
+{
+#ifdef PIPELANG_LINUX_PROCESS_API
+    if (!validPath(executable) || !validPath(directory) || executable.size() > maximumArgumentBytes ||
+        directory.size() > maximumArgumentBytes || arguments.size() > maximumProcessArguments ||
+        environment.size() > maximumProcessArguments || stderrLimit < 0 ||
+        static_cast<std::uint64_t>(stderrLimit) > model::maximumByteBufferBytes)
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+    if (cancellation.is_cancelled())
+        return managedOutcome(ManagedOutcome::Cancelled);
+
+    std::vector<std::string> argumentValues;
+    std::vector<std::string> environmentValues;
+    if (!copyArguments(executable, arguments, argumentValues) || !copyEnvironment(environment, environmentValues))
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+    auto argv = pointers(argumentValues);
+    auto envp = pointers(environmentValues);
+
+    const auto handle = nextManagedHandle();
+    if (handle == 0)
+        return managedOutcome(ManagedOutcome::LaunchFailed, EAGAIN);
+
+    NativeProcessReaper* reaper;
+    try {
+        reaper = &NativeProcessReaper::instance();
+    } catch (const std::system_error& failure) {
+        return managedOutcome(ManagedOutcome::LaunchFailed, failure.code().value());
+    }
+    auto process = std::make_unique<ManagedChild>(*reaper, static_cast<std::size_t>(stderrLimit));
+    if (!process->child.admitted())
+        return managedOutcome(ManagedOutcome::LaunchFailed, EAGAIN);
+
+    SpawnActions setup;
+    int error = process->output.open();
+    if (error == 0)
+        error = process->diagnostic.open();
+    if (error == 0)
+        error = setup.configure(std::string(directory), process->output.writer.get(), process->diagnostic.writer.get());
+    if (error != 0)
+        return managedOutcome(ManagedOutcome::LaunchFailed, error);
+    if (cancellation.is_cancelled())
+        return managedOutcome(ManagedOutcome::Cancelled);
+
+    pid_t pid = -1;
+    error = ::posix_spawn(&pid, argumentValues.front().c_str(), &setup.files, &setup.attributes, argv.data(), envp.data());
+    if (error != 0)
+        return managedOutcome(ManagedOutcome::LaunchFailed, error);
+
+    process->child.started(pid);
+    process->output.writer.reset();
+    process->diagnostic.writer.reset();
+    if (!children_)
+        children_ = std::make_unique<Children>();
+    children_->live.emplace(handle, std::move(process));
+
+    auto result = managedOutcome(ManagedOutcome::Started);
+    result.handle = handle;
+    return result;
+#else
+    return managedOutcome(ManagedOutcome::Unsupported);
+#endif
+}
+
+ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t handle,
+    [[maybe_unused]] std::int64_t maximumBytes, [[maybe_unused]] std::int64_t timeoutMilliseconds,
+    [[maybe_unused]] const model::CancellationToken& cancellation)
+{
+#ifdef PIPELANG_LINUX_PROCESS_API
+    if (!children_ || !validDuration(timeoutMilliseconds) || maximumBytes <= 0 ||
+        static_cast<std::uint64_t>(maximumBytes) > model::maximumByteBufferBytes)
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+    const auto found = children_->live.find(handle);
+    if (found == children_->live.end() || found->second->readinessRead)
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+
+    auto& process = *found->second;
+    process.readinessRead = true;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMilliseconds);
+    const auto maximum = static_cast<std::size_t>(maximumBytes);
+    ProcessCapture line;
+    auto result = managedOutcome(ManagedOutcome::Failed);
+    result.handle = handle;
+    while (true) {
+        if (cancellation.is_cancelled()) {
+            result.outcome = ManagedOutcome::Cancelled;
+            break;
+        }
+        const auto remaining = deadline - Clock::now();
+        if (remaining <= Clock::duration::zero()) {
+            result.outcome = ManagedOutcome::TimedOut;
+            break;
+        }
+
+        siginfo_t status{};
+        const int observed = process.child.observe(status);
+        if (observed) {
+            result.systemError = observed;
+            break;
+        }
+        const auto wait = status.si_pid != 0 ? std::chrono::milliseconds::zero() :
+            std::min(pollInterval, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+        if (const int error = process.pollStreams(wait, line, maximum)) {
+            result.systemError = error;
+            break;
+        }
+        if (status.si_pid != 0) {
+            if (status.si_code == CLD_EXITED) {
+                result.outcome = ManagedOutcome::Exited;
+                result.exitCode = status.si_status;
+            } else {
+                result.outcome = ManagedOutcome::Signalled;
+                result.signal = status.si_status;
+            }
+            break;
+        }
+        const auto newline = line.bytes.find('\n');
+        if (newline != std::string::npos) {
+            line.bytes.resize(newline);
+            result.line = std::move(line.bytes);
+            result.outcome = ManagedOutcome::Ready;
+            break;
+        }
+        if (line.bytes.size() == maximum) {
+            result.outcome = ManagedOutcome::OutputLimit;
+            break;
+        }
+    }
+    if (const int error = process.diagnostic.collectQueued(process.stderrCapture, process.stderrLimit)) {
+        process.drainError = error;
+        if (result.outcome == ManagedOutcome::Ready) {
+            result.outcome = ManagedOutcome::Failed;
+            result.systemError = error;
+        }
+    }
+    result.standardError = process.stderrCapture;
+    try {
+        process.drainAfterReadiness();
+    } catch (const std::system_error& failure) {
+        process.drainError = failure.code().value();
+        if (result.outcome == ManagedOutcome::Ready) {
+            result.outcome = ManagedOutcome::Failed;
+            result.systemError = failure.code().value();
+        }
+    }
+    return result;
+#else
+    return managedOutcome(ManagedOutcome::Unsupported);
+#endif
+}
+
+ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle,
+    [[maybe_unused]] std::int64_t graceMilliseconds, [[maybe_unused]] std::int64_t reapMilliseconds)
+{
+#ifdef PIPELANG_LINUX_PROCESS_API
+    if (!children_ || graceMilliseconds < 0 || (graceMilliseconds != 0 && !validDuration(graceMilliseconds)) ||
+        !validDuration(reapMilliseconds))
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+    auto node = children_->live.extract(handle);
+    if (node.empty())
+        return managedOutcome(ManagedOutcome::InvalidRequest);
+
+    auto& process = *node.mapped();
+    process.stopDraining();
+    auto result = managedOutcome(ManagedOutcome::Stopped);
+    result.handle = handle;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(graceMilliseconds);
+    siginfo_t observed{};
+    result.cleanupError = process.child.observe(observed);
+    if (result.cleanupError == 0 && graceMilliseconds > 0) {
+        result.cleanupError = process.child.terminate();
+        ProcessCapture discarded;
+        // Preserve the entire grace period for group members, even after the leader exits.
+        while (Clock::now() < deadline) {
+            const auto remaining = std::max(Clock::duration::zero(), deadline - Clock::now());
+            const auto wait = std::min(pollInterval, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+            if (const int error = process.pollStreams(wait, discarded, 0)) {
+                if (result.cleanupError == 0)
+                    result.cleanupError = error;
+                std::this_thread::sleep_until(deadline);
+                break;
+            }
+        }
+    }
+    int status = 0;
+    const int finishError = process.child.finish(std::chrono::milliseconds(reapMilliseconds), &status);
+    if (result.cleanupError == 0)
+        result.cleanupError = finishError;
+    if (finishError == 0 && observed.si_pid != 0) {
+        result.exitCode = observed.si_code == CLD_EXITED ? observed.si_status : 0;
+        result.signal = observed.si_code == CLD_EXITED ? 0 : observed.si_status;
+    } else if (finishError == 0) {
+        result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+        result.signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    }
+    const int drainError = process.diagnostic.drainQueued(process.stderrCapture, process.stderrLimit);
+    if (result.cleanupError == 0)
+        result.cleanupError = drainError;
+    if (result.cleanupError == 0)
+        result.cleanupError = process.drainError;
+    result.standardError = std::move(process.stderrCapture);
+    return result;
+#else
+    return managedOutcome(ManagedOutcome::Unsupported);
 #endif
 }
 

@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Processes;
+
+public Record ManagedProcessResult {
+    public ManagedProcessOutcome outcome;
+    public int handle;
+    public int exitCode;
+    public int signal;
+    public int systemError;
+    public int cleanupError;
+    public bool stderrTruncated;
+    public ByteBuffer line;
+    public ByteBuffer stderr;
+}

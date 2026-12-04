@@ -159,3 +159,25 @@ done
     printf 'installed manifest %s\nlink manifest %s\n' "$installed_digest" "$link_digest"
     sha256sum "$object_compiler" "$sdk_tool" "$llc" /usr/bin/ld
 } > "$proof/inputs.txt"
+
+managed_project="$proof/managed-project"
+mkdir -p "$managed_project/src" "$proof/managed work"
+cp "$assets/ManagedProcesses.pipe" "$managed_project/src/Entry.pipe"
+"$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -pthread \
+    "$assets/ManagedProcessListener.cpp" -o "$proof/managed-listener"
+"$object_compiler" --executable --target linux-x64 --profile release --entry NativeProof.ManagedProcesses.Probe.Run \
+    --project-root "$managed_project" --project-entry Entry.pipe --source-libraries "$proof/installed-references.json" \
+    --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest_relative" --sdk-manifest-sha256 "$installed_digest" \
+    --llc "$llc" --linker /usr/bin/ld --link-sdk "$sdk" --link-sdk-sha256 "$link_digest" --output "$proof/managed-runner"
+env -i PIPELANG_PARENT_ONLY=synthetic "$proof/managed-runner" "$proof/managed-listener" "$proof/managed work"
+printf '%s\n' 'Installed managed process proof passed two live loopback requests and teardown.'
+
+"$object_compiler" --target linux-x64 --profile debug --entry NativeProof.ManagedProcesses.CancellationProbe.Run \
+    --project-root "$managed_project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
+    --host-symbol proof_process_cancellation --llc "$llc" --output "$proof/managed-cancellation.o"
+"$cxx" -std=c++20 -O2 -pthread -Wall -Wextra -Wpedantic -Werror -I "$runtime/include" \
+    "$assets/ExternalProcessCancellation.cpp" "$proof/managed-cancellation.o" "$sdk/libpipelang_native_app_runtime.a" \
+    -o "$proof/managed-cancellation"
+mkdir "$proof/managed-cancellation.work"
+"$proof/managed-cancellation" "$proof/child" "$proof/managed-cancellation.work"
+printf '%s\n' 'Hosted PipeLang managed readiness observed live caller cancellation and reaped its child.'

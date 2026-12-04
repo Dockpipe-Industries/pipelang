@@ -1834,6 +1834,8 @@ private:
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
         if (value->resolution == "process_run")
             throw Diagnostic("Process.Run requires the direct native backend", value->offset);
+        if (value->resolution.starts_with("process_"))
+            throw Diagnostic("Process operations require the direct native backend", value->offset);
         if (value->resolution == "floating_environment_observe")
             return "pipelang::model::observeFloatingEnvironment()";
         if (numericEmission_ && value->type.name == "FixedArray" &&

@@ -23,7 +23,7 @@
 #include <algorithm>
 #include "NativeParallel.hpp"
 #include "NativeFileInput.hpp"
-#include "NativeProcess.hpp"
+#include "ManagedProcesses.hpp"
 
 #include <array>
 #include <atomic>
@@ -193,6 +193,7 @@ struct RuntimeFrame {
     std::size_t sourceDepth;
     ReceiverTransactions segment;
     std::optional<PendingHostCall> pendingHost;
+    ManagedProcesses processes;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
 
@@ -2390,6 +2391,94 @@ extern "C" std::int32_t pipelang_native_v19_process_run(void* opaque, const Text
             bytes.append({}, NativeBytes::borrowed(result.standardError.bytes), protectedBlocks),
         };
         std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+namespace {
+
+void storeManagedProcess(RuntimeFrame& frame, const ManagedProcessResult& result, void* output)
+{
+    struct ResultFields {
+        std::int64_t outcome;
+        std::int64_t handle;
+        std::int64_t exitCode;
+        std::int64_t signal;
+        std::int64_t systemError;
+        std::int64_t cleanupError;
+        std::uint64_t stderrTruncated;
+        ByteView line;
+        ByteView stderrBytes;
+    };
+    static_assert(sizeof(ResultFields) == 13 * sizeof(std::uint64_t));
+
+    auto& bytes = frame.lists.bytes();
+    const auto protectedBlocks = frame.segment.protectedByteBlocks();
+    const ResultFields fields{
+        static_cast<std::int64_t>(result.outcome), result.handle, result.exitCode, result.signal,
+        result.systemError, result.cleanupError, result.standardError.truncated,
+        bytes.append({}, NativeBytes::borrowed(result.line), protectedBlocks),
+        bytes.append({}, NativeBytes::borrowed(result.standardError.bytes), protectedBlocks),
+    };
+    std::memcpy(output, &fields, sizeof(fields));
+}
+
+std::vector<std::string_view> processStrings(RuntimeFrame& frame, const ArrayView& array, const OwnedShape& shape)
+{
+    std::vector<std::string_view> values;
+    values.reserve(array.count);
+    for (std::uint64_t index = 0; index < array.count; ++index) {
+        const auto item = frame.lists.arrayElement(array, shape, static_cast<std::int64_t>(index));
+        TextView text{};
+        std::memcpy(&text, item.data(), sizeof(text));
+        values.push_back(borrowText(&text));
+    }
+    return values;
+}
+
+CancellationToken processCancellation(RuntimeFrame& frame, const CancellationToken* token)
+{
+    auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+    if (token)
+        return CancellationToken::combine(std::move(cancellation), *token);
+    return cancellation;
+}
+
+}
+
+extern "C" std::int32_t pipelang_native_v19_process_start(void* opaque, const TextView* executable,
+    const ArrayView* arguments, const OwnedShape* textShape, const TextView* directory,
+    const ArrayView* environment, std::int64_t stderrLimit, const CancellationToken* token, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        if (arguments->count > maximumProcessArguments || environment->count > maximumProcessArguments) {
+            ManagedProcessResult rejected{};
+            rejected.outcome = ManagedProcessOutcome::InvalidRequest;
+            storeManagedProcess(frame, rejected, output);
+            return;
+        }
+
+        const auto values = processStrings(frame, *arguments, *textShape);
+        const auto childEnvironment = processStrings(frame, *environment, *textShape);
+        const auto result = frame.processes.start(borrowText(executable), values, borrowText(directory),
+            childEnvironment, stderrLimit, processCancellation(frame, token));
+        storeManagedProcess(frame, result, output);
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_process_read_ready(void* opaque, std::int64_t handle,
+    std::int64_t maximumBytes, std::int64_t timeout, const CancellationToken* token, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        const auto result = frame.processes.readReady(handle, maximumBytes, timeout, processCancellation(frame, token));
+        storeManagedProcess(frame, result, output);
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_process_stop(void* opaque, std::int64_t handle,
+    std::int64_t grace, std::int64_t reap, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        storeManagedProcess(frame, frame.processes.stop(handle, grace, reap), output);
     });
 }
 

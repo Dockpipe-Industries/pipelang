@@ -18,9 +18,9 @@ struct ProcessWait {
     int error = 0;
 };
 
-inline ProcessWait tryReapProcess(pid_t pid) noexcept
+inline ProcessWait tryReapProcess(pid_t pid, int* status = nullptr) noexcept
 {
-    const auto waited = ::waitpid(pid, nullptr, WNOHANG);
+    const auto waited = ::waitpid(pid, status, WNOHANG);
     if (waited == pid)
         return {true, 0};
     if (waited == 0 || errno == EINTR)

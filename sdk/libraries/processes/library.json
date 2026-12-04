@@ -5,6 +5,14 @@
   "source_root": "src",
   "sources": [
     {
+      "path": "ManagedProcessOutcome.pipe",
+      "sha256": "3d052511a666a12a9296a46bc2c7bf48fd77a7c8d7d74c899101caac54a32295"
+    },
+    {
+      "path": "ManagedProcessResult.pipe",
+      "sha256": "995244d1e838ea508cf540ddfed028cb50339e929de8e99254affb1559dfa4f7"
+    },
+    {
       "path": "ProcessOutcome.pipe",
       "sha256": "1a100a116345ec20610264ed71f2ae346aebd779850d96a34751770d064a183d"
     },

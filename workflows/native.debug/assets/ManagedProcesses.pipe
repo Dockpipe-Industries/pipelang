@@ -1,0 +1,118 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ManagedProcesses;
+import PipeLang.Processes;
+
+public Class Probe {
+    private static bool Clean(ManagedProcessResult stopped) {
+        return stopped.outcome == ManagedProcessOutcome.Stopped && stopped.cleanupError == 0;
+    }
+
+    private static bool Request(string executable, string directory, string port, string role) {
+        var response = Process.Run(executable, ["request", port, role], directory, 4000, 128, 128,
+                                   CancellationToken.None);
+        return response.outcome == ProcessOutcome.Exited && response.exitCode == 0 && response.cleanupError == 0;
+    }
+
+    private static Result<void,string> VerifyListeners(string executable, string directory) {
+        var runtime = Process.Start(executable, ["runtime", "literal ;$(false)*", directory], directory,
+                                    ["PIPELANG_RUNTIME_ONLY=synthetic"], 4096, CancellationToken.None);
+        var adapter = Process.Start(executable, ["adapter", "literal ;$(false)*", directory], directory, [], 4096, CancellationToken.None);
+        string failure = "";
+        bool runtimeClean = false;
+        bool adapterClean = false;
+        var groupMarker = ByteBuffer.FromUtf8("group-stopped\n");
+        try {
+            if (runtime.outcome != ManagedProcessOutcome.Started || adapter.outcome != ManagedProcessOutcome.Started ||
+                runtime.handle == adapter.handle)
+                throw Error("listeners did not start independently");
+
+            var direct = Process.ReadReady(runtime.handle, 4096, 12000, CancellationToken.None);
+            var installed = Process.ReadReady(adapter.handle, 4096, 45000, CancellationToken.None);
+            if (direct.outcome != ManagedProcessOutcome.Ready)
+                throw Error("runtime readiness failed: " + direct.stderr.DecodeUtf8());
+            if (installed.outcome != ManagedProcessOutcome.Ready)
+                throw Error("adapter readiness failed: " + installed.stderr.DecodeUtf8());
+            if (!Request(executable, directory, direct.line.DecodeUtf8(), "runtime") ||
+                !Request(executable, directory, installed.line.DecodeUtf8(), "adapter"))
+                throw Error("loopback request failed");
+            throw Error("fixture assertion");
+        } catch (Error error) {
+            failure = error.Message;
+        } finally {
+            if (runtime.outcome == ManagedProcessOutcome.Started) {
+                var stopped = Process.Stop(runtime.handle, 8000, 5000);
+                runtimeClean = Clean(stopped) && stopped.exitCode == 0 && stopped.signal == 0 &&
+                               stopped.stderr.IndexOf(groupMarker, 0) >= 0;
+            }
+            if (adapter.outcome == ManagedProcessOutcome.Started) {
+                var stopped = Process.Stop(adapter.handle, 8000, 5000);
+                adapterClean = Clean(stopped) && stopped.exitCode == 0 && stopped.signal == 0 &&
+                               stopped.stderrTruncated && stopped.stderr.Length == 4096;
+            }
+        }
+        if (failure != "fixture assertion")
+            return Result<void,string>.Failure(failure);
+        if (!runtimeClean || !adapterClean)
+            return Result<void,string>.Failure("graceful group termination failed");
+        return Result<void,string>.Success();
+    }
+
+    private static bool VerifyFailure(string executable, string directory, string mode, int wait,
+                                      ManagedProcessOutcome expected, CancellationToken token) {
+        var launched = Process.Start(executable, [mode], directory, [], 16, CancellationToken.None);
+        if (launched.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        bool observed = false;
+        bool cleaned = false;
+        try {
+            var readiness = Process.ReadReady(launched.handle, 4096, wait, token);
+            observed = readiness.outcome == expected;
+            if (expected == ManagedProcessOutcome.Exited)
+                observed = observed && readiness.exitCode == 17 && readiness.stderrTruncated &&
+                           readiness.stderr.DecodeUtf8() == "eeeeeeeeeeeeeeee";
+        } finally {
+            var stopped = Process.Stop(launched.handle, 100, 5000);
+            cleaned = Clean(stopped);
+            if (mode == "stubborn")
+                cleaned = cleaned && stopped.signal == 9;
+        }
+        return observed && cleaned;
+    }
+
+    public static Result<void,string> Run(Array<string> inputs, CancellationToken token) {
+        string executable = inputs.At(0);
+        string directory = inputs.At(1);
+        var listeners = VerifyListeners(executable, directory);
+        if (!listeners.IsSuccess)
+            return listeners;
+        if (!VerifyFailure(executable, directory, "early", 2000, ManagedProcessOutcome.Exited, token) ||
+            !VerifyFailure(executable, directory, "oversize", 2000, ManagedProcessOutcome.OutputLimit, token) ||
+            !VerifyFailure(executable, directory, "silent", 50, ManagedProcessOutcome.TimedOut, token) ||
+            !VerifyFailure(executable, directory, "stubborn", 2000, ManagedProcessOutcome.Ready, token))
+            return Result<void,string>.Failure("startup failure or escalation contract failed");
+        return Result<void,string>.Success();
+    }
+}
+
+public model Class CancellationProbe {
+    public CancellationProbe() {}
+
+    public Result<int,string> Run(string executable, string directory, CancellationToken token) {
+        var started = Process.Start(executable, ["cancel"], directory, [], 128, CancellationToken.None);
+        if (started.outcome != ManagedProcessOutcome.Started)
+            return Result<int,string>.Failure("managed cancellation fixture failed to launch");
+
+        var ready = started;
+        var stopped = started;
+        try {
+            ready = Process.ReadReady(started.handle, 1048576, 4000, token);
+        } finally {
+            stopped = Process.Stop(started.handle, 0, 5000);
+        }
+        if (ready.outcome != ManagedProcessOutcome.Cancelled || ready.stderr.Length != 128 ||
+            stopped.outcome != ManagedProcessOutcome.Stopped || stopped.cleanupError != 0 || stopped.signal != 9)
+            return Result<int,string>.Failure("live cancellation or cleanup failed");
+        return Result<int,string>.Success(42);
+    }
+}

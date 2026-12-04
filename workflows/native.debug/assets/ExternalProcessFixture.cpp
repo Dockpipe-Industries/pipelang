@@ -1,5 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-#include "NativeProcess.hpp"
+#include "ManagedProcesses.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,6 +39,8 @@ namespace {
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 using pipelang::model::CancellationSource;
+using pipelang::native_app_v19::ManagedProcessOutcome;
+using pipelang::native_app_v19::ManagedProcesses;
 using pipelang::native_app_v19::ProcessOutcome;
 using pipelang::native_app_v19::runProcess;
 
@@ -82,8 +84,10 @@ int childMain(std::span<char*> arguments)
         ::raise(SIGTERM);
         return 2;
     }
-    if (mode == "signal-denied") {
+    if (mode == "signal-denied" || mode == "managed-signal-denied") {
         writeAll(STDOUT_FILENO, std::to_string(::getpid()));
+        if (mode == "managed-signal-denied")
+            writeAll(STDOUT_FILENO, "\n");
         const auto deadline = std::chrono::steady_clock::now() + 4s;
         while (!fs::exists("release-child") && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(5ms);
@@ -182,6 +186,85 @@ void checkDeniedSignal(std::string_view executable, const fs::path& cwd)
     fs::remove(release);
 }
 
+void waitForManagedReaper(pid_t pid)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (::kill(pid, 0) == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(5ms);
+    check(::kill(pid, 0) < 0 && errno == ESRCH, "managed deferred child was not reaped");
+    noChild();
+}
+
+void checkManagedOwnership(std::string_view executable, const std::string& cwd)
+{
+    const std::array<std::string_view, 1> arguments{"cancel"};
+    const auto marker = fs::path(cwd) / "writing";
+    ManagedProcesses owner;
+    ManagedProcesses other;
+    const auto invalid = owner.start(executable, arguments, cwd,
+        std::array<std::string_view, 2>{"DUPLICATE=one", "DUPLICATE=two"}, 32, {});
+    check(invalid.outcome == ManagedProcessOutcome::InvalidRequest, "duplicate environment name accepted");
+    const auto started = owner.start(executable, arguments, cwd, {}, 32, {});
+    check(started.outcome == ManagedProcessOutcome::Started, "managed cancellation process failed to start");
+    check(other.stop(started.handle, 0, 500).outcome == ManagedProcessOutcome::InvalidRequest,
+          "foreign owner could stop a managed child");
+
+    CancellationSource source;
+    bool sawOutput = false;
+    std::jthread canceller([&] {
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (!fs::exists(marker) && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(5ms);
+        sawOutput = fs::exists(marker);
+        source.cancel();
+    });
+
+    const auto ready = owner.readReady(started.handle, 1024 * 1024, 4000, source.token());
+    canceller.join();
+    check(sawOutput && ready.outcome == ManagedProcessOutcome::Cancelled &&
+          ready.standardError.bytes == std::string(32, 'e') && ready.standardError.truncated,
+          "managed live cancellation did not retain bounded stderr");
+    const auto beforeStop = std::chrono::steady_clock::now();
+    const auto stopped = owner.stop(started.handle, 100, 500);
+    const auto elapsed = std::chrono::steady_clock::now() - beforeStop;
+    check(stopped.outcome == ManagedProcessOutcome::Stopped && stopped.cleanupError == 0 &&
+          stopped.signal == SIGTERM && elapsed >= 100ms && elapsed < 2s,
+          "managed graceful stop exceeded or skipped its window");
+    check(owner.stop(started.handle, 0, 500).outcome == ManagedProcessOutcome::InvalidRequest,
+          "stale managed handle was accepted");
+    noChild();
+    fs::remove(marker);
+
+    const std::array<std::string_view, 1> deniedArguments{"managed-signal-denied"};
+    const auto denied = owner.start(executable, deniedArguments, cwd, {}, 32, {});
+    check(denied.outcome == ManagedProcessOutcome::Started, "managed cleanup failure fixture failed to start");
+    const auto readiness = owner.readReady(denied.handle, 4096, 2000, {});
+    check(readiness.outcome == ManagedProcessOutcome::Ready, "managed cleanup failure fixture did not report its PID");
+    const auto pid = static_cast<pid_t>(std::stoi(readiness.line));
+    denyProcessSignals = true;
+    const auto failedCleanup = owner.stop(denied.handle, 0, 500);
+    denyProcessSignals = false;
+    check(failedCleanup.outcome == ManagedProcessOutcome::Stopped && failedCleanup.cleanupError == EPERM,
+          "managed cleanup error replaced the primary outcome");
+    const auto release = fs::path(cwd) / "release-child";
+    const int descriptor = ::open(release.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC | O_EXCL, 0600);
+    check(descriptor >= 0, "could not release the managed child");
+    ::close(descriptor);
+
+    waitForManagedReaper(pid);
+    fs::remove(release);
+
+    pid_t abandonedPid = 0;
+    {
+        ManagedProcesses abandoned;
+        const auto running = abandoned.start(executable, deniedArguments, cwd, {}, 32, {});
+        const auto output = abandoned.readReady(running.handle, 4096, 2000, {});
+        check(output.outcome == ManagedProcessOutcome::Ready, "abandoned child did not report readiness");
+        abandonedPid = static_cast<pid_t>(std::stoi(output.line));
+    }
+    waitForManagedReaper(abandonedPid);
+}
+
 void verify(std::string_view executable)
 {
     const auto cwd = fs::current_path().string();
@@ -189,6 +272,7 @@ void verify(std::string_view executable)
 
     checkPartialLaunch(executable, cwd);
     checkDeniedSignal(executable, cwd);
+    checkManagedOwnership(executable, cwd);
     const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});
     check(failed.outcome == ProcessOutcome::LaunchFailed && failed.systemError == ENOENT,
           "working-directory failure was reported as a child exit");

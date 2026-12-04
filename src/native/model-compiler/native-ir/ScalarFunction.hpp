@@ -181,8 +181,11 @@ struct FileReadCall {
     Operand cancellation;
 };
 
+enum class ProcessOperation { Run, Start, ReadReady, Stop };
+
 struct ProcessCall {
     Register result;
+    ProcessOperation operation;
     NativeType resultType;
     std::vector<Operand> arguments;
 };
@@ -785,7 +788,7 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
             } else if (const auto* call = std::get_if<FileReadCall>(&instruction.operation)) {
                 scratch.fileResultWords = valueWords(call->resultType, layouts);
             } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {
-                scratch.processResultWords = valueWords(call->resultType, layouts);
+                scratch.processResultWords = std::max(scratch.processResultWords, valueWords(call->resultType, layouts));
             } else if (std::holds_alternative<ByteCall>(instruction.operation)) {
                 scratch.byteCalls = true;
             } else if (const auto* write = std::get_if<WriteField>(&instruction.operation)) {

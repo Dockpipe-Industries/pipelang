@@ -43,6 +43,9 @@ jobs:
           EXPECTED_ARCHITECTURE: ${{ inputs.architecture }}
         run: |
           test "$(uname -m)" = "$EXPECTED_ARCHITECTURE"
+          # Keep fallback workflow scratch under the Actions runner temp directory.
+          scratch=$(mktemp -d "$RUNNER_TEMP/pipelang-scratch.XXXXXXXX")
+          printf 'TMPDIR=%s\n' "$scratch" >> "$GITHUB_ENV"
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends cmake g++ strace
           sudo loginctl enable-linger "$(id -un)"
@@ -56,6 +59,8 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Measure disk space before SDK download
+        run: df -Pk "$RUNNER_TEMP"
       - name: Download this platform's SDK from the native build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

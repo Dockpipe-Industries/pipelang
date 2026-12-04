@@ -81,7 +81,9 @@ set_target_properties(pipelang_byte_streams PROPERTIES EXPORT_NAME ByteStreams C
 target_link_libraries(pipelang_byte_streams PUBLIC PipeLang::ModelRuntime)
 target_compile_options(pipelang_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets)
+# Keep the stream archive under the existing manifested SDK data root.
+install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native/byte-streams")
 
 install(TARGETS pipelang_model_runtime EXPORT PipeLangModelTargets)
 install(TARGETS pipelang-modelc pipelang-model-viewc pipelang-sdk-tool pipelang-contained pipelang-native pipelang

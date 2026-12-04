@@ -129,8 +129,10 @@ Value evaluate(const Expr& expression, unsigned depth) {
         return std::numeric_limits<std::int64_t>::min();
     if (expression->kind == "boolean")
         return expression->text == "true";
-    if (expression->kind == "text")
+    if (expression->kind == "text") {
+        pipelang::model::validateText(expression->text);
         return expression->text;
+    }
     if (expression->kind == "integer")
         return std::int64_t(std::stoll(expression->text));
     if (expression->kind == "uint32")
@@ -199,7 +201,7 @@ Value evaluate(const Expr& expression, unsigned depth) {
                 if (expression->text == "+") {
                     if (budgetExceeded(value.size(), other.size(), resourceBudget().outputBytes))
                         refuse(expression, "string constant exceeds the compiler output budget");
-                    return value + other;
+                    return pipelang::model::concatenate(value, other);
                 }
                 refuse(expression, "unsupported string constant operation");
             } else {

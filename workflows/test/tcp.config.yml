@@ -1,0 +1,8 @@
+name: pipelang-tcp-test
+description: Qualify standalone installed Linux x64 TCP peers and socket ownership.
+docker_preflight: false
+steps:
+  - id: tcp-test
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/test/assets/scripts/tcp-linux.sh

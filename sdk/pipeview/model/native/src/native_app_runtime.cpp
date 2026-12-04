@@ -24,6 +24,7 @@
 #include "NativeParallel.hpp"
 #include "NativeFileInput.hpp"
 #include "NativeProcess.hpp"
+#include "NativeTcp.hpp"
 
 #include <array>
 #include <atomic>
@@ -70,8 +71,8 @@ public:
     {
     }
 
-    explicit CleanupStack(EvaluationBudget& budget)
-        : scope_(nullptr), budget_(budget)
+    explicit CleanupStack(EvaluationBudget& budget, CancellationToken cancellation = {})
+        : scope_(nullptr), budget_(budget), cancellation_(std::move(cancellation))
     {
     }
 
@@ -216,9 +217,12 @@ struct RuntimeFrame {
 
 class InvocationText {
 public:
-    explicit InvocationText(NativeReceiverStorage* receiverStorage, SourceTrace* trace = nullptr)
+    explicit InvocationText(NativeReceiverStorage* receiverStorage, SourceTrace* trace = nullptr,
+                            NativeTcp* sharedTcp = nullptr)
         : hostValues_(receiverStorage ? receiverStorage->referenceDomain() : nullptr),
-          receiverStorage_(receiverStorage), trace_(trace) {}
+          receiverStorage_(receiverStorage), trace_(trace), tcp_(sharedTcp ? sharedTcp : &ownedTcp_) {}
+
+    NativeTcp& tcp() { return *tcp_; }
 
     TextView retainError(std::string message)
     {
@@ -336,6 +340,8 @@ private:
     HostedInput hostValues_;
     NativeReceiverStorage* receiverStorage_;
     SourceTrace* trace_;
+    NativeTcp ownedTcp_;
+    NativeTcp* tcp_;
     ReceiverTextBorrows receiverBorrows_;
     std::map<const std::uint64_t*, CachedReceiverValue> receiverValues_;
     std::size_t receiverValueWords_ = 0;
@@ -1850,8 +1856,8 @@ static void executeParallelOwned(
     const auto parallel = binding ? binding->parallelOptions() : ParallelOptions{};
     runNativeParallel(input, frame.budget, cancellation, parallel,
         [&](const HostedValue& element, EvaluationBudget& budget) {
-            CleanupStack cleanup(budget);
-            InvocationText textStorage(nullptr);
+            CleanupStack cleanup(budget, cancellation);
+            InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp());
             NativeLists lists;
             NativeReceivers receivers;
             InvocationSemaphores semaphores;
@@ -2388,6 +2394,42 @@ extern "C" std::int32_t pipelang_native_v19_process_run(void* opaque, const Text
             result.standardOutput.truncated, result.standardError.truncated,
             bytes.append({}, NativeBytes::borrowed(result.standardOutput.bytes), protectedBlocks),
             bytes.append({}, NativeBytes::borrowed(result.standardError.bytes), protectedBlocks),
+        };
+        std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_tcp(void* opaque, TcpOperation operation,
+    std::int64_t subject, std::int64_t amount, std::int64_t offset, std::int64_t deadline,
+    const ByteView* input, const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        std::int64_t outcome;
+        std::int64_t handle;
+        std::int64_t address;
+        std::int64_t port;
+        std::int64_t count;
+        std::int64_t deadline;
+        std::int64_t systemError;
+        std::int64_t cleanupError;
+        ByteView bytes;
+    };
+    static_assert(sizeof(ResultFields) == 8 * sizeof(std::int64_t) + sizeof(ByteView));
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+        if (token)
+            cancellation = CancellationToken::combine(std::move(cancellation), *token);
+
+        auto& bytes = frame.lists.bytes();
+        const auto inputBytes = input ? bytes.view(*input) : std::span<const std::uint8_t>{};
+        const auto result = frame.textStorage.tcp().invoke(
+            {operation, subject, amount, offset, deadline, inputBytes}, cancellation);
+        const ResultFields fields{
+            static_cast<std::int64_t>(result.outcome), result.handle, result.address, result.port,
+            result.count, result.deadline, result.systemError, result.cleanupError,
+            bytes.append({}, NativeBytes::borrowed(NativeBytes::asText(result.bytes)),
+                         frame.segment.protectedByteBlocks()),
         };
         std::memcpy(output, &fields, sizeof(fields));
     });

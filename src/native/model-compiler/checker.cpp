@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "../../../sdk/pipeview/model/native/src/NativeTcpCall.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -42,6 +43,8 @@ public:
             types_[declaration.name] = &declaration;
             if (declaration.sourceName == "PipeLang.Processes.ProcessResult")
                 processResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Networking.TcpResult")
+                tcpResult_ = &declaration;
         }
         const bool exportsConstants = std::any_of(program_.declarations.begin(), program_.declarations.end(), [](const auto& owner) {
             return std::any_of(owner.constants.begin(), owner.constants.end(), [](const auto& value) { return value.visible; });
@@ -1684,6 +1687,33 @@ private:
             node->resolution = "process_run";
             return nominal(*processResult_);
         }
+        if (receiver->kind == "name" && receiver->text == "Tcp" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Tcp requires an ordinary native project", node->offset);
+            const auto* call = native_app_v19::findTcpCall(target->text);
+            if (!call)
+                fail("unknown Tcp operation", target->offset);
+            if (!tcpResult_)
+                fail("Tcp requires the PipeLang.Networking SDK source library", node->offset);
+            if (method_->pure || method_->constructor)
+                fail("Tcp requires an effect outside a constructor", node->offset);
+            if (call->waits && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+                fail("blocking Tcp calls are forbidden in async methods, lock bodies and finally", node->offset);
+
+            std::vector<Field> parameters;
+            for (const auto slot : call->arguments) {
+                const auto* type = &integerType;
+                if (slot == native_app_v19::TcpArgument::Bytes)
+                    type = &byteBufferType;
+                else if (slot == native_app_v19::TcpArgument::Cancellation)
+                    type = &cancellationType;
+                parameters.push_back({*type, "", true, node->offset});
+            }
+            arguments(node, parameters);
+            node->resolution = call->waits ? "tcp_wait" : "tcp_call";
+            return nominal(*tcpResult_);
+        }
         auto* qualifiedOwner = qualifiedCallOwner(receiver);
         if (qualifiedOwner && qualifiedOwner->kind == "Class") {
             const auto* staticCandidate = overload(*qualifiedOwner, target->text, node);
@@ -2502,6 +2532,8 @@ private:
                     fail("async call closures cannot observe the floating environment", node->offset);
                 if (node->resolution == "sync_wait" || node->resolution == "sync_wait_timed")
                     fail("blocking SemaphoreSlim.Wait is forbidden in async, lock and finally call closures", node->offset);
+                if (node->resolution == "tcp_wait")
+                    fail("blocking Tcp calls are forbidden in async, lock and finally call closures", node->offset);
                 if (context == Context::Lock &&
                     (node->kind == "await" || node->resolution == "local_async" ||
                      node->resolution == "sync_wait_async" || node->resolution == "sync_wait_async_timed"))
@@ -3026,6 +3058,7 @@ private:
     std::size_t callIdentityBytes_ = 0;
     Program& program_;
     const Declaration* processResult_ = nullptr;
+    const Declaration* tcpResult_ = nullptr;
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;

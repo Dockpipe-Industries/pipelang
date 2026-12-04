@@ -10,5 +10,9 @@ int main()
         return 1;
     if (!std::signbit(model.Half(-0.0f)))
         return 2;
+    if (model.ReadArgumentsName() != "\"arguments\"" || model.ReadTitle() != "\"caf\303\251\"")
+        return 3;
+    if (model.ReadPartId() != 7U)
+        return 4;
     return 0;
 }

@@ -27,19 +27,6 @@ bool service(const Program& program, const Type& type) {
     return declaration && declaration->kind == "Interface" && !declaration->sourceInterface;
 }
 
-std::string escaped(const std::string& text) {
-    // Emit every source byte as an octal escape. Embedded NUL and UTF-8 are
-    // preserved with an explicit byte count, independent of native source locale.
-    std::string result = "std::string(\"";
-    for (unsigned char byte : text) {
-        result += '\\';
-        result += static_cast<char>('0' + ((byte >> 6) & 7));
-        result += static_cast<char>('0' + ((byte >> 3) & 7));
-        result += static_cast<char>('0' + (byte & 7));
-    }
-    return result + "\", " + std::to_string(text.size()) + ")";
-}
-
 class Generator {
 public:
     explicit Generator(const Program& program, bool compiled = false)
@@ -1929,7 +1916,7 @@ private:
 
             return "std::int64_t{" + value->text + "}";
         if (value->kind == "text")
-            return escaped(value->text);
+            return cppTextValue(value->text);
         if (value->kind == "boolean")
             return value->text;
         if (value->kind == "name" || value->kind == "model_member") {

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "ResourceBudget.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -630,8 +631,8 @@ private:
         for (auto& constant : owner.constants) {
             type(constant.type, constant.offset);
             if (constant.type != booleanType && constant.type != integerType && constant.type != unsignedType &&
-                constant.type != floatType && constant.type != float32Type)
-                fail("const requires bool, int, uint32, float or float32", constant.offset);
+                constant.type != floatType && constant.type != float32Type && constant.type != stringType)
+                fail("const requires bool, int, uint32, float, float32 or string", constant.offset);
             if (!constant.initializer)
                 fail("const requires an initializer", constant.offset);
             if (!members.insert(constant.name).second)
@@ -804,6 +805,7 @@ private:
         try {
             sameExpression(value.initializer, value.type);
             value.constantValue = foldConstant(value.initializer);
+            chargeConstantString(value, value.offset);
         } catch (Diagnostic& diagnostic) {
             if (diagnostic.module.empty())
                 diagnostic.module = owner.module;
@@ -813,11 +815,21 @@ private:
         }
         constantStates_[&value] = 2;
     }
+    void chargeConstantString(const Field& value, std::size_t offset) {
+        if (value.type != stringType)
+            return;
+        // Folded values also contribute at each use because code generation inlines them.
+        const auto bytes = value.constantValue->text.size();
+        if (budgetExceeded(constantStringBytes_, bytes, resourceBudget().outputBytes))
+            fail("string constants exceed the compiler output budget", offset);
+        constantStringBytes_ += bytes;
+    }
     Type constantExpression(const Expr& expression, Field& value) {
         auto& declaring = *declaration(value.declaringClass);
         if (!accessible(value.visible, value.protectedMember, declaring))
             fail("constant is private or unavailable", expression->offset);
         ensureConstant(value, declaring);
+        chargeConstantString(value, expression->offset);
         expression->resolution = "constant";
         expression->constantValue = value.constantValue;
         expression->type = value.type;
@@ -3029,6 +3041,7 @@ private:
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;
+    std::size_t constantStringBytes_ = 0;
     bool checkingConstant_ = false;
     std::map<std::string, Declaration*> types_;
     std::map<std::string, Method*> methods_;

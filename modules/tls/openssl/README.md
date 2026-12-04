@@ -121,3 +121,34 @@ The 3.5.10 normal and ASan/UBSan installed-consumer checks used PR #160 at
 The contained proof covers the installed native provider, transport and shared
 byte-stream boundaries. The source-only PipeLang consumer, TCP ownership
 transfer and end-to-end connect deadline require the integration above.
+
+## Direct-native handoff evidence
+
+The integration checkout combines #85 at `a649538`, #157 at `86cf67d`, and
+#155 at `1123d8e`. The native provider consumes a connected TCP ticket from its
+active call scope. The host returns the descriptor and the original absolute
+monotonic deadline. The old ticket becomes invalid. The descriptor and the
+call-scoped cancellation poll remain inside the native provider.
+
+The contained `workflows/tls.stream/handoff.config.yml` run used two ordinary
+PipeLang processes. Their source bound an ephemeral listener, connected and
+accepted, invoked the named TLS effect, and compared the negotiated protocol,
+group, verified leaf fingerprint, and inherited deadline. The native witness
+exchanged a byte and the receiver observed authenticated EOF. The combined
+native TCP workflow also passed the descriptor, handoff, and ASan/UBSan cases.
+
+Build the provider with the pinned source archive through
+`workflows/tls.stream/provider.config.yml`. This static profile disables
+dynamic loading and OpenSSL socket BIOs because PipeLang supplies its own
+transport. The exact artifacts for the installed witness were:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Integrated SDK manifest | `12c4ab49268109acf7d07a7fe7d1edd988cf9f55531982532a6415d35ca8b469` |
+| OpenSSL 3.5.10 static profile `libssl.a` | `36912980572b1ae03ea49db96eb93da6a610a5473ae997dd4469d3da6cb4b107` |
+| OpenSSL 3.5.10 static profile `libcrypto.a` | `b044167ce2ccb0a5f8070679b9f0a4a0ed83735635d523a324f51bed0ccbf662` |
+
+The witness uses a single scoped native call. A reusable source-level TLS
+session still requires an invocation-owned lifetime across calls for bounded
+read, write, and close, plus the ordinary PipeLang failure and streaming
+fixtures.

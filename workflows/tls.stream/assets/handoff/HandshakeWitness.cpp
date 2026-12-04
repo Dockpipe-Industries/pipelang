@@ -36,7 +36,7 @@ void failure(pipelang_dependency_reply_v1& reply, Status status)
 
 void verify(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply)
 {
-    if (request.size < 1 || request.output_capacity < 64) {
+    if (request.size < 1 || request.output_capacity < 128) {
         failure(reply, Status::InvalidArgument);
         return;
     }
@@ -98,7 +98,18 @@ void verify(const pipelang_dependency_request_v1& request, pipelang_dependency_r
     }
 
     const auto& peer = result.stream->peer();
-    const auto metadata = peer.protocol + " " + peer.group;
+    constexpr std::string_view digits = "0123456789abcdef";
+    auto metadata = peer.protocol + " " + peer.group + " ";
+    for (const auto byte : peer.certificateSha256) {
+        const auto value = std::to_integer<unsigned int>(byte);
+        metadata.push_back(digits[value >> 4]);
+        metadata.push_back(digits[value & 15]);
+    }
+    metadata.push_back('\n');
+    if (metadata.size() > request.output_capacity) {
+        failure(reply, Status::InvalidArgument);
+        return;
+    }
     std::memcpy(request.output, metadata.data(), metadata.size());
     reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, milliseconds, metadata.size()};
 }

@@ -1,0 +1,158 @@
+#!/bin/bash
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+installed_sdk=$1
+link_sdk=$2
+llc=$3
+cxx=$4
+proof=$5
+assets=$(cd "$(dirname "$0")/../installed-binding" && pwd -P)
+
+mkdir -p "$proof/consumer/src" "$proof/provider"
+cp "$assets/src/Entry.pipe" "$proof/consumer/src/"
+source="$proof/consumer/src/Entry.pipe"
+archive="$proof/provider/libfixture.a"
+support_archive="$proof/provider/libfixture_support.a"
+manifest="$proof/provider/native.json"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$installed_sdk/include" \
+    -c "$assets/Fixture.cpp" -o "$proof/fixture.o"
+/usr/bin/ar rcs "$archive" "$proof/fixture.o"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror \
+    -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
+/usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
+
+digest() {
+    sha256sum "$1" | cut -d ' ' -f 1
+}
+
+write_manifest() {
+    local abi=$1 target=$2 operation=$3
+    cat > "$manifest" <<MANIFEST
+{
+  "abi": "$abi",
+  "target": "$target",
+  "archives": [{
+    "path": "libfixture_support.a",
+    "sha256": "$(digest "$support_archive")",
+    "operations": []
+  }, {
+    "path": "libfixture.a",
+    "sha256": "$(digest "$archive")",
+    "operations": ["$operation"]
+  }]
+}
+MANIFEST
+}
+
+abi=pipelang.native-dependency.v1
+write_manifest "$abi" linux-x64 fixture
+cp "$archive" "$proof/reference.a"
+cp "$manifest" "$proof/reference.json"
+source_lib="$installed_sdk/share/pipelang-model/libraries/native"
+source_lib_digest=$(digest "$source_lib/library.json")
+references="$proof/libraries.json"
+cat > "$references" <<REFERENCES
+{
+  "protocol": "pipelang.source-library-references.v1",
+  "libraries": [{
+    "root": "$source_lib",
+    "descriptor": "library.json",
+    "sha256": "$source_lib_digest"
+  }]
+}
+REFERENCES
+link_digest=$(<"$link_sdk/link-sdk.sha256")
+native_digest=$(digest "$manifest")
+base=(/usr/bin/env PATH=/no-compiler "$installed_sdk/bin/pipelang" build
+    --project-root "$proof/consumer" --project-entry Entry.pipe --source-libraries "$references" --profile release --target linux-x64
+    --llc "$llc" --linker /usr/bin/ld --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$native_digest")
+app="$proof/app"
+
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$app"
+test "$("$app")" = 0
+cp "$app" "$proof/last-good"
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
+test "$("$proof/cancel" --cancel-body-after-ms=150)" = 0
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
+test "$("$proof/async" --require-two-suspensions)" = 0
+
+expect_rejection() {
+    local name=$1 problem=$2
+    shift 2
+    if "${base[@]}" --entry BindingProof.Entry.Run --output "$app" "$@" > "$proof/$name.log" 2>&1; then
+        printf 'Unexpectedly accepted %s\n' "$name" >&2
+        exit 1
+    fi
+    cat "$proof/$name.log"
+    grep -Fq "$problem" "$proof/$name.log"
+    cmp "$app" "$proof/last-good"
+}
+
+expect_rejection missing-manifest 'missing installed native operation: fixture'
+
+cp "$support_archive" "$proof/support-reference.a"
+printf '\000' >> "$support_archive"
+expect_rejection support-drift 'native dependency archive checksum mismatch: libfixture_support.a' "${dependency[@]}"
+mv "$proof/support-reference.a" "$support_archive"
+
+sed '/"path": "libfixture_support.a"/,+3d' "$proof/reference.json" > "$manifest"
+expect_rejection missing-support 'undefined reference to' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+grep -Fq 'binding_fixture::copyPayload' "$proof/missing-support.log"
+cp "$proof/reference.json" "$manifest"
+jq '.archives[0].operations = ["fixture"] | .archives[1].operations = []' \
+    "$proof/reference.json" > "$manifest"
+expect_rejection wrong-provider 'missing native dependency export in libfixture_support.a: pipelang_dependency_v1_fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+
+cp "$support_archive" "$proof/support-reference.a"
+/usr/bin/ar rcs "$support_archive" "$proof/fixture.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection undeclared-provider 'undeclared native dependency export in libfixture_support.a:' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+mv "$proof/support-reference.a" "$support_archive"
+
+cp "$proof/reference.json" "$manifest"
+expect_rejection manifest-drift 'native dependency manifest checksum mismatch' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$link_digest"
+write_manifest "$abi" linux-x64 other_operation
+expect_rejection missing-import 'missing installed native operation: fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+write_manifest pipelang.native-dependency.v2 linux-x64 fixture
+expect_rejection bad-signature 'native dependency ABI signature mismatch' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+write_manifest "$abi" linux-arm64 fixture
+expect_rejection bad-target 'native dependency manifest target mismatch' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+cp "$proof/reference.json" "$manifest"
+printf '\000' >> "$archive"
+expect_rejection archive-drift 'native dependency archive checksum mismatch' "${dependency[@]}"
+
+# Retain a valid archive index and change only the member machine identity.
+cp "$proof/fixture.o" "$proof/wrong-target.o"
+printf '\267\000' | dd of="$proof/wrong-target.o" bs=1 seek=18 conv=notrunc status=none
+rm "$archive"
+/usr/bin/ar rcs "$archive" "$proof/wrong-target.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection wrong-object 'contains an object that does not match linux-x64' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+
+# A same-name C function without its ABI signature is insufficient.
+/usr/bin/objcopy --strip-symbol=pipelang_dependency_signature_v1_fixture "$proof/fixture.o" "$proof/no-signature.o"
+rm "$archive"
+/usr/bin/ar rcs "$archive" "$proof/no-signature.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection missing-signature 'pipelang_dependency_signature_v1_fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+
+cp "$proof/reference.a" "$archive"
+cp "$proof/reference.json" "$manifest"
+cp "$source" "$proof/reference.pipe"
+sed -i 's/Native.Call("fixture", NativePacket(42, binary)/Native.Call("fixture", 42/' "$source"
+expect_rejection source-signature 'got int' "${dependency[@]}"
+cp "$proof/reference.pipe" "$source"
+sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
+    "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"
+printf '%s\n' 'Installed native binding checks passed, including in-flight cancellation and cleanup.'

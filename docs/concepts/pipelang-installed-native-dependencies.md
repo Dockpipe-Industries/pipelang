@@ -1,0 +1,112 @@
+# Installed native dependencies
+
+On Linux x64, an ordinary direct-native executable can call a pinned static
+native provider with `Native.Call`. Import the installed `PipeLang.Native` source
+library through a checksum-pinned source library reference. The signature is
+`Native.Call(string operation, NativePacket request, int maximumBytes, CancellationToken token)`
+and the return type is `Result<NativePacket,NativeError>`. The operation
+must be a literal identifier. Use a normal effectful method or test. Calls run
+on the same thread, including when called from an async method. The compiler
+rejects the operation in constructors, pure methods, parallel helpers and
+non-executable backends.
+
+The request and successful response records contain a signed 64-bit scalar and bytes,
+including NUL and non-UTF-8 input. The native provider gets a read-only
+call-scoped borrow of the input and writable call-scoped output storage capped
+by `maximumBytes` (0 through 1 MiB). It reports the initialized output length.
+PipeLang checks that length before copying the reply into owned byte storage.
+On failure or cancellation the provider reports a nonnegative error code and
+zero output bytes. A `NativeError.code` of `-1` means a rejected boundary value, such as an
+invalid capacity, result tag, or output length, or a wrong-thread poll.
+A cancellation code of `-2` means the runtime observed cancellation before invoking the
+provider or before publishing a successful result.
+
+The provider uses the installed `pipelang/native/dependency_v1.h` header and
+`PIPELANG_DEFINE_DEPENDENCY_V1(operation)` to define each operation. That macro
+supplies the prototype and its companion signature symbol. The provider checks
+the request and reply structure sizes, reads at most the given input length,
+writes at most the output capacity and initializes every byte it reports.
+Input, output and cancellation context expire at return. Providers copy
+anything they need to retain and own their own cleanup. The cancellation poll
+uses one opaque argument and is valid on the calling thread during the
+invocation. Polls from a foreign thread return a stop signal and cause the
+boundary to reject the reply. Cancellation is cooperative, and a provider
+that may block needs a bounded wait and a way to poll again. Providers must
+return after releasing resources and must never unwind across the C ABI.
+
+## Install and select a provider
+
+Install a manifest beside GNU-format static archives. List each operation once.
+Use an empty `operations` array for link-only dependencies such as a pinned
+cryptographic provider. The manifest must declare at least one operation.
+Paths name sibling files. All archives use the same target and participate in
+one linker group.
+
+```json
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "linux-x64",
+  "archives": [
+    {
+      "path": "libprovider.a",
+      "sha256": "<64 lowercase hex digits>",
+      "operations": ["example"]
+    },
+    {
+      "path": "libsupport.a",
+      "sha256": "<64 lowercase hex digits>",
+      "operations": []
+    }
+  ]
+}
+```
+
+```sh
+"$PIPELANG/bin/pipelang" build \
+    --project-root "$APP" --project-entry Entry.pipe --source-libraries "$REFERENCES" \
+    --entry Example.Entry.Run --target linux-x64 \
+    --llc "$LLC" --linker "$LD" \
+    --link-sdk "$LINK_SDK" --link-sdk-sha256 "$LINK_SDK_SHA256" \
+    --native-dependencies "$PROVIDER/native.json" \
+    --native-dependencies-sha256 "$PROVIDER_MANIFEST_SHA256" \
+    --output "$APP/example"
+```
+
+The manifest pin is a consumer input. The compiler checks the ABI profile,
+target, operation declarations, archive digests and each member's ELF target.
+The admitted archive index must place each declared C entry and its versioned
+signature symbol in the same member of the named archive. Archives may not
+export undeclared operations or ABI signature symbols. The
+linker consumes private snapshots of the verified archive bytes, and the
+compiler re-verifies the install before publishing an executable. Static
+archives contribute executable code to the application. These checks establish
+identity and ABI selection at a trusted provider boundary. The provider owns
+the safety of its machine code and its handling of borrowed memory.
+
+The existing [checked synchronous C object profile](pipelang-c-interop.md)
+continues to support its distinct `extern C` grammar and resource scopes.
+
+## Qualification
+
+The Linux x64 native debug workflow's `native-installed-binding` unit builds a
+fixture provider against the installed ABI header, then builds and runs
+source-only executables using the installed CLI. It checks binary and scalar
+round trips, reply ownership, typed failure, malformed lengths, foreign-thread
+poll rejection, reply ownership across async suspension, and cancellation
+after entry followed by cleanup and a new call. The existing launcher accepts `--cancel-body-after-ms=MS` on Linux when
+the entry accepts a body token. The test requires the provider's specific
+cancellation result to distinguish in-flight cancellation from rejection
+before entry. The unit also checks that invalid dependency inputs leave the
+last successful executable intact and records SHA-256 pins in
+`installed-binding/inputs.sha256`.
+
+[PipeServe #18](https://github.com/Dockpipe-Industries/pipeserve/pull/18) has an
+installed source port and an existing native client adapter. Its ordinary
+direct-native test still needs a provider built against this ABI and an owned
+mapping between the byte-and-scalar packet and `IHttpClient.Send`'s typed
+request and response. A real loopback 404, authenticated mTLS and cancellation
+during a stalled transfer are the integration gate. A source-only loopback peer
+depends on [bounded TCP](https://github.com/Dockpipe-Industries/pipelang/issues/157)
+and [verified TLS](https://github.com/Dockpipe-Industries/pipelang/issues/158).
+The shared transport deadline, endpoint and certificate policy, and streaming
+over the scalar byte ceiling belong to those SDK and PipeServe contracts.

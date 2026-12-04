@@ -107,7 +107,11 @@ if(TARGET pipelang_native_app_runtime)
     set(model_installed_application_runtime
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
 endif()
-install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    PATTERN "dependency_v1.h" EXCLUDE)
+install(FILES native/include/pipelang/native/dependency_v1.h
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native"
+    COMPONENT PipeLangNativeExecutable)
 install(FILES native/src/task_scope.cpp native/src/object_domain.cpp
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-runtime"
     COMPONENT PipeLangNativeRuntimeSources)

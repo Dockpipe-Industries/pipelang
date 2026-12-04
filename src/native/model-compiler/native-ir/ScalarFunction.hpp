@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -173,6 +174,15 @@ struct ByteCall {
     native_app_v19::ByteOperation operation;
     NativeType resultType;
     std::vector<Operand> arguments;
+};
+
+struct NativeDependencyCall {
+    Register result;
+    NativeType resultType;
+    std::string operation;
+    Operand request;
+    Operand maximumBytes;
+    Operand cancellation;
 };
 
 struct FileReadCall {
@@ -543,7 +553,7 @@ struct Instruction {
     using Operation = std::variant<Load, Store, Compare, DirectCall, HostCall, AllocateObject, ReadField, WriteField, TextLiteral, TextCall,
                  ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall, ArrayLiteral,
                  CheckedInteger, UInt32Compute,
-                 FloatingCompute, FloatingCall, ByteLength, ByteCall, FileReadCall, ProcessCall, TcpCall, BudgetStep,
+                 FloatingCompute, FloatingCall, ByteLength, ByteCall, NativeDependencyCall, FileReadCall, ProcessCall, TcpCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
                  BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,
@@ -694,6 +704,20 @@ struct ScalarProgram {
     std::optional<std::string> numericExport = {};
 };
 
+inline std::set<std::string> nativeOperations(const ScalarProgram& program)
+{
+    std::set<std::string> operations;
+    for (const auto& function : program.functions) {
+        for (const auto& block : function.blocks) {
+            for (const auto& instruction : block.instructions) {
+                if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation))
+                    operations.insert(call->operation);
+            }
+        }
+    }
+    return operations;
+}
+
 inline std::size_t slotStorageWords(const ScalarFunction& function, std::span<const ValueLayout> layouts)
 {
     std::size_t words = 0;
@@ -720,6 +744,7 @@ struct RuntimeScratch {
     bool capturesError = false;
     bool textCalls = false;
     bool byteCalls = false;
+    std::size_t dependencyResultWords = 0;
     std::size_t fileResultWords = 0;
     std::size_t processResultWords = 0;
     std::size_t tcpResultWords = 0;
@@ -792,6 +817,8 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
                 scratch.capturesError = true;
             } else if (std::holds_alternative<TextCall>(instruction.operation)) {
                 scratch.textCalls = true;
+            } else if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation)) {
+                scratch.dependencyResultWords = valueWords(call->resultType, layouts);
             } else if (const auto* call = std::get_if<FileReadCall>(&instruction.operation)) {
                 scratch.fileResultWords = valueWords(call->resultType, layouts);
             } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {

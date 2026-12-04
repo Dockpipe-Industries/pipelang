@@ -794,6 +794,10 @@ transfer result.
 
 ## Native executables in CMake
 
+Ordinary Linux x64 executables built through the CLI can also call
+[installed native dependencies](pipelang-installed-native-dependencies.md)
+through the checked `Native.Call` ABI.
+
 The installed `pipelang build` command forwards source, target, and link
 options to the SDK's native compiler. `--backend native` remains an explicit
 selection of the same path. The build requires the

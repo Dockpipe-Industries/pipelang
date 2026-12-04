@@ -74,6 +74,15 @@ target_include_directories(pipelang_model_runtime INTERFACE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/native/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
+add_library(pipelang_byte_streams STATIC
+    native/src/ByteStream.cpp native/src/RegularFileByteSource.cpp)
+add_library(PipeLang::ByteStreams ALIAS pipelang_byte_streams)
+set_target_properties(pipelang_byte_streams PROPERTIES EXPORT_NAME ByteStreams CXX_EXTENSIONS OFF)
+target_link_libraries(pipelang_byte_streams PUBLIC PipeLang::ModelRuntime)
+target_compile_options(pipelang_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets)
+
 install(TARGETS pipelang_model_runtime EXPORT PipeLangModelTargets)
 install(TARGETS pipelang-modelc pipelang-model-viewc pipelang-sdk-tool pipelang-contained pipelang-native pipelang
     pipelang-cpp-lexer pipelang-cpp-view-parser pipelang-cpp-emitter

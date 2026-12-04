@@ -16,6 +16,7 @@ execute_process(COMMAND "${model_prefix}/@CMAKE_INSTALL_BINDIR@/pipelang-sdk-too
         "${model_include_root}"
         "@CMAKE_INSTALL_LIBDIR@/cmake/PipeLangModel"
         "@CMAKE_INSTALL_LIBDIR@/@CMAKE_STATIC_LIBRARY_PREFIX@pipelang_json_reader@CMAKE_STATIC_LIBRARY_SUFFIX@"
+        "@CMAKE_INSTALL_LIBDIR@/@CMAKE_STATIC_LIBRARY_PREFIX@pipelang_byte_streams@CMAKE_STATIC_LIBRARY_SUFFIX@"
         "lib/cmake/PipeLangNativeDependencies"
         "share/pipelang-native-dependencies"
         "@CMAKE_INSTALL_DATADIR@/pipelang-model"

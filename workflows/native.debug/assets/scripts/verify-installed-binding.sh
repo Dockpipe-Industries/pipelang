@@ -102,6 +102,19 @@ expect_rejection missing-support 'undefined reference to' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 grep -Fq 'binding_fixture::copyPayload' "$proof/missing-support.log"
 cp "$proof/reference.json" "$manifest"
+jq '.archives[0].operations = ["fixture"] | .archives[1].operations = []' \
+    "$proof/reference.json" > "$manifest"
+expect_rejection wrong-provider 'missing native dependency export in libfixture_support.a: pipelang_dependency_v1_fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+
+cp "$support_archive" "$proof/support-reference.a"
+/usr/bin/ar rcs "$support_archive" "$proof/fixture.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection undeclared-provider 'undeclared native dependency export in libfixture_support.a:' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+mv "$proof/support-reference.a" "$support_archive"
+
+cp "$proof/reference.json" "$manifest"
 expect_rejection manifest-drift 'native dependency manifest checksum mismatch' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$link_digest"
 write_manifest "$abi" linux-x64 other_operation

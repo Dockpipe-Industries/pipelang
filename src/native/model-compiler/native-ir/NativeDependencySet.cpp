@@ -14,7 +14,61 @@ constexpr std::size_t maximumManifestBytes = 64U << 10;
 constexpr std::size_t maximumArchiveBytes = 64U << 20;
 constexpr std::size_t maximumDependencyBytes = 128U << 20;
 
-void requireArchiveTarget(std::string_view archive, const Target& target, const std::string& name)
+std::uint64_t readIndexWord(std::string_view bytes)
+{
+    std::uint64_t value = 0;
+    for (const unsigned char byte : bytes)
+        value = (value << 8) | byte;
+    return value;
+}
+
+std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
+    std::string_view index, std::size_t wordSize, const std::vector<std::string>& operations, const std::string& name)
+{
+    std::map<std::string, std::size_t, std::less<>> exports;
+    for (const auto& operation : operations) {
+        exports.emplace(nativeOperationSymbol(operation), 0);
+        exports.emplace(nativeOperationSignatureSymbol(operation), 0);
+    }
+
+    const auto invalidIndex = "invalid native dependency archive index: " + name;
+    require(index.size() >= wordSize, invalidIndex);
+    const auto count = readIndexWord(index.substr(0, wordSize));
+    index.remove_prefix(wordSize);
+    require(count <= index.size() / (wordSize + 1), invalidIndex);
+    auto names = index.substr(static_cast<std::size_t>(count) * wordSize);
+    for (std::size_t position = 0; position < count; ++position) {
+        const auto end = names.find('\0');
+        require(end != std::string_view::npos && end != 0, invalidIndex);
+        const auto symbol = names.substr(0, end);
+        names.remove_prefix(end + 1);
+        if (!symbol.starts_with(nativeOperationPrefix) && !symbol.starts_with(nativeOperationSignaturePrefix))
+            continue;
+
+        const auto found = exports.find(symbol);
+        require(found != exports.end(),
+            "undeclared native dependency export in " + name + ": " + std::string(symbol));
+        require(found->second == 0,
+            "duplicate native dependency export in " + name + ": " + std::string(symbol));
+
+        const auto offset = readIndexWord(index.substr(position * wordSize, wordSize));
+        require(offset >= 8 && offset <= maximumArchiveBytes, invalidIndex);
+        found->second = static_cast<std::size_t>(offset);
+    }
+
+    for (const auto& operation : operations) {
+        const auto symbol = nativeOperationSymbol(operation);
+        const auto signature = nativeOperationSignatureSymbol(operation);
+        const auto offset = exports.at(symbol);
+        require(offset != 0, "missing native dependency export in " + name + ": " + symbol);
+        require(exports.at(signature) == offset,
+            "native dependency ABI signature mismatch in " + name + ": " + signature);
+    }
+    return exports;
+}
+
+void requireArchiveAdmission(std::string_view archive, const Target& target, const std::string& name,
+                             const std::vector<std::string>& operations)
 {
     constexpr std::string_view magic = "!<arch>\n";
     constexpr std::size_t headerSize = 60;
@@ -22,7 +76,10 @@ void requireArchiveTarget(std::string_view archive, const Target& target, const 
     require(archive.starts_with(magic), invalidArchive);
 
     archive.remove_prefix(magic.size());
+    auto offset = magic.size();
     bool hasObject = false;
+    bool hasIndex = false;
+    std::set<std::size_t> exportMembers;
     while (!archive.empty()) {
         require(archive.size() >= headerSize && archive.substr(58, 2) == "`\n", invalidArchive);
         const auto paddedName = archive.substr(0, 16);
@@ -35,8 +92,15 @@ void requireArchiveTarget(std::string_view archive, const Target& target, const 
                 memberSize <= archive.size() - headerSize, invalidArchive);
         archive.remove_prefix(headerSize);
 
-        if (memberName != "/" && memberName != "//" && memberName != "/SYM64/") {
-            const auto member = archive.substr(0, memberSize);
+        const auto member = archive.substr(0, memberSize);
+        if (memberName == "/" || memberName == "/SYM64/") {
+            require(!hasIndex && !hasObject, invalidArchive);
+            const auto exports = requireArchiveExports(member, memberName == "/" ? 4 : 8, operations, name);
+            for (const auto& entry : exports)
+                exportMembers.insert(entry.second);
+            hasIndex = true;
+        } else if (memberName != "//") {
+            exportMembers.erase(offset);
             require(matchesObjectTarget(member, target), "native dependency archive " + name +
                     " contains an object that does not match " + std::string(target.name));
             hasObject = true;
@@ -45,9 +109,11 @@ void requireArchiveTarget(std::string_view archive, const Target& target, const 
         const auto paddedMemberSize = memberSize + memberSize % 2;
         require(paddedMemberSize <= archive.size(), invalidArchive);
         archive.remove_prefix(paddedMemberSize);
+        offset += headerSize + paddedMemberSize;
     }
 
     require(hasObject, "native dependency archive has no object members: " + name);
+    require(hasIndex && exportMembers.empty(), "invalid native dependency archive index: " + name);
 }
 
 }
@@ -88,12 +154,14 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
         const auto& operations = archive.at("operations");
         require(operations.is_array() && operations.size() <= 128,
             "native dependency archive operations must be an array of up to 128 names");
+        std::vector<std::string> archiveOperations;
         for (const auto& operation : operations) {
             const auto identifier = text(operation, "native dependency operation", 64);
             require(validNativeOperation(identifier) && operations_.insert(identifier).second,
                 "invalid or duplicate native dependency operation: " + identifier);
+            archiveOperations.push_back(identifier);
         }
-        archives_.push_back({name, hash});
+        archives_.push_back({name, hash, std::move(archiveOperations)});
     }
     require(!operations_.empty(), "native dependency manifest must declare at least one operation");
 }
@@ -135,7 +203,7 @@ std::vector<tools::fs::path> NativeDependencySet::stage(const tools::fs::path& d
         const auto bytes = readFile(source, std::min(maximumArchiveBytes, maximumDependencyBytes - total));
         total += bytes.size();
         require(sha256(bytes) == archive.digest, "native dependency archive checksum mismatch: " + archive.name);
-        requireArchiveTarget(bytes, target_, archive.name);
+        requireArchiveAdmission(bytes, target_, archive.name, archive.operations);
 
         const auto destination = directory / archive.name;
         atomicWrite(destination, bytes);

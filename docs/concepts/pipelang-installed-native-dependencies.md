@@ -74,7 +74,9 @@ one linker group.
 
 The manifest pin is a consumer input. The compiler checks the ABI profile,
 target, operation declarations, archive digests and each member's ELF target.
-The link requires both the C entry and its versioned signature symbol. The
+The admitted archive index must place each declared C entry and its versioned
+signature symbol in the same member of the named archive. Archives may not
+export undeclared operations or ABI signature symbols. The
 linker consumes private snapshots of the verified archive bytes, and the
 compiler re-verifies the install before publishing an executable. Static
 archives contribute executable code to the application. These checks establish

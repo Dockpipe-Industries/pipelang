@@ -18,6 +18,7 @@ private:
     struct Archive {
         std::string name;
         std::string digest;
+        std::vector<std::string> operations;
     };
 
     const Target& target_;

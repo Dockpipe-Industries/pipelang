@@ -7,6 +7,8 @@
 namespace pipelang::models {
 
 inline constexpr std::string_view nativeDependencyAbi = "pipelang.native-dependency.v1";
+inline constexpr std::string_view nativeOperationPrefix = "pipelang_dependency_v1_";
+inline constexpr std::string_view nativeOperationSignaturePrefix = "pipelang_dependency_signature_v1_";
 
 inline bool validNativeOperation(std::string_view name)
 {
@@ -18,12 +20,12 @@ inline bool validNativeOperation(std::string_view name)
 
 inline std::string nativeOperationSymbol(std::string_view name)
 {
-    return "pipelang_dependency_v1_" + std::string(name);
+    return std::string(nativeOperationPrefix) + std::string(name);
 }
 
 inline std::string nativeOperationSignatureSymbol(std::string_view name)
 {
-    return "pipelang_dependency_signature_v1_" + std::string(name);
+    return std::string(nativeOperationSignaturePrefix) + std::string(name);
 }
 
 }

@@ -1652,12 +1652,20 @@ private:
         }
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
-            if (!program_.projectEnabled || !program_.objectEnabled)
-                fail("File.ReadBytes requires an ordinary native project", node->offset);
-            if (target->text != "ReadBytes")
+            const bool reads = target->text == "ReadBytes";
+            if (!reads && target->text != "WriteBytesAtomic")
                 fail("unknown File operation", target->offset);
+            const std::string operation = "File." + target->text;
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail(operation + " requires an ordinary native project", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
-                fail("File.ReadBytes requires a nonparallel effect outside a constructor", node->offset);
+                fail(operation + " requires a nonparallel effect outside a constructor", node->offset);
+            if (!reads) {
+                arguments(node, {{stringType, "path", true, node->offset}, {byteBufferType, "bytes", true, node->offset},
+                    {integerType, "maximumBytes", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "file_write_bytes_atomic";
+                return Type{"Result", {voidType, stringType}};
+            }
             arguments(node, {{stringType, "path", true, node->offset},
                 {integerType, "maximumBytes", true, node->offset},
                 {cancellationType, "cancellation", true, node->offset}});
@@ -2330,6 +2338,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
+            if (node->resolution == "file_write_bytes_atomic")
+                fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
@@ -2386,6 +2396,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
+            if (node->resolution == "file_write_bytes_atomic")
+                fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")

@@ -594,7 +594,7 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
             throw Diagnostic("indexed input_bytes resource budget exceeded; configure input_bytes", 0);
         bytes += source.source.size();
         try {
-            const auto header = parseModuleHeader(source.source);
+            const auto header = parseModuleHeader(source.source, native::LexicalExtent::ModuleHeader);
             const auto name = header.module.empty()
                 ? moduleIdentityFromStem(std::filesystem::path(source.path).stem().string())
                 : header.module;

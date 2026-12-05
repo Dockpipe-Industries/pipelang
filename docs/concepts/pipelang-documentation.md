@@ -130,8 +130,9 @@ graph. Its documentation and links are omitted.
 Each `pipelang.documentation-graph.v1` symbol row includes `id`, `kind`,
 `owner`, `qualified_signature`, `type`, parameter types and names, generic
 parameters, `module`, `path`, declaration `offset` and `length`, and
-`name_offset` and `name_length`. Symbols are ordered by identity. Type IDs use the qualified
-authored type name. Member IDs use the qualified declaration signature.
+`name_offset` and `name_length`. Symbol identities are nonempty, unique and ordered by UTF-8 byte
+sequence. The SDK verifies that order when it opens an artifact. Type IDs use
+the qualified authored type name. Member IDs use the qualified declaration signature.
 Generic methods use the authored parameters in their ID. The graph includes
 `checked_identities` for matching the semantic analysis method/callable IDs
 and type IDs from the **same** compiler snapshot. Use the canonical ID across

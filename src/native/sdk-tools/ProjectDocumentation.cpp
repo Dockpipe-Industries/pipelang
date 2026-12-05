@@ -56,7 +56,6 @@ void publishProjectDocumentation(const SourceLibrarySdk& sdk, const fs::path& pr
         require(destination != fs::weakly_canonical(dependency),
                 "project documentation output cannot replace a project input");
 
-    const DocumentationOutput publication(destination);
     Json graph;
     try {
         graph = models::documentProjectModules(project.modules(), project.entryModule(), selection);
@@ -106,6 +105,7 @@ void publishProjectDocumentation(const SourceLibrarySdk& sdk, const fs::path& pr
     project.verifyUnchanged();
     verifyManifest(sdk.prefix, sdk.manifest, sdk.manifestHash);
     require(bytes.size() <= sdkArtifactByteLimit, "documentation exceeds the 4 MiB SDK artifact input limit");
+    const DocumentationOutput publication(destination);
     publication.write(bytes);
 }
 

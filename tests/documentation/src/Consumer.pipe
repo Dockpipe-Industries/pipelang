@@ -57,6 +57,10 @@ public model Class Probe {
         Result<DocumentationSnapshot,string> rejected = loader.Read(incompatible, token);
         if (!rejected.IsFailure || rejected.Error != "documentation.incompatible_version")
             return Result<void,string>.Failure("future artifact version did not fail explicitly");
+        string duplicate = "{\"protocol\":\"pipelang.documentation-graph.v1\",\"complete\":true,\"symbols\":[{\"id\":\"x\"},{\"id\":\"x\"}]}";
+        Result<DocumentationSnapshot,string> malformed = loader.Read(ByteBuffer.FromUtf8(duplicate), token);
+        if (!malformed.IsFailure || malformed.Error != "documentation.invalid_symbol_id")
+            return Result<void,string>.Failure("duplicate identities were not refused while opening the graph");
         return Result<void,string>.Success();
     }
 

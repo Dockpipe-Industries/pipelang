@@ -20,11 +20,8 @@ public Class DocumentationArtifact {
             try reader.AppendDocument(document, artifact);
             DocumentationDocument graph = try OpenDocument(document, token);
             List<DocumentationSymbol> symbols = List<DocumentationSymbol>.Empty();
-            HashSet<string> identities = HashSet<string>.Empty();
             for (int index = 0; index < graph.SymbolCount; index = index + 1) {
                 DocumentationSymbol symbol = try SymbolAt(graph, index, token);
-                if (symbol.Id == "" || !identities.Add(symbol.Id))
-                    return Result<DocumentationSnapshot,string>.Failure("documentation.invalid_symbol_id");
                 symbols.Add(symbol);
             }
             return Result<DocumentationSnapshot,string>.Success(DocumentationSnapshot(graph.Complete, symbols));
@@ -46,7 +43,35 @@ public Class DocumentationArtifact {
         bool complete = try reader.BoolValue(completeNode);
         JsonNode symbols = try Required(root, "symbols");
         int count = try ArrayCount(symbols);
+        ByteBuffer previous = ByteBuffer.Empty();
+        for (int index = 0; index < count; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<DocumentationDocument,string>.Cancelled("documentation.cancelled");
+            JsonNode item = try reader.At(symbols, index);
+            ByteBuffer identity = ByteBuffer.FromUtf8(try Text(item, "id"));
+            if (!Follows(previous, identity))
+                return Result<DocumentationDocument,string>.Failure("documentation.invalid_symbol_id");
+            previous = identity;
+        }
         return Result<DocumentationDocument,string>.Success(DocumentationDocument(complete, count, symbols));
+    }
+
+    private pure bool Follows(ByteBuffer previous, ByteBuffer identity) {
+        int matched = 0;
+        int limit = previous.Length < identity.Length ? previous.Length : identity.Length;
+        while (matched < limit) {
+            int end = matched + (limit - matched + 1) / 2;
+            if (previous.Slice(0, end) == identity.Slice(0, end)) {
+                matched = end;
+            } else {
+                limit = end - 1;
+            }
+        }
+        if (matched == previous.Length)
+            return matched != identity.Length;
+        if (matched == identity.Length)
+            return false;
+        return previous.At(matched) < identity.At(matched);
     }
 
     public Result<DocumentationSymbol,string> SymbolAt(DocumentationDocument graph, int index, CancellationToken token) {

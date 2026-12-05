@@ -317,12 +317,12 @@ private:
 
     static std::size_t serializedBytes(const Json& value)
     {
-        return value.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1;
+        return value.dump(-1, ' ', false, Json::error_handler_t::replace).size();
     }
 
     void charge(const Json& value)
     {
-        const auto bytes = serializedBytes(value);
+        const auto bytes = serializedBytes(value) + 1;
         if (budgetExceeded(outputBytes_, bytes, resourceBudget().outputBytes))
             throw DocumentationOutputBudgetExceeded();
         outputBytes_ += bytes;

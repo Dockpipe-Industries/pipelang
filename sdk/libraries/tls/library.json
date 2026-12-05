@@ -1,0 +1,44 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Tls",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "Tls.pipe",
+      "sha256": "495a89d6f02f9750ce1495e6d3de149e1cd40e808238d30bc0bdb746424d89d7"
+    },
+    {
+      "path": "TlsCloseError.pipe",
+      "sha256": "2161c7545c74dd19e5a2efaf89ca366356d0021129eb0560b35dd34942a97c48"
+    },
+    {
+      "path": "TlsCredentials.pipe",
+      "sha256": "8773dfa7e3f4d256bf81ce87dec638bd23bbd8c605cad6c25d11810855e4576e"
+    },
+    {
+      "path": "TlsDigest.pipe",
+      "sha256": "f4678ffc7c5c9d5ca82ca106c4d5db30563262080e304c503db71fae3ec23867"
+    },
+    {
+      "path": "TlsDigestError.pipe",
+      "sha256": "4d50261dab6d4442f054023913f392214f73368f4ac3a03e4c3fe1608f8f95fc"
+    },
+    {
+      "path": "TlsError.pipe",
+      "sha256": "77d068d15409e4400b48696ed5b3951d9cc0e042be8286a6ce9e5ddc24c3ac76"
+    },
+    {
+      "path": "TlsKeyExchange.pipe",
+      "sha256": "284423806d78a13ecf8abaded75320f393fb90b2a3bb960a1e51bb1460382477"
+    },
+    {
+      "path": "TlsSession.pipe",
+      "sha256": "d171c3b472f1a6502d87417c1ae498443505f8acf3b485078db58ef7aca43607"
+    },
+    {
+      "path": "TlsUpgradeError.pipe",
+      "sha256": "013bc736cd733b5068c4b3991a98b3ab167ad274d7c7c1ca13dd880b4ba88b66"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Networking;
+
+public Enum TcpOutcome {
+    Success, EndOfStream, TimedOut, Cancelled, PeerReset, ConnectionRefused,
+    InvalidRequest, InvalidHandle, Busy, Idle, Failed, Unsupported
+}

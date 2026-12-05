@@ -1,0 +1,187 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Tls;
+
+import PipeLang.Native;
+
+public Class Tls {
+    public static Result<TlsSession,TlsUpgradeError> Connect(int tcpTicket, string serverIp, TlsCredentials credentials,
+                                                     TlsKeyExchange policy, CancellationToken token) {
+        var input = EncodeCredentials(serverIp, credentials, policy);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = Native.Call("tls_connect", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response);
+    }
+
+    public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket, TlsCredentials credentials,
+                                                    TlsKeyExchange policy, CancellationToken token) {
+        var input = EncodeCredentials("", credentials, policy);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = Native.Call("tls_accept", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response);
+    }
+
+    public static Result<ByteBuffer,TlsError> Read(TlsSession session, int maximumBytes, CancellationToken token) {
+        if (maximumBytes < 1 || maximumBytes > 65536)
+            return Result<ByteBuffer,TlsError>.Failure(TlsError("tls.invalid_argument"));
+
+        var response = Native.Call("tls_read", NativePacket(session.ticket, ByteBuffer.Empty()), maximumBytes, token);
+        if (response.IsCancelled)
+            return Result<ByteBuffer,TlsError>.Cancelled(TlsError("tls.cancelled"));
+        if (response.IsFailure)
+            return Result<ByteBuffer,TlsError>.Failure(DecodeError(response.Error.code));
+        return Result<ByteBuffer,TlsError>.Success(response.Value.bytes);
+    }
+
+    public static Result<int,TlsError> Write(TlsSession session, ByteBuffer bytes, CancellationToken token) {
+        if (bytes.Length < 1 || bytes.Length > 65536)
+            return Result<int,TlsError>.Failure(TlsError("tls.invalid_argument"));
+
+        var response = Native.Call("tls_write", NativePacket(session.ticket, bytes), 0, token);
+        if (response.IsCancelled)
+            return Result<int,TlsError>.Cancelled(TlsError("tls.cancelled"));
+        if (response.IsFailure)
+            return Result<int,TlsError>.Failure(DecodeError(response.Error.code));
+        return Result<int,TlsError>.Success(response.Value.scalar);
+    }
+
+    public static Result<TlsDigest,TlsDigestError> DigestToLimit(TlsSession session, int limit, CancellationToken token) {
+        if (limit < 0 || limit > 1099511627776)
+            return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError("tls.invalid_argument", 0));
+
+        var request = NativePacket(session.ticket, ByteBuffer.FromUtf8(string.FromInt(limit)));
+        var response = Native.Call("tls_digest", request, 32, token);
+        if (response.IsSuccess)
+            return Result<TlsDigest,TlsDigestError>.Success(TlsDigest(response.Value.scalar, response.Value.bytes));
+
+        int encoded = response.Error.code;
+        int bytesWritten = 0;
+        if (encoded >= 0)
+            bytesWritten = encoded / 1024;
+        if (response.IsCancelled)
+            return Result<TlsDigest,TlsDigestError>.Cancelled(TlsDigestError("tls.cancelled", bytesWritten));
+
+        var error = DecodeError(encoded % 1024);
+        return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError(error.code, bytesWritten));
+    }
+
+    public static Result<void,TlsCloseError> Close(TlsSession session, CancellationToken token) {
+        var response = Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
+        if (response.IsSuccess)
+            return Result<void,TlsCloseError>.Success();
+
+        int encoded = response.Error.code;
+        bool retired = encoded >= 1024;
+        if (response.IsCancelled)
+            return Result<void,TlsCloseError>.Cancelled(TlsCloseError("tls.cancelled", retired));
+        var reason = DecodeError(encoded % 1024);
+        return Result<void,TlsCloseError>.Failure(TlsCloseError(reason.code, retired));
+    }
+
+    public static Result<void,TlsError> Abort(TlsSession session) {
+        return CloseResult(Native.CallNonblocking("tls_abort", NativePacket(session.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
+    }
+
+    private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy) {
+        var address = ByteBuffer.FromUtf8(serverIp);
+        if (address.Length > 45 || credentials.trustRootsPem.Length > 262144 ||
+            credentials.certificateChainPem.Length > 262144 || credentials.privateKeyPem.Length > 262144)
+            return ByteBuffer.Empty();
+
+        string mode = "C\n";
+        if (policy == TlsKeyExchange.RequireX25519MLKEM768)
+            mode = "H\n";
+
+        var packet = ByteBuffer.FromUtf8(mode + string.FromInt(address.Length) + "\n" +
+            string.FromInt(credentials.trustRootsPem.Length) + "\n" +
+            string.FromInt(credentials.certificateChainPem.Length) + "\n" +
+            string.FromInt(credentials.privateKeyPem.Length) + "\n");
+        packet.Append(address);
+        packet.Append(credentials.trustRootsPem);
+        packet.Append(credentials.certificateChainPem);
+        packet.Append(credentials.privateKeyPem);
+        return packet;
+    }
+
+    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response) {
+        if (!response.IsSuccess) {
+            int encoded = response.Error.code;
+            // Positive provider codes carry the ownership bit above the reason.
+            // The host reserves -3 and -4 for replies lost after a TCP handoff.
+            bool consumed = encoded >= 1024 || encoded == -3 || encoded == -4;
+            if (response.IsCancelled)
+                return Result<TlsSession,TlsUpgradeError>.Cancelled(TlsUpgradeError("tls.cancelled", consumed));
+            var reason = DecodeError(encoded % 1024);
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError(reason.code, consumed));
+        }
+
+        var metadata = response.Value.bytes;
+        var newline = ByteBuffer.FromUtf8("\n");
+        int deadlineEnd = metadata.IndexOf(newline, 0);
+        int protocolEnd = metadata.IndexOf(newline, deadlineEnd + 1);
+        int groupEnd = metadata.IndexOf(newline, protocolEnd + 1);
+
+        if (deadlineEnd < 1 || deadlineEnd > 18 || protocolEnd <= deadlineEnd + 1 ||
+            groupEnd < protocolEnd + 1 || metadata.Length - groupEnd - 1 != 64) {
+            return InvalidPeerMetadata(response.Value.scalar);
+        }
+
+        int deadline = 0;
+        for (int index = 0; index < deadlineEnd; index = index + 1) {
+            int digit = int.FromUInt32(metadata.At(index)) - 48;
+            if (digit < 0 || digit > 9)
+                return InvalidPeerMetadata(response.Value.scalar);
+            deadline = (deadline * 10) + digit;
+        }
+        string protocol = metadata.Slice(deadlineEnd + 1, protocolEnd - deadlineEnd - 1).DecodeUtf8();
+        string group = metadata.Slice(protocolEnd + 1, groupEnd - protocolEnd - 1).DecodeUtf8();
+        string fingerprint = metadata.Slice(groupEnd + 1, metadata.Length - groupEnd - 1).DecodeUtf8();
+        return Result<TlsSession,TlsUpgradeError>.Success(TlsSession(response.Value.scalar, deadline, protocol, group, fingerprint));
+    }
+
+    private static Result<TlsSession,TlsUpgradeError> InvalidPeerMetadata(int ticket) {
+        var released = Native.CallNonblocking("tls_abort", NativePacket(ticket, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_peer_metadata", true));
+    }
+
+    private static Result<void,TlsError> CloseResult(Result<NativePacket,NativeError> response) {
+        if (response.IsCancelled)
+            return Result<void,TlsError>.Cancelled(TlsError("tls.cancelled"));
+        if (response.IsFailure)
+            return Result<void,TlsError>.Failure(DecodeError(response.Error.code));
+        return Result<void,TlsError>.Success();
+    }
+
+    private static TlsError DecodeError(int code) {
+        if (code == 103)
+            return TlsError("tls.timed_out");
+        if (code == 104)
+            return TlsError("tls.invalid_argument");
+        if (code == 105)
+            return TlsError("tls.invalid_credentials");
+        if (code == 106 || code == 205)
+            return TlsError("tls.provider_unsupported");
+        if (code == 107)
+            return TlsError("tls.no_shared_group");
+        if (code == 108)
+            return TlsError("tls.protocol_mismatch");
+        if (code == 109)
+            return TlsError("tls.peer_verification_failed");
+        if (code == 110)
+            return TlsError("tls.handshake_failed");
+        if (code == 112)
+            return TlsError("tls.truncated");
+        if (code == 113)
+            return TlsError("tls.closed");
+        if (code == 114)
+            return TlsError("tls.input_limit");
+        if (code == 202)
+            return TlsError("tls.invalid_tcp_ticket");
+        if (code == 203)
+            return TlsError("tls.tcp_busy");
+        return TlsError("tls.transport_failed");
+    }
+}

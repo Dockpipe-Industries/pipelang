@@ -1,5 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "../../../sdk/pipeview/model/native/src/NativeTcpCall.hpp"
+#include "NativeDependencySignature.hpp"
 #include "ResourceBudget.hpp"
 
 #include <algorithm>
@@ -43,6 +45,12 @@ public:
             types_[declaration.name] = &declaration;
             if (declaration.sourceName == "PipeLang.Processes.ProcessResult")
                 processResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Networking.TcpResult")
+                tcpResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Native.NativePacket")
+                nativePacket_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Native.NativeError")
+                nativeError_ = &declaration;
         }
         const bool exportsConstants = std::any_of(program_.declarations.begin(), program_.declarations.end(), [](const auto& owner) {
             return std::any_of(owner.constants.begin(), owner.constants.end(), [](const auto& value) { return value.visible; });
@@ -1662,6 +1670,29 @@ private:
             node->resolution = "floating_environment_observe";
             return unsignedType;
         }
+        if (receiver->kind == "name" && receiver->text == "Native" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Native.Call requires an ordinary native project", node->offset);
+            const bool nonblocking = target->text == "CallNonblocking";
+            if (target->text != "Call" && !nonblocking)
+                fail("unknown Native operation", target->offset);
+            if (!nonblocking && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+                fail("blocking Native.Call is forbidden in async, lock and finally bodies", node->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("Native.Call requires a nonparallel effect outside a constructor", node->offset);
+            if (!nativePacket_ || !nativeError_)
+                fail("Native.Call requires the PipeLang.Native SDK source library", node->offset);
+            const auto packet = nominal(*nativePacket_);
+            arguments(node, {{stringType, "operation", true, node->offset},
+                {packet, "request", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
+                {cancellationType, "cancellation", true, node->offset}});
+            const auto& operation = node->children[1];
+            if (operation->kind != "text" || !validNativeOperation(operation->text))
+                fail("Native.Call requires a literal operation identifier", operation->offset);
+            node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
+            return Type{"Result", {packet, nominal(*nativeError_)}};
+        }
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             const bool reads = target->text == "ReadBytes";
@@ -1728,6 +1759,33 @@ private:
                 {cancellationType, "cancellation", true, node->offset}});
             node->resolution = "process_run";
             return nominal(*processResult_);
+        }
+        if (receiver->kind == "name" && receiver->text == "Tcp" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Tcp requires an ordinary native project", node->offset);
+            const auto* call = native_app_v19::findTcpCall(target->text);
+            if (!call)
+                fail("unknown Tcp operation", target->offset);
+            if (!tcpResult_)
+                fail("Tcp requires the PipeLang.Networking SDK source library", node->offset);
+            if (method_->pure || method_->constructor)
+                fail("Tcp requires an effect outside a constructor", node->offset);
+            if (call->waits && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+                fail("blocking Tcp calls are forbidden in async methods, lock bodies and finally", node->offset);
+
+            std::vector<Field> parameters;
+            for (const auto slot : call->arguments) {
+                const auto* type = &integerType;
+                if (slot == native_app_v19::TcpArgument::Bytes)
+                    type = &byteBufferType;
+                else if (slot == native_app_v19::TcpArgument::Cancellation)
+                    type = &cancellationType;
+                parameters.push_back({*type, "", true, node->offset});
+            }
+            arguments(node, parameters);
+            node->resolution = call->waits ? "tcp_wait" : "tcp_call";
+            return nominal(*tcpResult_);
         }
         auto* qualifiedOwner = qualifiedCallOwner(receiver);
         if (qualifiedOwner && qualifiedOwner->kind == "Class") {
@@ -2373,6 +2431,8 @@ private:
             }
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution.starts_with("native_dependency_"))
+                fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
@@ -2433,6 +2493,8 @@ private:
                 return;
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
+            if (node->resolution.starts_with("native_dependency_"))
+                fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
@@ -2555,6 +2617,10 @@ private:
                     fail("async call closures cannot observe the floating environment", node->offset);
                 if (node->resolution == "sync_wait" || node->resolution == "sync_wait_timed")
                     fail("blocking SemaphoreSlim.Wait is forbidden in async, lock and finally call closures", node->offset);
+                if (node->resolution == "native_dependency_call")
+                    fail("blocking Native.Call is forbidden in async, lock and finally call closures", node->offset);
+                if (node->resolution == "tcp_wait")
+                    fail("blocking Tcp calls are forbidden in async, lock and finally call closures", node->offset);
                 if (context == Context::Lock &&
                     (node->kind == "await" || node->resolution == "local_async" ||
                      node->resolution == "sync_wait_async" || node->resolution == "sync_wait_async_timed"))
@@ -3079,6 +3145,9 @@ private:
     std::size_t callIdentityBytes_ = 0;
     Program& program_;
     const Declaration* processResult_ = nullptr;
+    const Declaration* tcpResult_ = nullptr;
+    const Declaration* nativePacket_ = nullptr;
+    const Declaration* nativeError_ = nullptr;
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;

@@ -16,6 +16,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef __linux__
+#include <condition_variable>
+#include <mutex>
+#endif
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -107,7 +112,7 @@ HostedValue processArguments(int argc, char** argv)
 }
 
 Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mode,
-               std::int64_t* output, SourceTrace* trace)
+               std::int64_t* output, SourceTrace* trace, std::chrono::milliseconds cancellationDelay)
 {
     const auto& entry = pipelang_native_v19_entry;
     const bool takesInteger = takesIntegerArgument(entry);
@@ -137,6 +142,23 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     if ((mode == StartMode::CancelBodyAfterSuspension && !body) ||
         (mode == StartMode::CancelCleanupAfterSecond && !cleanup))
         throw ExecutionFailure("native launcher entry has no corresponding explicit cancellation token");
+
+    if (cancellationDelay.count() != 0 && !body)
+        throw ExecutionFailure("native launcher entry has no explicit body cancellation token");
+
+#ifdef __linux__
+    std::mutex timerMutex;
+    std::condition_variable_any timerCondition;
+    std::jthread timer;
+    if (cancellationDelay.count() != 0) {
+        timer = std::jthread([&](std::stop_token stop) {
+            std::unique_lock lock(timerMutex);
+            timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
+            if (!stop.stop_requested())
+                body->cancel();
+        });
+    }
+#endif
 
     const CancellationSource caller;
     if (mode == StartMode::Cancel)
@@ -211,6 +233,7 @@ int main(int argc, char** argv)
     const bool hasSourceTrace = (entry.cancellationArguments & sourceTraceCapability) != 0;
     const int required = takesInteger ? 2 : 1;
     StartMode mode = StartMode::Normal;
+    std::chrono::milliseconds cancellationDelay{};
     bool showSourceTrace = takesArguments && hasSourceTrace;
     if (!takesArguments && argc == required + 1) {
         const std::string_view option(argv[required]);
@@ -228,14 +251,32 @@ int main(int argc, char** argv)
             mode = StartMode::CancelBodyAfterSuspension;
         else if (option == "--cancel-cleanup-after-second-suspension")
             mode = StartMode::CancelCleanupAfterSecond;
+#ifdef __linux__
+        else if (option.starts_with("--cancel-body-after-ms=")) {
+            constexpr std::string_view prefix = "--cancel-body-after-ms=";
+            const auto delay = option.substr(prefix.size());
+            std::int64_t milliseconds = 0;
+            const auto parsed = std::from_chars(delay.data(), delay.data() + delay.size(), milliseconds);
+            if (parsed.ec != std::errc{} || parsed.ptr != delay.data() + delay.size() ||
+                milliseconds < 1 || milliseconds > 60000) {
+                std::cerr << "expected a body cancellation delay between 1 and 60000 ms\n";
+                return 64;
+            }
+            cancellationDelay = std::chrono::milliseconds(milliseconds);
+        }
+#endif
         else if (option == "--source-trace")
             showSourceTrace = true;
     }
-    if (!takesArguments && argc != required && mode == StartMode::Normal && !showSourceTrace) {
+    if (!takesArguments && argc != required && mode == StartMode::Normal && !showSourceTrace && cancellationDelay.count() == 0) {
         std::cerr << "usage: app" << (takesInteger ? " INTEGER" : "")
                   << " [--cancel|--require-suspension|--require-two-suspensions"
                      "|--cancel-after-suspension|--cancel-after-second-suspension|--cancel-body-after-suspension"
-                     "|--cancel-cleanup-after-second-suspension|--source-trace]\n";
+                     "|--cancel-cleanup-after-second-suspension"
+#ifdef __linux__
+                     "|--cancel-body-after-ms=MS"
+#endif
+                     "|--source-trace]\n";
         return 64;
     }
     if (showSourceTrace && !hasSourceTrace) {
@@ -263,7 +304,7 @@ int main(int argc, char** argv)
         std::int64_t value = 0;
         const bool hasValue = entry.resultWords == resultHeaderWords + 1;
         const auto result = run(input, arguments ? &*arguments : nullptr, mode, hasValue ? &value : nullptr,
-                                trace ? &*trace : nullptr);
+                                trace ? &*trace : nullptr, cancellationDelay);
         if (result.is_success()) {
             if (hasValue)
                 std::cout << value << '\n';

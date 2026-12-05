@@ -1,0 +1,8 @@
+name: pipelang-tls-stream
+description: Qualify the installed OpenSSL TLS stream boundary on Linux x64
+docker_preflight: false
+steps:
+  - id: tls-stream
+    kind: host
+    cwd: repo
+    run: assets/scripts/run.sh

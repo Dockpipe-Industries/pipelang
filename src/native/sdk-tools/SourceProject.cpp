@@ -142,7 +142,9 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
     std::vector<IndexedSource> sources;
     for (const auto& path : result.dependencies_) {
         const auto relative = path.lexically_relative(directory).generic_string();
-        sources.push_back({path, sourceLibraries.empty() ? relative : "project/" + relative, {}, {}});
+        const auto identity = sourceLibraries.empty() ? relative : "project/" + relative;
+        sources.push_back({path, identity, {}, {}});
+        result.authoredPaths_.emplace(identity, path);
     }
     if (!sourceLibraries.empty()) {
         const auto referenceBytes = metadata(sourceLibraries, indexedBytes);
@@ -380,6 +382,10 @@ const std::string& SourceProject::entryModule() const {
 
 const std::vector<models::ModuleSource>& SourceProject::modules() const {
     return modules_;
+}
+
+const std::map<std::string, fs::path>& SourceProject::authoredPaths() const {
+    return authoredPaths_;
 }
 
 Json SourceProject::request(const std::string& nameSpace) const {

@@ -1,0 +1,65 @@
+#!/bin/bash
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+
+: "${PIPELANG_ANALYZER_PROOF:?Select a fresh proof directory outside the checkout}"
+: "${PIPELANG_ANALYZER_SDK:?Select the installed SDK}"
+: "${PIPELANG_NATIVE_RUNNER:?Select the qualified native containment runner}"
+: "${PIPELANG_NATIVE_RUNNER_SHA256:?Pin the containment runner}"
+
+proof=$PIPELANG_ANALYZER_PROOF
+sdk=$PIPELANG_ANALYZER_SDK
+runner=$PIPELANG_NATIVE_RUNNER
+tool="$sdk/bin/pipelang-sdk-tool"
+fixture="$PWD/workflows/test/assets/analyzer"
+manifest="$sdk/share/pipelang-model/sdk-manifest.json"
+if [[ ${1:-} != --inside ]]; then
+    for path in "$proof" "$sdk" "$runner"; do
+        [[ "$path" == /* && "$(realpath -m "$path")" == "$path" ]]
+    done
+    [[ "$proof/" != "$PWD/"* && "$(uname -s)/$(uname -m)" == Linux/x86_64 ]]
+    printf '%s  %s\n' "$PIPELANG_NATIVE_RUNNER_SHA256" "$runner" | sha256sum --check --status
+    mkdir "$proof"
+    exec "$runner" job --output "$proof/job" --estate "$proof" --timeout 100 -- \
+        "$runner" unit --output "$proof/verify" --estate "$proof" --timeout 60 -- \
+        /usr/bin/env PIPELANG_ANALYZER_PROOF="$proof" PIPELANG_ANALYZER_SDK="$sdk" \
+        PIPELANG_NATIVE_RUNNER="$runner" PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" \
+        /bin/bash "$0" --inside
+fi
+
+: "${CONTAINED_JOB_SLICE:?Analyzer proof requires native containment}"
+pin=$(sha256sum "$manifest" | cut -d ' ' -f 1)
+"$tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$pin"
+jq -n --arg pin "$pin" '{protocol:"pipelang.source-library-references.v1",
+    libraries:[{sdk_library:"PipeLang.Processes",sdk_manifest_sha256:$pin}]}' > "$proof/references.json"
+for report in findings repeat; do
+    "$tool" analyze --project-root "$fixture" --project-entry Entry.pipe --repository-root "$PWD" \
+        --source-libraries "$proof/references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
+        --sdk-manifest-sha256 "$pin" --output "$proof/$report.sarif"
+done
+cmp "$proof/findings.sarif" "$proof/repeat.sarif"
+
+prefix=workflows/test/assets/analyzer/src
+for file in Entry.pipe Worker.pipe; do
+    awk -v uri="$prefix/$file" '/\/\/ expect / { print uri ":" NR }' "$fixture/src/$file"
+done | LC_ALL=C sort > "$proof/expected"
+jq -e '
+    .version == "2.1.0" and .runs[0].automationDetails.id == "pipelang/native-analysis"
+    and all(.runs[0].results[];
+        .ruleId == "PL1001" and .locations[0].physicalLocation.region.startColumn > 0
+        and .relatedLocations[0].physicalLocation.region.startLine > 0)
+' "$proof/findings.sarif" > /dev/null
+jq -er '
+    .runs[0].results[].locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"
+' "$proof/findings.sarif" | LC_ALL=C sort > "$proof/actual"
+cmp "$proof/expected" "$proof/actual"
+
+if "$tool" analyze --project-root "$fixture" --project-entry Entry.pipe --repository-root "$proof" \
+    --source-libraries "$proof/references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
+    --sdk-manifest-sha256 "$pin" --output "$proof/outside.sarif" > "$proof/outside.log" 2>&1; then
+    echo 'Analyzer accepted a source path outside the report root.' >&2
+    exit 1
+fi
+grep -Fq 'project source is outside --repository-root' "$proof/outside.log"
+test ! -e "$proof/outside.sarif"
+printf '%s\n' 'PipeLang managed cleanup SARIF matched the authored findings across two runs.'

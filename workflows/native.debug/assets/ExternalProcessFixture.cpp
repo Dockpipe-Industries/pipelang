@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -21,16 +22,26 @@
 #include <unistd.h>
 
 namespace {
-bool denyProcessSignals = false;
+std::atomic<bool> denyProcessSignals = false;
+std::atomic<unsigned> deniedKillAttempts = 0;
+bool delayTermination = false;
+std::chrono::steady_clock::time_point terminationSent;
 }
 
 extern "C" int __real_kill(pid_t pid, int signal);
 
 extern "C" int __wrap_kill(pid_t pid, int signal)
 {
-    if (denyProcessSignals && signal == SIGKILL) {
+    if (signal == SIGKILL && denyProcessSignals) {
+        ++deniedKillAttempts;
         errno = EPERM;
         return -1;
+    }
+    if (signal == SIGTERM && delayTermination) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const int result = __real_kill(pid, signal);
+        terminationSent = std::chrono::steady_clock::now();
+        return result;
     }
     return __real_kill(pid, signal);
 }
@@ -267,12 +278,13 @@ void checkManagedOwnership(std::string_view executable, const std::string& cwd)
     check(sawOutput && ready.outcome == ManagedProcessOutcome::Cancelled &&
           ready.standardError.bytes == std::string(32, 'e') && ready.standardError.truncated,
           "managed live cancellation did not retain bounded stderr");
-    const auto beforeStop = std::chrono::steady_clock::now();
+    delayTermination = true;
     const auto stopped = owner.stop(started.handle, 100, 500);
-    const auto elapsed = std::chrono::steady_clock::now() - beforeStop;
+    const auto postSignalGrace = std::chrono::steady_clock::now() - terminationSent;
+    delayTermination = false;
     check(stopped.outcome == ManagedProcessOutcome::Stopped && stopped.cleanupError == 0 &&
-          stopped.signal == SIGTERM && elapsed >= 100ms && elapsed < 2s,
-          "managed graceful stop exceeded or skipped its window");
+          stopped.signal == SIGTERM && postSignalGrace >= 100ms && postSignalGrace < 2s,
+          "managed graceful stop exceeded or skipped its post-SIGTERM window");
     check(owner.stop(started.handle, 0, 500).outcome == ManagedProcessOutcome::InvalidRequest,
           "stale managed handle was accepted");
     noChild();
@@ -305,10 +317,16 @@ void checkManagedOwnership(std::string_view executable, const std::string& cwd)
         abandonedPid = static_cast<pid_t>(std::stoi(output.line));
         denyProcessSignals = true;
         const auto refused = abandoned.stop(running.handle, 0, 500);
-        denyProcessSignals = false;
         check(refused.outcome == ManagedProcessOutcome::Failed && refused.cleanupError == EPERM,
               "failed Stop did not leave cleanup to the frame owner");
     }
+    const unsigned attemptsAfterTeardown = deniedKillAttempts;
+    const auto retryDeadline = std::chrono::steady_clock::now() + 2s;
+    while (deniedKillAttempts == attemptsAfterTeardown && std::chrono::steady_clock::now() < retryDeadline)
+        std::this_thread::sleep_for(5ms);
+    const bool retriedInBackground = deniedKillAttempts > attemptsAfterTeardown && ::kill(abandonedPid, 0) == 0;
+    denyProcessSignals = false;
+    check(retriedInBackground, "the worker did not retry termination after frame teardown");
     waitForManagedReaper(abandonedPid);
 }
 

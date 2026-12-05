@@ -202,7 +202,7 @@ private:
 
 class Child {
 public:
-    enum class SignalFailure { Defer, Retain };
+    enum class SignalFailure { WaitOnly, Retain, RetryInBackground };
 
     Child(NativeProcessReaper& reaper, NativeProcessReaper::Owner owner)
         : reaper_(reaper), slot_(reaper_.claim(owner)) {}
@@ -248,19 +248,18 @@ public:
     // Keep the leader waitable until after signalling so its numeric PID
     // cannot be reused for an unrelated process group.
     int finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr,
-               SignalFailure onSignalFailure = SignalFailure::Defer) noexcept
+               SignalFailure onSignalFailure = SignalFailure::WaitOnly) noexcept
     {
         if (pid_ < 0)
             return 0;
 
-        const int groupResult = ::kill(-pid_, SIGKILL);
-        const int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
-        // The child can leave the initial group. It still belongs to this owner.
-        const int directResult = ::kill(pid_, SIGKILL);
-        const int directError = directResult < 0 && errno != ESRCH ? errno : 0;
-        const int signalError = directError ? directError : groupError;
-        if (signalError && onSignalFailure == SignalFailure::Retain)
+        const auto signalErrors = killOwnedProcess(pid_);
+        const int signalError = signalErrors.first();
+        if (signalError && onSignalFailure != SignalFailure::WaitOnly) {
+            if (onSignalFailure == SignalFailure::RetryInBackground)
+                defer(true);
             return signalError;
+        }
 
         const auto deadline = Clock::now() + limit;
         int waitError = 0;
@@ -271,14 +270,12 @@ public:
                 return signalError ? signalError : wait.error;
             }
             waitError = wait.error;
-            if (directError || waitError || Clock::now() >= deadline)
+            if (signalErrors.child || waitError || Clock::now() >= deadline)
                 break;
             std::this_thread::sleep_until(std::min(deadline, Clock::now() + pollInterval));
         }
 
-        reaper_.defer(*slot_, pid_);
-        slot_.reset();
-        pid_ = -1;
+        defer(false);
 
         if (signalError)
             return signalError;
@@ -286,6 +283,13 @@ public:
     }
 
 private:
+    void defer(bool retryTermination) noexcept
+    {
+        reaper_.defer(*slot_, pid_, retryTermination);
+        slot_.reset();
+        pid_ = -1;
+    }
+
     NativeProcessReaper& reaper_;
     std::optional<std::size_t> slot_;
     pid_t pid_ = -1;
@@ -480,7 +484,7 @@ struct ManagedChild {
     ~ManagedChild()
     {
         stopDraining();
-        child.finish(std::chrono::milliseconds::zero());
+        child.finish(std::chrono::milliseconds::zero(), nullptr, Child::SignalFailure::RetryInBackground);
     }
 
     void startDraining()
@@ -752,11 +756,11 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
     process.stopDraining();
     auto result = managedOutcome(ManagedOutcome::Stopped);
     result.handle = handle;
-    const auto deadline = Clock::now() + std::chrono::milliseconds(graceMilliseconds);
     siginfo_t observed{};
     result.cleanupError = process.child.observe(observed);
     if (result.cleanupError == 0 && graceMilliseconds > 0) {
         result.cleanupError = process.child.terminate();
+        const auto deadline = Clock::now() + std::chrono::milliseconds(graceMilliseconds);
         ProcessCapture discarded;
         // Preserve the entire grace period for group members, even after the leader exits.
         while (Clock::now() < deadline) {

@@ -1686,6 +1686,31 @@ private:
             node->resolution = "file_read_bytes";
             return Type{"Result", {byteBufferType, stringType}};
         }
+        if (receiver->kind == "name" && receiver->text == "Workspace" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail("Workspace operations require an ordinary native project", node->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("Workspace operations require a nonparallel effect outside a constructor", node->offset);
+
+            if (target->text == "Create") {
+                arguments(node, {{stringType, "scratchRoot", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "workspace_create";
+            } else if (target->text == "CreateDirectory") {
+                arguments(node, {{stringType, "workspace", true, node->offset},
+                    {stringType, "name", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "workspace_create_directory";
+            } else if (target->text == "Dispose") {
+                arguments(node, {{stringType, "workspace", true, node->offset}});
+                node->resolution = "workspace_dispose";
+                return Type{"Result", {voidType, stringType}};
+            } else {
+                fail("unknown Workspace operation", target->offset);
+            }
+            return Type{"Result", {stringType, stringType}};
+        }
         if (receiver->kind == "name" && receiver->text == "Process" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             const auto& operation = target->text;
@@ -2376,6 +2401,8 @@ private:
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
                 fail("parallel helpers cannot publish files", node->offset);
+            if (node->resolution.starts_with("workspace_"))
+                fail("parallel helpers cannot operate on workspaces", node->offset);
             if (node->resolution.starts_with("process_"))
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
@@ -2434,6 +2461,8 @@ private:
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
                 fail("parallel helpers cannot publish files", node->offset);
+            if (node->resolution.starts_with("workspace_"))
+                fail("parallel helpers cannot operate on workspaces", node->offset);
             if (node->resolution.starts_with("process_"))
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")

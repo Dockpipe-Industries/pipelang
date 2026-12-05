@@ -105,13 +105,13 @@ return ReportResults(ready, stopped);
   `OutputLimit`, and `Cancelled`. A complete line already queued when child
   exit is observed yields `Ready`. That outcome confirms the line was received.
   Verify the service independently before relying on it. Each attempt returns
-  the bounded stderr prefix observed so far. Start the readiness read promptly to free pipe
-  capacity. The runtime drains both streams in the background after the
-  attempt and keeps only the configured stderr prefix.
+  the bounded stderr prefix observed so far. Start the readiness read promptly
+  to free pipe capacity. The runtime drains both streams in the background after
+  the attempt and keeps only the configured stderr prefix.
 - `Stop(handle, graceMilliseconds, reapMilliseconds)` returns the bounded
   stderr prefix and normally consumes the handle. Starting cleanup ends the
-  readiness operation. A nonzero grace sends SIGTERM to the
-  group, then allows the configured window for all group members to exit.
+  readiness operation. A nonzero grace sends SIGTERM to the group, then starts
+  the configured window for all group members to exit.
   When the grace expires, the runtime sends SIGKILL to the remaining group and
   direct child and waits up to the reap limit. Zero grace starts with SIGKILL.
   Both periods are capped at 24 hours, and the reap limit must be positive.
@@ -123,12 +123,15 @@ return ReportResults(ready, stopped);
   ownership and reports the error.
 
 Every started handle belongs to the native frame that launched it. Synchronous
-helpers in that frame can use it. Handles returned to another invocation or
-used after `Stop` are invalid. Call `Stop` in `finally` and keep its result
-alongside the primary outcome. A frame that unwinds with outstanding handles
-closes their streams, sends SIGKILL, and transfers any unfinished waits to the
-shared reaper. Children that leave the process group have the same limitations
-as `Process.Run`. Other direct native platforms report `Unsupported` for the
+helpers in that frame can use it. A different invocation rejects the handle.
+A `Stopped` outcome invalidates it. Call `Stop` in `finally` and keep its
+result alongside the primary outcome. A frame that unwinds with outstanding handles
+closes their streams and attempts SIGKILL. If signaling is refused during
+teardown, the shared reaper keeps the managed slot and retries SIGKILL before
+reaping the leader. If the OS continues to refuse signaling, the slot remains
+occupied so the reaper can retain ownership of the process group. Descendants
+that leave the process group may outlive the managed child, as with
+`Process.Run`. Other direct native platforms report `Unsupported` for the
 managed operations.
 
 The independent Linux proof uses two fixture services and a small native HTTP

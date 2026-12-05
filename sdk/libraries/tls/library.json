@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "Tls.pipe",
-      "sha256": "495a89d6f02f9750ce1495e6d3de149e1cd40e808238d30bc0bdb746424d89d7"
+      "sha256": "dcb233b88ec1464f29eaf5ab959e5313796003f72644ec28744dca53402d603c"
     },
     {
       "path": "TlsCloseError.pipe",
@@ -34,7 +34,7 @@
     },
     {
       "path": "TlsSession.pipe",
-      "sha256": "d171c3b472f1a6502d87417c1ae498443505f8acf3b485078db58ef7aca43607"
+      "sha256": "27bd06c9320b5ff05c1c240f23eb5b5073b5c651b7c846e7c61bc11d5c22edce"
     },
     {
       "path": "TlsUpgradeError.pipe",

@@ -1,0 +1,10 @@
+name: pipelang-docs-render-smoke
+description: Verify installed standalone file publication and the docs HTML fixture.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: verify
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/docs-render-smoke/assets/scripts/verify.sh

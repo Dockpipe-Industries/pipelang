@@ -181,6 +181,15 @@ struct FileReadCall {
     Operand cancellation;
 };
 
+struct FileWriteCall {
+    Register result;
+    NativeType resultType;
+    Operand path;
+    Operand bytes;
+    Operand maximumBytes;
+    Operand cancellation;
+};
+
 struct ProcessCall {
     Register result;
     NativeType resultType;
@@ -534,7 +543,7 @@ struct Instruction {
     using Operation = std::variant<Load, Store, Compare, DirectCall, HostCall, AllocateObject, ReadField, WriteField, TextLiteral, TextCall,
                  ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall, ArrayLiteral,
                  CheckedInteger, UInt32Compute,
-                 FloatingCompute, FloatingCall, ByteLength, ByteCall, FileReadCall, ProcessCall, BudgetStep,
+                 FloatingCompute, FloatingCall, ByteLength, ByteCall, FileReadCall, FileWriteCall, ProcessCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
                  BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,
@@ -712,6 +721,7 @@ struct RuntimeScratch {
     bool textCalls = false;
     bool byteCalls = false;
     std::size_t fileResultWords = 0;
+    bool fileWrites = false;
     std::size_t processResultWords = 0;
     bool byteFieldWrites = false;
 };
@@ -783,7 +793,10 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
             } else if (std::holds_alternative<TextCall>(instruction.operation)) {
                 scratch.textCalls = true;
             } else if (const auto* call = std::get_if<FileReadCall>(&instruction.operation)) {
-                scratch.fileResultWords = valueWords(call->resultType, layouts);
+                scratch.fileResultWords = std::max(scratch.fileResultWords, valueWords(call->resultType, layouts));
+            } else if (const auto* call = std::get_if<FileWriteCall>(&instruction.operation)) {
+                scratch.fileResultWords = std::max(scratch.fileResultWords, valueWords(call->resultType, layouts));
+                scratch.fileWrites = true;
             } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {
                 scratch.processResultWords = valueWords(call->resultType, layouts);
             } else if (std::holds_alternative<ByteCall>(instruction.operation)) {

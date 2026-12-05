@@ -249,6 +249,11 @@ void outputDirectoryContract(const fs::path& proof)
     const auto directory = proof / "selected";
     const auto replacement = proof / "protected";
     const DocumentationOutput output(fs::weakly_canonical(directory) / "graph.json");
+    output.write("selected");
+    const auto sharedPermissions = fs::perms::group_all | fs::perms::others_all;
+    require((fs::status(directory).permissions() & sharedPermissions) == fs::perms::none &&
+            (fs::status(directory / "graph.json").permissions() & sharedPermissions) == fs::perms::none,
+            "documentation staging allowed permissions beyond the output owner");
     atomicWrite(replacement / "graph.json", "preserve");
     fs::rename(directory, proof / "moved");
     fs::create_directory_symlink(replacement, directory);

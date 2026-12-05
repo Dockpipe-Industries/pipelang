@@ -29,10 +29,11 @@ until [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; do
 done
 test "$port" -le 65535
 if [[ "${3:-exact}" == cancel ]]; then
-    test "$("$application" "$port" --cancel-body-after-ms=1500)" = 0
+    output=$("$application" "$port" --cancel-body-after-ms=1500)
 else
-    test "$("$application" "$port")" = 0
+    output=$("$application" "$port")
 fi
+test "$output" = 0
 wait "$server"
 server=''
 test "$(tail -n 1 server.stdout)" = 0

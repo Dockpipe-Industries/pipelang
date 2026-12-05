@@ -71,12 +71,15 @@ dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$nat
 app="$proof/app"
 
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$app"
-test "$("$app")" = 0
+output=$("$app")
+test "$output" = 0
 cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
-test "$("$proof/cancel" --cancel-body-after-ms=150)" = 0
+output=$("$proof/cancel" --cancel-body-after-ms=150)
+test "$output" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
-test "$("$proof/async" --require-two-suspensions)" = 0
+output=$("$proof/async" --require-two-suspensions)
+test "$output" = 0
 
 expect_rejection() {
     local name=$1 problem=$2

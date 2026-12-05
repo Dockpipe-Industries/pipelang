@@ -3,18 +3,19 @@
 #include "NativeTcpDependency.hpp"
 
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
-#include <latch>
+#include <poll.h>
+#include <semaphore>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using namespace pipelang::native_app_v19;
@@ -27,6 +28,7 @@ namespace {
 constexpr std::int64_t loopback = 2130706433;
 
 thread_local bool refuseClose = false;
+thread_local std::binary_semaphore* pendingPoll = nullptr;
 
 void require(bool condition, const char* message)
 {
@@ -103,17 +105,13 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
 
     CancellationSource source;
     TcpResult read;
-    std::latch started{1};
-    std::atomic<bool> finished = false;
+    std::binary_semaphore waiting{0};
     std::jthread reader([&] {
-        const auto readEnd = deadline(tcp, 1500);
-        started.count_down();
+        const auto readEnd = deadline(tcp, 2500);
+        pendingPoll = &waiting;
         read = tcp.invoke({TcpOperation::Read, client.handle, 1, 0, readEnd, {}}, source.token());
-        finished.store(true);
     });
-    started.wait();
-    std::this_thread::sleep_for(30ms);
-    require(!finished.load(), "read did not remain live before token cancellation");
+    require(waiting.try_acquire_for(1s), "read did not reach the registered TCP wait");
     pipelang_dependency_request_v1 request{};
     request.cancelled = [](const void*) -> std::int32_t { return 0; };
     {
@@ -213,6 +211,30 @@ void cleanupAfterPrimaryFailure(NativeTcp& tcp)
 }
 
 }
+
+void signalPendingPoll()
+{
+    if (auto* waiting = std::exchange(pendingPoll, nullptr))
+        waiting->release();
+}
+
+extern "C" int __real_poll(pollfd* descriptors, nfds_t count, int timeout);
+
+extern "C" int __wrap_poll(pollfd* descriptors, nfds_t count, int timeout)
+{
+    signalPendingPoll();
+    return __real_poll(descriptors, count, timeout);
+}
+
+#if defined(__GLIBC__)
+extern "C" int __real___poll_chk(pollfd* descriptors, nfds_t count, int timeout, std::size_t bytes);
+
+extern "C" int __wrap___poll_chk(pollfd* descriptors, nfds_t count, int timeout, std::size_t bytes)
+{
+    signalPendingPoll();
+    return __real___poll_chk(descriptors, count, timeout, bytes);
+}
+#endif
 
 extern "C" int __real_close(int fd);
 

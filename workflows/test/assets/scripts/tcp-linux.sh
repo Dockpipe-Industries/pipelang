@@ -99,7 +99,7 @@ for profile in debug release; do
     traced_unit "peers-$profile" 10 "$proof/peers-$profile"
 done
 
-flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close
+flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close -Wl,--wrap=poll -Wl,--wrap=__poll_chk
        -I "$sdk/include" -I "$runtime_source/src")
 sources=("$runtime_source/src/NativeTcp.cpp" "$runtime_source/src/NativeTcpDependency.cpp" "$assets/DescriptorContracts.cpp")
 traced_unit descriptor-build 45 "$compiler" "${flags[@]}" -O2 "${sources[@]}" -o "$proof/descriptors"

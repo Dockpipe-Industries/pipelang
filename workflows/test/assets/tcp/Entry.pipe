@@ -107,8 +107,13 @@ public Class Entry {
 
                             var cancellationLimit = Tcp.DeadlineAfter(750);
                             var rest = Tcp.Read(connected.handle, 1, clientDeadline.deadline, CancellationToken.None);
-                            if (scenario == 1 && rest.outcome != TcpOutcome.TimedOut)
-                                throw Error("the original connect deadline did not bound the stalled read");
+                            if (scenario == 1) {
+                                // TCP spends the deadline supplied to each call. Reuse the connect budget here.
+                                var observed = Tcp.DeadlineAfter(1).deadline - 1;
+                                if (rest.outcome != TcpOutcome.TimedOut || observed < clientDeadline.deadline ||
+                                    observed > clientDeadline.deadline + 750)
+                                    throw Error("the stalled read did not stop at the supplied shared deadline");
+                            }
                             if (scenario == 2 && (rest.outcome != TcpOutcome.Cancelled ||
                                 Tcp.DeadlineAfter(1).deadline > cancellationLimit.deadline))
                                 throw Error("live cancellation did not return a distinct outcome within 750 ms");

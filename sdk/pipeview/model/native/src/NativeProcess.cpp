@@ -675,22 +675,17 @@ ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t h
             result.systemError = observed;
             break;
         }
-        const auto wait = status.si_pid != 0 ? std::chrono::milliseconds::zero() :
-            std::min(pollInterval, std::chrono::ceil<std::chrono::milliseconds>(remaining));
-        if (const int error = process.pollStreams(wait, line, maximum)) {
-            result.systemError = error;
+        const bool exited = status.si_pid != 0;
+        const auto wait = std::min(pollInterval, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+        // Once exit is observed, examine the complete snapshot of queued stdout.
+        // A descendant holding the pipe open cannot prolong the readiness read.
+        const int readError = exited ? process.output.collectQueued(line, maximum) :
+            process.pollStreams(wait, line, maximum);
+        if (readError) {
+            result.systemError = readError;
             break;
         }
-        if (status.si_pid != 0) {
-            if (status.si_code == CLD_EXITED) {
-                result.outcome = ManagedOutcome::Exited;
-                result.exitCode = status.si_status;
-            } else {
-                result.outcome = ManagedOutcome::Signalled;
-                result.signal = status.si_status;
-            }
-            break;
-        }
+
         const auto newline = line.bytes.find('\n');
         if (newline != std::string::npos) {
             line.bytes.resize(newline);
@@ -700,6 +695,16 @@ ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t h
         }
         if (line.bytes.size() == maximum) {
             result.outcome = ManagedOutcome::OutputLimit;
+            break;
+        }
+        if (exited) {
+            if (status.si_code == CLD_EXITED) {
+                result.outcome = ManagedOutcome::Exited;
+                result.exitCode = status.si_status;
+            } else {
+                result.outcome = ManagedOutcome::Signalled;
+                result.signal = status.si_status;
+            }
             break;
         }
     }

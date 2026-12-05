@@ -497,12 +497,18 @@ void admitModel(const Json& manifest, const std::string& nameSpace) {
             require(constant.at("cpp_name") == nameSpace + "::constants::" + cppOwner + "::" + name,
                 "constant C++ identity mismatch");
             const auto type = text(constant.at("type"), "constant type", 32);
-            const auto value = text(constant.at("value"), "constant value", 32);
             static const std::map<std::string, std::string> encodings{
                 {"bool", "boolean"}, {"int", "signed64-decimal"}, {"uint32", "unsigned32-decimal"},
-                {"float32", "ieee754-binary32-bits"}, {"float", "ieee754-binary64-bits"}
+                {"float32", "ieee754-binary32-bits"}, {"float", "ieee754-binary64-bits"}, {"string", "utf8"}
             };
             require(encodings.contains(type) && constant.at("encoding") == encodings.at(type), "constant type or encoding mismatch");
+            if (type == "string") {
+                const auto& value = constant.at("value");
+                require(value.is_string() && value.get_ref<const std::string&>().size() <= models::resourceBudget().outputBytes,
+                    "string constant value must be bounded UTF-8 text");
+                continue;
+            }
+            const auto value = text(constant.at("value"), "constant value", 32);
             if (type == "bool") {
                 require(value == "true" || value == "false", "invalid boolean constant");
             } else if (type == "int") {

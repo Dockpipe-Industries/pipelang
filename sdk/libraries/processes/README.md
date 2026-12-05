@@ -101,8 +101,10 @@ return ReportResults(ready, stopped);
   every preceding byte. The timeout range is 1 ms to 24 hours and the cap is
   1 byte to 1 MiB. A valid read attempt consumes the readiness operation for that
   handle. Outcomes include `Ready`, `Exited`, `Signalled`, `TimedOut`,
-  `OutputLimit`, and `Cancelled`. Each attempt returns the bounded stderr
-  prefix observed so far. Start the readiness read promptly to free pipe
+  `OutputLimit`, and `Cancelled`. A complete line already queued when child
+  exit is observed yields `Ready`. That outcome confirms the line was received.
+  Verify the service independently before relying on it. Each attempt returns
+  the bounded stderr prefix observed so far. Start the readiness read promptly to free pipe
   capacity. The runtime drains both streams in the background after the
   attempt and keeps only the configured stderr prefix.
 - `Stop(handle, graceMilliseconds, reapMilliseconds)` consumes the handle and

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -83,6 +84,14 @@ int childMain(std::span<char*> arguments)
     if (mode == "signal") {
         ::raise(SIGTERM);
         return 2;
+    }
+    if (mode == "ready-then-exit") {
+        writeAll(STDOUT_FILENO, "ready\n");
+        std::ofstream marker("readiness-pid");
+        marker << ::getpid() << '\n';
+        marker.close();
+        check(static_cast<bool>(marker), "could not write readiness PID");
+        return 17;
     }
     if (mode == "signal-denied" || mode == "managed-signal-denied") {
         writeAll(STDOUT_FILENO, std::to_string(::getpid()));
@@ -195,6 +204,40 @@ void waitForManagedReaper(pid_t pid)
     noChild();
 }
 
+void checkQueuedReadinessAfterExit(std::string_view executable, const std::string& cwd)
+{
+    ManagedProcesses owner;
+    const std::array<std::string_view, 1> arguments{"ready-then-exit"};
+    const auto started = owner.start(executable, arguments, cwd, {}, 32, {});
+    check(started.outcome == ManagedProcessOutcome::Started, "ready-then-exit child did not start");
+
+    const auto marker = fs::path(cwd) / "readiness-pid";
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    siginfo_t status{};
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::ifstream input(marker);
+        pid_t pid = 0;
+        if (input >> pid && pid > 0) {
+            const int observed = ::waitid(P_PID, static_cast<id_t>(pid), &status, WEXITED | WNOHANG | WNOWAIT);
+            check(observed == 0 || errno == EINTR, "could not observe readiness fixture exit");
+            if (observed == 0 && status.si_pid == pid)
+                break;
+        }
+        std::this_thread::sleep_for(5ms);
+    }
+
+    check(status.si_pid > 0 && status.si_code == CLD_EXITED && status.si_status == 17,
+          "child did not exit before its readiness was read");
+    const auto ready = owner.readReady(started.handle, 6, 1000, {});
+    check(ready.outcome == ManagedProcessOutcome::Ready && ready.line == "ready",
+          "exit discarded the complete queued readiness line");
+    const auto stopped = owner.stop(started.handle, 0, 500);
+    check(stopped.outcome == ManagedProcessOutcome::Stopped && stopped.cleanupError == 0 &&
+          stopped.exitCode == 17, "cleanup did not retain the child's exit code");
+    noChild();
+    fs::remove(marker);
+}
+
 void checkManagedOwnership(std::string_view executable, const std::string& cwd)
 {
     const std::array<std::string_view, 1> arguments{"cancel"};
@@ -273,6 +316,7 @@ void verify(std::string_view executable)
     checkPartialLaunch(executable, cwd);
     checkDeniedSignal(executable, cwd);
     checkManagedOwnership(executable, cwd);
+    checkQueuedReadinessAfterExit(executable, cwd);
     const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});
     check(failed.outcome == ProcessOutcome::LaunchFailed && failed.systemError == ENOENT,
           "working-directory failure was reported as a child exit");

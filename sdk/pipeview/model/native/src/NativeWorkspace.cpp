@@ -54,10 +54,10 @@ private:
     int descriptor_;
 };
 
-int openDirectory(int parent, const char* name, std::uint64_t resolution)
+int openDirectory(int parent, const char* name, std::uint64_t resolution, std::uint64_t access = O_RDONLY)
 {
     const open_how options{
-        O_RDONLY | O_DIRECTORY | O_CLOEXEC,
+        access | O_DIRECTORY | O_CLOEXEC,
         0,
         RESOLVE_NO_SYMLINKS | resolution,
     };
@@ -229,7 +229,8 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
     if (!validScratch(scratch))
         return WorkspaceResult::Failure("workspace.invalid_scratch");
     const std::string scratchPath(scratch);
-    DirectoryDescriptor parent(openDirectory(AT_FDCWD, scratchPath.c_str(), 0));
+    // The parent anchors relative operations and does not need to be listed.
+    DirectoryDescriptor parent(openDirectory(AT_FDCWD, scratchPath.c_str(), 0, O_PATH));
     if (parent.get() < 0) {
         if (errno == ENOSYS)
             return WorkspaceResult::Failure("workspace.unsupported");

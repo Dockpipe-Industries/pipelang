@@ -6,6 +6,7 @@ artifacts. Install it explicitly. The exporter reads local metadata and writes
 JSON. The service is only needed for the separate live check.
 
 ```sh
+proof=$(mktemp -d "${TMPDIR:-/tmp}/pipelang-openapi.XXXXXXXX")
 cmake -S tooling/openapi -B "$proof/exporter" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$proof/plugin"
 cmake --build "$proof/exporter" --parallel 1
@@ -86,19 +87,20 @@ with `project-docs`, and the exact
 Record the SDK manifest and model compiler SHA-256 alongside generated
 artifacts.
 
-Set `proof` to an absolute temporary directory, `sdk` to the admitted installed
-SDK, and run the tool installation above. Copy the consumer out of the checkout
-for the offline check.
+Set `sdk` to the admitted installed SDK and run the tool installation above
+to create a fresh proof directory. Start each replay with a fresh directory.
+Copy the consumer out of the checkout for the offline check.
 
 ```sh
-cp -R tests/openapi/consumer "$proof/consumer"
-cmake -S "$proof/consumer" -B "$proof/offline" -DCMAKE_PREFIX_PATH="$sdk"
+consumer=$(mktemp -d "$proof/consumer.XXXXXXXX")
+cp -R tests/openapi/consumer/. "$consumer/"
+cmake -S "$consumer" -B "$proof/offline" -DCMAKE_PREFIX_PATH="$sdk"
 cmake --build "$proof/offline" --target widget-model_generate --parallel 1
 manifest="$sdk/share/pipelang-model/sdk-manifest.json"
 manifest_hash=$(cmake -E sha256sum "$manifest" | cut -d ' ' -f 1)
 "$sdk/bin/pipelang-sdk-tool" project-docs \
   --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$manifest_hash" \
-  --project-root "$proof/consumer" --entry WidgetApi.pipe \
+  --project-root "$consumer" --entry WidgetApi.pipe \
   --select Fixture.Widgets.WidgetApi --select Fixture.Widgets.Widget \
   --select Fixture.Widgets.WidgetDetails --select Fixture.Widgets.WidgetError \
   --select Fixture.Widgets.BaseApi --select Fixture.Widgets.InheritedApi \
@@ -106,7 +108,7 @@ manifest_hash=$(cmake -E sha256sum "$manifest" | cut -d ' ' -f 1)
   --output "$proof/documentation.json"
 node tests/openapi/verify.mjs "$proof/plugin/bin/pipelang-openapi" \
   "$proof/offline/checked" "$proof/documentation.json" \
-  "$proof/consumer/routes.json" "$proof/openapi.json"
+  "$consumer/routes.json" "$proof/openapi.json"
 cmake -E sha256sum "$manifest" "$sdk/bin/pipelang-modelc" "$proof/plugin/bin/pipelang-openapi"
 
 npm install --prefix "$proof/validator" --save-exact @redocly/cli@2.11.1 ajv@8.17.1
@@ -134,7 +136,7 @@ cmake -S "$proof/pipeserve-source" -B "$proof/pipeserve-build" \
 cmake --build "$proof/pipeserve-build" --parallel 1
 cmake --install "$proof/pipeserve-build"
 
-cmake -S "$proof/consumer" -B "$proof/live" \
+cmake -S "$consumer" -B "$proof/live" \
   -DCMAKE_PREFIX_PATH="$sdk;$pipeserve" -DOPENAPI_WITH_PIPESERVE=ON \
   -DOPENAPI_JSON_INCLUDE_DIRECTORY="$PWD/src/native/third_party/nlohmann"
 cmake --build "$proof/live" --parallel 1

@@ -97,7 +97,7 @@ std::string emitted(const fs::path& sdk, const fs::path& root, const fs::path& r
     return readFile(output, 4U << 20);
 }
 
-const Json& symbol(const Json& graph, const std::string& identity)
+Json symbol(const Json& graph, const std::string& identity)
 {
     const auto& symbols = graph.at("symbols");
     const auto found = std::find_if(symbols.begin(), symbols.end(),
@@ -150,11 +150,11 @@ public Class Base {
     require(counts == std::map<std::string, std::size_t>{
         {"PLDOC001", 2}, {"PLDOC002", 1}, {"PLDOC003", 1}, {"PLDOC004", 1}},
         "documentation diagnostics changed: " + graph.at("diagnostics").dump());
-    const auto& links = symbol(graph, "Diagnostic.Links.Read()").at("references");
+    const auto links = symbol(graph, "Diagnostic.Links.Read()").at("references");
     require(links.at(0).at("status") == "unresolved" && links.at(0).at("target") == "" &&
             links.at(1).at("status") == "ambiguous" && links.at(1).at("target") == "",
             "the incomplete artifact fabricated an edge");
-    const auto& derived = symbol(graph, "Diagnostic.Derived");
+    const auto derived = symbol(graph, "Diagnostic.Derived");
     require(derived.at("references").at(0).at("target") == "Diagnostic.Base.Open()" &&
             derived.at("documentation").at(0).at("text").get<std::string>().ends_with("\xf0\x9f\x9a\x80"),
             "inherited documentation or numeric XML character resolution changed");
@@ -193,7 +193,7 @@ void documentationContracts(const std::filesystem::path& sdk, const std::filesys
 
     const auto before = emitted(sdk, project, references, output);
     const auto original = parseJson(before);
-    const auto& api = symbol(original, "Fixture.Api");
+    const auto api = symbol(original, "Fixture.Api");
     const auto& edges = api.at("references");
     require(edges.size() == 3 &&
             edges.at(0).at("target") == "Contract.Tools.Choose(int)" &&

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include "NativeParallel.hpp"
 #include "NativeFileInput.hpp"
+#include "NativeFileOutput.hpp"
 #include "NativeProcess.hpp"
 #include "NativeTcp.hpp"
 
@@ -2346,6 +2347,25 @@ extern "C" std::int32_t pipelang_native_v19_file_read(void* opaque, const TextVi
             fields.header.error = frame.textStorage.retainError(result.error());
         }
         std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, const TextView* path,
+    const ByteView* bytes, std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+        if (token)
+            cancellation = CancellationToken::combine(std::move(cancellation), *token);
+
+        const auto result = writeFileBytesAtomic(borrowText(path), frame.lists.bytes().view(*bytes),
+                                                 maximumBytes, cancellation);
+        ResultHeader header{ResultTag::Success, {}};
+        if (!result.is_success()) {
+            header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
+            header.error = frame.textStorage.retainError(result.error());
+        }
+        std::memcpy(output, &header, sizeof(header));
     });
 }
 

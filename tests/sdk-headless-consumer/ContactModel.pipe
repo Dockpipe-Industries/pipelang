@@ -1,5 +1,11 @@
 public Class ContactModel {
     public const float32 Gravity = 981.0f;
     public const uint32 PartId = 7u;
+    public const string Title = "\"café\"";
+    public const string Empty = "";
+    private const string ArgumentsName = "\"arguments\"";
+    public pure string ReadArgumentsName() => ArgumentsName;
+    public pure string ReadTitle() => Title;
+    public pure uint32 ReadPartId() => PartId;
     public pure float32 Half(float32 value) => value * 0.5f;
 }

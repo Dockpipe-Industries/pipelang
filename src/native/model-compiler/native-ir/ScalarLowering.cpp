@@ -1560,6 +1560,16 @@ private:
                 {expression->offset, FileReadCall{result, type, arguments[0], arguments[1], arguments[2]}});
             return {type, result};
         }
+        if (expression->resolution == "file_write_bytes_atomic") {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("File.WriteBytesAtomic requires a native application invocation", expression->offset);
+            const auto type = layouts_.type(expression->type, expression->offset);
+            const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back(
+                {expression->offset, FileWriteCall{result, type, arguments[0], arguments[1], arguments[2], arguments[3]}});
+            return {type, result};
+        }
         if (expression->resolution == "tcp_call" || expression->resolution == "tcp_wait") {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("Tcp requires a native application invocation", expression->offset);
@@ -4650,6 +4660,8 @@ private:
         if (function.usesRuntime()) {
             if (scratch.fileResultWords != 0)
                 stackWords += scratch.fileResultWords + sizeof(native_app_v19::TextView) / sizeof(std::uint64_t);
+            if (scratch.fileWrites)
+                stackWords += sizeof(native_app_v19::ByteView) / sizeof(std::uint64_t);
             // A process invocation stages two text views and one array view.
             if (scratch.processResultWords != 0)
                 stackWords += scratch.processResultWords + 6;

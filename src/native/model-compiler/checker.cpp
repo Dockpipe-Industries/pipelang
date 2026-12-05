@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "ResourceBudget.hpp"
 #include "../../../sdk/pipeview/model/native/src/NativeTcpCall.hpp"
 
 #include <algorithm>
@@ -633,8 +634,8 @@ private:
         for (auto& constant : owner.constants) {
             type(constant.type, constant.offset);
             if (constant.type != booleanType && constant.type != integerType && constant.type != unsignedType &&
-                constant.type != floatType && constant.type != float32Type)
-                fail("const requires bool, int, uint32, float or float32", constant.offset);
+                constant.type != floatType && constant.type != float32Type && constant.type != stringType)
+                fail("const requires bool, int, uint32, float, float32 or string", constant.offset);
             if (!constant.initializer)
                 fail("const requires an initializer", constant.offset);
             if (!members.insert(constant.name).second)
@@ -807,6 +808,7 @@ private:
         try {
             sameExpression(value.initializer, value.type);
             value.constantValue = foldConstant(value.initializer);
+            chargeConstantString(value, value.offset);
         } catch (Diagnostic& diagnostic) {
             if (diagnostic.module.empty())
                 diagnostic.module = owner.module;
@@ -816,11 +818,21 @@ private:
         }
         constantStates_[&value] = 2;
     }
+    void chargeConstantString(const Field& value, std::size_t offset) {
+        if (value.type != stringType)
+            return;
+        // Folded values also contribute at each use because code generation inlines them.
+        const auto bytes = value.constantValue->text.size();
+        if (budgetExceeded(constantStringBytes_, bytes, resourceBudget().outputBytes))
+            fail("string constants exceed the compiler output budget", offset);
+        constantStringBytes_ += bytes;
+    }
     Type constantExpression(const Expr& expression, Field& value) {
         auto& declaring = *declaration(value.declaringClass);
         if (!accessible(value.visible, value.protectedMember, declaring))
             fail("constant is private or unavailable", expression->offset);
         ensureConstant(value, declaring);
+        chargeConstantString(value, expression->offset);
         expression->resolution = "constant";
         expression->constantValue = value.constantValue;
         expression->type = value.type;
@@ -1655,12 +1667,20 @@ private:
         }
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
-            if (!program_.projectEnabled || !program_.objectEnabled)
-                fail("File.ReadBytes requires an ordinary native project", node->offset);
-            if (target->text != "ReadBytes")
+            const bool reads = target->text == "ReadBytes";
+            if (!reads && target->text != "WriteBytesAtomic")
                 fail("unknown File operation", target->offset);
+            const std::string operation = "File." + target->text;
+            if (!program_.projectEnabled || !program_.objectEnabled)
+                fail(operation + " requires an ordinary native project", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
-                fail("File.ReadBytes requires a nonparallel effect outside a constructor", node->offset);
+                fail(operation + " requires a nonparallel effect outside a constructor", node->offset);
+            if (!reads) {
+                arguments(node, {{stringType, "path", true, node->offset}, {byteBufferType, "bytes", true, node->offset},
+                    {integerType, "maximumBytes", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "file_write_bytes_atomic";
+                return Type{"Result", {voidType, stringType}};
+            }
             arguments(node, {{stringType, "path", true, node->offset},
                 {integerType, "maximumBytes", true, node->offset},
                 {cancellationType, "cancellation", true, node->offset}});
@@ -2360,6 +2380,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
+            if (node->resolution == "file_write_bytes_atomic")
+                fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
@@ -2416,6 +2438,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
+            if (node->resolution == "file_write_bytes_atomic")
+                fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution == "process_run")
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
@@ -3062,6 +3086,7 @@ private:
     const GenericMemberResolver& genericMembers_;
     std::map<const Field*, unsigned> constantStates_;
     unsigned constantDepth_ = 0;
+    std::size_t constantStringBytes_ = 0;
     bool checkingConstant_ = false;
     std::map<std::string, Declaration*> types_;
     std::map<std::string, Method*> methods_;

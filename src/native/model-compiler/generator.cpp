@@ -27,19 +27,6 @@ bool service(const Program& program, const Type& type) {
     return declaration && declaration->kind == "Interface" && !declaration->sourceInterface;
 }
 
-std::string escaped(const std::string& text) {
-    // Emit every source byte as an octal escape. Embedded NUL and UTF-8 are
-    // preserved with an explicit byte count, independent of native source locale.
-    std::string result = "std::string(\"";
-    for (unsigned char byte : text) {
-        result += '\\';
-        result += static_cast<char>('0' + ((byte >> 6) & 7));
-        result += static_cast<char>('0' + ((byte >> 3) & 7));
-        result += static_cast<char>('0' + (byte & 7));
-    }
-    return result + "\", " + std::to_string(text.size()) + ")";
-}
-
 class Generator {
 public:
     explicit Generator(const Program& program, bool compiled = false)
@@ -1832,6 +1819,8 @@ private:
             return "pipelang::model::CancellationToken{}";
         if (value->resolution == "file_read_bytes")
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
+        if (value->resolution == "file_write_bytes_atomic")
+            throw Diagnostic("File.WriteBytesAtomic requires the direct native backend", value->offset);
         if (value->resolution == "tcp_call" || value->resolution == "tcp_wait")
             throw Diagnostic("Tcp requires the direct native backend", value->offset);
         if (value->resolution == "process_run")
@@ -1931,7 +1920,7 @@ private:
 
             return "std::int64_t{" + value->text + "}";
         if (value->kind == "text")
-            return escaped(value->text);
+            return cppTextValue(value->text);
         if (value->kind == "boolean")
             return value->text;
         if (value->kind == "name" || value->kind == "model_member") {
@@ -3129,13 +3118,9 @@ private:
         for (const auto& constant : declaration.constants) {
             if (!constant.visible)
                 continue;
-            const auto exports = constantsManifest(program_, nameSpace_);
-            const auto identity = declaration.sourceName.empty() ? declaration.name : declaration.sourceName;
-            const auto found = std::find_if(exports.begin(), exports.end(), [&](const auto& item) {
-                return item.at("owner") == identity && item.at("name") == constant.name;
-            });
-            line("inline static constexpr " + cpp(constant.type) + " " + constant.name + " = " +
-                found->at("cpp_name").template get<std::string>() + ";", 1);
+            const auto type = constant.type.name == "string" ? "std::string_view" : cpp(constant.type);
+            line("inline static constexpr " + type + " " + constant.name + " = " +
+                constantCppName(nameSpace_, declaration, constant) + ";", 1);
         }
 
         line("struct State {", 1);

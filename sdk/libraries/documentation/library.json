@@ -1,0 +1,32 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Documentation",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "DocumentationArtifact.pipe",
+      "sha256": "f296a25227922d454f6aa7e25e7a7aacac961938baaf973e40aad710e6a303a3"
+    },
+    {
+      "path": "DocumentationQuery.pipe",
+      "sha256": "eda2b2c9818b8c21e7216d26b3023fa0db30adcfaff8598fb4a1b192f9c80544"
+    },
+    {
+      "path": "DocumentationReference.pipe",
+      "sha256": "d045c7c4c169e9beceb9be0e03a1631e9bc4e8c6e302330f73ad113a603d2349"
+    },
+    {
+      "path": "DocumentationSection.pipe",
+      "sha256": "ce4db0bcedb6990f8c8596a70ee19fb5cfe7b7321dc0f5447715d7451254655d"
+    },
+    {
+      "path": "DocumentationSnapshot.pipe",
+      "sha256": "8cae4020cfd5cf6942a0c227e201ffb7d20806f0a8d02c78f7a6280a0a1fe55f"
+    },
+    {
+      "path": "DocumentationSymbol.pipe",
+      "sha256": "e994e86566cc746a6a7df3115b1f4823b424b6e3ef8ee5c328ddf338d1483bf9"
+    }
+  ]
+}

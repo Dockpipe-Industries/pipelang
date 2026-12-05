@@ -36,6 +36,10 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources);
 
 nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry);
 
+nlohmann::json documentProjectModules(const std::vector<ModuleSource>& modules,
+                                      const std::string& entry,
+                                      const std::vector<std::string>& selectedTypes);
+
 nlohmann::json compile(const std::string& source, const std::string& nameSpace);
 nlohmann::json compileModules(const std::vector<ModuleSource>& modules, const std::string& entry,
                               const std::string& nameSpace);

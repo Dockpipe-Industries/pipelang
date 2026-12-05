@@ -1780,9 +1780,12 @@ CheckedProgram CheckedProgram::complete(Program program, bool enableObjects,
 }
 
 CheckedProgram CheckedProgram::project(const std::vector<ModuleSource>& modules,
-                                       const std::string& entry, bool activeHostNumericEnvironment)
+                                       const std::string& entry, bool activeHostNumericEnvironment,
+                                       const std::function<void(const Program&)>& observeLinked)
 {
     auto program = linkModules(modules, entry, true, true);
+    if (observeLinked)
+        observeLinked(program);
     program.activeHostNumericEnvironment = activeHostNumericEnvironment;
 
     std::vector<std::string> modelExports;

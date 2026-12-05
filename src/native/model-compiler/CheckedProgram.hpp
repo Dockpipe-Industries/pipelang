@@ -14,7 +14,8 @@ public:
 
     static CheckedProgram project(const std::vector<ModuleSource>& modules,
                                   const std::string& entry,
-                                  bool activeHostNumericEnvironment = false);
+                                  bool activeHostNumericEnvironment = false,
+                                  const std::function<void(const Program&)>& observeLinked = {});
 
     const Program& definition() const
     {

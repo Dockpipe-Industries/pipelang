@@ -610,3 +610,10 @@ does not depend on the parked compiler IR experiments. The exact final SDK also 
 all subset selectors unset and explicit linked mode, plus separate normal and
 full producer/consumer sanitizer runs of the first Dockpipe local-host product
 journey. These results remain local and profile-specific.
+
+## Checked API documentation
+
+Use the explicit project documentation pass to publish selected checked API
+comments or to produce a graph for compiler-backed editor queries.
+See [checked source documentation](pipelang-documentation.md) for the comment
+grammar, graph and installed query API.

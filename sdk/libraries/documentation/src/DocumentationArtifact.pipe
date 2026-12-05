@@ -1,0 +1,117 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Documentation;
+import PipeLang.Json;
+
+public Class DocumentationArtifact {
+    private JsonReader reader;
+
+    public DocumentationArtifact(JsonReader reader) {
+        this.reader = reader;
+    }
+
+    public Result<DocumentationSnapshot,string> Read(ByteBuffer artifact, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        try {
+            try reader.AppendDocument(document, artifact);
+            JsonNode root = try reader.CompleteDocument(document, token);
+            if (try Text(root, "protocol") != "pipelang.documentation-graph.v1")
+                return Result<DocumentationSnapshot,string>.Failure("documentation.incompatible_version");
+
+            JsonNode completeNode = try Required(root, "complete");
+            bool complete = try reader.BoolValue(completeNode);
+            JsonNode symbolsNode = try Required(root, "symbols");
+            int count = try ArrayCount(symbolsNode);
+            List<DocumentationSymbol> symbols = List<DocumentationSymbol>.Empty();
+            HashSet<string> identities = HashSet<string>.Empty();
+            for (int index = 0; index < count; index = index + 1) {
+                if (token.IsCancellationRequested)
+                    return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
+                JsonNode node = try reader.At(symbolsNode, index);
+                DocumentationSymbol symbol = try Symbol(node, token);
+                if (symbol.Id == "" || !identities.Add(symbol.Id))
+                    return Result<DocumentationSnapshot,string>.Failure("documentation.invalid_symbol_id");
+                symbols.Add(symbol);
+            }
+            return Result<DocumentationSnapshot,string>.Success(DocumentationSnapshot(complete, symbols));
+        } finally {
+            Result<void,string> closed = reader.CloseDocument(document);
+            if (!closed.IsSuccess)
+                throw Error(closed.Error);
+        }
+    }
+
+    private Result<DocumentationSymbol,string> Symbol(JsonNode node, CancellationToken token) {
+        DocumentationSymbol symbol = new DocumentationSymbol {};
+        symbol.Id = try Text(node, "id");
+        symbol.Kind = try Text(node, "kind");
+        symbol.Owner = try Text(node, "owner");
+        symbol.QualifiedSignature = try Text(node, "qualified_signature");
+        symbol.TypeName = try Text(node, "type");
+        symbol.Path = try Text(node, "path");
+        symbol.Module = try Text(node, "module");
+        symbol.Offset = try Position(node, "offset");
+        symbol.Length = try Position(node, "length");
+
+        JsonNode sections = try Required(node, "documentation");
+        int sectionCount = try ArrayCount(sections);
+        symbol.Sections = List<DocumentationSection>.Empty();
+        for (int index = 0; index < sectionCount; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<DocumentationSymbol,string>.Cancelled("documentation.cancelled");
+            JsonNode item = try reader.At(sections, index);
+            string kind = try Text(item, "kind");
+            string name = try Text(item, "name");
+            string text = try Text(item, "text");
+            symbol.Sections.Add(DocumentationSection(kind, name, text));
+        }
+        JsonNode references = try Required(node, "references");
+        int referenceCount = try ArrayCount(references);
+        symbol.References = List<DocumentationReference>.Empty();
+        for (int index = 0; index < referenceCount; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<DocumentationSymbol,string>.Cancelled("documentation.cancelled");
+            JsonNode item = try reader.At(references, index);
+            string spelling = try Text(item, "spelling");
+            int section = try Position(item, "section");
+            int offset = try Position(item, "offset");
+            string status = try Text(item, "status");
+            string target = try Text(item, "target");
+            if (section >= sectionCount || (status == "resolved") != (target != ""))
+                return Result<DocumentationSymbol,string>.Failure("documentation.invalid_reference");
+            symbol.References.Add(DocumentationReference(spelling, section, offset, status, target));
+        }
+        return Result<DocumentationSymbol,string>.Success(symbol);
+    }
+
+    private Result<JsonNode,string> Required(JsonNode node, string name) {
+        JsonNode? value = try reader.FindMember(node, name);
+        if (!value.HasValue)
+            return Result<JsonNode,string>.Failure("documentation.missing:" + name);
+        return Result<JsonNode,string>.Success(value.Value);
+    }
+
+    private Result<string,string> Text(JsonNode node, string name) {
+        JsonNode value = try Required(node, name);
+        if (try reader.Kind(value) != JsonKind.String)
+            return Result<string,string>.Failure("documentation.expected_string:" + name);
+        int size = try reader.ScalarLength(value);
+        ByteBuffer bytes = try reader.ScalarSlice(value, 0, size);
+        return Result<string,string>.Success(bytes.DecodeUtf8());
+    }
+
+    private Result<int,string> Position(JsonNode node, string name) {
+        JsonNode value = try Required(node, name);
+        int number = try reader.Int64Value(value);
+        if (number < 0)
+            return Result<int,string>.Failure("documentation.invalid_position:" + name);
+        return Result<int,string>.Success(number);
+    }
+
+    private Result<int,string> ArrayCount(JsonNode value) {
+        if (try reader.Kind(value) != JsonKind.Array)
+            return Result<int,string>.Failure("documentation.expected_array");
+        return reader.Count(value);
+    }
+}

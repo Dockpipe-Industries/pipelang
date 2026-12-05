@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Documentation;
+
+public Record DocumentationSnapshot {
+    public bool Complete;
+    public List<DocumentationSymbol> Symbols;
+}

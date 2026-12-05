@@ -133,7 +133,8 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax) {
     return lex(source, numericSyntax, std::numeric_limits<std::size_t>::max());
 }
 
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens) {
+LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
+              bool retainDocumentation) {
     if (maximumTokens == 0)
         return failure("PL1009", "token resource budget exceeded; configure tokens", 0, 0);
     LexResult result;
@@ -150,9 +151,13 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
             continue;
         }
         if (character == '/' && offset + 1 < source.size() && source[offset + 1] == '/') {
+            const auto start = offset;
             offset += 2;
             while (offset < source.size() && source[offset] != '\n')
                 ++offset;
+            if (retainDocumentation && offset - start >= 3 && source[start + 2] == '/' &&
+                (offset - start == 3 || source[start + 3] != '/'))
+                result.documentation.push_back({start, offset});
             continue;
         }
         if (result.tokens.size() >= maximumTokens - 1)

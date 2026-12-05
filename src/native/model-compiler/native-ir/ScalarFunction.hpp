@@ -210,8 +210,11 @@ struct WorkspaceCall {
     std::vector<Operand> arguments;
 };
 
+enum class ProcessOperation { Run, Start, ReadReady, Stop };
+
 struct ProcessCall {
     Register result;
+    ProcessOperation operation;
     NativeType resultType;
     std::vector<Operand> arguments;
 };
@@ -848,7 +851,7 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
             } else if (const auto* call = std::get_if<WorkspaceCall>(&instruction.operation)) {
                 scratch.workspaceResultWords = std::max(scratch.workspaceResultWords, valueWords(call->resultType, layouts));
             } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {
-                scratch.processResultWords = valueWords(call->resultType, layouts);
+                scratch.processResultWords = std::max(scratch.processResultWords, valueWords(call->resultType, layouts));
             } else if (const auto* call = std::get_if<TcpCall>(&instruction.operation)) {
                 scratch.tcpResultWords = valueWords(call->resultType, layouts);
             } else if (std::holds_alternative<ByteCall>(instruction.operation)) {

@@ -45,6 +45,8 @@ public:
             types_[declaration.name] = &declaration;
             if (declaration.sourceName == "PipeLang.Processes.ProcessResult")
                 processResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Processes.ManagedProcessResult")
+                managedProcessResult_ = &declaration;
             if (declaration.sourceName == "PipeLang.Networking.TcpResult")
                 tcpResult_ = &declaration;
             if (declaration.sourceName == "PipeLang.Native.NativePacket")
@@ -1742,23 +1744,45 @@ private:
         }
         if (receiver->kind == "name" && receiver->text == "Process" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            const auto& operation = target->text;
+            const auto qualified = "Process." + operation;
             if (!program_.projectEnabled || !program_.objectEnabled)
-                fail("Process.Run requires an ordinary native project", node->offset);
-            if (target->text != "Run")
-                fail("unknown Process operation", target->offset);
+                fail(qualified + " requires an ordinary native project", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
-                fail("Process.Run requires a nonparallel effect outside a constructor", node->offset);
-            if (!processResult_)
-                fail("Process.Run requires the PipeLang.Processes SDK source library", node->offset);
-            arguments(node, {{stringType, "executable", true, node->offset},
-                {Type{"Array", {stringType}}, "arguments", true, node->offset},
-                {stringType, "workingDirectory", true, node->offset},
-                {integerType, "timeoutMilliseconds", true, node->offset},
-                {integerType, "stdoutLimit", true, node->offset},
-                {integerType, "stderrLimit", true, node->offset},
-                {cancellationType, "cancellation", true, node->offset}});
-            node->resolution = "process_run";
-            return nominal(*processResult_);
+                fail(qualified + " requires a nonparallel effect outside a constructor", node->offset);
+
+            const Type strings{"Array", {stringType}};
+            if (operation == "Run") {
+                if (!processResult_)
+                    fail("Process.Run requires the PipeLang.Processes SDK source library", node->offset);
+                arguments(node, {{stringType, "executable", true, node->offset},
+                    {strings, "arguments", true, node->offset}, {stringType, "workingDirectory", true, node->offset},
+                    {integerType, "timeoutMilliseconds", true, node->offset}, {integerType, "stdoutLimit", true, node->offset},
+                    {integerType, "stderrLimit", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "process_run";
+                return nominal(*processResult_);
+            }
+
+            if (operation != "Start" && operation != "ReadReady" && operation != "Stop")
+                fail("unknown Process operation", target->offset);
+            if (!managedProcessResult_)
+                fail(qualified + " requires the managed PipeLang.Processes SDK source library", node->offset);
+            if (operation == "Start") {
+                arguments(node, {{stringType, "executable", true, node->offset},
+                    {strings, "arguments", true, node->offset}, {stringType, "workingDirectory", true, node->offset},
+                    {strings, "environment", true, node->offset}, {integerType, "stderrLimit", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "process_start";
+            } else if (operation == "ReadReady") {
+                arguments(node, {{integerType, "handle", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
+                    {integerType, "timeoutMilliseconds", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "process_read_ready";
+            } else {
+                arguments(node, {{integerType, "handle", true, node->offset}, {integerType, "graceMilliseconds", true, node->offset},
+                    {integerType, "reapMilliseconds", true, node->offset}});
+                node->resolution = "process_stop";
+            }
+            return nominal(*managedProcessResult_);
         }
         if (receiver->kind == "name" && receiver->text == "Tcp" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
@@ -2439,7 +2463,7 @@ private:
                 fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution.starts_with("workspace_"))
                 fail("parallel helpers cannot operate on workspaces", node->offset);
-            if (node->resolution == "process_run")
+            if (node->resolution.starts_with("process_"))
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
                 fail("parallel helpers cannot use qualified pure or static calls", node->offset);
@@ -2501,7 +2525,7 @@ private:
                 fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution.starts_with("workspace_"))
                 fail("parallel helpers cannot operate on workspaces", node->offset);
-            if (node->resolution == "process_run")
+            if (node->resolution.starts_with("process_"))
                 fail("parallel helpers cannot run external processes", node->offset);
             if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
                 fail("parallel helpers cannot use qualified pure or static calls", node->offset);
@@ -3145,6 +3169,7 @@ private:
     std::size_t callIdentityBytes_ = 0;
     Program& program_;
     const Declaration* processResult_ = nullptr;
+    const Declaration* managedProcessResult_ = nullptr;
     const Declaration* tcpResult_ = nullptr;
     const Declaration* nativePacket_ = nullptr;
     const Declaration* nativeError_ = nullptr;

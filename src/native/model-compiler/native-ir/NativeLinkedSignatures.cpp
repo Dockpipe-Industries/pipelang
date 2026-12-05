@@ -96,6 +96,11 @@ void verifyNativeLinkedSignatures(const tools::fs::path& executable, const std::
 
         for (std::size_t position = 0; position < symbols.size(); position += symbolSize) {
             const auto symbol = symbols.substr(position, symbolSize);
+            constexpr unsigned localBinding = 0;
+            const auto binding = static_cast<unsigned char>(symbol[4]) >> 4;
+            if (binding == localBinding)
+                continue;
+
             const auto nameOffset = littleEndian(symbol, 0, 4);
             require(nameOffset < names.size(), "invalid ELF symbol name for native dependency verification");
             const auto remaining = names.substr(nameOffset);

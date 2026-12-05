@@ -18,9 +18,14 @@ manifest="$proof/provider/native.json"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$installed_sdk/include" \
     -c "$assets/Fixture.cpp" -o "$proof/fixture.o"
 /usr/bin/ar rcs "$archive" "$proof/fixture.o"
-"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror \
-    -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
-/usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
+build_support_archive() {
+    "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror "-DFIXTURE_LOCAL_MARKER=$1" \
+        -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
+    /usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
+}
+
+# A wrong local byte cannot invalidate the correct externally bound marker.
+build_support_archive 2
 
 digest() {
     sha256sum "$1" | cut -d ' ' -f 1
@@ -150,7 +155,9 @@ write_manifest "$abi" linux-x64 fixture
 expect_rejection missing-signature 'pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 
-# Keep the right exported symbols but deliberately link an invalid marker byte.
+# A correct local byte cannot hide an invalid externally bound marker.
+cp "$support_archive" "$proof/support-reference.a"
+build_support_archive 1
 bad_include="$proof/wrong-marker-include"
 mkdir -p "$bad_include/pipelang/native"
 sed 's/v1_##operation = 1/v1_##operation = 2/' "$installed_sdk/include/pipelang/native/dependency_v1.h" \
@@ -162,6 +169,7 @@ rm "$archive"
 write_manifest "$abi" linux-x64 fixture
 expect_rejection wrong-marker 'invalid linked native dependency ABI marker: pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+mv "$proof/support-reference.a" "$support_archive"
 
 cp "$proof/reference.a" "$archive"
 cp "$proof/reference.json" "$manifest"

@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "NativeError.pipe",
-      "sha256": "060b9697149da7d48c2bfd517023f8fadd88f190b532b67b22089e5c58e1f678"
+      "sha256": "9a9273fa668912577fc5f9b123170c334d451e340e803c99afc655f4e84789fc"
     },
     {
       "path": "NativePacket.pipe",

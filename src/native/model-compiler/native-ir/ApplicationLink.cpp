@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ApplicationLink.hpp"
 #include "NativeDependencySet.hpp"
+#include "NativeLinkedSignatures.hpp"
 #include "../../sdk-tools/manifest.hpp"
 
 #include <array>
@@ -335,7 +336,8 @@ bool ApplicationLink::verifySdk() const
 }
 
 void ApplicationLink::publish(std::string_view object, const std::function<void()>& verifySources,
-                              const NativeDependencySet* dependencies) const
+                              const NativeDependencySet* dependencies,
+                              const std::set<std::string>& operations) const
 {
     if (dependencies)
         dependencies->verifySources(output_);
@@ -428,6 +430,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     }
     require(result.diagnostic.empty(), "native linker reported a diagnostic: " + result.diagnostic);
     checkExecutable(executable, target_);
+    if (!operations.empty())
+        verifyNativeLinkedSignatures(executable, operations);
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {
         const auto symbols = process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),

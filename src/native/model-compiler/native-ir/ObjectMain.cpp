@@ -303,7 +303,7 @@ int main(int argc, char** argv)
             }
         };
         if (applicationLink) {
-            applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr);
+            applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr, operations);
         } else {
             verifySources();
             tools::atomicWrite(output, object.output);

@@ -145,7 +145,7 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
     };
     const auto startsHeader = [&](std::string_view keyword) {
         const auto remaining = std::string_view(source).substr(offset);
-        if (!remaining.starts_with(keyword))
+        if (remaining.substr(0, keyword.size()) != keyword)
             return false;
 
         return remaining.size() == keyword.size() ||

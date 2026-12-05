@@ -11,6 +11,7 @@
 #include "NativeTextPool.hpp"
 #include "native_host_projection.hpp"
 
+#include <pipelang/native/dependency_v1.h>
 #include <pipelang/model/native_host.hpp>
 #include <pipelang/model/binary32.hpp>
 #include <pipelang/model/byte_text.hpp>
@@ -26,6 +27,8 @@
 #include "NativeFileOutput.hpp"
 #include "NativeProcess.hpp"
 #include "NativeTcp.hpp"
+#include "NativeTcpDependency.hpp"
+#include "NativeDependencyResources.hpp"
 #include "NativeWorkspace.hpp"
 
 #include <array>
@@ -37,6 +40,7 @@
 #include <optional>
 #include <span>
 #include <variant>
+#include <thread>
 #include <vector>
 
 namespace pipelang::model::detail {
@@ -199,6 +203,7 @@ struct RuntimeFrame {
     std::size_t sourceDepth;
     ReceiverTransactions segment;
     std::optional<PendingHostCall> pendingHost;
+    const CancellationToken* parallelWaitCancellation = nullptr;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
 
@@ -228,6 +233,7 @@ public:
           receiverStorage_(receiverStorage), trace_(trace), tcp_(sharedTcp ? sharedTcp : &ownedTcp_) {}
 
     NativeTcp& tcp() { return *tcp_; }
+    NativeDependencyResources& dependencyResources() { return dependencyResources_; }
 
     TextView retainError(std::string message)
     {
@@ -349,6 +355,7 @@ private:
     SourceTrace* trace_;
     NativeTcp ownedTcp_;
     NativeTcp* tcp_;
+    NativeDependencyResources dependencyResources_;
     ReceiverTextBorrows receiverBorrows_;
     std::map<const std::uint64_t*, CachedReceiverValue> receiverValues_;
     std::size_t receiverValueWords_ = 0;
@@ -1862,7 +1869,7 @@ static void executeParallelOwned(
     const auto* binding = frame.textStorage.receiverStorage();
     const auto parallel = binding ? binding->parallelOptions() : ParallelOptions{};
     runNativeParallel(input, frame.budget, cancellation, parallel,
-        [&](const HostedValue& element, EvaluationBudget& budget) {
+        [&](const HostedValue& element, EvaluationBudget& budget, const CancellationToken& failedSibling) {
             CleanupStack cleanup(budget, cancellation);
             InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp());
             NativeLists lists;
@@ -1922,6 +1929,7 @@ static void executeParallelOwned(
 
             RuntimeFrame workerFrame(budget, cleanup, textStorage, lists, receivers, semaphores,
                                      atomics, locks, concurrent, {}, frame.sourceDepth);
+            workerFrame.parallelWaitCancellation = &failedSibling;
             const auto status = worker(&workerFrame, arguments.data());
             if (workerFrame.failure)
                 std::rethrow_exception(workerFrame.failure);
@@ -2329,6 +2337,92 @@ extern "C" std::int32_t pipelang_native_v19_charge(void* opaque, std::uint64_t c
     return invokeOperation(opaque, [count](RuntimeFrame& frame) { frame.budget.chargeSteps(count); });
 }
 
+extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
+    pipelang_dependency_function_v1* operation, const std::uint8_t* signature, std::int64_t scalar, const ByteView* input,
+    std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        ResultTag tag;
+        std::int64_t error;
+        std::int64_t scalar;
+        ByteView bytes;
+    };
+    struct CallbackContext {
+        const CancellationToken& cancellation;
+        std::thread::id owner;
+        mutable std::atomic<bool> wrongThread{false};
+    };
+
+    static_assert(sizeof(ResultFields) == 6 * sizeof(std::uint64_t));
+    static_assert(sizeof(pipelang_dependency_request_v1) == 72);
+    static_assert(sizeof(pipelang_dependency_reply_v1) == 24);
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        ResultFields fields{ResultTag::Failure, -1, 0, {}};
+        auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+        if (token)
+            cancellation = CancellationToken::combine(std::move(cancellation), *token);
+
+        if (cancellation.is_cancelled()) {
+            fields.tag = ResultTag::Cancelled;
+            fields.error = -2;
+        } else if (*signature == 1 && maximumBytes >= 0 &&
+                   static_cast<std::uint64_t>(maximumBytes) <= pipelang::model::maximumByteBufferBytes) {
+            auto& arena = frame.lists.bytes();
+            const auto bytes = arena.view(*input);
+            std::vector<std::uint8_t> buffer(static_cast<std::size_t>(maximumBytes));
+            CallbackContext context{cancellation, std::this_thread::get_id()};
+            const pipelang_dependency_request_v1 request{
+                sizeof(pipelang_dependency_request_v1), sizeof(pipelang_dependency_reply_v1),
+                scalar, bytes.data(), bytes.size(), buffer.data(), buffer.size(), &context,
+                [](const void* opaqueContext) -> std::int32_t {
+                    const auto& callback = *static_cast<const CallbackContext*>(opaqueContext);
+                    if (callback.owner != std::this_thread::get_id()) {
+                        callback.wrongThread.store(true, std::memory_order_relaxed);
+                        return 1;
+                    }
+                    return callback.cancellation.is_cancelled();
+                },
+            };
+            pipelang_dependency_reply_v1 reply{};
+            NativeDependencyResources::Call resourceCall(frame.textStorage.dependencyResources(), request);
+            NativeTcpDependency tcpScope(frame.textStorage.tcp(), request);
+            operation(&request, &reply);
+            const bool tcpTicketConsumed = tcpScope.consumedRequestTicket();
+            if (tcpTicketConsumed)
+                fields.error = PIPELANG_TCP_HANDOFF_REPLY_INVALID_V1;
+
+            if (context.wrongThread.load(std::memory_order_relaxed)) {
+                std::memcpy(output, &fields, sizeof(fields));
+                return;
+            }
+            if (reply.outcome == PIPELANG_DEPENDENCY_SUCCESS_V1 && reply.size <= buffer.size()) {
+                // Effects on an existing resource have already happened. Only
+                // unpublished resources and ordinary replies can be suppressed.
+                if (cancellation.is_cancelled() && !resourceCall.hasCompletedResourceOperation()) {
+                    fields.tag = ResultTag::Cancelled;
+                    fields.error = tcpTicketConsumed ? PIPELANG_TCP_HANDOFF_REPLY_CANCELLED_V1 : -2;
+                } else {
+                    fields.tag = ResultTag::Success;
+                    fields.error = 0;
+                    fields.scalar = reply.scalar;
+                    const auto value = NativeBytes::asText(std::span(buffer).first(reply.size));
+                    fields.bytes = arena.append({}, NativeBytes::borrowed(value), frame.segment.protectedByteBlocks());
+                    resourceCall.commit(reply.scalar);
+                }
+            } else if ((reply.outcome == PIPELANG_DEPENDENCY_FAILURE_V1 ||
+                        reply.outcome == PIPELANG_DEPENDENCY_CANCELLED_V1) &&
+                       reply.size == 0 && reply.scalar >= 0) {
+                fields.tag = reply.outcome == PIPELANG_DEPENDENCY_FAILURE_V1
+                    ? ResultTag::Failure : ResultTag::Cancelled;
+                fields.error = reply.scalar;
+            }
+        }
+
+        std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
 extern "C" std::int32_t pipelang_native_v19_file_read(void* opaque, const TextView* path,
     std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
 {
@@ -2489,11 +2583,18 @@ extern "C" std::int32_t pipelang_native_v19_tcp(void* opaque, TcpOperation opera
 
         auto& bytes = frame.lists.bytes();
         const auto inputBytes = input ? bytes.view(*input) : std::span<const std::uint8_t>{};
+        const auto* failedSibling = tcpWaits(operation) ? frame.parallelWaitCancellation : nullptr;
+        if (failedSibling)
+            cancellation = CancellationToken::combine(std::move(cancellation), *failedSibling);
+
         NativeBytes::Input received(bytes);
         const auto result = frame.textStorage.tcp().invoke(
             {operation, subject, amount, offset, deadline, inputBytes,
              [&](std::size_t size) { return received.prepare(size); }},
             cancellation);
+
+        if (result.outcome == TcpOutcome::Cancelled && failedSibling && failedSibling->is_cancelled())
+            throw OperationCancelled("TCP wait cancelled after a parallel item failed");
 
         ByteView receivedBytes{};
         if (operation == TcpOperation::Read && result.count > 0)

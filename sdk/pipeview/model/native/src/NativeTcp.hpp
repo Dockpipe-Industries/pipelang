@@ -47,6 +47,9 @@ public:
 
     TcpResult invoke(const TcpRequest& request, const model::CancellationToken& cancellation);
 
+    // On success ownership of the connected descriptor leaves this invocation's TCP table.
+    TcpOutcome takeConnectedStream(std::int64_t handle, int& descriptor, std::int64_t& deadline);
+
 private:
     class Socket;
     class PendingSocket;

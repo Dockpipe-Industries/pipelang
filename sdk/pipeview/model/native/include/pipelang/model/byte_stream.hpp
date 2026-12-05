@@ -5,6 +5,7 @@
 #include "cancellation.hpp"
 
 #include <chrono>
+#include <cstdint>
 
 namespace pipelang::model {
 
@@ -31,6 +32,8 @@ struct ByteStreamContext {
 
     Clock::time_point deadline;
     CancellationToken cancellation;
+    const void* cancellationContext = nullptr;
+    std::int32_t (*cancellationProbe)(const void*) = nullptr;
 
     ByteStreamError interruption() const noexcept;
 };

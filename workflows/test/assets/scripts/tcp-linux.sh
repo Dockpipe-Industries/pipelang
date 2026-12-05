@@ -118,9 +118,9 @@ traced_unit stack-reject 30 /bin/bash -c '
 ' tcp-stack-reject "$proof/stack-rejected.log" "$proof/stack-rejected.o" "${stack_compiler[@]}" \
     --entry NativeProof.TcpStackBudget.App.Reject
 
-flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close,--wrap=socket,--wrap=accept4
+flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close,--wrap=socket,--wrap=accept4 -Wl,--wrap=poll -Wl,--wrap=__poll_chk
        -I "$sdk/include" -I "$runtime_source/src")
-sources=("$runtime_source/src/NativeTcp.cpp" "$runtime_source/src/NativeBytes.cpp" "$assets/DescriptorContracts.cpp")
+sources=("$runtime_source/src/NativeTcp.cpp" "$runtime_source/src/NativeTcpDependency.cpp" "$runtime_source/src/NativeBytes.cpp" "$assets/DescriptorContracts.cpp")
 traced_unit descriptor-build 45 "$compiler" "${flags[@]}" -O2 "${sources[@]}" -o "$proof/descriptors"
 traced_unit descriptors 5 "$proof/descriptors"
 traced_unit descriptor-sanitizer-build 60 "$compiler" "${flags[@]}" -O1 -g1 -fno-omit-frame-pointer \

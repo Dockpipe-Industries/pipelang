@@ -148,6 +148,7 @@ public:
 
     int fd;
     bool listener;
+    std::int64_t deadline = 0;
     std::atomic<Activity> activity = Activity::Idle;
 };
 
@@ -185,9 +186,10 @@ public:
     explicit operator bool() const { return socket_ != nullptr; }
     Socket& socket() { return *socket_; }
 
-    TcpResult publish(TcpResult result)
+    TcpResult publish(TcpResult result, std::int64_t deadline)
     {
         std::lock_guard lock(owner_.mutex_);
+        socket_->deadline = deadline;
         *slot_ = std::move(socket_);
         result.handle = handle_;
         return result;
@@ -205,6 +207,29 @@ class NativeTcp::Socket {};
 
 NativeTcp::NativeTcp() = default;
 NativeTcp::~NativeTcp() = default;
+
+TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, std::int64_t& deadline)
+{
+    descriptor = -1;
+    deadline = 0;
+#if defined(__linux__)
+    std::lock_guard lock(mutex_);
+    const auto found = sockets_.find(handle);
+    if (found == sockets_.end() || !found->second || found->second->listener)
+        return TcpOutcome::InvalidHandle;
+    if (found->second->activity.load() != Activity::Idle)
+        return TcpOutcome::Busy;
+
+    auto& socket = *found->second;
+    deadline = socket.deadline;
+    descriptor = std::exchange(socket.fd, -1);
+    sockets_.erase(found);
+    return TcpOutcome::Success;
+#else
+    static_cast<void>(handle);
+    return TcpOutcome::Unsupported;
+#endif
+}
 
 TcpResult NativeTcp::invoke(const TcpRequest& request, const model::CancellationToken& cancellation)
 {
@@ -320,7 +345,7 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     TcpResult result;
     result.address = ntohl(address.sin_addr.s_addr);
     result.port = ntohs(address.sin_port);
-    return pending.publish(result);
+    return pending.publish(result, deadline);
 }
 
 TcpResult NativeTcp::transfer(const TcpRequest& request, const model::CancellationToken& cancellation)
@@ -382,7 +407,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
             if (peer->socket().fd >= 0) {
                 result.address = ntohl(address.sin_addr.s_addr);
                 result.port = ntohs(address.sin_port);
-                return peer->publish(result);
+                return peer->publish(result, deadline);
             }
         } else if (operation == TcpOperation::Read) {
             if (readBuffer.empty()) {

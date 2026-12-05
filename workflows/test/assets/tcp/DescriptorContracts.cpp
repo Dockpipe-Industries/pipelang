@@ -1,24 +1,26 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeTcp.hpp"
 #include "NativeBytes.hpp"
+#include "NativeTcpDependency.hpp"
 
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/collection.hpp>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
-#include <latch>
+#include <poll.h>
+#include <semaphore>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using namespace pipelang::native_app_v19;
@@ -33,6 +35,7 @@ constexpr std::int64_t loopback = 2130706433;
 thread_local bool refuseClose = false;
 thread_local unsigned socketCalls = 0;
 thread_local unsigned acceptCalls = 0;
+thread_local std::binary_semaphore* pendingPoll = nullptr;
 
 void require(bool condition, const char* message)
 {
@@ -114,19 +117,26 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
 
     CancellationSource source;
     TcpResult read;
-    std::latch started{1};
-    std::atomic<bool> finished = false;
+    std::binary_semaphore waiting{0};
     std::jthread reader([&] {
-        const auto readEnd = deadline(tcp, 1500);
-        started.count_down();
+        const auto readEnd = deadline(tcp, 2500);
+        pendingPoll = &waiting;
         std::array<std::uint8_t, 1> buffer{};
         read = tcp.invoke({TcpOperation::Read, client.handle, 1, 0, readEnd, {},
                           [&](std::size_t size) { return std::span(buffer).first(size); }}, source.token());
-        finished.store(true);
     });
-    started.wait();
-    std::this_thread::sleep_for(30ms);
-    require(!finished.load(), "read did not remain live before token cancellation");
+    require(waiting.try_acquire_for(1s), "read did not reach the registered TCP wait");
+    pipelang_dependency_request_v1 request{};
+    request.cancelled = [](const void*) -> std::int32_t { return 0; };
+    {
+        NativeTcpDependency scope(tcp, request);
+        std::int32_t descriptor = -1;
+        std::int64_t originalDeadline = 0;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_BUSY_V1 && descriptor == -1,
+                "transferred ownership while a TCP read was active");
+    }
+
     const auto cancelledAt = std::chrono::steady_clock::now();
     source.cancel();
     reader.join();
@@ -134,6 +144,64 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
             std::chrono::steady_clock::now() - cancelledAt < 750ms, "token failed to cancel live I/O in time");
 
     close(tcp, client.handle);
+    close(tcp, server.handle);
+}
+
+void consumingHandoff(NativeTcp& tcp, const TcpResult& listener)
+{
+    const auto end = deadline(tcp, 1500);
+    const auto client = call(tcp, TcpOperation::Connect, listener.address, listener.port, end);
+    const auto server = call(tcp, TcpOperation::Accept, listener.handle, 0, end);
+    require(client.outcome == TcpOutcome::Success && server.outcome == TcpOutcome::Success,
+            "could not establish the handoff transport");
+
+    bool cancelled = false;
+    pipelang_dependency_request_v1 request{};
+    request.cancellation_context = &cancelled;
+    request.cancelled = [](const void* flag) -> std::int32_t { return *static_cast<const bool*>(flag); };
+    std::int32_t descriptor = -1;
+    std::int64_t originalDeadline = 0;
+    require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+            PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a request outside the active native call");
+    {
+        NativeTcpDependency scope(tcp, request);
+        auto copiedRequest = request;
+        require(pipelang_dependency_take_tcp_v1(&copiedRequest, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a copied native request");
+        std::jthread foreign([&] {
+            std::int32_t foreignDescriptor = -1;
+            std::int64_t foreignDeadline = 0;
+            require(pipelang_dependency_take_tcp_v1(&request, client.handle, &foreignDescriptor, &foreignDeadline) ==
+                    PIPELANG_TCP_HANDOFF_INVALID_CALL_V1, "accepted a native call from another thread");
+        });
+        foreign.join();
+
+        require(pipelang_dependency_take_tcp_v1(&request, listener.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_TICKET_V1, "accepted a listener ticket as a connected stream");
+        cancelled = true;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_CANCELLED_V1, "accepted a cancelled handoff");
+        cancelled = false;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &descriptor, &originalDeadline) ==
+                PIPELANG_TCP_HANDOFF_SUCCESS_V1 && descriptor >= 0 && originalDeadline == end,
+                "handoff lost the connected stream or the original deadline");
+        std::int32_t duplicate = -1;
+        std::int64_t duplicateDeadline = 0;
+        require(pipelang_dependency_take_tcp_v1(&request, client.handle, &duplicate, &duplicateDeadline) ==
+                PIPELANG_TCP_HANDOFF_INVALID_TICKET_V1 && duplicate == -1, "consumed a TCP ticket twice");
+    }
+
+    require(call(tcp, TcpOperation::Close, client.handle).outcome == TcpOutcome::InvalidHandle,
+            "the old TCP ticket still owns the descriptor");
+    constexpr std::uint8_t payload = 0xFF;
+    require(::send(descriptor, &payload, 1, MSG_NOSIGNAL) == 1, "the transferred descriptor was not usable");
+    require(::close(descriptor) == 0, "the new owner could not release its descriptor");
+    std::array<std::uint8_t, 1> received{};
+    const auto data = tcp.invoke({TcpOperation::Read, server.handle, 1, 0, end, {},
+                                 [&](std::size_t size) { return std::span(received).first(size); }}, {});
+    const auto eof = call(tcp, TcpOperation::Read, server.handle, 1, end);
+    require(data.outcome == TcpOutcome::Success && data.count == 1 && received[0] == payload &&
+            eof.outcome == TcpOutcome::EndOfStream, "the peer did not observe the handed-off bytes and closure");
     close(tcp, server.handle);
 }
 
@@ -229,6 +297,30 @@ void readAdmissionPreservesBytes(NativeTcp& tcp, const TcpResult& listener)
 
 extern "C" int __real_socket(int domain, int type, int protocol);
 extern "C" int __real_accept4(int fd, sockaddr* address, socklen_t* length, int flags);
+void signalPendingPoll()
+{
+    if (auto* waiting = std::exchange(pendingPoll, nullptr))
+        waiting->release();
+}
+
+extern "C" int __real_poll(pollfd* descriptors, nfds_t count, int timeout);
+
+extern "C" int __wrap_poll(pollfd* descriptors, nfds_t count, int timeout)
+{
+    signalPendingPoll();
+    return __real_poll(descriptors, count, timeout);
+}
+
+#if defined(__GLIBC__)
+extern "C" int __real___poll_chk(pollfd* descriptors, nfds_t count, int timeout, std::size_t bytes);
+
+extern "C" int __wrap___poll_chk(pollfd* descriptors, nfds_t count, int timeout, std::size_t bytes)
+{
+    signalPendingPoll();
+    return __real___poll_chk(descriptors, count, timeout, bytes);
+}
+#endif
+
 extern "C" int __real_close(int fd);
 
 extern "C" int __wrap_socket(int domain, int type, int protocol)
@@ -276,6 +368,8 @@ int main()
         backpressureAndCancellation(tcp, listener);
         require(descriptors() == original + 1, "cancelled or backpressured pair leaked descriptors");
         readAdmissionPreservesBytes(tcp, listener);
+        consumingHandoff(tcp, listener);
+        require(descriptors() == original + 1, "TCP handoff leaked a descriptor");
         close(tcp, listener.handle);
         require(descriptors() == original, "closed listener leaked its descriptor");
 

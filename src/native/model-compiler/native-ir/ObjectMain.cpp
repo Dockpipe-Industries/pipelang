@@ -2,6 +2,7 @@
 #include "ScalarFunction.hpp"
 #include "Target.hpp"
 #include "ApplicationLink.hpp"
+#include "NativeDependencySet.hpp"
 #include "CInteropObject.hpp"
 #include "../composition.hpp"
 #include "../CompositionPlanner.hpp"
@@ -76,6 +77,8 @@ int main(int argc, char** argv)
         const bool sourceTrace = arguments.flag("--source-trace");
         const fs::path linkSdk = arguments.optional("--link-sdk");
         const auto linkSdkDigest = arguments.optional("--link-sdk-sha256");
+        const fs::path dependencyManifest = arguments.optional("--native-dependencies");
+        const auto dependencyDigest = arguments.optional("--native-dependencies-sha256");
         const fs::path linker = arguments.optional("--linker");
         const fs::path symbols = arguments.optional("--pdb");
         models::native_ir::MacApplicationTools mac{
@@ -106,6 +109,12 @@ int main(int argc, char** argv)
                 "--source-root, --project-entry and --source-libraries require --project-root");
         } else {
             tools::require(!projectEntry.empty(), "--project-root requires --project-entry");
+        }
+        std::optional<models::native_ir::NativeDependencySet> dependencies;
+        if (!dependencyManifest.empty() || !dependencyDigest.empty()) {
+            tools::require(executable && !dependencyManifest.empty() && !dependencyDigest.empty(),
+                "--native-dependencies and --native-dependencies-sha256 require each other and --executable");
+            dependencies.emplace(target, dependencyManifest, dependencyDigest);
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
@@ -263,6 +272,13 @@ int main(int argc, char** argv)
                 return models::native_ir::lowerRuntimeProgram(checked, entry);
             return models::native_ir::lowerScalarProgram(checked, entry);
         }();
+        const auto operations = models::native_ir::nativeOperations(lowered);
+        if (!operations.empty()) {
+            tools::require(dependencies.has_value(),
+                "missing installed native operation: " + *operations.begin() + " (no pinned dependency manifest)");
+            dependencies->requireOperations(operations);
+            dependencies->requireNonblocking(models::native_ir::nativeOperations(lowered, true));
+        }
         const bool debug = profile == "debug";
         const auto llvmIr = models::native_ir::emitLlvmIr(lowered, sources, target, debug, sourceTrace, activeHostFloating);
         const auto llc = tools::nativeExecutable(requestedLlc);
@@ -287,7 +303,7 @@ int main(int argc, char** argv)
             }
         };
         if (applicationLink) {
-            applicationLink->publish(object.output, verifySources);
+            applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr);
         } else {
             verifySources();
             tools::atomicWrite(output, object.output);

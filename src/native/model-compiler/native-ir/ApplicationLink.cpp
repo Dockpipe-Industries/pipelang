@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ApplicationLink.hpp"
+#include "NativeDependencySet.hpp"
 #include "../../sdk-tools/manifest.hpp"
 
 #include <array>
@@ -333,8 +334,12 @@ bool ApplicationLink::verifySdk() const
     return target_.format == ObjectFormat::Elf && files.contains("libm.a");
 }
 
-void ApplicationLink::publish(std::string_view object, const std::function<void()>& verifySources) const
+void ApplicationLink::publish(std::string_view object, const std::function<void()>& verifySources,
+                              const NativeDependencySet* dependencies) const
 {
+    if (dependencies)
+        dependencies->verifySources(output_);
+
     const LinkStage stage(output_.parent_path() / (".pipelang-link-" + uniqueName()));
     const bool windows = target_.format == ObjectFormat::Coff;
     const bool mac = target_.format == ObjectFormat::MachO;
@@ -397,6 +402,10 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     } else {
         command.push_back(objectName);
         command.push_back("--start-group");
+        if (dependencies) {
+            for (const auto& archive : dependencies->stage(stage.path / "dependencies"))
+                command.push_back(archive.generic_string());
+        }
         appendInputs(inputs.libraries);
         if (hasLinuxMath_)
             command.push_back((sdkInputs / "libm.a").generic_string());
@@ -437,6 +446,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                 "native linker did not produce a Mach-O dSYM for " + std::string(target_.name));
     }
     verifySdk();
+    if (dependencies)
+        dependencies->verifySources(output_);
     verifySources();
     if (windows) {
         const auto symbols = stage.path / symbols_.filename();

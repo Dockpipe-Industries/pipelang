@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ScalarFunction.hpp"
+#include "../NativeDependencySignature.hpp"
 #include "Target.hpp"
 #include "native_app_abi.hpp"
 
@@ -465,6 +466,10 @@ private:
         emitHostScratch(scratch);
         emitTextScratch(scratch);
         emitByteScratch(scratch);
+        if (scratch.dependencyResultWords != 0) {
+            output_ << "  %dependencyBytes = alloca %pipe.bytes\n"
+                       "  %dependencyResult = alloca [" << scratch.dependencyResultWords << " x i64], align 8\n";
+        }
         if (scratch.fileWrites)
             output_ << "  %fileBytes = alloca %pipe.bytes\n";
         if (scratch.fileResultWords != 0) {
@@ -2439,6 +2444,26 @@ private:
         output_ << '\n';
     }
 
+    void emitInstruction(const NativeDependencyCall& call, std::size_t offset)
+    {
+        const auto status = runtimeCalls_++;
+        const auto suffix = std::to_string(status);
+        const auto request = llvmType(call.request.type) + ' ' + operandName(call.request);
+        output_ << "  %dependencyScalar" << suffix << " = extractvalue " << request << ", 0\n"
+                << "  %dependencyInput" << suffix << " = extractvalue " << request << ", 1\n"
+                << "  store %pipe.bytes %dependencyInput" << suffix << ", ptr %dependencyBytes\n"
+                << "  %status" << status << " = call i32 @pipelang_native_v19_dependency_call(ptr %runtime"
+                << ", ptr @" << nativeOperationSymbol(call.operation)
+                << ", ptr @" << nativeOperationSignatureSymbol(call.operation) << ", i64 %dependencyScalar" << suffix
+                << ", ptr %dependencyBytes, i64 " << operandName(call.maximumBytes)
+                << ", ptr " << operandName(call.cancellation) << ", ptr %dependencyResult)";
+        checkRuntimeStatus(status, offset);
+        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+                << ", ptr %dependencyResult";
+        location(offset);
+        output_ << '\n';
+    }
+
     void emitInstruction(const FileReadCall& call, std::size_t offset)
     {
         const auto status = runtimeCalls_++;
@@ -3355,6 +3380,14 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
+    const auto operations = nativeOperations(program);
+    if (!operations.empty()) {
+        output << "declare i32 @pipelang_native_v19_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n";
+        for (const auto& operation : operations) {
+            output << "declare void @" << nativeOperationSymbol(operation) << "(ptr, ptr)\n"
+                   << '@' << nativeOperationSignatureSymbol(operation) << " = external constant i8\n";
+        }
+    }
     if (debug)
         output << "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
                   "declare void @llvm.dbg.value(metadata, metadata, metadata)\n"
@@ -3585,8 +3618,8 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_hosted_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_write_atomic(ptr, ptr, ptr, i64, ptr, ptr)\n"
-               << "declare i32 @pipelang_native_v19_workspace(ptr, i32, ptr, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_workspace(ptr, i32, ptr, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_run(ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_initialization_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"

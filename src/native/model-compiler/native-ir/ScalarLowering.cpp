@@ -1550,6 +1550,35 @@ private:
                 return {type, static_cast<std::int64_t>(ordinal - members.begin())};
             }
         }
+        if (expression->resolution.starts_with("native_dependency_")) {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("Native.Call requires an ordinary executable", expression->offset);
+
+            const auto type = layouts_.type(expression->type, expression->offset);
+            const auto& resultFields = layouts_[type].fields;
+            const auto error = resultFields.at(1).type;
+            const auto packet = resultFields.at(2).type;
+            const std::array packetFields{
+                ValueField{"scalar", ScalarType::Integer}, ValueField{"bytes", ScalarType::ByteBuffer},
+            };
+            const std::array errorFields{ValueField{"code", ScalarType::Integer}};
+            const auto matchesField = [](const auto& actual, const auto& expected) {
+                return actual.name == expected.name && actual.type.kind == expected.type.kind;
+            };
+            if (packet != ScalarType::Record || error != ScalarType::Record ||
+                !std::ranges::equal(layouts_[packet].fields, packetFields, matchesField) ||
+                !std::ranges::equal(layouts_[error].fields, errorFields, matchesField)) {
+                throw Diagnostic("Native.Call requires the installed NativePacket and NativeError layouts",
+                                 expression->offset);
+            }
+
+            const auto arguments = evaluateOperands(std::span(expression->children).subspan(2), bindings, block);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back({expression->offset,
+                NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2],
+                    expression->resolution == "native_dependency_nonblocking"}});
+            return {type, result};
+        }
         if (expression->resolution == "file_read_bytes") {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("File.ReadBytes requires a native application invocation", expression->offset);

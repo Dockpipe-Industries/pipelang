@@ -67,6 +67,11 @@ The cancelled I/O returns `Cancelled` with zero progress. A failed accept
 leaves the listener available for another call. After an I/O failure, the
 caller still owns the connection and controls when to close it.
 
+When a parallel item fails, blocked TCP calls in sibling items unwind as
+cancellation and run their cleanup. The parallel operation reports the first
+recorded item failure in source order. Explicit token or `CancelPending`
+cancellation normally returns the TCP `Cancelled` outcome.
+
 Use `Tcp.Close(handle)` in `finally` after successful acquisition. Close
 releases ownership and does not wait for the peer. A stale ticket cannot
 reopen or close another resource. The invocation closes any surviving
@@ -79,10 +84,9 @@ The stream contract uses the existing bounded bytes and explicit ownership.
 shared streaming lifecycle and long-stream consumers.
 [#91](https://github.com/Dockpipe-Industries/pipelang/issues/91) owns checked
 source disposal and escaping-borrow rules. The current API serializes work
-per handle. [#158](https://github.com/Dockpipe-Industries/pipelang/issues/158)
-owns the exclusive handoff to a verified TLS stream. That handoff should use
-the same absolute deadline and invalidate the old TCP owner on successful
-transfer. The SDK publishes no raw descriptor to PipeLang.
+per handle. The exclusive [TLS handoff](https://github.com/Dockpipe-Industries/pipelang/issues/158)
+carries the acquisition deadline forward and invalidates the old TCP ticket
+on successful transfer. The SDK publishes no raw descriptor to PipeLang.
 
 ## Installed qualification
 
@@ -105,13 +109,15 @@ Run `workflows/test/tcp.config.yml` with the repository's pinned
 
 The workflow verifies and relocates the installed SDK, stages a pinned link
 SDK, and builds the standalone peer fixture twice, in debug and release mode.
-Both peers and their assertions are PipeLang source. A separate compiler
+Both peers and their assertions are PipeLang source. They verify that a
+failed parallel item interrupts a silent sibling read and preserves the
+primary error. A separate compiler
 check rejects a recursive call chain that would exceed the stack limit with
 TCP scratch included.
 
 The native companion checks actual Linux descriptor counts, peer reset,
 backpressure, an explicit in-flight caller token, invocation teardown,
 socket capacity before network syscalls, and preservation of queued bytes at
-both byte-storage limits. It
-also verifies that an injected close failure preserves the primary bind
-failure. The companion runs in normal and ASan/UBSan modes.
+both byte-storage limits. It also verifies that an injected close failure
+preserves the primary bind failure. The companion runs in normal and
+ASan/UBSan modes.

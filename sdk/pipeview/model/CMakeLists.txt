@@ -59,7 +59,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         native/src/NativeConcurrentSequences.cpp native/src/NativeDictionaries.cpp
         native/src/NativeFileInput.cpp native/src/NativeFileOutput.cpp
         native/src/NativeFloating.cpp native/src/NativeParallel.cpp native/src/NativeProcess.cpp native/src/NativeReceiverStorage.cpp
-        native/src/NativeTcp.cpp
+        native/src/NativeTcp.cpp native/src/NativeTcpDependency.cpp native/src/NativeDependencyResources.cpp
         native/src/NativeSequences.cpp native/src/NativeWorkspace.cpp)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
@@ -109,7 +109,11 @@ if(TARGET pipelang_native_app_runtime)
     set(model_installed_application_runtime
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
 endif()
-install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    PATTERN "dependency_v1.h" EXCLUDE)
+install(FILES native/include/pipelang/native/dependency_v1.h
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native"
+    COMPONENT PipeLangNativeExecutable)
 install(FILES native/src/task_scope.cpp native/src/object_domain.cpp
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-runtime"
     COMPONENT PipeLangNativeRuntimeSources)

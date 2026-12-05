@@ -136,7 +136,9 @@ session=$(sed -n 's/^mcp-session-id: \([^[:cntrl:]]*\).*/\1/p' "$wire_directory/
 initialized=true
 post 202 '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 
-declare -A names=()
+seen_names="$proof/seen-names"
+mkdir "$seen_names"
+verified_count=0
 cursor=
 for ((page = 0; page < 16; page++)); do
     parameters='{}'
@@ -156,14 +158,18 @@ for ((page = 0; page < 16; page++)); do
             "$destination" "$index")
         test "$result" = 0
         name=$(<"$destination/$index.name")
-        [[ "$name" =~ ^dockpipe\.[a-zA-Z0-9_.-]+$ && ! -v 'names[$name]' ]]
-        names["$name"]=1
+        [[ "$name" =~ ^dockpipe\.[a-zA-Z0-9_.-]+$ ]]
+        if ! mkdir "$seen_names/$name" 2>/dev/null; then
+            printf 'Could not record a unique descriptor name: %s\n' "$name" >&2
+            exit 1
+        fi
         digest=$(<"$destination/$index.digest")
         [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
         if ! printf '%s  %s\n' "$digest" "$destination/$index.json" | sha256sum --check --status; then
             printf 'Canonical descriptor digest differed for %s\n' "$name" >&2
             exit 1
         fi
+        verified_count=$((verified_count + 1))
     done
     cursor=$(<"$destination/cursor")
     if [[ -z "$cursor" ]]; then
@@ -172,6 +178,6 @@ for ((page = 0; page < 16; page++)); do
 done
 
 test -z "$cursor"
-test "${#names[@]}" = 129
+test "$verified_count" = 129
 printf 'All 129 pinned MCP descriptors match; verified structural roundtrip and canonical SHA-256\n'
 sha256sum "$manifest" "$link_sdk/link-sdk.json" "$wire" "$proof/json-replay" "$proof/digests.json" > "$proof/inputs.sha256"

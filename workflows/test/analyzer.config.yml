@@ -1,0 +1,10 @@
+name: pipelang-native-analyzer
+description: Verify installed PipeLang semantic analysis and source-located SARIF on Linux x64.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: analyzer
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/test/assets/scripts/analyzer-linux.sh

@@ -4,6 +4,8 @@
 #include "manifest.hpp"
 #include "../model-compiler/compiler.hpp"
 
+#include <map>
+
 namespace pipelang::tools {
 
 // Filesystem admission owns bytes and drift checks. Module/import syntax and
@@ -23,6 +25,7 @@ public:
     const std::vector<fs::path>& sourceDirectories() const;
     const std::string& entryModule() const;
     const std::vector<models::ModuleSource>& modules() const;
+    const std::map<std::string, fs::path>& authoredPaths() const;
     Json request(const std::string& nameSpace) const;
     Json receipt() const;
     Json information() const;
@@ -39,6 +42,7 @@ private:
     std::vector<fs::path> sourceDirectories_;
     std::string entryModule_;
     std::vector<models::ModuleSource> modules_;
+    std::map<std::string, fs::path> authoredPaths_;
     Json index_;
     std::vector<fs::path> dependencies_;
     models::ResourceBudget budget_;

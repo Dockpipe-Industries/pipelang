@@ -6,6 +6,10 @@ on:
         description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
         type: boolean
         default: false
+      upload_analyzer_fixture:
+        description: Upload the managed-child analyzer fixture to GitHub code scanning
+        type: boolean
+        default: false
   push:
     branches: ['**']
   pull_request:
@@ -131,6 +135,28 @@ jobs:
       architecture: x86_64
       json: true
       json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  analyzer-code-scanning:
+    name: Upload PipeLang analyzer qualification
+    needs: linux-x64
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_analyzer_fixture && github.ref_protected }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pipelang-analyzer-sarif-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pipelang-analyzer-upload
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: ${{ runner.temp }}/pipelang-analyzer-upload/findings.sarif
+          category: pipelang/analyzer-qualification
   test:
     needs: [change-scope, linux-x64]
     if: >-

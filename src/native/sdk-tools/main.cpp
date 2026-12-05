@@ -3,13 +3,14 @@
 #include "package.hpp"
 #include "source_set.hpp"
 #include "SourceProject.hpp"
+#include "ProjectAnalysis.hpp"
 #include "../model-compiler/ScopedResourceBudget.hpp"
 #include <iostream>
 
 int main(int argc, char** argv) {
     using namespace pipelang::tools;
     try {
-        require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|source-set-info [arguments]");
+        require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|source-set-info|analyze [arguments]");
         const std::string command = argv[1];
         Arguments arguments(argc, argv, 2);
         const fs::path budgetPath = arguments.optional("--resource-budget");
@@ -22,7 +23,22 @@ int main(int argc, char** argv) {
             budgetHash = sha256(bytes);
         }
         const pipelang::models::ScopedResourceBudget budgetScope(selectedBudget, budgetPath.generic_string(), budgetHash);
-        if (command == "sdk-package") {
+        if (command == "analyze") {
+            const auto root = fs::absolute(arguments.take("--project-root")).lexically_normal();
+            const auto repository = fs::absolute(arguments.optional("--repository-root", root.string())).lexically_normal();
+            const fs::path sourceRoot = arguments.optional("--source-root", "src");
+            const fs::path entry = arguments.take("--project-entry");
+            const fs::path references = arguments.optional("--source-libraries");
+            const fs::path output = arguments.take("--output");
+            const SourceLibrarySdk sdk{arguments.optional("--sdk-prefix"),
+                arguments.optional("--sdk-manifest"), arguments.optional("--sdk-manifest-sha256")};
+            arguments.finish();
+            require(output.extension() == ".sarif", "analyze requires a .sarif output");
+            const auto project = SourceProject::load(root, sourceRoot, entry, references, sdk);
+            const auto report = analyzeProject(project, repository);
+            project.verifyUnchanged();
+            atomicWrite(output, report);
+        } else if (command == "sdk-package") {
             const fs::path prefix = arguments.take("--prefix");
             const fs::path manifest = arguments.take("--manifest");
             const auto expected = arguments.take("--sha256");

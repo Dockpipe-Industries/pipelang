@@ -84,6 +84,26 @@ jobs:
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - name: Qualify native PipeLang analysis
+        if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
+        env:
+          PIPELANG_ANALYZER_PROOF: ${{ runner.temp }}/pipelang-analyzer
+        run: |
+          export PIPELANG_ANALYZER_SDK="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
+          export PIPELANG_NATIVE_RUNNER="$PIPELANG_ANALYZER_SDK/bin/pipelang-contained"
+          PIPELANG_NATIVE_RUNNER_SHA256=$(sha256sum "$PIPELANG_NATIVE_RUNNER" | cut -d ' ' -f 1)
+          export PIPELANG_NATIVE_RUNNER_SHA256
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/analyzer.config.yml
+      - name: Save the analyzer qualification SARIF
+        if: >-
+          ${{ runner.os == 'Linux' && inputs.architecture == 'x86_64' &&
+          github.event_name == 'workflow_dispatch' && github.event.inputs.upload_analyzer_fixture == 'true' &&
+          github.ref_protected }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pipelang-analyzer-sarif-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pipelang-analyzer/findings.sarif
+          if-no-files-found: error
       - name: Report native build and test timings
         env:
           PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native

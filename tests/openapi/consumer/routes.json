@@ -1,0 +1,28 @@
+{
+  "protocol": "pipelang.openapi-contract.v1",
+  "service": {
+    "symbol": "Fixture.Widgets.WidgetApi",
+    "title": "Widget API",
+    "version": "1.0.0"
+  },
+  "routes": [
+    {
+      "handler": "UpdateWidget",
+      "method": "put",
+      "path": "/widgets/{id}",
+      "security": "mutualTLS",
+      "parameters": [
+        {"in": "path", "name": "id", "required": true, "argument": "id"},
+        {"in": "query", "name": "expand", "required": false, "argument": "expand"}
+      ],
+      "body": {"argument": "details", "mediaType": "application/json"},
+      "successStatus": "200",
+      "responses": {
+        "200": {"type": "Fixture.Widgets.Widget", "mediaType": "application/json"},
+        "400": {},
+        "403": {},
+        "404": {"type": "Fixture.Widgets.WidgetError", "mediaType": "application/json"}
+      }
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "Export.hpp"
+#include "Schemas.hpp"
+
+#include <stdexcept>
+
+namespace pipelang::openapi {
+namespace {
+
+using tools::Json;
+using tools::require;
+
+std::string member(const Json& object, const char* name, const std::string& location) {
+    return tools::text(object.at(name), location + "/" + name, 1024);
+}
+
+bool identifier(std::string_view name) {
+    if (name.empty())
+        return false;
+    const auto alphabet = [](unsigned char value) {
+        return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || value == '_';
+    };
+    return alphabet(name.front()) && std::ranges::all_of(name.substr(1), [&](unsigned char value) {
+        return alphabet(value) || (value >= '0' && value <= '9');
+    });
+}
+
+struct PathTemplate {
+    std::string shape;
+    std::set<std::string> parameters;
+};
+
+PathTemplate parsePath(const std::string& path, const std::string& location) {
+    require(path.starts_with('/'), location + ": expected an absolute route path");
+    PathTemplate result;
+    if (path == "/") {
+        result.shape = path;
+        return result;
+    }
+    auto remaining = std::string_view(path).substr(1);
+    for (;;) {
+        const auto separator = remaining.find('/');
+        const auto segment = remaining.substr(0, separator);
+        result.shape += '/';
+        if (segment.starts_with('{') && segment.ends_with('}')) {
+            const auto name = segment.substr(1, segment.size() - 2);
+            require(identifier(name) && result.parameters.emplace(name).second,
+                    location + ": invalid or repeated path template parameter");
+            result.shape += "{}";
+        } else {
+            constexpr std::string_view literals = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+            require(!segment.empty() && segment != "." && segment != ".." &&
+                        segment.find_first_not_of(literals) == std::string_view::npos,
+                    location + ": unsupported route path segment");
+            result.shape += segment;
+        }
+        if (separator == std::string_view::npos)
+            break;
+        remaining.remove_prefix(separator + 1);
+    }
+    return result;
+}
+
+const Json& owner(const Json& model, const std::string& name) {
+    for (const auto* category : {"interfaces", "sourceInterfaces", "classes", "objects"}) {
+        for (const auto& declaration : model.at(category)) {
+            if (declaration.value("sourceName", std::string{}) == name)
+                return declaration;
+        }
+    }
+    throw std::runtime_error("/service/symbol: checked type was not found");
+}
+
+const Json& handler(const Json& service, const std::string& name, const std::string& location) {
+    const Json* match = nullptr;
+    for (const auto& candidate : service.at("methods")) {
+        if (candidate.value("sourceName", candidate.at("name").get<std::string>()) != name)
+            continue;
+        require(match == nullptr, location + ": overloaded route handlers are unsupported");
+        match = &candidate;
+    }
+    require(match != nullptr, location + ": public checked method was not found");
+    require(!match->at("async").get<bool>(), location + ": asynchronous route contracts are unsupported");
+    return *match;
+}
+
+std::string takeArgument(std::map<std::string, std::string>& types, const std::string& name,
+                         const std::string& location) {
+    const auto value = types.extract(name);
+    require(!value.empty(), location + ": unknown or repeated handler parameter " + name);
+    return value.mapped();
+}
+
+Json content(const Json& entry, const std::string& type, Schemas& schemas, const std::string& location) {
+    require(member(entry, "mediaType", location) == "application/json",
+            location + "/mediaType: only application/json is supported for typed entities");
+    return {{"application/json", {{"schema", schemas.json(type, location)}}}};
+}
+
+void addParameters(Json& operation, const Json& route, std::map<std::string, std::string>& types,
+                   std::set<std::string> pathVariables, const std::string& location) {
+    const auto& parameters = route.at("parameters");
+    require(parameters.is_array() && parameters.size() <= 32, location + ": expected up to 32 parameters");
+    std::map<std::pair<std::string, std::string>, Json> selected;
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+        const auto& parameter = parameters[index];
+        const auto pointer = location + "/" + std::to_string(index);
+        tools::exactObject(parameter, {"in", "name", "argument", "required"}, {}, pointer);
+        const auto name = member(parameter, "name", pointer);
+        const auto placement = member(parameter, "in", pointer);
+        require(identifier(name) && (placement == "path" || placement == "query"),
+                pointer + ": expected a named path or query parameter");
+        require(parameter.at("required").is_boolean(), pointer + "/required: expected a boolean");
+        const bool required = parameter.at("required").get<bool>();
+        require(!selected.contains({placement, name}), pointer + ": duplicate parameter");
+        if (placement == "path")
+            require(required && pathVariables.erase(name) == 1, pointer + ": path parameter must match the template and be required");
+        auto type = takeArgument(types, member(parameter, "argument", pointer), pointer + "/argument");
+        if (!required) {
+            require(type.starts_with("Optional<") && type.ends_with('>'),
+                    pointer + ": an omittable query parameter needs an Optional argument");
+            type = type.substr(9, type.size() - 10);
+        }
+        selected[{placement, name}] = {{"name", name}, {"in", placement}, {"required", required},
+                                          {"schema", Schemas::parameter(type, pointer)}};
+    }
+    require(pathVariables.empty(), location + ": missing parameter for path template");
+    for (auto& [_, parameter] : selected)
+        operation["parameters"].push_back(std::move(parameter));
+}
+
+Json responses(const Json& route, const std::string& returnType, const std::string& verb,
+               Schemas& schemas, const std::string& location) {
+    const auto success = member(route, "successStatus", location);
+    const auto& authored = route.at("responses");
+    const auto pointer = location + "/responses";
+    require(success.size() == 3 && success.front() == '2' && authored.is_object() &&
+                authored.size() <= 32 && authored.contains(success),
+            pointer + ": expected an explicit 2xx success response among up to 32 statuses");
+    Json output = Json::object();
+    for (auto item = authored.begin(); item != authored.end(); ++item) {
+        const auto& status = item.key();
+        const auto at = pointer + "/" + status;
+        require(status.size() == 3 && status.front() >= '2' && status.front() <= '5' &&
+                    status.find_first_not_of("0123456789") == std::string::npos,
+                pointer + ": unsupported HTTP response status");
+        const auto& value = item.value();
+        tools::exactObject(value, {}, {"mediaType", "type"}, at);
+        const bool typed = value.contains("type");
+        require(typed == value.contains("mediaType"), at + ": body requires both type and mediaType");
+        Json response{{"description", "HTTP " + status}};
+        if (typed) {
+            require(verb != "head" && status != "204" && status != "205" && status != "304",
+                    at + ": this response cannot carry a body");
+            const auto type = member(value, "type", at);
+            require(status != success || type == returnType, at + ": success schema differs from the checked return type");
+            response["content"] = content(value, type, schemas, at + "/type");
+        } else {
+            require(status != success || returnType == "void", at + ": checked return type requires a success body");
+        }
+        output[status] = std::move(response);
+    }
+    return output;
+}
+
+}
+
+Json exportDocument(const Json& contract, const Json& model) {
+    require(model.at("protocol") == "pipelang.native-model-manifest.v2", ": unsupported checked model manifest");
+    tools::exactObject(contract, {"protocol", "service", "routes"}, {}, "/");
+    require(contract.at("protocol") == "pipelang.openapi-contract.v1", "/protocol: unsupported route contract");
+    const auto& service = contract.at("service");
+    tools::exactObject(service, {"symbol", "title", "version"}, {}, "/service");
+    const auto& checked = owner(model, member(service, "symbol", "/service"));
+    const auto& routes = contract.at("routes");
+    require(routes.is_array() && !routes.empty() && routes.size() <= 128, "/routes: expected 1–128 selected routes");
+
+    Schemas schemas(model);
+    Json paths = Json::object();
+    std::map<std::string, std::pair<std::string, std::string>> shapes;
+    std::map<std::string, std::string> operations;
+    bool mutualTls = false;
+    for (std::size_t index = 0; index < routes.size(); ++index) {
+        const auto& route = routes[index];
+        const auto location = "/routes/" + std::to_string(index);
+        tools::exactObject(route, {"handler", "method", "path", "security", "parameters", "successStatus", "responses"},
+                           {"body"}, location);
+        const auto name = member(route, "handler", location);
+        const auto path = member(route, "path", location);
+        const auto verb = member(route, "method", location);
+        const auto security = member(route, "security", location);
+        const auto pattern = parsePath(path, location + "/path");
+        static const std::set<std::string> methods{"get", "head", "options", "post", "put", "patch", "delete", "trace"};
+        require(methods.contains(verb), location + "/method: unsupported HTTP method");
+        require(security == "anonymous" || security == "mutualTLS", location + "/security: unsupported authentication policy");
+        const auto [prior, inserted] = shapes.try_emplace(pattern.shape, path, location);
+        require(inserted || prior->second.first == path, location + "/path: equivalent template at " + prior->second.second);
+        const auto [previous, unique] = operations.try_emplace(name, location);
+        require(!paths.contains(path) || !paths.at(path).contains(verb),
+                location + ": conflicting route " + verb + " " + path);
+        require(unique, location + "/handler: operation already selected at " + previous->second);
+
+        const auto& method = handler(checked, name, location + "/handler");
+        std::map<std::string, std::string> types;
+        for (const auto& parameter : method.at("parameters"))
+            types.emplace(parameter.at("name").get<std::string>(), parameter.at("type").get<std::string>());
+        Json operation{{"operationId", name}, {"security", Json::array()}};
+        if (security == "mutualTLS") {
+            mutualTls = true;
+            operation["security"].push_back({{"mutualTLS", Json::array()}});
+        }
+        addParameters(operation, route, types, pattern.parameters, location + "/parameters");
+        if (route.contains("body")) {
+            const auto pointer = location + "/body";
+            require(verb == "post" || verb == "put" || verb == "patch", pointer + ": unsupported request body method");
+            const auto& body = route.at("body");
+            tools::exactObject(body, {"argument", "mediaType"}, {}, pointer);
+            const auto type = takeArgument(types, member(body, "argument", pointer), pointer + "/argument");
+            operation["requestBody"] = {{"required", true}, {"content", content(body, type, schemas, pointer)}};
+        }
+        require(types.empty(), location + ": checked handler has unmapped parameters");
+        operation["responses"] = responses(route, method.at("returnType").get<std::string>(), verb, schemas, location);
+        paths[path][verb] = std::move(operation);
+    }
+
+    Json document{
+        {"openapi", specificationVersion},
+        {"info", {{"title", member(service, "title", "/service")}, {"version", member(service, "version", "/service")}}},
+        {"paths", std::move(paths)},
+    };
+    if (!schemas.components().empty())
+        document["components"]["schemas"] = schemas.components();
+    if (mutualTls)
+        document["components"]["securitySchemes"]["mutualTLS"] = {{"type", "mutualTLS"}};
+    return document;
+}
+
+}

@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+/// <summary>Editable information about a widget.</summary>
+public Record WidgetDetails {
+    public string title;
+    public string? note = null;
+}

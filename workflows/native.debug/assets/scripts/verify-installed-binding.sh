@@ -7,6 +7,7 @@ link_sdk=$2
 llc=$3
 cxx=$4
 proof=$5
+cli="$installed_sdk/$(<"$installed_sdk/bin-directory")/pipelang"
 assets=$(cd "$(dirname "$0")/../installed-binding" && pwd -P)
 
 mkdir -p "$proof/consumer/src" "$proof/provider"
@@ -70,7 +71,7 @@ cat > "$references" <<REFERENCES
 REFERENCES
 link_digest=$(<"$link_sdk/link-sdk.sha256")
 native_digest=$(digest "$manifest")
-base=(/usr/bin/env PATH=/no-compiler "$installed_sdk/bin/pipelang" build
+base=(/usr/bin/env PATH=/no-compiler "$cli" build
     --project-root "$proof/consumer" --project-entry Entry.pipe --source-libraries "$references" --profile release --target linux-x64
     --llc "$llc" --linker /usr/bin/ld --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
 dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$native_digest")
@@ -274,6 +275,6 @@ PIPE
     expect_rejection "blocking-$scope" 'blocking Native.Call is forbidden in async, lock and finally call closures' "${dependency[@]}"
 done
 cp "$proof/reference.pipe" "$source"
-sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
+sha256sum "$cli" "$link_sdk/pipelang-objectc" \
     "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"
 printf '%s\n' 'Installed native binding checks passed, including in-flight cancellation and cleanup.'

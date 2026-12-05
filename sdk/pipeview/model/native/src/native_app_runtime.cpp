@@ -26,6 +26,7 @@
 #include "NativeFileOutput.hpp"
 #include "NativeProcess.hpp"
 #include "NativeTcp.hpp"
+#include "NativeWorkspace.hpp"
 
 #include <array>
 #include <atomic>
@@ -76,6 +77,8 @@ public:
         : scope_(nullptr), budget_(budget), cancellation_(std::move(cancellation))
     {
     }
+
+    NativeWorkspace& workspaces() { return workspaces_; }
 
     ~CleanupStack()
     {
@@ -149,6 +152,7 @@ private:
     CancellationToken cancellation_;
     std::optional<std::deque<Region>> regions_;
     NativeContextOwners contexts_;
+    NativeWorkspace workspaces_;
 };
 
 class InvocationText;
@@ -236,6 +240,8 @@ public:
             return {};
         return strings_.retain(std::move(value));
     }
+
+    NativeTextPool& textPool() { return strings_; }
 
     HostedInput& hostValues() { return hostValues_; }
     SourceTrace* trace() const { return trace_; }
@@ -2366,6 +2372,46 @@ extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, cons
             header.error = frame.textStorage.retainError(result.error());
         }
         std::memcpy(output, &header, sizeof(header));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_workspace(void* opaque, WorkspaceOperation operation,
+    const TextView* path, const TextView* child, const CancellationToken* token, void* output) noexcept
+{
+    struct ResultFields {
+        ResultHeader header;
+        TextView path;
+    };
+    static_assert(sizeof(ResultFields) == sizeof(ResultHeader) + sizeof(TextView));
+
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto& workspaces = frame.cleanup.workspaces();
+        const auto perform = [&]() -> Result<TextView> {
+            if (operation == WorkspaceOperation::Dispose)
+                return workspaces.dispose(borrowText(path));
+
+            auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
+            if (token)
+                cancellation = CancellationToken::combine(std::move(cancellation), *token);
+            if (operation == WorkspaceOperation::Create)
+                return workspaces.create(borrowText(path), cancellation, frame.textStorage.textPool());
+            if (operation == WorkspaceOperation::CreateDirectory)
+                return workspaces.createDirectory(borrowText(path), borrowText(child), cancellation, frame.textStorage.textPool());
+            throw ExecutionFailure("invalid native workspace operation");
+        };
+
+        const auto result = perform();
+        ResultFields fields{{ResultTag::Success, {}}, {}};
+        if (result.is_success()) {
+            fields.path = result.value();
+        } else {
+            fields.header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
+            fields.header.error = frame.textStorage.retainError(result.error());
+        }
+        if (operation == WorkspaceOperation::Dispose)
+            std::memcpy(output, &fields.header, sizeof(fields.header));
+        else
+            std::memcpy(output, &fields, sizeof(fields));
     });
 }
 

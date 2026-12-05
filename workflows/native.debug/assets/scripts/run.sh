@@ -150,6 +150,10 @@ unit stage-native-cmake-package /bin/bash "$assets/scripts/stage-native-cmake-pa
 unit native-standalone-file-input /bin/bash "$assets/scripts/verify-standalone-file-input.sh" \
     "$build" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/standalone-file-input" \
     "$proof/cmake-sdk/$(<"$proof/cmake-sdk/bin-directory")/pipelang"
+unit native-standalone-workspace /bin/bash "$assets/scripts/verify-standalone-workspace.sh" \
+    "$build" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/standalone-workspace" \
+    "$proof/cmake-sdk/$(<"$proof/cmake-sdk/bin-directory")/pipelang" "$proof/process-source-sdk" \
+    "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")"
 unit native-cmake-executable /bin/bash "$assets/scripts/verify-cmake-native-executable.sh" \
     "$(<"$proof/cmake-sdk/package-directory")" "$proof/runtime-sdk" \
     "$PIPELANG_NATIVE_DEBUG_LLC" /usr/bin/ld "$proof/cmake-consumer" "$build/sdk-tools/pipelang-sdk-tool"

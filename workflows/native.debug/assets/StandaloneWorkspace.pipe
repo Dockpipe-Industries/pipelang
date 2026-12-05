@@ -1,0 +1,89 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.StandaloneWorkspace;
+import PipeLang.Processes;
+
+public Class App {
+    private static Result<string,string> Prepare(string workspace, string directory, string helper,
+                                                 string packageInput, string neighbour, string mode, CancellationToken token) {
+        string child = try Workspace.CreateDirectory(workspace, directory, token);
+        try File.WriteBytesAtomic(child + "/state", ByteBuffer.FromUtf8(directory), 16, token);
+        if (directory == "runtime") {
+            var archive = try File.ReadBytes(packageInput, 16384, token);
+            try File.WriteBytesAtomic(child + "/fixture-package.tar.gz", archive, 16384, token);
+        }
+
+        Array<string> arguments = [helper, child, directory, neighbour, mode];
+        var process = Process.Run("/bin/bash", arguments, child, 3000, 256, 256, token);
+        if (process.outcome == ProcessOutcome.Cancelled)
+            return Result<string,string>.Cancelled("fixture child cancelled");
+        if (process.outcome != ProcessOutcome.Exited || process.exitCode != 0 || process.cleanupError != 0 ||
+            process.stdoutTruncated || process.stderrTruncated) {
+            return Result<string,string>.Failure(directory + " child did not finish cleanly: " + process.stderr.DecodeUtf8());
+        }
+
+        var staged = try File.ReadBytes(child + "/state", 16, token);
+        if (staged.DecodeUtf8() != directory || process.stdout.DecodeUtf8() != directory)
+            return Result<string,string>.Failure(directory + " state assertion failed");
+        return Result<string,string>.Success(child);
+    }
+
+    private static Result<int,string> Exercise(string workspace, Array<string> arguments, CancellationToken token) {
+        string mode = arguments.At(1);
+        string helper = arguments.At(2);
+        string packageInput = arguments.At(3);
+        string neighbour = arguments.At(4);
+        string runtime = try Prepare(workspace, "runtime", helper, packageInput, neighbour, mode, token);
+        if (mode == "setup-failure") {
+            var duplicate = try Workspace.CreateDirectory(workspace, "runtime", token);
+            return Result<int,string>.Failure("duplicate directory was created: " + duplicate);
+        }
+
+        string adapter = try Prepare(workspace, "adapter", helper, packageInput, neighbour, mode, token);
+        if (runtime == adapter)
+            return Result<int,string>.Failure("working directory assertion failed");
+        return Result<int,string>.Success(42);
+    }
+
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Length != 5)
+            return Result<int,string>.Failure("expected scratch, mode, helper, package and neighbour");
+
+        string workspace = try Workspace.Create(arguments.At(0), token);
+        var primary = Result<int,string>.Failure("fixture did not run");
+        var cleanup = Result<void,string>.Failure("workspace cleanup did not run");
+        try {
+            primary = Exercise(workspace, arguments, token);
+        } finally {
+            cleanup = Workspace.Dispose(workspace);
+        }
+        if (cleanup.IsFailure) {
+            if (primary.IsFailure)
+                return Result<int,string>.Failure(primary.Error + " | cleanup " + cleanup.Error);
+            if (primary.IsCancelled)
+                return Result<int,string>.Cancelled(primary.Error + " | cleanup " + cleanup.Error);
+            return Result<int,string>.Failure(cleanup.Error);
+        }
+        return primary;
+    }
+}
+
+public model Class CancellationProbe {
+    public CancellationProbe() {}
+
+    public Result<int,string> Run(string scratch, CancellationToken token) {
+        string workspace = try Workspace.Create(scratch, CancellationToken.None);
+        var cleanup = Result<void,string>.Failure("workspace cleanup did not run");
+        var operation = Result<string,string>.Failure("fixture did not run");
+        try {
+            operation = Workspace.CreateDirectory(workspace, "cancelled-child", token);
+        } finally {
+            cleanup = Workspace.Dispose(workspace);
+        }
+
+        if (!cleanup.IsSuccess)
+            return Result<int,string>.Failure(cleanup.Error);
+        if (!operation.IsCancelled || operation.Error != "workspace.cancelled")
+            return Result<int,string>.Failure("workspace setup did not observe cancellation");
+        return Result<int,string>.Success(42);
+    }
+}

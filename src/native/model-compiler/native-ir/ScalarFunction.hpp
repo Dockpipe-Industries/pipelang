@@ -192,6 +192,13 @@ struct FileWriteCall {
     Operand cancellation;
 };
 
+struct WorkspaceCall {
+    native_app_v19::WorkspaceOperation operation;
+    Register result;
+    NativeType resultType;
+    std::vector<Operand> arguments;
+};
+
 struct ProcessCall {
     Register result;
     NativeType resultType;
@@ -552,7 +559,7 @@ struct Instruction {
     using Operation = std::variant<Load, Store, Compare, DirectCall, HostCall, AllocateObject, ReadField, WriteField, TextLiteral, TextCall,
                  ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall, ArrayLiteral,
                  CheckedInteger, UInt32Compute,
-                 FloatingCompute, FloatingCall, ByteLength, ByteCall, FileReadCall, FileWriteCall, ProcessCall, TcpCall, BudgetStep,
+                 FloatingCompute, FloatingCall, ByteLength, ByteCall, FileReadCall, FileWriteCall, WorkspaceCall, ProcessCall, TcpCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
                  BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,
@@ -731,6 +738,7 @@ struct RuntimeScratch {
     bool byteCalls = false;
     std::size_t fileResultWords = 0;
     bool fileWrites = false;
+    std::size_t workspaceResultWords = 0;
     std::size_t processResultWords = 0;
     std::size_t tcpResultWords = 0;
     bool byteFieldWrites = false;
@@ -807,6 +815,8 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
             } else if (const auto* call = std::get_if<FileWriteCall>(&instruction.operation)) {
                 scratch.fileResultWords = std::max(scratch.fileResultWords, valueWords(call->resultType, layouts));
                 scratch.fileWrites = true;
+            } else if (const auto* call = std::get_if<WorkspaceCall>(&instruction.operation)) {
+                scratch.workspaceResultWords = std::max(scratch.workspaceResultWords, valueWords(call->resultType, layouts));
             } else if (const auto* call = std::get_if<ProcessCall>(&instruction.operation)) {
                 scratch.processResultWords = valueWords(call->resultType, layouts);
             } else if (const auto* call = std::get_if<TcpCall>(&instruction.operation)) {

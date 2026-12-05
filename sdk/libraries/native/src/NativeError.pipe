@@ -3,4 +3,5 @@ module PipeLang.Native;
 
 public Record NativeError {
     public int code;
+    public bool enteredProvider;
 }

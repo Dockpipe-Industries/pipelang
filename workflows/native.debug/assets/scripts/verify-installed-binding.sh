@@ -7,6 +7,7 @@ link_sdk=$2
 llc=$3
 cxx=$4
 proof=$5
+cli="$installed_sdk/$(<"$installed_sdk/bin-directory")/pipelang"
 assets=$(cd "$(dirname "$0")/../installed-binding" && pwd -P)
 
 mkdir -p "$proof/consumer/src" "$proof/provider"
@@ -18,9 +19,14 @@ manifest="$proof/provider/native.json"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$installed_sdk/include" \
     -c "$assets/Fixture.cpp" -o "$proof/fixture.o"
 /usr/bin/ar rcs "$archive" "$proof/fixture.o"
-"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror \
-    -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
-/usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
+build_support_archive() {
+    "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror "-DFIXTURE_LOCAL_MARKER=$1" \
+        -c "$assets/FixtureCopy.cpp" -o "$proof/fixture-copy.o"
+    /usr/bin/ar rcs "$support_archive" "$proof/fixture-copy.o"
+}
+
+# A wrong local byte cannot invalidate the correct externally bound marker.
+build_support_archive 2
 
 digest() {
     sha256sum "$1" | cut -d ' ' -f 1
@@ -65,7 +71,7 @@ cat > "$references" <<REFERENCES
 REFERENCES
 link_digest=$(<"$link_sdk/link-sdk.sha256")
 native_digest=$(digest "$manifest")
-base=(/usr/bin/env PATH=/no-compiler "$installed_sdk/bin/pipelang" build
+base=(/usr/bin/env PATH=/no-compiler "$cli" build
     --project-root "$proof/consumer" --project-entry Entry.pipe --source-libraries "$references" --profile release --target linux-x64
     --llc "$llc" --linker /usr/bin/ld --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
 dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$native_digest")
@@ -76,7 +82,11 @@ output=$("$app")
 test "$output" = 0
 cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
-output=$("$proof/cancel" --cancel-body-after-ms=150)
+mkfifo "$proof/cancel-ready"
+output=$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")
+test "$output" = 0
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelAfterSuccess --output "$proof/discard"
+output=$("$proof/discard" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")
 test "$output" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
 output=$("$proof/async" --require-two-suspensions)
@@ -151,11 +161,71 @@ write_manifest "$abi" linux-x64 fixture
 expect_rejection missing-signature 'pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 
+# A correct local byte cannot hide an invalid externally bound marker.
+cp "$support_archive" "$proof/support-reference.a"
+build_support_archive 1
+bad_include="$proof/wrong-marker-include"
+mkdir -p "$bad_include/pipelang/native"
+sed 's/v1_##operation = 1/v1_##operation = 2/' "$installed_sdk/include/pipelang/native/dependency_v1.h" \
+    > "$bad_include/pipelang/native/dependency_v1.h"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$bad_include" \
+    -c "$assets/Fixture.cpp" -o "$proof/wrong-marker.o"
+rm "$archive"
+/usr/bin/ar rcs "$archive" "$proof/wrong-marker.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection wrong-marker 'invalid linked native dependency ABI marker: pipelang_dependency_signature_v1_fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+mv "$proof/support-reference.a" "$support_archive"
+
 cp "$proof/reference.a" "$archive"
 cp "$proof/reference.json" "$manifest"
 cp "$source" "$proof/reference.pipe"
 sed -i 's/Native.Call("fixture", NativePacket(42, binary)/Native.Call("fixture", 42/' "$source"
 expect_rejection source-signature 'got int' "${dependency[@]}"
+cat > "$source" <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    private static int Read(int remaining, CancellationToken token) {
+        var slots = FixedArray<int,502>.Create(1);
+        if (remaining == 0) {
+            var available = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, token).IsSuccess;
+            if (available)
+                return slots.At(0);
+            return 0;
+        }
+        return Read(remaining - 1, token) + slots.At(0);
+    }
+
+    public static int Run() {
+        return Read(1, CancellationToken.None);
+    }
+}
+PIPE
+cp "$source" "$proof/recursive-dependency.pipe"
+expect_rejection recursive-dependency 'native recursive call chain exceeds the stack storage limit' "${dependency[@]}"
+sed -i 's/Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, token).IsSuccess/token.IsCancellationRequested/' "$source"
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$proof/recursive-control"
+
+# The optimized call has no linked provider and needs no linked marker.
+cat > "$source" <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    public static int Run() {
+        if (false) {
+            var unreachable = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+            if (!unreachable.IsSuccess)
+                return 1;
+        }
+        return 0;
+    }
+}
+PIPE
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$proof/unreachable"
+test "$("$proof/unreachable")" = 0
 cp "$proof/reference.pipe" "$source"
 # The call site's nonblocking claim must match the pinned manifest.
 jq 'del(.nonblocking_operations)' "$proof/reference.json" > "$manifest"
@@ -205,6 +275,6 @@ PIPE
     expect_rejection "blocking-$scope" 'blocking Native.Call is forbidden in async, lock and finally call closures' "${dependency[@]}"
 done
 cp "$proof/reference.pipe" "$source"
-sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
+sha256sum "$cli" "$link_sdk/pipelang-objectc" \
     "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"
 printf '%s\n' 'Installed native binding checks passed, including in-flight cancellation and cleanup.'

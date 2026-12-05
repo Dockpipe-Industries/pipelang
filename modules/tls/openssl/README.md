@@ -173,7 +173,7 @@ The optional catalog consumer is an ordinary PipeLang executable. It binds an
 ephemeral IPv4 loopback port, serves two fixed HTTP paths, and writes TLS
 records from bounded slices. Its private test workspaces use synthetic
 credentials. The pinned MCP replay DockPipe CLI runs with the fixture CA as
-its only trust input and no client credentials. The driver checks:
+its only trust input and no client credentials. The driver checks three outcomes.
 
 - The CLI fetches both catalog and archive and installs exactly the pinned
   archive bytes into the private package store.
@@ -184,7 +184,7 @@ its only trust input and no client credentials. The driver checks:
   installs leave no published archive in their stores.
 
 Run the SDK build and installed handoff with the absolute pinned tool and
-artifact paths. Use a fresh proof location outside the checkout:
+artifact paths. Use a fresh proof location outside the checkout.
 
 ```sh
 "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
@@ -206,3 +206,32 @@ Supply the published DockPipe build from the repository lock for
 against the consumer pins from [PipeServe PR #18](https://github.com/Dockpipe-Industries/pipeserve/pull/18).
 The separate MCP adapter and its missing-certificate check remain in the
 [pinned acceptance harness](https://github.com/Dockpipe-Industries/dockpipe-mcp/blob/658fc0bb46310b4a6f9ab809d8ae5a9e80a29227/workflows/acceptance/assets/scripts/adapter_contract.py).
+
+The 2026-12-05 Linux x64 proof used PipeLang implementation
+`a42f56ac61e12b03cf654c63b9aa0294324416ff` on dev
+`f99d30a115a70b4dc8c6142790f69d96bf84f986`, GCC 11.4.0, LLVM 15.0.7 and
+GNU ld 2.38. The repository build and check workflows completed. The
+installed handoff passed the catalog cases and existing deadline, cancellation,
+ownership and mTLS cases. The catalog binary's dependency manifest includes the
+installed TLS provider and excludes the separate handoff test witnesses.
+The installed C++ provider workflow also passed normal and ASan/UBSan checks
+using the socket-enabled OpenSSL 3.5.10 pins in the provider table above.
+Both listeners refused classical-only TLS 1.3 and TLS 1.2 under the
+required-hybrid policy.
+
+| Proof artifact | SHA-256 |
+| --- | --- |
+| Installed PipeLang SDK manifest | `0ab5da86287fb62b3e5e7452e4ac5891769d0d434ad11643f3f62af0c07521fa` |
+| Installed direct-native link SDK manifest | `3299a3a0010c26644a93cd4bef6dcb8c79df02948f4cd091d8ae53351bed3e7f` |
+| Catalog native dependency manifest | `036754b5e1937275be16ef2f67a5fbed0e40085da29835c1706648f0e877fa9c` |
+| Direct-native catalog executable | `112f0c5252f2adf47e08ddfed4fd0f58655547f17a36cfe0e2d03ba1f64ea4fd` |
+| DockPipe 0.6.33 Linux x64 workflow-runner archive | `155388633f1f8ee31512a837555dfe8db445d4f8694adc38d9cc62820e40cafb` |
+| MCP replay DockPipe REST CLI (dev+`1aaf129c1417`) | `91616ab3d23c1243d29a125989191530bf6e498f3b2a038d159d7b3d5acf4cad` |
+| MCP replay direct adapter | `baef323edf7a817b5be87ee30384dd0ba38b632758dd319f0bea6274fa3acee0` |
+| MCP workflow archive, 680,237 bytes | `60797faa4dd1e3b12636d4d50d4bf076a591521e6278ccca2455ffee8d963bc5` |
+
+The pinned MCP replay at `658fc0bb46310b4a6f9ab809d8ae5a9e80a29227`
+used this native catalog for package installation. The separate adapter refused
+a client without a certificate, and all 129 installed tool descriptors matched
+the pinned baseline. Hosted CI, the full default test workflow, the optional
+Chromium replay and release qualification are separate gates.

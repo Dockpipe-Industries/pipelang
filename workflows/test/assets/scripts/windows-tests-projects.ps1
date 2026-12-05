@@ -29,6 +29,17 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'native-nu
 $projectProof = Join-Path $proof 'project'
 Invoke-Unit 'project-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @('--project-fixture', $sdk, $projectProof)
 Compile-SelectedFixture 'project' (Join-Path $projectProof 'main.cpp') (Join-Path $projectProof 'generated') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
+if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'project') {
+    $documentationProof = Join-Path $proof 'documentation'
+    $documentationConsumer = Join-Path $proof 'documentation-consumer'
+    Invoke-Unit 'documentation-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @(
+        '--documentation-fixture', $sdk, $documentationProof)
+    Invoke-Unit 'documentation-consumer-configure' $tools.cmake @('-S', (Join-Path $script:SourceRoot 'tests/documentation'),
+        '-B', $documentationConsumer, '-G', 'Ninja', "-DCMAKE_PREFIX_PATH=$sdk",
+        "-DPipeLangModel_CXX_RESOURCE_PROFILE=$script:CxxResourceProfile", "-DCMAKE_CXX_COMPILER=$($tools.cxx)", '-DCMAKE_BUILD_TYPE=Release')
+    Invoke-Unit 'documentation-consumer-build' $tools.cmake @('--build', $documentationConsumer, '--parallel', '1')
+    Invoke-Unit 'documentation-consumer-run' (Join-Path $documentationConsumer 'documentation_consumer.exe') @($documentationProof) -Timeout 3
+}
 if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-project') {
     $script:executedFixtures += 'compiled-project'
     $compiledProject = Join-Path $proof 'compiled-project'
@@ -63,4 +74,9 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
     foreach ($executable in @('consumer', 'types_consumer', 'compiled_peer')) {
         Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @() -Timeout 3
     }
+}
+if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'project') {
+    Invoke-Unit 'openapi-installed-consumer' $tools.cmake @(
+        "-DSOURCE=$((Get-Location).Path)", "-DPROOF=$(Join-Path $proof 'openapi')",
+        "-DSDK=$sdk", "-DHOST_CXX=$($tools.cxx)", '-P', (Join-Path $PSScriptRoot 'openapi-smoke.cmake'))
 }

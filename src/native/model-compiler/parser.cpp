@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "syntax.hpp"
+#include "DocumentationTarget.hpp"
 #include "CInteropSyntax.hpp"
 
 #include <cctype>
@@ -89,6 +90,25 @@ public:
         if (!atEnd())
             fail("expected one identifier");
         return result;
+    }
+    DocumentationTarget documentationTarget() {
+        DocumentationTarget target;
+        target.name = qualifiedName();
+        target.typeParameters = typeParameters();
+        if (take("(")) {
+            target.parameters.emplace();
+            if (!is(")")) {
+                do {
+                    if (target.parameters->size() == parameterLimit_)
+                        fail("documentation reference parameter limit exceeded");
+                    target.parameters->push_back(type());
+                } while (take(","));
+            }
+            expect(")");
+        }
+        if (!atEnd())
+            fail("unexpected token in documentation reference");
+        return target;
     }
     Program moduleHeader() {
         Program result;
@@ -215,6 +235,7 @@ public:
     Program program() {
         auto result = moduleHeader();
         while (!atEnd()) {
+            const auto startOffset = current().start;
             expect("public");
             if (is("composition")) {
                 if (!projectSyntax_)
@@ -226,6 +247,7 @@ public:
                 continue;
             }
             Declaration declaration;
+            declaration.startOffset = startOffset;
             declaration.offset = current().start;
             if (projectSyntax_ && take("json")) {
                 expect("(");
@@ -248,6 +270,7 @@ public:
                 fail("model modifier requires Class");
             if (declaration.sourceInterface && declaration.kind != "Interface")
                 fail("source modifier requires Interface");
+            declaration.nameOffset = current().start;
             declaration.name = identifier();
             declaration.module = result.module;
             declaration.typeParameters = typeParameters();
@@ -261,6 +284,7 @@ public:
             expect("{");
             if (declaration.kind == "Enum") {
                 do {
+                    declaration.enumValueOffsets.push_back(current().start);
                     declaration.values.push_back(identifier());
                 } while (take(",") && !is("}"));
             } else {
@@ -272,6 +296,7 @@ public:
                 }
             }
             expect("}");
+            declaration.endOffset = tokens_.at(position_ - 1).end;
             if (budgetExceeded(result.declarations.size(), result.compositions.size(),
                                resourceBudget().declarations - 1))
                 fail("declaration resource budget exceeded; configure declarations");
@@ -467,12 +492,15 @@ private:
             if (declaration.kind != "Class" || !declaration.typeParameters.empty())
                 fail("const declarations require a nongeneric class");
             auto constantType = type();
+            const auto nameOffset = current().start;
             const auto name = identifier();
             expect("=");
             auto initializer = expression();
             expect(";");
             declaration.constants.push_back({std::move(constantType), name, visible, offset,
                 std::move(initializer), protectedMember, declaration.name});
+            declaration.constants.back().nameOffset = nameOffset;
+            declaration.constants.back().endOffset = tokens_.at(position_ - 1).end;
             return;
         }
         const bool staticMethod = take("static");
@@ -520,6 +548,8 @@ private:
             expect(";");
             declaration.fields.push_back({method.result, method.name, visible, offset, initializer, protectedMember, {}});
             declaration.fields.back().jsonWireName = std::move(jsonWireName);
+            declaration.fields.back().nameOffset = method.nameOffset;
+            declaration.fields.back().endOffset = tokens_.at(position_ - 1).end;
             return;
         }
         if (!is(")")) {
@@ -993,6 +1023,15 @@ Program parseGeneratedJsonCodec(const std::string& source) {
     return parseWithLimits(source, true, 32, true, jsonCodecMemberLimit, jsonCodecTypeNestingLimit);
 }
 
+DocumentationTarget parseDocumentationTarget(const std::string& spelling) {
+    auto lexical = native::lex(spelling, native::NumericSyntax::Binary64, 512);
+    if (lexical.failure)
+        throw Diagnostic(lexical.failure->message, lexical.failure->start);
+    if (spelling.find("//") != std::string::npos)
+        throw Diagnostic("comments are not allowed in documentation references", 0);
+    return Parser(std::move(lexical.tokens), true, 32, true).documentationTarget();
+}
+
 CInteropSource parseCInterop(const std::string& source) {
     constexpr std::size_t maximumTokens = 8192;
     auto lexed = native::lex(source, native::NumericSyntax::Binary64, maximumTokens);
@@ -1016,10 +1055,11 @@ std::string moduleIdentityFromStem(const std::string& stem) {
     }
 }
 
-Program parseModuleHeader(const std::string& source) {
+Program parseModuleHeader(const std::string& source, native::LexicalExtent extent) {
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("indexed source input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens);
+    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens,
+                             false, extent);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)

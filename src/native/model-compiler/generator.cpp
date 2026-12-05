@@ -3638,7 +3638,7 @@ nlohmann::json manifest(const Program& program, const std::string& nameSpace) {
                 const auto& base = *findType(program, ancestor);
                 for (const auto& field : fields(base.fields, true))
                     publicFields.push_back(field);
-                for (const auto& inherited : methods(base)) {
+                for (auto& inherited : methods(base)) {
                     const bool present = std::any_of(publicMethods.begin(), publicMethods.end(), [&](const auto& method) {
                         if (method.at("name") != inherited.at("name") || method.at("parameters").size() != inherited.at("parameters").size())
                             return false;
@@ -3648,8 +3648,11 @@ nlohmann::json manifest(const Program& program, const std::string& nameSpace) {
                         }
                         return true;
                     });
-                    if (!present)
-                        publicMethods.push_back(inherited);
+                    if (!present) {
+                        if (program.projectEnabled)
+                            inherited["declaringType"] = base.sourceName;
+                        publicMethods.push_back(std::move(inherited));
+                    }
                 }
             }
             auto constructors = nlohmann::json::array();

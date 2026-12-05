@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+/// <summary>A small widget API for contract verification.</summary>
+public model Class WidgetApi {
+    /// <summary>Replace the editable details of an existing widget.</summary>
+    /// <remarks>Clients present a trusted certificate whose identity has a service access grant.</remarks>
+    /// <param name="id">The widget identifier.</param>
+    /// <param name="expand">Whether to request expanded output.</param>
+    /// <param name="details">The replacement details.</param>
+    /// <returns>The widget after replacement.</returns>
+    /// <example>
+    /// {
+    ///   "request": {"title": "Replacement widget", "note": null},
+    ///   "responses": {
+    ///     "200": {"id": 7, "expanded": true, "details": {"title": "Replacement widget", "note": null}},
+    ///     "404": {"message": "Widget does not exist."}
+    ///   }
+    /// }
+    /// </example>
+    public pure Widget UpdateWidget(int id, bool? expand, WidgetDetails details)
+        => new Widget { id = id, expanded = expand.HasValue ? expand.Value : false, details = details };
+
+    public pure bool Maintenance() => false;
+}

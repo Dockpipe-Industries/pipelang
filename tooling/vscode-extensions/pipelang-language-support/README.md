@@ -1,18 +1,15 @@
-# Editor tooling status — 2026-10-31
-
-The extension source and Node tests remain. Run `node extension.test.js` in this
-directory; no npm install is required. The old Python packaging/publication
-workflows and unused VSCE dependency tree were retired. Marketplace delivery
-requires a separately qualified native packaging path. Configure diagnostics to
-use the installed C++ `pipelang` executable.
-
 # PipeLang Language Support
 
-This extension owns `.pipe` language configuration, syntax highlighting, snippets,
-keyword completion and diagnostics from the standalone `pipelang check` command.
-Set `pipelang.executablePath` to select an installed compiler explicitly. Compiler
-requests use unsaved document text, cancel stale requests and respect configurable
-time/output budgets. Missing compilers do not produce invented diagnostics.
+The extension provides PipeLang syntax highlighting, snippets, and a shared
+language server for compiler-backed diagnostics, navigation, hover and signature
+help. In a trusted workspace, set `pipelang.modelCompilerPath` to the installed
+`pipelang-modelc` and `pipelang.sourceRoots` to the directories containing your
+project and dependency sources. The server uses unsaved document text, cancels
+stale requests and respects the configured time and output limits.
+
+Run `npm test` in this directory for the extension and server tests. Use the
+[editor workflow](../../../workflows/editor/README.md) to verify editor requests
+with an installed SDK.
 
 Dockpipe's workflow/package authoring extension is separately owned by Dockpipe.
 

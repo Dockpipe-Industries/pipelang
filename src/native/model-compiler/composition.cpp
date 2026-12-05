@@ -1386,8 +1386,12 @@ private:
             }
             std::vector<Method> methods;
             methods.reserve(effective.size());
-            for (const auto* method : effective)
-                methods.push_back(cloneMethod(*method));
+            for (const auto* method : effective) {
+                auto flattened = cloneMethod(*method);
+                if (flattened.sourceInterfaceOwner.empty())
+                    flattened.sourceInterfaceOwner = owner.name;
+                methods.push_back(std::move(flattened));
+            }
             owner.methods = std::move(methods);
             owner.interfaces = std::move(closure);
             depths[owner.name] = depth;
@@ -1780,9 +1784,12 @@ CheckedProgram CheckedProgram::complete(Program program, bool enableObjects,
 }
 
 CheckedProgram CheckedProgram::project(const std::vector<ModuleSource>& modules,
-                                       const std::string& entry, bool activeHostNumericEnvironment)
+                                       const std::string& entry, bool activeHostNumericEnvironment,
+                                       const std::function<void(const Program&)>& observeLinked)
 {
     auto program = linkModules(modules, entry, true, true);
+    if (observeLinked)
+        observeLinked(program);
     program.activeHostNumericEnvironment = activeHostNumericEnvironment;
 
     std::vector<std::string> modelExports;

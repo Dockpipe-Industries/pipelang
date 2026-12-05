@@ -21,15 +21,23 @@ struct LexicalFailure {
     std::size_t end;
 };
 
+struct CommentSpan {
+    std::size_t start;
+    std::size_t end;
+};
+
 struct LexResult {
     std::vector<Token> tokens;
     std::optional<LexicalFailure> failure;
+    std::vector<CommentSpan> documentation = {};
 };
 
 enum class NumericSyntax { Legacy, Binary64 };
+enum class LexicalExtent { EntireSource, ModuleHeader };
 
 LexResult lex(const std::string& source);
 LexResult lex(const std::string& source, NumericSyntax numericSyntax);
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens);
+LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
+              bool retainDocumentation = false, LexicalExtent extent = LexicalExtent::EntireSource);
 
 }

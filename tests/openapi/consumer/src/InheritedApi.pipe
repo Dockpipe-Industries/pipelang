@@ -1,0 +1,4 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+public Class InheritedApi : BaseApi {}

@@ -3,6 +3,7 @@
 #include "../../src/native/sdk-tools/source_set.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
 #include "ProjectTests.hpp"
+#include "DocumentationTests.hpp"
 #include "BuildTimestamp.h"
 #include "NativeNumericExportTests.hpp"
 #include "CompiledProjectTests.hpp"
@@ -775,6 +776,10 @@ int main(int argc, char** argv) {
         }
         if (argc == 4 && std::string(argv[1]) == "--source-library-contracts") {
             sourceLibraryContracts(argv[2], argv[3]);
+            return 0;
+        }
+        if (argc == 4 && std::string(argv[1]) == "--documentation-fixture") {
+            documentationContracts(argv[2], argv[3]);
             return 0;
         }
         if (argc == 4 && std::string(argv[1]) == "--project-fixture") {

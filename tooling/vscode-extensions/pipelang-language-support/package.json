@@ -1,7 +1,7 @@
 {
   "name": "pipelang-language-support",
   "displayName": "PipeLang Language Support",
-  "description": "PipeLang syntax, snippets, keyword completion and standalone compiler diagnostics.",
+  "description": "PipeLang syntax and compiler-backed LSP diagnostics, inferred-type hover, completion and definitions.",
   "version": "0.0.1",
   "publisher": "dockpipe",
   "repository": {
@@ -25,6 +25,13 @@
   ],
   "files": [
     "extension.js",
+    "language-server.js",
+    "language-client.js",
+    "semantic-navigation.js",
+    "semantic-features.js",
+    "compiler-service.js",
+    "protocol.js",
+    "source-project.js",
     "images/**",
     "language-configuration.json",
     "syntaxes/**",
@@ -73,24 +80,49 @@
         "pipelang.executablePath": {
           "type": "string",
           "default": "",
-          "description": "Explicit standalone PipeLang executable; defaults to the installed pipelang command."
+          "description": "Legacy configuration-compiler path; ordinary-model LSP uses pipelang.modelCompilerPath."
         },
         "pipelang.diagnostics.timeoutMs": {
           "type": "integer",
           "default": 10000,
           "minimum": 100,
-          "description": "Maximum compiler diagnostic request duration in milliseconds."
+          "description": "Maximum compiler diagnostic request duration in milliseconds.",
+          "maximum": 60000
         },
         "pipelang.diagnostics.maxOutputBytes": {
           "type": "integer",
           "default": 4194304,
           "minimum": 1024,
-          "description": "Maximum stdout/stderr bytes buffered for each compiler diagnostic request."
+          "description": "Maximum stdout/stderr bytes buffered for each compiler diagnostic request.",
+          "maximum": 4194304
+        },
+        "pipelang.modelCompilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Explicit installed pipelang-modelc executable for the language server. Defaults to pipelang-modelc on PATH.",
+          "scope": "machine-overridable"
+        },
+        "pipelang.sourceRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Canonical absolute source directories, such as the project src and installed SDK source libraries. Only the entry module and transitive imports are analyzed. Empty means the current document only.",
+          "scope": "resource"
         }
       }
     }
   },
   "scripts": {
-    "test": "node extension.test.js"
+    "test": "node extension.test.js && node extension-lifecycle.test.js && node language-server.test.js && node language-client.test.js",
+    "test:compiler": "node language-server.real.test.js",
+    "benchmark": "node language-server.bench.js"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and snippets are available. Compiler processes run only in trusted workspaces."
+    }
   }
 }

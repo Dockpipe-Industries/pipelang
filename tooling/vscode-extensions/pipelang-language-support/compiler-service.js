@@ -1,0 +1,163 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+const childProcess = require("child_process");
+const path = require("path");
+const { collectSources, sourceOffset, createSourceIndex } = require("./source-project");
+
+function normalizeAnalysis(result, modules, document, expectedProtocol = "pipelang.native-model-analysis.v1") {
+  if (!result || result.protocol !== expectedProtocol || !Array.isArray(result.diagnostics))
+    throw new Error(`Compiler does not support ${expectedProtocol}`);
+
+  const byPath = new Map(modules.map((item) => [item.path, item]));
+  const byName = new Map();
+  for (const item of modules) {
+    if (!byName.has(item.name))
+      byName.set(item.name, item);
+  }
+  const coordinates = new Map(modules.map((item) => [item.path, createSourceIndex(item.source)]));
+  const emptyCoordinates = createSourceIndex("");
+  const moduleFor = (item) => byPath.get(item.path) || byName.get(item.module);
+  const coordinatesFor = (item) => coordinates.get(moduleFor(item)?.path) || emptyCoordinates;
+  const fileFor = (item) => moduleFor(item)?.fileName || document.fileName;
+  const locationFor = (item) => ({ file: fileFor(item), ...coordinatesFor(item).range(item.offset, item.length) });
+  const symbols = (result.symbols || []).map((item) => {
+    const file = fileFor(item);
+    const symbol = { ...item, isDeclaration: item.declaration === true,
+      range: { file, ...coordinatesFor(item).range(item.offset, item.length) } };
+    if (Number.isSafeInteger(item.scope_start)
+      && Number.isSafeInteger(item.scope_end))
+      symbol.scope = coordinatesFor(item).range(item.scope_start, item.scope_end - item.scope_start);
+
+    if (Number.isSafeInteger(item.declaration_offset)) {
+      const target = modules.find((module) => module.path === (item.declaration_path || item.path)) || moduleFor(item);
+      symbol.definition = { file: target?.fileName || file, ...(coordinates.get(target?.path) || emptyCoordinates).range(item.declaration_offset, Buffer.byteLength(item.name, "utf8")) };
+    } else if (item.declaration === true) {
+      symbol.definition = symbol.range;
+    }
+    if (item.type_definition)
+      symbol.typeDefinition = locationFor(item.type_definition);
+    if (item.definition)
+      symbol.definition = locationFor(item.definition);
+    return symbol;
+  });
+  const diagnostics = result.diagnostics.map((item) => {
+    const file = fileFor(item);
+    return { code: item.code, severity: 1, source: "PipeLang", message: String(item.message), file,
+      range: coordinatesFor(item).range(item.offset || 0, item.length || 1) };
+  });
+  const methods = (result.methods || []).map((item) => ({ ...item, range: locationFor(item),
+    extent: Number.isSafeInteger(item.end_offset) ? coordinatesFor(item).range(item.offset, item.end_offset - item.offset) : undefined,
+    implementations: (item.implementations || []).map((target) => ({ ...target, range: locationFor(target) })) }));
+  const types = (result.types || []).map((item) => ({ ...item, range: locationFor(item) }));
+  const calls = (result.calls || []).map((item) => ({ ...item, range: locationFor(item),
+    definition: item.definition ? { ...item.definition, range: locationFor(item.definition) } : undefined,
+    arguments: (item.arguments || []).map((argument) => coordinatesFor(item).range(argument.offset, argument.length)),
+    openParen: Number.isSafeInteger(item.open_paren) ? coordinatesFor(item).position(item.open_paren) : undefined,
+    closeParen: Number.isSafeInteger(item.close_paren) ? coordinatesFor(item).position(item.close_paren) : undefined }));
+  return { symbols, diagnostics, methods, types, calls,
+    sources: modules.map((item) => ({ fileName: item.fileName, text: item.source })) };
+}
+
+function compilerRequest(request, document, settings, signal, execute, deadline) {
+  const input = JSON.stringify(request);
+  if (Buffer.byteLength(input, "utf8") > 4194304)
+    throw new Error("PipeLang compiler input exceeds its 4 MiB limit");
+  if (signal.aborted)
+    throw new Error("PipeLang analysis cancelled");
+
+  const remaining = deadline - Date.now();
+  if (remaining <= 0)
+    throw new Error("PipeLang analysis time limit exceeded");
+
+  return new Promise((resolve, reject) => {
+    const child = execute(settings.executablePath, [],
+      { cwd: path.dirname(document.fileName), shell: false, windowsHide: true,
+        timeout: remaining, maxBuffer: settings.maxOutputBytes, signal },
+      (error, stdout) => {
+        if (error && (error.killed || error.name === "AbortError" || !Number.isInteger(error.code))) {
+          reject(error);
+          return;
+        }
+
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (failure) {
+          reject(failure);
+        }
+      });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input, "utf8");
+  });
+}
+
+async function compile(document, settings, signal, execute = childProcess.execFile) {
+  const deadline = Date.now() + settings.timeoutMs;
+  const discovered = await collectSources(document, settings.sourceRoots, document.overlays, signal);
+  const allModules = discovered.map((item, index) => ({ ...item,
+    fileName: item.path, path: `sources/${index}/${path.basename(item.path)}` }));
+  const sources = allModules.map(({ fileName, ...item }) => item);
+  const index = await compilerRequest({ protocol: "pipelang.native-model-index.v1", sources }, document, settings, signal, execute, deadline);
+  if (index.protocol !== "pipelang.native-model-index.v1" || !Array.isArray(index.diagnostics))
+    throw new Error("Compiler does not support pipelang.native-model-index.v1");
+  if (!index.ok)
+    return normalizeAnalysis(index, allModules, document, "pipelang.native-model-index.v1");
+
+  if (!Array.isArray(index.fragments))
+    throw new Error("Compiler source index omitted fragments");
+
+  const indexed = new Map(index.fragments.map((item) => [item.path, item]));
+  const entrySource = allModules.find((item) => item.fileName === document.fileName);
+  const entry = indexed.get(entrySource?.path)?.name;
+  if (!entry)
+    throw new Error("Compiler source index omitted the entry document");
+
+  const byName = new Map();
+  for (const fragment of index.fragments) {
+    if (!byName.has(fragment.name))
+      byName.set(fragment.name, []);
+    byName.get(fragment.name).push(fragment);
+  }
+
+  // This graph contains only compiler-supplied module/import identities.
+  const closure = new Set([entry]);
+  const queue = [...closure];
+  for (let cursor = 0; cursor < queue.length; ++cursor) {
+    for (const fragment of byName.get(queue[cursor]) || []) {
+      for (const imported of fragment.imports) {
+        if (closure.has(imported))
+          continue;
+        closure.add(imported);
+        queue.push(imported);
+      }
+    }
+  }
+
+  const modules = allModules.filter((item) => closure.has(indexed.get(item.path)?.name))
+    .map((item) => ({ ...item, name: indexed.get(item.path).name }));
+  const response = await compilerRequest({ protocol: "pipelang.native-model-analysis.v1",
+    modules: modules.map(({ fileName, ...item }) => item), entry }, document, settings, signal, execute, deadline);
+  return normalizeAnalysis(response, modules, document);
+}
+
+module.exports = { compile, compilerRequest, normalizeAnalysis };
+
+async function formatDocument(document, settings, signal, options, requestedRange, execute = childProcess.execFile) {
+  const request = { protocol: "pipelang.native-model-format.v1", source: document.text,
+    tab_size: options.tabSize, insert_spaces: options.insertSpaces };
+  if (requestedRange) {
+    request.range_start = sourceOffset(document.text, requestedRange.start);
+    request.range_end = sourceOffset(document.text, requestedRange.end);
+  }
+
+  const result = await compilerRequest(request, document, settings, signal, execute, Date.now() + settings.timeoutMs);
+  if (result.protocol !== request.protocol || !Array.isArray(result.diagnostics))
+    throw new Error("Compiler does not support pipelang.native-model-format.v1");
+  if (!result.ok)
+    throw new Error(result.diagnostics.map((item) => item.message).join("; ") || "Compiler refused formatting");
+  if (!Array.isArray(result.edits))
+    throw new Error("Compiler formatting response omitted edits");
+
+  const coordinates = createSourceIndex(document.text);
+  return result.edits.map((edit) => ({ range: coordinates.range(edit.offset, edit.length), newText: edit.text }));
+}
+
+module.exports.formatDocument = formatDocument;

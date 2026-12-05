@@ -16,6 +16,9 @@ using Json = nlohmann::json;
 using Origin = std::pair<std::string, std::string>;
 using Anchor = std::tuple<std::string, std::string, std::size_t>;
 
+// Each row must fit in the standalone SDK's bounded owned-value query.
+constexpr std::size_t maximumSymbolBytes = 128U << 10;
+
 struct DocumentationSource {
     explicit DocumentationSource(const ModuleSource& fragment)
         : fragment(fragment), imports(parseModuleHeader(fragment.source).imports)
@@ -245,6 +248,7 @@ public:
                      {"documentation", Json::array()}, {"references", Json::array()}};
             for (const auto& [name, type] : symbol.parameters)
                 row["parameters"].push_back({{"name", name}, {"type", type}});
+            const auto before = outputBytes_;
             charge(row);
             try {
                 addDocumentation(row, entry, source);
@@ -252,6 +256,12 @@ public:
                 appendDiagnostic("PLDOC001", diagnostic.what(), entry.origin, diagnostic.offset);
             }
 
+            if (outputBytes_ - before > maximumSymbolBytes) {
+                Diagnostic diagnostic("documentation symbol exceeds the 128 KiB query limit", symbol.start);
+                diagnostic.module = entry.origin.first;
+                diagnostic.path = entry.origin.second;
+                throw diagnostic;
+            }
             rows.push_back(std::move(row));
         }
         return {{"protocol", "pipelang.documentation-graph.v1"}, {"entry", entryModule},

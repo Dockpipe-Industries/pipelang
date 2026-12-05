@@ -10,47 +10,70 @@ public Class DocumentationArtifact {
     }
 
     public Result<DocumentationSnapshot,string> Read(ByteBuffer artifact, CancellationToken token) {
-        List<ByteBuffer> chunks = List<ByteBuffer>.Empty();
-        chunks.Add(artifact);
-        return ReadChunks(chunks, new JsonReadLimits {}, token);
-    }
-
-    public Result<DocumentationSnapshot,string> ReadChunks(List<ByteBuffer> chunks, JsonReadLimits limits,
-                                                           CancellationToken token) {
         if (token.IsCancellationRequested)
             return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
-        int document = try reader.BeginDocument(limits);
-        try {
-            foreach (ByteBuffer chunk in chunks) {
-                if (token.IsCancellationRequested)
-                    return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
-                try reader.AppendDocument(document, chunk);
-            }
-            JsonNode root = try reader.CompleteDocument(document, token);
-            if (try Text(root, "protocol") != "pipelang.documentation-graph.v1")
-                return Result<DocumentationSnapshot,string>.Failure("documentation.incompatible_version");
+        if (artifact.Length > 262144)
+            return Result<DocumentationSnapshot,string>.Failure("documentation.snapshot_limit");
 
-            JsonNode completeNode = try Required(root, "complete");
-            bool complete = try reader.BoolValue(completeNode);
-            JsonNode symbolsNode = try Required(root, "symbols");
-            int count = try ArrayCount(symbolsNode);
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        try {
+            try reader.AppendDocument(document, artifact);
+            DocumentationDocument graph = try OpenDocument(document, token);
             List<DocumentationSymbol> symbols = List<DocumentationSymbol>.Empty();
             HashSet<string> identities = HashSet<string>.Empty();
-            for (int index = 0; index < count; index = index + 1) {
-                if (token.IsCancellationRequested)
-                    return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
-                JsonNode node = try reader.At(symbolsNode, index);
-                DocumentationSymbol symbol = try Symbol(node, token);
+            for (int index = 0; index < graph.SymbolCount; index = index + 1) {
+                DocumentationSymbol symbol = try SymbolAt(graph, index, token);
                 if (symbol.Id == "" || !identities.Add(symbol.Id))
                     return Result<DocumentationSnapshot,string>.Failure("documentation.invalid_symbol_id");
                 symbols.Add(symbol);
             }
-            return Result<DocumentationSnapshot,string>.Success(DocumentationSnapshot(complete, symbols));
+            return Result<DocumentationSnapshot,string>.Success(DocumentationSnapshot(graph.Complete, symbols));
         } finally {
             Result<void,string> closed = reader.CloseDocument(document);
             if (!closed.IsSuccess)
                 throw Error(closed.Error);
         }
+    }
+
+    public Result<DocumentationDocument,string> OpenDocument(int document, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<DocumentationDocument,string>.Cancelled("documentation.cancelled");
+        JsonNode root = try reader.CompleteDocument(document, token);
+        if (try Text(root, "protocol") != "pipelang.documentation-graph.v1")
+            return Result<DocumentationDocument,string>.Failure("documentation.incompatible_version");
+
+        JsonNode completeNode = try Required(root, "complete");
+        bool complete = try reader.BoolValue(completeNode);
+        JsonNode symbols = try Required(root, "symbols");
+        int count = try ArrayCount(symbols);
+        return Result<DocumentationDocument,string>.Success(DocumentationDocument(complete, count, symbols));
+    }
+
+    public Result<DocumentationSymbol,string> SymbolAt(DocumentationDocument graph, int index, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<DocumentationSymbol,string>.Cancelled("documentation.cancelled");
+        JsonNode node = try reader.At(graph.Symbols, index);
+        return Symbol(node, token);
+    }
+
+    public Result<DocumentationSymbol?,string> Find(DocumentationDocument graph, string identity, CancellationToken token) {
+        for (int index = 0; index < graph.SymbolCount; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<DocumentationSymbol?,string>.Cancelled("documentation.cancelled");
+            JsonNode node = try reader.At(graph.Symbols, index);
+            if (try Text(node, "id") == identity) {
+                DocumentationSymbol symbol = try Symbol(node, token);
+                return Result<DocumentationSymbol?,string>.Success(symbol);
+            }
+        }
+        return Result<DocumentationSymbol?,string>.Success(null);
+    }
+
+    public Result<DocumentationSymbol?,string> Follow(DocumentationDocument graph, DocumentationReference edge,
+                                                       CancellationToken token) {
+        if (edge.Status != "resolved")
+            return Result<DocumentationSymbol?,string>.Success(null);
+        return Find(graph, edge.Target, token);
     }
 
     private Result<DocumentationSymbol,string> Symbol(JsonNode node, CancellationToken token) {

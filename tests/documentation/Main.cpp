@@ -23,19 +23,25 @@ pipelang::model::ByteBuffer artifact(const std::filesystem::path& path)
     return pipelang::model::ByteBuffer::FromUtf8(bytes);
 }
 
-pipelang::model::List<pipelang::model::ByteBuffer> chunks(const std::filesystem::path& path)
+std::int64_t appendFile(Reader& reader, const std::filesystem::path& path)
 {
-    using Buffer = pipelang::model::ByteBuffer;
-    pipelang::model::List<Buffer> result;
     std::ifstream file(path, std::ios::binary);
     if (!file)
         throw std::runtime_error("cannot read chunked documentation artifact " + path.string());
+    const auto opened = reader.BeginDocument({});
+    if (!opened.is_success())
+        throw std::runtime_error(opened.error());
+
     std::array<std::uint8_t, 65536> buffer{};
-    while (file.read(reinterpret_cast<char*>(buffer.data()), buffer.size()) || file.gcount() != 0)
-        result.add(Buffer(std::vector<std::uint8_t>(buffer.begin(), buffer.begin() + file.gcount())));
+    while (file.read(reinterpret_cast<char*>(buffer.data()), buffer.size()) || file.gcount() != 0) {
+        const auto appended = reader.AppendDocument(opened.value(),
+            pipelang::model::ByteBuffer(std::vector<std::uint8_t>(buffer.begin(), buffer.begin() + file.gcount())));
+        if (!appended.is_success())
+            throw std::runtime_error(appended.error());
+    }
     if (!file.eof())
         throw std::runtime_error("cannot finish chunked documentation artifact " + path.string());
-    return result;
+    return opened.value();
 }
 }
 
@@ -56,7 +62,11 @@ int main(int count, char** arguments)
                                          artifact(root / "incompatible.json"), {});
         if (!result.is_success())
             throw std::runtime_error(result.error());
-        const auto large = consumer.RunLarge(chunks(root / "large.json"), {});
+        const auto document = appendFile(*reader, root / "large.json");
+        const auto large = consumer.RunLarge(document, {});
+        const auto closed = reader->CloseDocument(document);
+        if (!closed.is_success())
+            throw std::runtime_error(closed.error());
         if (!large.is_success())
             throw std::runtime_error(large.error());
         if (reader->nativeReader().liveDocuments() != 0)

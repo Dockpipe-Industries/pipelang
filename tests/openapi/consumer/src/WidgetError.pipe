@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+/// <summary>Why the selected widget could not be updated.</summary>
+public Record WidgetError {
+    public string message;
+}

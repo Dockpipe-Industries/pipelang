@@ -58,6 +58,8 @@ public:
             }
 
             for (const auto& method : declaration.methods) {
+                if (!method.sourceInterfaceOwner.empty() && method.sourceInterfaceOwner != declaration.name)
+                    continue;
                 const auto info = methods_.find(method.identity);
                 if (info == methods_.end())
                     continue;
@@ -197,7 +199,9 @@ private:
     }
 
     void indexDeclarations(const Program& program) {
+        std::map<std::string, const Declaration*> declarations;
         for (const auto& declaration : program.declarations) {
+            declarations.emplace(declaration.name, &declaration);
             if (!declaration.generatedJsonImports.empty())
                 continue;
             const auto anchor = typeAnchors_.find(
@@ -211,10 +215,14 @@ private:
             if (!selectSource(declaration))
                 continue;
 
-            const auto& frame = sourceTokens_.at({declaration.module, declaration.originPath});
             for (const auto& method : declaration.methods) {
                 if (method.endOffset == 0)
                     continue;
+                const auto& authored = method.sourceInterfaceOwner.empty()
+                    ? declaration : *declarations.at(method.sourceInterfaceOwner);
+                if (!selectSource(authored))
+                    continue;
+                const auto& frame = sourceTokens_.at({authored.module, authored.originPath});
 
                 const auto* token = tokenAt(method.nameOffset);
                 if (!token || token->kind != "identifier")
@@ -238,8 +246,13 @@ private:
                 if (!inserted)
                     known->second = known->second && safe;
 
+                auto checkedSignature = signature(method, token->literal);
+                const auto& ownerName = declaration.sourceName.empty() ? declaration.name : declaration.sourceName;
+                const auto& methodName = method.sourceName.empty() ? token->literal : method.sourceName;
+                checkedSignature["qualified_name"] = method.constructor ? ownerName : ownerName + '.' + methodName;
+                checkedSignature["kind"] = method.constructor ? "constructor" : "method";
                 methods_.emplace(method.identity, MethodInfo{&declaration, &method, &frame,
-                    location(*source_, *token, method.identity), signature(method, token->literal),
+                    location(*source_, *token, method.identity), std::move(checkedSignature),
                     token->literal, safe});
             }
         }
@@ -439,8 +452,13 @@ private:
                     {"length", tokens_->at(end - 1).end - tokens_->at(begin).start}});
             }
         }
+        auto argumentStarts = nlohmann::json::array();
+        for (std::size_t index = 0; index < arguments.size(); ++index)
+            argumentStarts.push_back(tokens_->at(separators[index]).end);
+
         return {{"open_paren", tokens_->at(open).start}, {"close_paren", tokens_->at(close).start},
-                {"end_offset", tokens_->at(close).end}, {"arguments", std::move(arguments)}};
+                {"end_offset", tokens_->at(close).end}, {"arguments", std::move(arguments)},
+                {"argument_starts", std::move(argumentStarts)}};
     }
 
     void call(const Expr& value) {
@@ -566,6 +584,7 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
         throw Diagnostic("index source fragment resource budget exceeded; configure source_fragments", 0);
 
     auto fragments = nlohmann::json::array();
+    auto diagnostics = nlohmann::json::array();
     std::size_t bytes = 0;
     std::set<std::string> paths;
     for (const auto& source : sources) {
@@ -576,18 +595,19 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
             throw Diagnostic("indexed input_bytes resource budget exceeded; configure input_bytes", 0);
         bytes += source.source.size();
         try {
-            const auto header = parseModuleHeader(source.source);
+            const auto header = parseModuleHeader(source.source, native::LexicalExtent::ModuleHeader);
             const auto name = header.module.empty()
                 ? moduleIdentityFromStem(std::filesystem::path(source.path).stem().string())
                 : header.module;
             fragments.push_back({{"path", source.path}, {"name", name}, {"imports", header.imports}});
-        } catch (Diagnostic& diagnostic) {
-            diagnostic.path = source.path;
-            throw;
+        } catch (const Diagnostic& diagnostic) {
+            diagnostics.push_back({{"code", "PLM1001"}, {"message", diagnostic.what()},
+                {"path", source.path}, {"offset", diagnostic.offset}});
         }
     }
     nlohmann::json response{{"protocol", "pipelang.native-model-index.v1"}, {"ok", true},
-        {"fragments", std::move(fragments)}, {"diagnostics", nlohmann::json::array()}};
+        {"documentation_graph", "pipelang.documentation-graph.v1"},
+        {"fragments", std::move(fragments)}, {"diagnostics", std::move(diagnostics)}};
     OutputBudgetStream counter(resourceBudget().outputBytes - 1);
     std::ostream output(&counter);
     output << response;
@@ -596,16 +616,30 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
     return response;
 }
 
-nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry) {
-    const auto checked = CheckedProgram::project(modules, entry);
+nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry,
+                                    bool includeDocumentation) {
+    nlohmann::json documentation;
+    const auto checked = includeDocumentation
+        ? CheckedProgram::documentedProject(modules, entry, {}, documentation, true)
+        : CheckedProgram::project(modules, entry);
     auto response = SemanticSymbols(modules).collect(checked.definition());
     response["protocol"] = "pipelang.native-model-analysis.v1";
     response["ok"] = true;
     response["diagnostics"] = nlohmann::json::array();
-    OutputBudgetStream counter(resourceBudget().outputBytes - 1);
-    std::ostream output(&counter);
-    output << response;
-    if (!output || counter.exceeded())
+    const auto fitsOutputBudget = [&] {
+        OutputBudgetStream counter(resourceBudget().outputBytes - 1);
+        std::ostream output(&counter);
+        output << response;
+        return output.good() && !counter.exceeded();
+    };
+    if (!documentation.is_null()) {
+        response["documentation_graph"] = std::move(documentation);
+        if (fitsOutputBudget())
+            return response;
+
+        response.erase("documentation_graph");
+    }
+    if (!fitsOutputBudget())
         throw Diagnostic("semantic output_bytes resource budget exceeded; configure output_bytes", 0);
     return response;
 }

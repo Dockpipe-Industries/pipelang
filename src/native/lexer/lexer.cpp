@@ -133,7 +133,8 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax) {
     return lex(source, numericSyntax, std::numeric_limits<std::size_t>::max());
 }
 
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens) {
+LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
+              bool retainDocumentation, LexicalExtent extent) {
     if (maximumTokens == 0)
         return failure("PL1009", "token resource budget exceeded; configure tokens", 0, 0);
     LexResult result;
@@ -141,6 +142,14 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
     std::size_t offset = 0;
     const auto append = [&](std::string kind, std::size_t start, std::size_t end) {
         result.tokens.push_back({std::move(kind), source.substr(start, end - start), start, end});
+    };
+    const auto startsHeader = [&](std::string_view keyword) {
+        const auto remaining = std::string_view(source).substr(offset);
+        if (remaining.substr(0, keyword.size()) != keyword)
+            return false;
+
+        return remaining.size() == keyword.size() ||
+            (!isIdentifierStart(remaining[keyword.size()]) && !isDigit(remaining[keyword.size()]));
     };
 
     while (offset < source.size()) {
@@ -150,11 +159,20 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
             continue;
         }
         if (character == '/' && offset + 1 < source.size() && source[offset + 1] == '/') {
+            const auto start = offset;
             offset += 2;
             while (offset < source.size() && source[offset] != '\n')
                 ++offset;
+            if (retainDocumentation && offset - start >= 3 && source[start + 2] == '/' &&
+                (offset - start == 3 || source[start + 3] != '/'))
+                result.documentation.push_back({start, offset});
             continue;
         }
+        if (extent == LexicalExtent::ModuleHeader &&
+            (result.tokens.empty() || result.tokens.back().kind == "semicolon") &&
+            !startsHeader("module") && !startsHeader("import"))
+            break;
+
         if (result.tokens.size() >= maximumTokens - 1)
             return failure("PL1009", "token resource budget exceeded; configure tokens", offset, offset);
         if (isIdentifierStart(character)) {

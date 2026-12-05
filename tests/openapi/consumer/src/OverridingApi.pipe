@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+public Class OverridingApi : BaseApi {
+    /// <summary>Read the overridden version.</summary>
+    public override pure int Version() => 2;
+}

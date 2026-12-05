@@ -1,6 +1,10 @@
 module PipeLang.Testing;
 
 public Class Assertions {
+    /// <summary>Checks that a condition is true.</summary>
+    /// <param name="actual">The condition to check.</param>
+    /// <param name="message">The message to report if the condition is false.</param>
+    /// <returns>Success for a true condition. Otherwise, the assertion failure.</returns>
     public pure Result<void,TestFailure> True(bool actual, string message) {
         if (actual)
             return Result<void,TestFailure>.Success();

@@ -126,6 +126,20 @@ esac
 unit project-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --project-fixture "$sdk" "$proof/project"
 compile_fixture_with_deadlines "$projects_normal_deadline" "$projects_sanitizer_deadline" project "$proof/project/main.cpp" "$proof/project/generated"
 case " $fixture_selection " in
+    *" all "*|*" project "*)
+        documentation_proof="$proof/documentation"
+        documentation_consumer="$proof/documentation-consumer"
+        unit documentation-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --documentation-fixture "$sdk" "$documentation_proof"
+        unit documentation-consumer-configure "$PIPELANG_CMAKE" -S "$PWD/tests/documentation" \
+            -B "$documentation_consumer" -DCMAKE_PREFIX_PATH="$sdk" \
+            -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" \
+            -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release
+        unit documentation-consumer-build "$PIPELANG_CMAKE" --build "$documentation_consumer" --parallel 1
+        unit_with_deadline "$projects_normal_deadline" documentation-consumer-run \
+            "$documentation_consumer/documentation_consumer" "$documentation_proof"
+        ;;
+esac
+case " $fixture_selection " in
     *" all "*|*" compiled-project "*)
         executed_fixtures="$executed_fixtures compiled-project"
         unit compiled-project-contracts "$build/sdk-tools/pipelang-sdk-tool-tests" \
@@ -182,5 +196,11 @@ case " $fixture_selection " in
                 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 "$proof/compiled-project/pure-host-values/sanitizer/$executable"
         done
+        ;;
+esac
+case " $fixture_selection " in
+    *" all "*|*" project "*)
+        unit openapi-installed-consumer "$PIPELANG_CMAKE" "-DSOURCE=$PWD" "-DPROOF=$proof/openapi" \
+            "-DSDK=$sdk" "-DHOST_CXX=$PIPELANG_CXX" -P "$platform_directory/openapi-smoke.cmake"
         ;;
 esac

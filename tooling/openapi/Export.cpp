@@ -248,10 +248,11 @@ Json exportDocument(const Json& contract, const Json& model, const Documentation
         const auto [previous, unique] = operations.try_emplace(name, location);
         require(unique, location + "/handler: operation already selected at " + previous->second);
 
-        const auto& method = handler(checked, name, location + "/handler");
+        const auto handlerLocation = location + "/handler";
+        const auto& method = handler(checked, name, handlerLocation);
         const auto declaringSymbol = method.value("declaringType", symbol);
         const auto& declaringOwner = declaringSymbol == symbol ? checked : owner(model, declaringSymbol);
-        const auto& methodDocs = docs.method(declaringSymbol, declaringOwner, method, location + "/handler");
+        const auto& methodDocs = docs.method(declaringSymbol, declaringOwner, method, handlerLocation);
         std::map<std::string, std::string> types;
         for (const auto& parameter : method.at("parameters"))
             types.emplace(parameter.at("name").get<std::string>(), parameter.at("type").get<std::string>());

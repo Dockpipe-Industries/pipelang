@@ -60,7 +60,7 @@ bool loadPrivateKey(SSL_CTX& context, std::string_view pem) {
 
 }
 
-bool loadCredentials(SSL_CTX& context, const Credentials& credentials, bool requireIdentity) {
+bool loadCredentials(SSL_CTX& context, const Credentials& credentials, bool requireIdentity, bool verifyPeer) {
     if (credentials.trustRootsPem.size() > TlsStream::MaxCredentialBytes ||
         credentials.certificateChainPem.size() > TlsStream::MaxCredentialBytes ||
         credentials.privateKeyPem.size() > TlsStream::MaxCredentialBytes) {
@@ -68,7 +68,7 @@ bool loadCredentials(SSL_CTX& context, const Credentials& credentials, bool requ
     }
 
     auto* store = SSL_CTX_get_cert_store(&context);
-    if (!loadCertificates(credentials.trustRootsPem, [store](X509& certificate, bool) {
+    if (verifyPeer && !loadCertificates(credentials.trustRootsPem, [store](X509& certificate, bool) {
             return X509_STORE_add_cert(store, &certificate) == 1;
         })) {
         return false;

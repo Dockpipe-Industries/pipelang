@@ -6,22 +6,33 @@ import PipeLang.Native;
 public Class Tls {
     public static Result<TlsSession,TlsUpgradeError> Connect(int tcpTicket, string serverIp, TlsCredentials credentials,
                                                      TlsKeyExchange policy, CancellationToken token) {
-        var input = EncodeCredentials(serverIp, credentials, policy);
+        var input = EncodeCredentials(serverIp, credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
 
         var response = Native.Call("tls_connect", NativePacket(tcpTicket, input), 256, token);
-        return OpenResult(response);
+        return OpenResult(response, true);
     }
 
     public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket, TlsCredentials credentials,
                                                     TlsKeyExchange policy, CancellationToken token) {
-        var input = EncodeCredentials("", credentials, policy);
+        var input = EncodeCredentials("", credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
 
         var response = Native.Call("tls_accept", NativePacket(tcpTicket, input), 256, token);
-        return OpenResult(response);
+        return OpenResult(response, true);
+    }
+
+    public static Result<TlsSession,TlsUpgradeError> AcceptServerOnly(int tcpTicket, ByteBuffer certificateChainPem,
+            ByteBuffer privateKeyPem, TlsKeyExchange policy, CancellationToken token) {
+        var credentials = TlsCredentials(ByteBuffer.Empty(), certificateChainPem, privateKeyPem);
+        var input = EncodeCredentials("", credentials, policy, true);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = Native.Call("tls_accept", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response, false);
     }
 
     public static Result<ByteBuffer,TlsError> Read(TlsSession session, int maximumBytes, CancellationToken token) {
@@ -85,7 +96,7 @@ public Class Tls {
         return CloseResult(Native.CallNonblocking("tls_abort", NativePacket(session.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
     }
 
-    private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy) {
+    private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy, bool serverOnly) {
         var address = ByteBuffer.FromUtf8(serverIp);
         if (address.Length > 45 || credentials.trustRootsPem.Length > 262144 ||
             credentials.certificateChainPem.Length > 262144 || credentials.privateKeyPem.Length > 262144)
@@ -94,6 +105,9 @@ public Class Tls {
         string mode = "C\n";
         if (policy == TlsKeyExchange.RequireX25519MLKEM768)
             mode = "H\n";
+
+        if (serverOnly)
+            mode = "S" + mode;
 
         var packet = ByteBuffer.FromUtf8(mode + string.FromInt(address.Length) + "\n" +
             string.FromInt(credentials.trustRootsPem.Length) + "\n" +
@@ -106,7 +120,7 @@ public Class Tls {
         return packet;
     }
 
-    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response) {
+    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response, bool expectVerifiedPeer) {
         if (!response.IsSuccess) {
             int encoded = response.Error.code;
             // Positive provider codes carry the ownership bit above the reason.
@@ -124,8 +138,11 @@ public Class Tls {
         int protocolEnd = metadata.IndexOf(newline, deadlineEnd + 1);
         int groupEnd = metadata.IndexOf(newline, protocolEnd + 1);
 
+        int fingerprintLength = 0;
+        if (expectVerifiedPeer)
+            fingerprintLength = 64;
         if (deadlineEnd < 1 || deadlineEnd > 18 || protocolEnd <= deadlineEnd + 1 ||
-            groupEnd < protocolEnd + 1 || metadata.Length - groupEnd - 1 != 64) {
+            groupEnd < protocolEnd + 1 || metadata.Length - groupEnd - 1 != fingerprintLength) {
             return InvalidPeerMetadata(response.Value.scalar);
         }
 

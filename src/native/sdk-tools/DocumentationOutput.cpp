@@ -71,7 +71,7 @@ FileDescriptor openDirectory(const fs::path& path, bool create)
 
     for (const auto& component : path.relative_path()) {
         if (create) {
-            const int result = ::mkdirat(directory.get(), component.c_str(), 0777);
+            const int result = ::mkdirat(directory.get(), component.c_str(), 0700);
             require(result == 0 || errno == EEXIST, "cannot create documentation output directory");
         }
         FileDescriptor child(::openat(directory.get(), component.c_str(), flags));
@@ -86,7 +86,7 @@ void stageAndPublish(int directory, const fs::path& name, std::string_view bytes
 {
     const auto temporary = ".pipelang-docs-" + uniqueName();
     const FileDescriptor stage(::openat(directory, temporary.c_str(),
-        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666));
+        O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
     require(stage.get() >= 0, "cannot stage documentation output");
     try {
         while (!bytes.empty()) {

@@ -30,7 +30,8 @@ if [[ "${1:-}" != --inside ]]; then
         PIPELANG_TLS_OPENSSL_ROOT="$PIPELANG_TLS_OPENSSL_ROOT" \
         PIPELANG_TLS_OPENSSL_SSL_SHA256="$PIPELANG_TLS_OPENSSL_SSL_SHA256" \
         PIPELANG_TLS_OPENSSL_CRYPTO_SHA256="$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" \
-        PIPELANG_TLS_LLC="$PIPELANG_TLS_LLC" PIPELANG_TLS_STREAM_PROOF="$proof" /bin/bash "$0" --inside
+        PIPELANG_TLS_LLC="$PIPELANG_TLS_LLC" PIPELANG_TLS_STREAM_PROOF="$proof" \
+        PIPELANG_TLS_MCP_ARCHIVE="${PIPELANG_TLS_MCP_ARCHIVE:-}" PIPELANG_TLS_MCP_CLI="${PIPELANG_TLS_MCP_CLI:-}" /bin/bash "$0" --inside
 fi
 
 : "${CONTAINED_JOB_SLICE:?Native containment is required}"
@@ -104,17 +105,34 @@ cp "$assets/handoff/Entry.pipe" "$proof/project/src/Entry.pipe"
 printf '%s\n' /usr/bin/c++ > "$proof/cxx"
 unit link-sdk /bin/bash "$PWD/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
     "$runtime/pipelang-objectc" "$runtime/libpipelang_native_app_runtime.a" "$proof/link-sdk" "$proof/cxx" "$tool"
-unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
-    --project-root "$proof/project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
-    --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$PIPELANG_TLS_SDK_SHA256" \
-    --entry NativeProof.TlsHandoff.Entry.Run --profile release --target linux-x64 --llc "$PIPELANG_TLS_LLC" \
-    --linker /usr/bin/ld --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
-    --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
+compile() {
+    local name="$1" project="$2" entry="$3" output="$4" dependencies="$5"
+    unit "$name" /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
+        --project-root "$project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
+        --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$PIPELANG_TLS_SDK_SHA256" \
+        --entry "$entry" --profile release --target linux-x64 --llc "$PIPELANG_TLS_LLC" \
+        --linker /usr/bin/ld --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
+        --native-dependencies "$dependencies" --native-dependencies-sha256 "$(digest "$dependencies")" --output "$output"
+}
+
+compile compile "$proof/project" NativeProof.TlsHandoff.Entry.Run "$proof/peers" "$dependency"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
 unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over
-for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel-reply late-progress late-close cancel exact; do
+for scenario in server-only wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel-reply late-progress late-close cancel exact; do
     unit "scenario-$scenario" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" "$scenario"
 done
+
+if [[ -n "$PIPELANG_TLS_MCP_ARCHIVE" ]]; then
+    : "${PIPELANG_TLS_MCP_CLI:?Select the pinned MCP replay DockPipe CLI}"
+    mkdir -p "$proof/catalog-project/src"
+    cp "$assets/catalog/CatalogPeer.pipe" "$proof/catalog-project/src/Entry.pipe"
+    catalog_dependency="$proof/provider/catalog-native.json"
+    jq '.archives |= map(select(.path != "libwitness.a"))' "$dependency" > "$catalog_dependency"
+    compile catalog-compile "$proof/catalog-project" NativeProof.HttpsCatalog.CatalogPeer.Run "$proof/catalog-peer" \
+        "$catalog_dependency"
+    unit catalog /bin/bash "$assets/scripts/catalog.sh" "$proof/catalog-peer" "$credentials" \
+        "$PIPELANG_TLS_MCP_CLI" "$PIPELANG_TLS_MCP_ARCHIVE" "$proof/catalog"
+fi
 
 native="$PWD/sdk/pipeview/model/native"
 unit resource-sanitizer-build /usr/bin/c++ -std=c++20 -g1 -Wall -Wextra -Werror -pthread \

@@ -100,6 +100,7 @@ Peers openPeers(const Credentials& clientCredentials, const Credentials& serverC
 }
 
 void checkFingerprint(const NegotiatedPeer& peer, const std::filesystem::path& path) {
+    require(peer.hasVerifiedPeer, "verified leaf identity is present");
     const auto hex = file(path);
     require(hex.size() == peer.certificateSha256.size() * 2 + 1, "certificate fingerprint size");
     for (std::size_t index = 0; index < peer.certificateSha256.size(); ++index) {
@@ -403,11 +404,17 @@ private:
     std::unique_ptr<SSL, decltype(&SSL_free)> connection_;
 };
 
-void verifyRawClient(const Fixture& fixture, int protocol, KeyExchange mode, Status expected) {
+void verifyRawClient(const Fixture& fixture, int protocol, KeyExchange mode, Status expected,
+                     bool serverOnly = false) {
     const auto sockets = makeSockets();
     const auto operation = deadline();
     auto accepting = std::async(std::launch::async, [&] {
-        return TlsStream::accept(std::make_unique<SocketTransport>(sockets[0]), fixture.server(), mode, operation);
+        auto transport = std::make_unique<SocketTransport>(sockets[0]);
+        if (serverOnly) {
+            return TlsStream::acceptServerOnly(std::move(transport), fixture.serverCert, fixture.serverKey,
+                                                mode, operation);
+        }
+        return TlsStream::accept(std::move(transport), fixture.server(), mode, operation);
     });
     ClassicalPeer client(fixture, sockets[1], protocol, false);
     const bool connected = client.connect();
@@ -415,6 +422,7 @@ void verifyRawClient(const Fixture& fixture, int protocol, KeyExchange mode, Sta
     requireStatus(server.status, expected, "classical reference client");
     require(connected == (expected == Status::Success), "classical client expected handshake result");
     if (server.stream) {
+        require(server.stream->peer().hasVerifiedPeer == !serverOnly, "server client identity policy");
         require(client.protocol() == server.stream->peer().protocol, "classical protocol witness");
         require(client.group() == server.stream->peer().group, "stable classical group object name");
     }
@@ -448,6 +456,7 @@ int main(int argc, char** argv) {
     verifyInFlightReadCancellation(fixture);
     verifyRawClient(fixture, TLS1_2_VERSION, Compatible, Status::Success);
     verifyRawClient(fixture, TLS1_3_VERSION, Compatible, Status::Success);
+    verifyRawClient(fixture, TLS1_2_VERSION, Compatible, Status::Success, true);
     verifyStream(fixture, Compatible, Completion::ExactLimit);
     if (std::string_view(argv[2]) == "3.0.2") {
         {
@@ -465,6 +474,8 @@ int main(int argc, char** argv) {
     } else {
         verifyRawClient(fixture, TLS1_3_VERSION, Hybrid, Status::NoSharedGroup);
         verifyRawClient(fixture, TLS1_2_VERSION, Hybrid, Status::ProtocolMismatch);
+        verifyRawClient(fixture, TLS1_3_VERSION, Hybrid, Status::NoSharedGroup, true);
+        verifyRawClient(fixture, TLS1_2_VERSION, Hybrid, Status::ProtocolMismatch, true);
         verifyRawServer(fixture, TLS1_3_VERSION, Status::HandshakeFailed);
         verifyRawServer(fixture, TLS1_2_VERSION, Status::ProtocolMismatch);
         verifyStream(fixture, Hybrid, Completion::ExactLimit);

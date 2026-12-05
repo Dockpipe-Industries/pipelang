@@ -49,6 +49,14 @@ public:
                 managedProcessResult_ = &declaration;
             if (declaration.sourceName == "PipeLang.Networking.TcpResult")
                 tcpResult_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Json.JsonReader" && service(nominal(declaration)))
+                jsonReader_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Json.JsonValueOutput" && service(nominal(declaration)))
+                jsonOutput_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Json.JsonNode" && declaration.kind == "Record")
+                jsonNode_ = &declaration;
+            if (declaration.sourceName == "PipeLang.Json.JsonRenderOptions" && declaration.kind == "Record")
+                jsonRenderOptions_ = &declaration;
             if (declaration.sourceName == "PipeLang.Native.NativePacket")
                 nativePacket_ = &declaration;
             if (declaration.sourceName == "PipeLang.Native.NativeError")
@@ -1695,6 +1703,44 @@ private:
             node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
             return Type{"Result", {packet, nominal(*nativeError_)}};
         }
+        if (receiver->kind == "name" && receiver->text == "Json" &&
+            !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
+            if (!program_.projectEnabled || !program_.objectEnabled || !jsonReader_ || !jsonOutput_)
+                fail("Json requires an ordinary native project and the PipeLang.Json SDK source library", node->offset);
+            if (method_->pure || method_->constructor || parallelDepth_ != 0)
+                fail("Json service management requires a nonparallel effect outside a constructor", node->offset);
+
+            const auto reader = nominal(*jsonReader_);
+            const auto output = nominal(*jsonOutput_);
+            if (target->text == "RenderValue") {
+                if (!jsonNode_ || !jsonRenderOptions_)
+                    fail("Json.RenderValue requires the installed JsonNode and JsonRenderOptions records", node->offset);
+                arguments(node, {{reader, "reader", true, node->offset},
+                    {nominal(*jsonNode_), "node", true, node->offset},
+                    {nominal(*jsonRenderOptions_), "options", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+                node->resolution = "json_service_render";
+                return Type{"Result", {byteBufferType, stringType}};
+            }
+            if (target->text == "CreateReader") {
+                arguments(node, {});
+                node->resolution = "json_service_create_reader";
+                return reader;
+            }
+            if (target->text == "CreateValueOutput") {
+                arguments(node, {{reader, "reader", true, node->offset},
+                    {integerType, "maximumBytes", true, node->offset}});
+                node->resolution = "json_service_create_output";
+                return output;
+            }
+            if (target->text == "ReleaseReader" || target->text == "ReleaseValueOutput") {
+                const bool releaseReader = target->text == "ReleaseReader";
+                arguments(node, {{releaseReader ? reader : output, "service", true, node->offset}});
+                node->resolution = releaseReader ? "json_service_release_reader" : "json_service_release_output";
+                return voidType;
+            }
+            fail("unknown Json service operation", target->offset);
+        }
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             const bool reads = target->text == "ReadBytes";
@@ -2457,6 +2503,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
+            if (node->resolution.starts_with("json_service_"))
+                fail("parallel helpers cannot manage JSON services", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
@@ -2519,6 +2567,8 @@ private:
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
+            if (node->resolution.starts_with("json_service_"))
+                fail("parallel helpers cannot manage JSON services", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
             if (node->resolution == "file_write_bytes_atomic")
@@ -2789,7 +2839,10 @@ private:
                 }
 
                 type(statement.type, statement.offset);
-                if ((!sourceValue(statement.type) && !isSharedHandle(statement.type)) ||
+                const bool jsonService = (jsonReader_ && statement.type == nominal(*jsonReader_)) ||
+                    (jsonOutput_ && statement.type == nominal(*jsonOutput_));
+                if ((!sourceValue(statement.type) && !isSharedHandle(statement.type) &&
+                     !(jsonService && program_.projectEnabled && program_.objectEnabled)) ||
                     locals_.contains(statement.name) || field(*owner_, statement.name))
                     fail("local must be an owned value with a unique unshadowed name", statement.offset);
                 if (!inferred)
@@ -3171,6 +3224,10 @@ private:
     const Declaration* processResult_ = nullptr;
     const Declaration* managedProcessResult_ = nullptr;
     const Declaration* tcpResult_ = nullptr;
+    const Declaration* jsonReader_ = nullptr;
+    const Declaration* jsonOutput_ = nullptr;
+    const Declaration* jsonNode_ = nullptr;
+    const Declaration* jsonRenderOptions_ = nullptr;
     const Declaration* nativePacket_ = nullptr;
     const Declaration* nativeError_ = nullptr;
     const GenericMemberResolver& genericMembers_;

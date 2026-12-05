@@ -13,6 +13,59 @@ compiler-generated `JsonReader`, `JsonReadLimits`, `JsonNode` and `JsonKind` typ
 This adapter implements the actual generated host interface, without a custom
 interpreter or compiler syntax. `tests/json` is a generated-source consumer.
 
+## Standalone native projects
+
+Add the installed `PipeLang.Json` source library to the project's checksum-pinned
+source references. An ordinary public static entry can acquire its own services
+with `Json.CreateReader()` and `Json.CreateValueOutput(reader, maximumBytes)`.
+Pass those services to the generated codec's constructor. The normal
+`pipelang build` links the maintained implementation from the installed native
+application runtime.
+
+```pipe
+var reader = Json.CreateReader();
+try {
+    var output = Json.CreateValueOutput(reader, 65536);
+    try {
+        var codec = new ConfigurationJsonCodec(reader, output);
+        var configuration = try codec.Decode(input, new JsonReadLimits { inputBytes = 65536 }, false, token);
+        return codec.Encode(configuration, false, token);
+    } finally {
+        Json.ReleaseValueOutput(output);
+    }
+} finally {
+    Json.ReleaseReader(reader);
+}
+```
+
+Each runtime invocation owns at most 32 reader and output services in total.
+Use a fresh output for every encode. It is a single-use staging writer with
+an inclusive limit of 1 MiB. `Finish` returns owned bytes after a successful
+write. Release the output to discard any staging state after success, failure
+or cancellation. An output retains its reader, so release outputs before
+releasing their reader. Releases invalidate all aliases. Invocation teardown
+releases any outstanding services and documents. Invalid limits, stale
+service references and exhausted service capacity raise execution errors.
+JSON operations and generated codecs report typed failure and cancellation.
+
+The generated decoder closes its document before returning. Manual callers
+pair every successful `BeginDocument` with `CloseDocument` in a `finally`
+block. Node handles borrow their document. Values constructed by the typed
+decoder and byte buffers returned by scalar, member-name, input or render
+operations remain owned after the document closes.
+
+`Json.RenderValue(reader, node, options, token)` returns owned bytes using
+the SDK renderer. The caller sets a positive maximum of at most 1 MiB.
+Compact rendering sorts decoded object keys, preserves array order and uses
+the reader's stored numeric spellings. Set `ascii = true` to escape
+non-ASCII code points. Rendering produces no trailing newline. A cancelled
+or failed render returns no output bytes.
+
+Large JSON string streaming requires a separate contract for incrementally
+unescaping and delivering string fragments with bounded storage and
+cancellation. Transport streaming alone cannot deliver an oversized JSON
+response through the scalar `ByteBuffer` interface.
+
 ## Input and lifetime
 
 Call `BeginDocument`, then append ByteBuffer fragments, each at most 1MiB. Only

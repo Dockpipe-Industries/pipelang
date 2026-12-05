@@ -1,0 +1,78 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Pnp.RepositoryChecks;
+
+import PipeLang.Json;
+import PipeLang.Processes;
+
+public Class Net201 {
+    public static Result<int,string> Run(int scenario, CancellationToken token) {
+        var reader = Json.CreateReader();
+        var output = Json.CreateValueOutput(reader, 65536);
+        try {
+            var verifier = new Fixture(reader, output);
+            if (scenario == 4) {
+                var codec = new ControlFixtureJsonCodec(reader, output);
+                var setup = new FixtureSetup {};
+                var original = new ControlFixture {
+                    FixtureVersion = 1,
+                    Profile = "roundtrip",
+                    FrameEncoding = "utf-8",
+                    Setup = setup,
+                    Vectors = List<FixtureVector>.Empty()
+                };
+                var encoded = try codec.Encode(original, false, token);
+                var decoded = try codec.Decode(encoded, new JsonReadLimits { inputBytes = 65536 }, false, token);
+                if (decoded.Profile != original.Profile || decoded.Vectors.Count != 0)
+                    return Result<int,string>.Failure("NET-201 typed encode/decode roundtrip changed its fields");
+                return Result<int,string>.Success(0);
+            }
+
+            string path = "net-201-control.json";
+            if (scenario == 3) {
+                var oversized = File.ReadBytes("over-limit.json", 65536, token);
+                if (!oversized.IsFailure || oversized.Error != "file.input_limit")
+                    return Result<int,string>.Failure("NET-201 over-limit file reached the decoder");
+                path = "exact-limit.json";
+            }
+            var input = try File.ReadBytes(path, 65536, CancellationToken.None);
+            if (scenario == 3 && input.Length != 65536)
+                return Result<int,string>.Failure("NET-201 exact-boundary input was not preserved");
+
+            if (scenario == 1) {
+                int document = try reader.BeginDocument(new JsonReadLimits { inputBytes = 65536 });
+                try {
+                    try reader.AppendDocument(document, input);
+                    var delay = Process.Run("/usr/bin/sleep", ["0.05"], "/", 1000, 64, 64, CancellationToken.None);
+                    if (delay.outcome != ProcessOutcome.Exited || delay.exitCode != 0 || !token.IsCancellationRequested)
+                        return Result<int,string>.Failure("NET-201 cancellation trigger did not arrive");
+                    var cancelledRead = File.ReadBytes(path, 65536, token);
+                    if (!cancelledRead.IsCancelled || cancelledRead.Error != "file.cancelled")
+                        return Result<int,string>.Failure("NET-201 read did not report typed cancellation");
+                    var cancelled = reader.CompleteDocument(document, token);
+                    if (!cancelled.IsCancelled || cancelled.Error != "json.cancelled")
+                        return Result<int,string>.Failure("NET-201 parser did not report typed cancellation");
+                } finally {
+                    var closed = reader.CloseDocument(document);
+                    if (!closed.IsSuccess)
+                        throw Error(closed.Error);
+                }
+            }
+            if (scenario == 2) {
+                for (int iteration = 0; iteration < 9; iteration = iteration + 1) {
+                    var malformed = verifier.Verify(ByteBuffer.FromUtf8("{"), token);
+                    if (!malformed.IsFailure || malformed.Error != "json.syntax")
+                        return Result<int,string>.Failure("NET-201 malformed JSON outcome");
+                    var missing = verifier.Verify(ByteBuffer.FromUtf8("{}"), token);
+                    if (!missing.IsFailure || !string.StartsWith(missing.Error, "json.codec.missing:"))
+                        return Result<int,string>.Failure("NET-201 missing-field outcome");
+                }
+            }
+
+            try verifier.Verify(input, CancellationToken.None);
+            return Result<int,string>.Success(0);
+        } finally {
+            Json.ReleaseValueOutput(output);
+            Json.ReleaseReader(reader);
+        }
+    }
+}

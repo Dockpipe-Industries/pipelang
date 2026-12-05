@@ -74,7 +74,8 @@ app="$proof/app"
 test "$("$app")" = 0
 cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
-test "$("$proof/cancel" --cancel-body-after-ms=150)" = 0
+mkfifo "$proof/cancel-ready"
+test "$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
 test "$("$proof/async" --require-two-suspensions)" = 0
 

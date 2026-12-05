@@ -93,10 +93,10 @@ fixture provider against the installed ABI header, then builds and runs
 source-only executables using the installed CLI. It checks binary and scalar
 round trips, reply ownership, typed failure, malformed lengths, foreign-thread
 poll rejection, reply ownership across async suspension, and cancellation
-after entry followed by cleanup and a new call. The existing launcher accepts `--cancel-body-after-ms=MS` on Linux when
-the entry accepts a body token. The test requires the provider's specific
-cancellation result to distinguish in-flight cancellation from rejection
-before entry. The unit also checks that invalid dependency inputs leave the
+after entry followed by cleanup and a new call. On Linux the launcher can
+cancel an explicit body token when an inherited descriptor becomes readable
+(`--cancel-body-on-readable-fd=FD`). The fixture writes its readiness byte
+from inside the provider and requires the provider's cancellation result. The unit also checks that invalid dependency inputs leave the
 last successful executable intact and records SHA-256 pins in
 `installed-binding/inputs.sha256`.
 

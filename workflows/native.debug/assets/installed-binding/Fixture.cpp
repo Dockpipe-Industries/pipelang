@@ -2,8 +2,10 @@
 #include <pipelang/native/dependency_v1.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <thread>
+#include <unistd.h>
 
 namespace binding_fixture {
 
@@ -47,6 +49,18 @@ PIPELANG_DEFINE_DEPENDENCY_V1(fixture)
         break;
     case -3: {
         const ActiveOperation operation;
+        constexpr int readyFd = 9;
+        const char entered = 'e';
+        ssize_t written;
+        do {
+            written = ::write(readyFd, &entered, sizeof(entered));
+        } while (written < 0 && errno == EINTR);
+        if (written != 1) {
+            reply->outcome = PIPELANG_DEPENDENCY_FAILURE_V1;
+            reply->scalar = 77;
+            return;
+        }
+
         const auto deadline = std::chrono::steady_clock::now() + 2s;
         while (std::chrono::steady_clock::now() < deadline) {
             if (request->cancelled(request->cancellation_context)) {

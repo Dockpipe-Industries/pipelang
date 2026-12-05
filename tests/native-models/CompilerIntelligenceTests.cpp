@@ -452,6 +452,9 @@ void checkedDocumentation() {
 
     const auto remarksOffset = librarySource.find("    public static pure int Scale");
     librarySource.insert(remarksOffset, "    /// <remarks>" + std::string(128U << 10, 'x') + "</remarks>\n");
+    auto retained = resourceBudget();
+    retained.outputBytes = withDocumentation.dump().size() + 1024;
+    ScopedResourceBudget retainedScope(retained);
     const auto oversized = analyzeProjectModules(sources, "Consumer", true);
     const auto& incomplete = oversized.at("documentation_graph");
     require(oversized.at("ok") == true && incomplete.at("complete") == false &&

@@ -66,7 +66,7 @@ class LanguageServer {
     this.send({ jsonrpc: "2.0", method, params });
   }
 
-  scheduleAnalysis(document, signal, operation) {
+  scheduleAnalysis(document, signal, operation, key = document.uri) {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
         resolve(null);
@@ -74,13 +74,13 @@ class LanguageServer {
       }
 
       const work = { document, signal, operation, resolve, reject, cancel: () => {
-        if (this.queued.get(document.uri) === work) {
-          this.queued.delete(document.uri);
+        if (this.queued.get(key) === work) {
+          this.queued.delete(key);
           resolve(null);
         }
       } };
       signal.addEventListener("abort", work.cancel, { once: true });
-      this.queued.set(document.uri, work);
+      this.queued.set(key, work);
       this.runNext();
     });
   }
@@ -110,6 +110,7 @@ class LanguageServer {
   retire(document) {
     clearTimeout(document.timer);
     document.controller?.abort();
+    delete document.retriedDiscovery;
     const queued = this.queued.get(document.uri);
     if (queued) {
       this.queued.delete(document.uri);
@@ -193,6 +194,13 @@ class LanguageServer {
 
       if (document.analysis === attempt)
         delete document.analysis;
+      if (error.discoverySettled && !document.retriedDiscovery) {
+        document.retriedDiscovery = true;
+        void error.discoverySettled.then(() => {
+          if (this.documents.get(document.uri) === document && !controller.signal.aborted && !document.analysis)
+            this.scheduleDiagnostics(document);
+        });
+      }
       this.notify("textDocument/publishDiagnostics", { uri: document.uri, version: document.version, diagnostics: [] });
       this.notify("window/logMessage", { type: 1, message: `PipeLang analysis unavailable: ${error.message}` });
       return null;
@@ -218,13 +226,13 @@ class LanguageServer {
     const request = { uri, controller };
     this.pending.set(id, request);
     try {
-      const edits = await this.scheduleAnalysis({ ...document, uri: uri + "#format-" + id }, controller.signal,
-        (signal) => formatDocument(document, this.settings, signal, params.options || {}, params.range));
+      const edits = await this.scheduleAnalysis(document, controller.signal,
+        (signal) => formatDocument(document, this.settings, signal, params.options || {}, params.range), request);
       if (this.pending.get(id) !== request || this.documents.get(uri) !== document)
         return;
 
-      this.pending.delete(id);
       this.respond(id, edits);
+      this.pending.delete(id);
     } catch (error) {
       if (this.pending.get(id) !== request)
         return;
@@ -303,7 +311,7 @@ class LanguageServer {
         document.controller.signal.addEventListener("abort", cancel, { once: true });
         let checked;
         try {
-          checked = await this.scheduleAnalysis(candidate, request.controller.signal);
+          checked = await this.scheduleAnalysis(candidate, request.controller.signal, undefined, request);
         } finally {
           document.controller.signal.removeEventListener("abort", cancel);
         }
@@ -400,7 +408,7 @@ class LanguageServer {
       let validEdit;
       let sourcesMatch = true;
       try {
-        const checked = await this.scheduleAnalysis(candidate, request.controller.signal);
+        const checked = await this.scheduleAnalysis(candidate, request.controller.signal, undefined, request);
         validEdit = !hasSemanticErrors(checked);
         if (validEdit) {
           for (const { textDocument } of edit.documentChanges) {

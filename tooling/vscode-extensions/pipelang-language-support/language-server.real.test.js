@@ -83,6 +83,9 @@ public Class Utility {
     public static pure int Add(int first, int second) => first + second;
     /// <summary>Combines two strings</summary>
     public static pure string Add(string first, string second) => first + second;
+    public static pure int Referenced() => 7;
+    /// <summary>See <see cref="Referenced()"/></summary>
+    public static pure int WithReference() => Referenced();
 }
 /// <summary>Base for measurements</summary>
 public Class Parent {
@@ -106,6 +109,7 @@ ${testingMethod}    public int Run(int input) {
         var unicode = "café 😀"; var count = Echo<int>(Utility.Read() + input);
         var label = Echo<string>("text");
         var arithmetic = Utility.Add(1, input);
+        var documented = Utility.Referenced();
         var text = Shared.Utility.Add("prefix", "suffix");
         var inherited = new Child();
         var measured = inherited.Measure(input);
@@ -192,6 +196,9 @@ public Class AsyncApp {
     assert.strictEqual(methodReferences.length, 2, JSON.stringify(methodReferences));
     const methodRename = await call("textDocument/rename", { ...sourceMethod, newName: "Fetch" });
     assert.strictEqual(methodRename.documentChanges.length, 2, JSON.stringify(methodRename));
+    assert.strictEqual(await call("textDocument/rename", {
+      ...params("Utility.Referenced()", "Utility.".length), newName: "Renamed"
+    }), null);
     await fs.writeFile(libraryFile, "\n" + library);
     await assert.rejects(call("textDocument/rename", { ...sourceMethod, newName: "Fetch" }), /changed on disk/);
     await fs.writeFile(libraryFile, library);

@@ -23,7 +23,7 @@ class LanguageClient {
         clearTimeout(request.timer);
         request.cancellation?.dispose();
         if (message.error)
-          request.reject(new Error(message.error.message));
+          request.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
         else request.resolve(message.result);
       } else {
         onNotification(message.method, message.params);

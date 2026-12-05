@@ -101,6 +101,8 @@ public:
     }
 };
 
+class DocumentationSymbolBudgetExceeded final : public std::exception {};
+
 std::string genericSuffix(const std::vector<std::string>& parameters)
 {
     if (parameters.empty())
@@ -259,14 +261,18 @@ public:
                      {"documentation", Json::array()}, {"references", Json::array()}};
             for (const auto& [name, type] : symbol.parameters)
                 row["parameters"].push_back({{"name", name}, {"type", type}});
-            charge(row);
+            symbolBytes_ = serializedBytes(row);
+            bool symbolTooLarge = symbolBytes_ > maximumSymbolBytes;
             try {
-                addDocumentation(row, entry, source);
+                if (!symbolTooLarge)
+                    addDocumentation(row, entry, source);
+            } catch (const DocumentationSymbolBudgetExceeded&) {
+                symbolTooLarge = true;
             } catch (const Diagnostic& diagnostic) {
                 appendDiagnostic("PLDOC001", diagnostic.what(), entry.origin, diagnostic.offset);
             }
 
-            if (serializedBytes(row) > maximumSymbolBytes) {
+            if (symbolTooLarge) {
                 const std::string message = "documentation symbol exceeds the 128 KiB query limit";
                 if (!allowMissingDocumentation) {
                     Diagnostic diagnostic(message, symbol.start);
@@ -279,6 +285,7 @@ public:
                 row["references"] = Json::array();
                 appendDiagnostic("PLDOC006", message, entry.origin, symbol.start);
             }
+            charge(row);
             rows.push_back(std::move(row));
         }
         return {{"protocol", "pipelang.documentation-graph.v1"}, {"entry", entryModule},
@@ -326,6 +333,16 @@ private:
         if (budgetExceeded(outputBytes_, bytes, resourceBudget().outputBytes))
             throw DocumentationOutputBudgetExceeded();
         outputBytes_ += bytes;
+    }
+
+    void appendSymbolContent(Json& items, Json item)
+    {
+        const auto bytes = serializedBytes(item) + (items.empty() ? 0 : 1);
+        if (budgetExceeded(symbolBytes_, bytes, maximumSymbolBytes))
+            throw DocumentationSymbolBudgetExceeded();
+
+        symbolBytes_ += bytes;
+        items.push_back(std::move(item));
     }
 
     void appendDiagnostic(const std::string& code, const std::string& message, const Origin& origin,
@@ -506,8 +523,7 @@ private:
                   {"offset", reference.offset}, {"length", reference.length}, {"status", status}, {"target", ""}};
         if (status == "resolved")
             edge["target"] = candidates.front();
-        charge(edge);
-        row["references"].push_back(std::move(edge));
+        appendSymbolContent(row["references"], std::move(edge));
     }
 
     void addDocumentation(Json& row, const Entry& entry, const DocumentationSource& source)
@@ -539,8 +555,7 @@ private:
             }
             const auto index = row["documentation"].size();
             Json content{{"kind", section.kind}, {"name", section.name}, {"text", section.text}};
-            charge(content);
-            row["documentation"].push_back(std::move(content));
+            appendSymbolContent(row["documentation"], std::move(content));
             for (const auto& reference : section.references)
                 addReference(row, entry, source, reference, index);
         }
@@ -556,6 +571,7 @@ private:
     std::set<std::string> selection_;
     Json diagnostics_ = Json::array();
     std::size_t outputBytes_ = 0;
+    std::size_t symbolBytes_ = 0;
 };
 
 }

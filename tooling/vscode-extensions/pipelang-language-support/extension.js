@@ -193,7 +193,8 @@ function activateModelEditor(context) {
 
   function closeSnapshot(session, uri) {
     session.fullVersions.delete(uri);
-    if (session.versions.delete(uri))
+    session.versions.delete(uri);
+    if (session.openSnapshots.delete(uri))
       session.client.notify("textDocument/didClose", { textDocument: { uri } });
   }
 
@@ -233,11 +234,13 @@ function activateModelEditor(context) {
     if (session.client.notify("textDocument/didOpen", { textDocument: { ...textDocument, languageId: "pipelang", text } })) {
       session.versions.set(uri, document.version);
       session.fullVersions.set(uri, document.version);
+      session.openSnapshots.add(uri);
     }
   }
 
   function startSession(key, settings) {
-    const session = { key, settings, versions: new Map(), fullVersions: new Map(), documents: new Set(), started: false };
+    const session = { key, settings, versions: new Map(), fullVersions: new Map(),
+      documents: new Set(), openSnapshots: new Set(), started: false };
     session.client = new LanguageClient(settings, (method, params) => {
       if (sessions.get(key) !== session)
         return;
@@ -356,16 +359,25 @@ function activateModelEditor(context) {
 
     const version = document.version;
     await session.initialization;
-    const isCurrent = () => documentSessions.get(uri) === session && session.versions.get(uri) === version &&
+    const unchanged = () => documentSessions.get(uri) === session && documents.get(uri) === document &&
       document.version === version && !token?.isCancellationRequested;
-    if (documentSessions.get(uri) === session && document.version === version && !token?.isCancellationRequested)
-      synchronize(session, document);
+    if (!unchanged())
+      return null;
+
+    synchronize(session, document);
+    const isCurrent = () => unchanged() && session.versions.get(uri) === version;
     if (!isCurrent())
       return null;
 
-    const result = await session.client.request(method, { textDocument: { uri },
-      position: position ? { line: position.line, character: position.character } : undefined, ...parameters }, token);
-    return isCurrent() ? result : null;
+    try {
+      const result = await session.client.request(method, { textDocument: { uri },
+        position: position ? { line: position.line, character: position.character } : undefined, ...parameters }, token);
+      return isCurrent() ? result : null;
+    } catch (error) {
+      if (error.code === -32800 || error.code === -32801)
+        return null;
+      throw error;
+    }
   }
 
   context.subscriptions.push(diagnostics, output, { dispose: disposeSessions },
@@ -511,7 +523,7 @@ function activateModelEditor(context) {
     vscode.languages.registerWorkspaceSymbolProvider({
       async provideWorkspaceSymbols(search, token) {
         const requests = [...sessions.values()].map(async (session) => {
-          await session.client.ready;
+          await session.initialization;
           const result = await session.client.request("workspace/symbol", { query: search }, token);
           return sessions.get(session.key) === session ? result || [] : [];
         });
@@ -560,7 +572,17 @@ function activateModelEditor(context) {
       edit.set(vscode.Uri.parse(change.textDocument.uri), change.edits.map((item) => new vscode.TextEdit(editorRange(item.range), item.newText)));
     return edit;
   };
+  const applyCheckedEdit = "pipelang.applyCheckedEdit";
   context.subscriptions.push(
+    vscode.commands.registerCommand(applyCheckedEdit, (result, snapshot) => {
+      for (const change of result.documentChanges) {
+        const { uri, version } = change.textDocument;
+        const document = documents.get(uri);
+        if (!document || document.version !== version || document.getText() !== snapshot)
+          return false;
+      }
+      return vscode.workspace.applyEdit(editorEdit(result));
+    }),
     vscode.languages.registerDocumentFormattingEditProvider(selector, {
       async provideDocumentFormattingEdits(document, options, token) {
         const result = await query("textDocument/formatting", document, null, token, { options });
@@ -584,7 +606,7 @@ function activateModelEditor(context) {
         } });
         return (result || []).map((item) => {
           const action = new vscode.CodeAction(item.title, vscode.CodeActionKind.RefactorRewrite);
-          action.edit = editorEdit(item.edit);
+          action.command = { command: applyCheckedEdit, title: item.title, arguments: [item.edit, document.getText()] };
           return action;
         });
       }

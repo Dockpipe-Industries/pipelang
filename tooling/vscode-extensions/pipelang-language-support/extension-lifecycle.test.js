@@ -1,9 +1,16 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const assert = require("assert");
 const Module = require("module");
+const os = require("os");
+const path = require("path");
+const { pathToFileURL } = require("url");
 const callbacks = new Map();
 const providers = new Map();
 const clients = [];
+const commands = new Map();
+const firstRoot = path.join(os.tmpdir(), "pipelang-extension-first");
+const secondRoot = path.join(os.tmpdir(), "pipelang-extension-second");
+const fileUri = (fileName) => ({ scheme: "file", toString: () => pathToFileURL(fileName).href });
 const disposable = () => ({ dispose() {} });
 const event = (name) => (callback) => {
   const existing = callbacks.get(name) || [];
@@ -24,7 +31,7 @@ class FakeClient {
     this.settings = settings;
     this.receive = receive;
     this.reportError = reportError;
-    this.ready = (settings.sourceRoots[0] === "/tmp/second")
+    this.ready = (settings.sourceRoots[0] === secondRoot)
       ? new Promise((resolve) => { this.finishStartup = resolve; }) : Promise.resolve();
     this.notifications = [];
     clients.push(this);
@@ -34,10 +41,12 @@ class FakeClient {
   async request() { return null; }
   dispose() { this.disposed = true; }
 }
-const uri = { scheme: "file", toString: () => "file:///tmp/Unsaved.pipe" };
-const document = { languageId: "pipelang", uri, fileName: "/tmp/Unsaved.pipe", version: 1, getText: () => "var value = 2;" };
-const otherUri = { scheme: "file", toString: () => "file:///tmp/second/Other.pipe" };
-const otherDocument = { ...document, uri: otherUri, fileName: "/tmp/second/Other.pipe" };
+const fileName = path.join(firstRoot, "Unsaved.pipe");
+const uri = fileUri(fileName);
+const document = { languageId: "pipelang", uri, fileName, version: 1, getText: () => "var value = 2;" };
+const otherFile = path.join(secondRoot, "Other.pipe");
+const otherUri = fileUri(otherFile);
+const otherDocument = { ...document, uri: otherUri, fileName: otherFile };
 const vscode = {
   Position: Value, Range: Value, Hover: Value, Location: Value, Diagnostic: Value, DiagnosticRelatedInformation: Value,
   CodeAction: Value, CodeActionKind: { RefactorRewrite: "refactor.rewrite" },
@@ -47,13 +56,14 @@ const vscode = {
   MarkdownString, CompletionItemKind: { Variable: 6, Keyword: 14 }, InlayHintKind: { Type: 1 },
   SymbolKind: { Method: 6, Field: 8, Variable: 13 }, DiagnosticSeverity: { Error: 0, Warning: 1 },
   Uri: { parse: (value) => value, file: (value) => value },
+  commands: { registerCommand: (name, callback) => { commands.set(name, callback); return disposable(); } },
   window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }) },
   workspace: {
     isTrusted: false,
     textDocuments: [document],
     getConfiguration: (_section, resource) => ({ get: (key, fallback) =>
-      key === "sourceRoots" && resource ? (resource === otherUri ? ["/tmp/second"] : ["/tmp/first", "/tmp/second"]) : fallback }),
-    getWorkspaceFolder: (resource) => ({ uri: { toString: () => resource === otherUri ? "file:///tmp/second" : "file:///tmp/first" } }),
+      key === "sourceRoots" && resource ? (resource === otherUri ? [secondRoot] : [firstRoot, secondRoot]) : fallback }),
+    getWorkspaceFolder: (resource) => ({ uri: fileUri(resource === otherUri ? secondRoot : firstRoot) }),
     onDidOpenTextDocument: event("open"), onDidChangeTextDocument: event("change"),
     onDidCloseTextDocument: event("close"), onDidSaveTextDocument: event("save"),
     onDidChangeConfiguration: event("configuration"), onDidGrantWorkspaceTrust: event("trust")
@@ -94,7 +104,7 @@ Module._load = originalLoad;
   await new Promise(setImmediate);
   assert.strictEqual(clients.length, 1);
   const client = clients[0];
-  assert.deepStrictEqual(client.settings.sourceRoots, ["/tmp/first", "/tmp/second"]);
+  assert.deepStrictEqual(client.settings.sourceRoots, [firstRoot, secondRoot]);
   assert(client.notifications.some((item) => item.method === "textDocument/didOpen" && item.params.textDocument.text === document.getText()));
   const provider = providers.get("registerHoverProvider");
   let finish;
@@ -158,7 +168,7 @@ Module._load = originalLoad;
   vscode.workspace.textDocuments.push(otherDocument);
   emit("open", otherDocument);
   const otherClient = clients[1];
-  assert.deepStrictEqual(otherClient.settings.sourceRoots, ["/tmp/second"]);
+  assert.deepStrictEqual(otherClient.settings.sourceRoots, [secondRoot]);
   otherClient.request = () => assert.fail("A stale position was sent after initialization");
   const startupHover = provider.provideHover(otherDocument, { line: 0, character: 1 });
   ++otherDocument.version;
@@ -170,7 +180,8 @@ Module._load = originalLoad;
   assert.strictEqual(otherClient.notifications.at(-1).method, "textDocument/didSave");
   assert.strictEqual(client.notifications.at(-1).method, "workspace/didChangeWatchedFiles");
 
-  const peerUri = { scheme: "file", toString: () => "file:///tmp/first/A%2BB.pipe" };
+  const peerFile = pathToFileURL(path.join(firstRoot, "A+B.pipe")).href;
+  const peerUri = { scheme: "file", toString: () => peerFile.replace("+", "%2B") };
   const peer = { ...document, uri: peerUri, version: 1 };
   vscode.workspace.textDocuments.push(peer);
   emit("open", peer);
@@ -179,11 +190,17 @@ Module._load = originalLoad;
   const staleRename = renameProvider.provideRenameEdits(document, { line: 0, character: 4 }, "renamed");
   await new Promise(setImmediate);
   ++peer.version;
-  const target = { uri: "file:///tmp/first/A+B.pipe", version: 1 };
+  const target = { uri: peerFile, version: 1 };
   finish({ documentChanges: [{ textDocument: target, edits: [] }] });
   assert.strictEqual(await staleRename, null);
   client.request = async () => ({ documentChanges: [{ textDocument: { ...target, version: null }, edits: [] }] });
   assert.strictEqual(await renameProvider.provideRenameEdits(document, { line: 0, character: 4 }, "renamed"), null);
+  const codeActions = providers.get("registerCodeActionsProvider");
+  const codeActionEdit = { documentChanges: [{ textDocument: { uri: document.uri.toString(), version: document.version }, edits: [] }] };
+  client.request = async () => [{ title: "Use explicit type", edit: codeActionEdit }];
+  const [action] = await codeActions.provideCodeActions(document, change.range);
+  ++document.version;
+  assert.strictEqual(await commands.get(action.command.command)(...action.command.arguments), false);
 
   client.reportError(new Error("Language server exited"), true);
   assert(client.disposed);

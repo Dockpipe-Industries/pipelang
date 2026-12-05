@@ -34,6 +34,15 @@ function uniqueLocations(symbols) {
   return [...new Map(symbols.map((symbol) => [JSON.stringify(location(symbol)), location(symbol)])).values()];
 }
 
+function canRenameMethod(result, method) {
+  if (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
+    !navigation.methodAliases(result, method).every((item) => item.rename_safe))
+    return false;
+
+  return !result.documentationReferences?.some(({ target }) =>
+    target.file === method.range.file && contains(method.range, target.start));
+}
+
 function references(result, fileName, point, includeDeclaration) {
   const binding = localBinding(result, fileName, point);
   if (!binding) {
@@ -57,8 +66,7 @@ function prepareRename(result, fileName, point) {
     return { range: { start: binding.range.start, end: binding.range.end }, placeholder: binding.name };
 
   const method = navigation.methodAt(result, fileName, point);
-  if (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
-    !navigation.methodAliases(result, method).every((item) => item.rename_safe))
+  if (!canRenameMethod(result, method))
     return null;
   const call = result.calls?.find((item) => item.range.file === fileName && contains(item.range, point));
   const range = call?.range || method.range;
@@ -76,8 +84,7 @@ function rename(result, fileName, point, newName, documents) {
 
   const binding = localBinding(result, fileName, point);
   const method = binding ? null : navigation.methodAt(result, fileName, point);
-  if (!binding && (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
-    !navigation.methodAliases(result, method).every((item) => item.rename_safe)))
+  if (!binding && !canRenameMethod(result, method))
     return null;
   const originalName = binding?.name || method.name;
 
@@ -204,6 +211,7 @@ function foldingRanges(result, fileName) {
 }
 
 function applyChanges(text, changes) {
+  let decodedUnits = 0;
   function offset(position) {
     if (!Number.isSafeInteger(position?.line) || position.line < 0 || !Number.isSafeInteger(position.character)
       || position.character < 0)
@@ -233,6 +241,10 @@ function applyChanges(text, changes) {
     if (!change.range) {
       text = change.text;
     } else {
+      decodedUnits += text.length;
+      if (decodedUnits > 16 * MAX_FRAME_BYTES)
+        throw new Error("Incremental change batch exceeds its processing limit");
+
       const start = offset(change.range.start);
       const end = offset(change.range.end);
       if (end < start)

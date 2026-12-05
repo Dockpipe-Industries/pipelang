@@ -75,16 +75,18 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
     sources: modules.map((item) => ({ fileName: item.fileName, text: item.source })) };
 }
 
-let discoveryInProgress = false;
+let activeDiscovery;
 
 async function discoverSources(document, roots, signal, deadline) {
   if (signal.aborted || Date.now() >= deadline)
     throw new Error("PipeLang source discovery cancelled or timed out");
   // Directory operations may remain in the OS after cancellation. Keep at most one live scan.
-  if (discoveryInProgress)
-    throw new Error("A previous PipeLang source scan is still stopping");
+  if (activeDiscovery) {
+    const error = new Error("A previous PipeLang source scan is still stopping");
+    error.discoverySettled = activeDiscovery.then(() => {}, () => {});
+    throw error;
+  }
 
-  discoveryInProgress = true;
   const controller = new AbortController();
   let stop;
   const cancelled = new Promise((_, reject) => {
@@ -96,7 +98,8 @@ async function discoverSources(document, roots, signal, deadline) {
   signal.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, Math.max(0, deadline - Date.now()));
   const discovery = collectSources(document, roots, document.overlays, controller.signal)
-    .finally(() => { discoveryInProgress = false; });
+    .finally(() => { activeDiscovery = undefined; });
+  activeDiscovery = discovery;
   try {
     return await Promise.race([discovery, cancelled]);
   } finally {

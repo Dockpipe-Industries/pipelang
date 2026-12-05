@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -17,6 +18,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -125,6 +127,18 @@ int childMain(std::span<char*> arguments)
         const auto deadline = std::chrono::steady_clock::now() + 4s;
         while (!fs::exists("release-child") && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(5ms);
+        return 0;
+    }
+    if (mode == "stubborn-group") {
+        check(::signal(SIGTERM, SIG_IGN) != SIG_ERR, "could not ignore SIGTERM");
+        const auto descendant = ::fork();
+        check(descendant >= 0, "could not fork the stubborn descendant");
+        if (descendant == 0) {
+            std::this_thread::sleep_for(8s);
+            ::_exit(0);
+        }
+        writeAll(STDOUT_FILENO, std::to_string(::getpid()) + " " + std::to_string(descendant) + "\n");
+        std::this_thread::sleep_for(8s);
         return 0;
     }
     if (mode == "descendant") {
@@ -382,6 +396,57 @@ void checkDeferredManagedCleanup(std::string_view executable, const std::string&
     fs::remove(release);
 }
 
+pid_t waitForGroupMember(pid_t pid, int& status)
+{
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (true) {
+        const auto result = ::waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno != EINTR))
+            return result;
+        if (std::chrono::steady_clock::now() >= deadline)
+            return 0;
+        std::this_thread::sleep_for(5ms);
+    }
+}
+
+void checkManagedGroupEscalation(std::string_view executable, const std::string& cwd)
+{
+    // Adopt the grandchild when its leader dies so the fixture can verify its
+    // actual wait status and reap it independently of the system's orphan reaper.
+    int previousSubreaper = 0;
+    check(::prctl(PR_GET_CHILD_SUBREAPER, &previousSubreaper, 0UL, 0UL, 0UL) == 0 &&
+          ::prctl(PR_SET_CHILD_SUBREAPER, 1UL, 0UL, 0UL, 0UL) == 0, "could not enable test subreaping");
+
+    ManagedProcesses owner;
+    const std::array<std::string_view, 1> arguments{"stubborn-group"};
+    const auto launched = owner.start(executable, arguments, cwd, {}, 64, {});
+    check(launched.outcome == ManagedProcessOutcome::Started, "stubborn group did not start");
+    const auto readiness = owner.readReady(launched.handle, 64, 2000, {});
+    std::istringstream pids(readiness.line);
+    pid_t leader = 0;
+    pid_t descendant = 0;
+    check(readiness.outcome == ManagedProcessOutcome::Ready && (pids >> leader >> descendant) &&
+          leader > 0 && descendant > 0 && ::getpgid(leader) == leader && ::getpgid(descendant) == leader,
+          "stubborn descendant did not share the leader's process group");
+
+    const auto stopped = owner.stop(launched.handle, 100, 500);
+    int status = 0;
+    const auto waited = waitForGroupMember(descendant, status);
+    const bool descendantKilled = waited == descendant && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
+    if (waited == 0) {
+        // Clean up a survivor even when the regression fails.
+        ::kill(descendant, SIGKILL);
+        waitForGroupMember(descendant, status);
+    }
+
+    check(::prctl(PR_SET_CHILD_SUBREAPER, static_cast<unsigned long>(previousSubreaper), 0UL, 0UL, 0UL) == 0,
+          "could not restore test subreaping");
+    check(stopped.outcome == ManagedProcessOutcome::Stopped && stopped.cleanupError == 0 &&
+          stopped.signal == SIGKILL, "managed escalation did not kill and reap the leader");
+    check(descendantKilled, "managed escalation did not SIGKILL the same-group descendant");
+    noChild();
+}
+
 void checkManagedQuota(std::string_view executable, const std::string& cwd)
 {
     const std::array<std::string_view, 1> arguments{"descriptors"};
@@ -419,6 +484,7 @@ void verify(std::string_view executable)
     checkPartialLaunch(executable, cwd);
     checkDeniedSignal(executable, cwd);
     checkManagedOwnership(executable, cwd);
+    checkManagedGroupEscalation(executable, cwd);
     checkDeferredManagedCleanup(executable, cwd);
     checkManagedQuota(executable, cwd);
     checkQueuedReadinessAfterExit(executable, cwd);

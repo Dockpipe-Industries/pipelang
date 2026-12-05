@@ -106,7 +106,7 @@ unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
     --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
 unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over
-for scenario in wrong-ip untrusted-server missing-client untrusted-client stall cancel exact; do
+for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel exact; do
     unit "scenario-$scenario" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" "$scenario"
 done
 

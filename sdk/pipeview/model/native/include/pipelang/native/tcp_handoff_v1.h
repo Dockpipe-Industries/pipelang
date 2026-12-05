@@ -17,6 +17,13 @@ enum {
     PIPELANG_TCP_HANDOFF_UNAVAILABLE_V1 = 5
 };
 
+// Reserved Native.Call error codes when the host cannot deliver the provider's
+// reply after transferring the TCP ticket in request.scalar.
+enum {
+    PIPELANG_TCP_HANDOFF_REPLY_CANCELLED_V1 = -3,
+    PIPELANG_TCP_HANDOFF_REPLY_INVALID_V1 = -4
+};
+
 // Only the installed dependency executing this request may consume a ticket.
 // On success it owns the connected descriptor and must release it. The ticket
 // becomes invalid immediately. The existing absolute monotonic deadline is

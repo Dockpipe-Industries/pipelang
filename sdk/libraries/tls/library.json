@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "Tls.pipe",
-      "sha256": "f76f17cc1a391f6fdeb3db07961629c77928b7b648e6e53c45b009d33376510a"
+      "sha256": "dd74d139c2dadf11a9647ce69f4a2f7d9d5b665694fbc041780708b07e0b69d8"
     },
     {
       "path": "TlsCredentials.pipe",
@@ -31,6 +31,10 @@
     {
       "path": "TlsSession.pipe",
       "sha256": "d171c3b472f1a6502d87417c1ae498443505f8acf3b485078db58ef7aca43607"
+    },
+    {
+      "path": "TlsUpgradeError.pipe",
+      "sha256": "013bc736cd733b5068c4b3991a98b3ab167ad274d7c7c1ca13dd880b4ba88b66"
     }
   ]
 }

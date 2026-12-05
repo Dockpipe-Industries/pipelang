@@ -57,7 +57,8 @@ std::string packPeer(const NegotiatedPeer& peer, std::int64_t milliseconds)
     return fields;
 }
 
-void open(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply, bool server)
+void open(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply,
+          bool server, bool& ticketConsumed)
 {
     if (request.size < 2) {
         fail(reply, Status::InvalidArgument);
@@ -96,6 +97,7 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
         return;
     }
 
+    ticketConsumed = true;
     auto session = std::make_unique<Session>();
     session->deadline = std::chrono::steady_clock::time_point(std::chrono::milliseconds(milliseconds));
     const auto policy = hybrid ? KeyExchange::RequireX25519MLKEM768 : KeyExchange::Compatible;
@@ -232,16 +234,25 @@ void protect(const pipelang_dependency_request_v1* request, pipelang_dependency_
     }
 }
 
+void upgrade(const pipelang_dependency_request_v1* request, pipelang_dependency_reply_v1* reply, bool server) noexcept
+{
+    bool ticketConsumed = false;
+    protect(request, reply, [&](const auto& input, auto& output) { open(input, output, server, ticketConsumed); });
+    // Upgrade errors reserve the next 1024-wide range for consumed TCP tickets.
+    if (ticketConsumed && reply->outcome != PIPELANG_DEPENDENCY_SUCCESS_V1)
+        reply->scalar += 1024;
+}
+
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_connect)
 {
-    protect(request, reply, [](const auto& input, auto& output) { open(input, output, false); });
+    upgrade(request, reply, false);
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_accept)
 {
-    protect(request, reply, [](const auto& input, auto& output) { open(input, output, true); });
+    upgrade(request, reply, true);
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_read)

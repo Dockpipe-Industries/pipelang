@@ -91,6 +91,38 @@ public Class Entry {
             throw Error("failed TLS handshake left a usable TCP ticket");
     }
 
+    private static void ExpectUpgradeFailure(Result<TlsSession,TlsUpgradeError> result, string code, bool consumed) {
+        if (!result.IsFailure || result.Error.code != code || result.Error.tcpTicketConsumed != consumed)
+            throw Error("TLS upgrade reported the wrong failure or TCP ticket ownership");
+    }
+
+    private static void VerifyConnectOwnership(TcpResult connected, TlsCredentials credentials, CancellationToken token) {
+        var refused = Tls.Connect(connected.handle, "", credentials, TlsKeyExchange.RequireX25519MLKEM768, token);
+        ExpectUpgradeFailure(refused, "tls.invalid_argument", false);
+
+        // The same ticket must still be usable after the pre-handoff failure.
+        var invalidIp = Tls.Connect(connected.handle, "not-an-ip", credentials,
+                                    TlsKeyExchange.RequireX25519MLKEM768, token);
+        ExpectUpgradeFailure(invalidIp, "tls.invalid_argument", true);
+        ExpectConsumed(connected);
+    }
+
+    private static void VerifyAcceptOwnership(TcpResult accepted, CancellationToken token) {
+        var oversized = ByteBuffer.FromUtf8("x");
+        while (oversized.Length <= 262144) {
+            oversized.Append(oversized);
+        }
+        var refused = Tls.Accept(accepted.handle, TlsCredentials(oversized, ByteBuffer.Empty(), ByteBuffer.Empty()),
+                                 TlsKeyExchange.RequireX25519MLKEM768, token);
+        ExpectUpgradeFailure(refused, "tls.invalid_argument", false);
+
+        var invalidCredentials = Tls.Accept(accepted.handle,
+            TlsCredentials(ByteBuffer.Empty(), ByteBuffer.Empty(), ByteBuffer.Empty()),
+            TlsKeyExchange.RequireX25519MLKEM768, token);
+        ExpectUpgradeFailure(invalidCredentials, "tls.invalid_credentials", true);
+        ExpectConsumed(accepted);
+    }
+
     private static void Stall(TcpResult transport, int deadline, CancellationToken token) {
         try {
             var input = Tcp.Read(transport.handle, 4096, deadline, token);
@@ -116,6 +148,8 @@ public Class Entry {
         bool rejectedServer = scenario == "wrong-ip" || scenario == "untrusted-server";
         bool rejectedClient = scenario == "missing-client" || scenario == "untrusted-client";
         bool stall = scenario == "stall";
+        bool ownership = scenario == "ownership";
+        bool cancelUpgrade = scenario == "cancel-upgrade";
         var trust = try File.ReadBytes("trusted.pem", 262144, token);
 
         if (port != 0) {
@@ -145,14 +179,23 @@ public Class Entry {
             var connected = Tcp.Connect(loopback, port, deadline, token);
             if (connected.outcome != TcpOutcome.Success)
                 throw Error("TCP connect failed");
-            var opening = Tls.Connect(connected.handle, ip, TlsCredentials(trust, certificate, key),
+            var credentials = TlsCredentials(trust, certificate, key);
+            if (ownership) {
+                VerifyConnectOwnership(connected, credentials, token);
+                return Result<int,string>.Success(0);
+            }
+
+            var opening = Tls.Connect(connected.handle, ip, credentials,
                                       TlsKeyExchange.RequireX25519MLKEM768, token);
-            if (rejectedServer || stall) {
+            if (cancelUpgrade) {
+                if (!opening.IsCancelled || opening.Error.code != "tls.cancelled" || !opening.Error.tcpTicketConsumed)
+                    throw Error("cancelled handshake failed to report the consumed TCP ticket");
+                ExpectConsumed(connected);
+            } else if (rejectedServer || stall) {
                 string expected = "tls.peer_verification_failed";
                 if (stall)
                     expected = "tls.timed_out";
-                if (!opening.IsFailure || opening.Error.code != expected)
-                    throw Error("client did not return the expected TLS failure");
+                ExpectUpgradeFailure(opening, expected, true);
                 ExpectConsumed(connected);
             } else if (rejectedClient) {
                 if (opening.IsSuccess) {
@@ -185,13 +228,16 @@ public Class Entry {
                 var accepted = Tcp.Accept(listener.handle, deadline, token);
                 if (accepted.outcome != TcpOutcome.Success)
                     throw Error("TCP accept failed");
-                if (stall) {
+                if (ownership) {
+                    VerifyAcceptOwnership(accepted, token);
+                } else if (stall || cancelUpgrade) {
                     Stall(accepted, deadline, token);
                 } else {
                     var opening = Tls.Accept(accepted.handle, TlsCredentials(trust, certificate, key),
                                              TlsKeyExchange.RequireX25519MLKEM768, token);
                     if (rejectedServer || rejectedClient) {
-                        if (!opening.IsFailure || (rejectedClient && opening.Error.code != "tls.peer_verification_failed"))
+                        if (!opening.IsFailure || !opening.Error.tcpTicketConsumed ||
+                            (rejectedClient && opening.Error.code != "tls.peer_verification_failed"))
                             throw Error("server accepted an unauthenticated TLS peer");
                         ExpectConsumed(accepted);
                     } else {

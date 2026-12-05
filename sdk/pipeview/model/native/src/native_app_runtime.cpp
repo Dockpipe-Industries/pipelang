@@ -2378,10 +2378,11 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
             };
             pipelang_dependency_reply_v1 reply{};
             NativeDependencyResources::Call resourceCall(frame.textStorage.dependencyResources(), request);
-            {
-                NativeTcpDependency tcpScope(frame.textStorage.tcp(), request);
-                operation(&request, &reply);
-            }
+            NativeTcpDependency tcpScope(frame.textStorage.tcp(), request);
+            operation(&request, &reply);
+            const bool tcpTicketConsumed = tcpScope.consumedRequestTicket();
+            if (tcpTicketConsumed)
+                fields.error = PIPELANG_TCP_HANDOFF_REPLY_INVALID_V1;
 
             if (context.wrongThread.load(std::memory_order_relaxed)) {
                 std::memcpy(output, &fields, sizeof(fields));
@@ -2390,7 +2391,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
             if (reply.outcome == PIPELANG_DEPENDENCY_SUCCESS_V1 && reply.size <= buffer.size()) {
                 if (cancellation.is_cancelled()) {
                     fields.tag = ResultTag::Cancelled;
-                    fields.error = -2;
+                    fields.error = tcpTicketConsumed ? PIPELANG_TCP_HANDOFF_REPLY_CANCELLED_V1 : -2;
                 } else {
                     fields.tag = ResultTag::Success;
                     fields.error = 0;

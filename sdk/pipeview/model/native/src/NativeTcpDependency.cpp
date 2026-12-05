@@ -32,6 +32,8 @@ std::int32_t NativeTcpDependency::take(const pipelang_dependency_request_v1* req
         int fd = -1;
         switch (active_->tcp_.takeConnectedStream(ticket, fd, *deadline)) {
         case TcpOutcome::Success:
+            if (ticket == request->scalar)
+                active_->consumedRequestTicket_ = true;
             *descriptor = fd;
             return PIPELANG_TCP_HANDOFF_SUCCESS_V1;
         case TcpOutcome::InvalidHandle:

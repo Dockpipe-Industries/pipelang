@@ -4,21 +4,21 @@ module PipeLang.Tls;
 import PipeLang.Native;
 
 public Class Tls {
-    public static Result<TlsSession,TlsError> Connect(int tcpTicket, string serverIp, TlsCredentials credentials,
+    public static Result<TlsSession,TlsUpgradeError> Connect(int tcpTicket, string serverIp, TlsCredentials credentials,
                                                      TlsKeyExchange policy, CancellationToken token) {
         var input = EncodeCredentials(serverIp, credentials, policy);
         if (input.Length == 0)
-            return Result<TlsSession,TlsError>.Failure(TlsError("tls.invalid_argument"));
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
 
         var response = Native.Call("tls_connect", NativePacket(tcpTicket, input), 256, token);
         return OpenResult(response);
     }
 
-    public static Result<TlsSession,TlsError> Accept(int tcpTicket, TlsCredentials credentials,
+    public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket, TlsCredentials credentials,
                                                     TlsKeyExchange policy, CancellationToken token) {
         var input = EncodeCredentials("", credentials, policy);
         if (input.Length == 0)
-            return Result<TlsSession,TlsError>.Failure(TlsError("tls.invalid_argument"));
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
 
         var response = Native.Call("tls_accept", NativePacket(tcpTicket, input), 256, token);
         return OpenResult(response);
@@ -97,11 +97,17 @@ public Class Tls {
         return packet;
     }
 
-    private static Result<TlsSession,TlsError> OpenResult(Result<NativePacket,NativeError> response) {
-        if (response.IsCancelled)
-            return Result<TlsSession,TlsError>.Cancelled(TlsError("tls.cancelled"));
-        if (response.IsFailure)
-            return Result<TlsSession,TlsError>.Failure(DecodeError(response.Error.code));
+    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response) {
+        if (!response.IsSuccess) {
+            int encoded = response.Error.code;
+            // Positive provider codes carry the ownership bit above the reason.
+            // The host reserves -3 and -4 for replies lost after a TCP handoff.
+            bool consumed = encoded >= 1024 || encoded == -3 || encoded == -4;
+            if (response.IsCancelled)
+                return Result<TlsSession,TlsUpgradeError>.Cancelled(TlsUpgradeError("tls.cancelled", consumed));
+            var reason = DecodeError(encoded % 1024);
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError(reason.code, consumed));
+        }
 
         var metadata = response.Value.bytes;
         var newline = ByteBuffer.FromUtf8("\n");
@@ -124,12 +130,12 @@ public Class Tls {
         string protocol = metadata.Slice(deadlineEnd + 1, protocolEnd - deadlineEnd - 1).DecodeUtf8();
         string group = metadata.Slice(protocolEnd + 1, groupEnd - protocolEnd - 1).DecodeUtf8();
         string fingerprint = metadata.Slice(groupEnd + 1, metadata.Length - groupEnd - 1).DecodeUtf8();
-        return Result<TlsSession,TlsError>.Success(TlsSession(response.Value.scalar, deadline, protocol, group, fingerprint));
+        return Result<TlsSession,TlsUpgradeError>.Success(TlsSession(response.Value.scalar, deadline, protocol, group, fingerprint));
     }
 
-    private static Result<TlsSession,TlsError> InvalidPeerMetadata(int ticket) {
+    private static Result<TlsSession,TlsUpgradeError> InvalidPeerMetadata(int ticket) {
         var released = Native.Call("tls_abort", NativePacket(ticket, ByteBuffer.Empty()), 0, CancellationToken.None);
-        return Result<TlsSession,TlsError>.Failure(TlsError("tls.invalid_peer_metadata"));
+        return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_peer_metadata", true));
     }
 
     private static Result<void,TlsError> CloseResult(Result<NativePacket,NativeError> response) {

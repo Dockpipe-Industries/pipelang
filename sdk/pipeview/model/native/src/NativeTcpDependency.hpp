@@ -18,12 +18,15 @@ public:
     static std::int32_t take(const pipelang_dependency_request_v1* request, std::int64_t ticket,
                              std::int32_t* descriptor, std::int64_t* deadline) noexcept;
 
+    bool consumedRequestTicket() const noexcept { return consumedRequestTicket_; }
+
 private:
     static thread_local NativeTcpDependency* active_;
 
     NativeTcp& tcp_;
     const pipelang_dependency_request_v1& request_;
     NativeTcpDependency* previous_;
+    bool consumedRequestTicket_ = false;
 };
 
 }

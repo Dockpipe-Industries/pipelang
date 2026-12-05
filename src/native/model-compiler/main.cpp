@@ -66,8 +66,9 @@ int main(int argc, char** argv) {
         const bool formatting = protocol == "pipelang.native-model-format.v1";
         const bool index = protocol == "pipelang.native-model-index.v1";
         const bool analysis = protocol == "pipelang.native-model-analysis.v1";
+        const bool documentation = protocol == "pipelang.documentation-project.v1";
         const bool compiled = protocol == "pipelang.native-model-project.v2";
-        const bool project = analysis || compiled || protocol == "pipelang.native-model-project.v1";
+        const bool project = analysis || documentation || compiled || protocol == "pipelang.native-model-project.v1";
         const bool objects = protocol == "pipelang.native-model.v3";
         const bool modular = project || protocol == "pipelang.native-model.v2" || (objects && request.contains("modules"));
         if (protocol != "pipelang.native-model.v1" && protocol != "pipelang.native-model.v2" && !objects && !project && !index && !formatting)
@@ -84,7 +85,9 @@ int main(int argc, char** argv) {
         if (formatting) {
             optional = {"tab_size", "insert_spaces", "range_start", "range_end"};
         }
-        if (project && !analysis) {
+        if (documentation) {
+            optional = {"select"};
+        } else if (project && !analysis) {
             optional.insert("native_numeric_environment");
             optional.insert("composition_emission");
         }
@@ -142,6 +145,17 @@ int main(int argc, char** argv) {
         } else if (!request["source"].is_string()) {
             throw std::runtime_error("source must be a string");
         }
+        std::vector<std::string> documentationSelection;
+        if (documentation && request.contains("select")) {
+            const auto& selected = request.at("select");
+            if (!selected.is_array() || selected.size() > budget.declarations)
+                throw std::runtime_error("documentation selection must be a bounded array of qualified types");
+            for (const auto& selector : selected) {
+                if (!selector.is_string() || selector.get_ref<const std::string&>().size() > 1024)
+                    throw std::runtime_error("documentation selection must contain qualified type names");
+                documentationSelection.push_back(selector.get<std::string>());
+            }
+        }
         json response;
         try {
             const auto nameSpace = request.value("namespace", "pipelang_models");
@@ -164,6 +178,9 @@ int main(int argc, char** argv) {
                 response = pipelang::models::indexProjectSources(modules);
             } else if (analysis) {
                 response = pipelang::models::analyzeProjectModules(modules, request["entry"].get<std::string>());
+            } else if (documentation) {
+                response = pipelang::models::documentProjectModules(
+                    modules, request["entry"].get<std::string>(), documentationSelection);
             } else if (emitCompositionFactory) {
                 response = pipelang::models::compileProjectCompositionFactory(modules,
                     request["entry"].get<std::string>(), nameSpace,
@@ -204,7 +221,13 @@ int main(int argc, char** argv) {
                 detail["module"] = diagnostic.module;
             if ((project || index) && !diagnostic.path.empty())
                 detail["path"] = diagnostic.path;
-            response = {{"protocol", protocol}, {"ok", false}, {"diagnostics", json::array({detail})}};
+            if (documentation) {
+                response = {{"protocol", "pipelang.documentation-graph.v1"}, {"entry", request.at("entry")},
+                            {"selection", documentationSelection}, {"complete", false}, {"symbols", json::array()},
+                            {"diagnostics", json::array({detail})}};
+            } else {
+                response = {{"protocol", protocol}, {"ok", false}, {"diagnostics", json::array({detail})}};
+            }
         }
         const auto output = response.dump();
         if (pipelang::models::budgetExceeded(output.size(), 1, budget.outputBytes))

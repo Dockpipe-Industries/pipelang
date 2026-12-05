@@ -3,13 +3,14 @@
 #include "package.hpp"
 #include "source_set.hpp"
 #include "SourceProject.hpp"
+#include "ProjectDocumentation.hpp"
 #include "../model-compiler/ScopedResourceBudget.hpp"
 #include <iostream>
 
 int main(int argc, char** argv) {
     using namespace pipelang::tools;
     try {
-        require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|source-set-info [arguments]");
+        require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|project-docs|source-set-info [arguments]");
         const std::string command = argv[1];
         Arguments arguments(argc, argv, 2);
         const fs::path budgetPath = arguments.optional("--resource-budget");
@@ -60,6 +61,19 @@ int main(int argc, char** argv) {
                     selected.push_back(roots[index]);
                 recordManifest(prefix, manifest, selected);
             }
+        } else if (command == "project-docs") {
+            const fs::path prefix = arguments.take("--sdk-prefix");
+            const fs::path manifest = arguments.take("--sdk-manifest");
+            const auto expected = arguments.take("--sdk-manifest-sha256");
+            const fs::path projectRoot = arguments.take("--project-root");
+            const fs::path sourceRoot = arguments.optional("--source-root", "src");
+            const fs::path entry = arguments.take("--entry");
+            const fs::path sourceLibraries = arguments.optional("--source-libraries");
+            const fs::path output = arguments.take("--output");
+            const auto selection = arguments.repeated("--select");
+            arguments.finish();
+            publishProjectDocumentation({prefix, manifest, expected}, projectRoot, sourceRoot,
+                                        entry, sourceLibraries, output, selection);
         } else if (command == "project-compile-info") {
             const fs::path prefix = arguments.take("--sdk-prefix");
             const fs::path manifest = arguments.take("--sdk-manifest");

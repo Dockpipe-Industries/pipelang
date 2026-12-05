@@ -1,0 +1,38 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Documentation;
+
+public Class DocumentationQuery {
+    public static pure DocumentationSymbol? Find(DocumentationSnapshot graph, string id) {
+        foreach (DocumentationSymbol symbol in graph.Symbols) {
+            if (symbol.Id == id)
+                return symbol;
+        }
+        return null;
+    }
+
+    public static pure List<DocumentationSymbol> DocumentedMembers(DocumentationSnapshot graph, string owner) {
+        List<DocumentationSymbol> members = List<DocumentationSymbol>.Empty();
+        if (owner == "")
+            return members;
+
+        foreach (DocumentationSymbol symbol in graph.Symbols) {
+            if (symbol.Owner == owner && symbol.Sections.Count != 0)
+                members.Add(symbol);
+        }
+        return members;
+    }
+
+    public static pure DocumentationSymbol? Follow(DocumentationSnapshot graph, DocumentationReference link) {
+        if (link.Status != "resolved")
+            return null;
+        return Find(graph, link.Target);
+    }
+
+    public static pure string? Summary(DocumentationSymbol symbol) {
+        foreach (DocumentationSection section in symbol.Sections) {
+            if (section.Kind == "summary")
+                return section.Text;
+        }
+        return null;
+    }
+}

@@ -1,0 +1,62 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Consumer;
+import PipeLang.Documentation;
+import PipeLang.Json;
+
+public model Class Probe {
+    private JsonReader reader;
+
+    public Probe(JsonReader reader) {
+        this.reader = reader;
+    }
+
+    public Result<void,string> Run(ByteBuffer artifact, ByteBuffer incomplete, ByteBuffer incompatible,
+                                   CancellationToken token) {
+        DocumentationArtifact loader = new DocumentationArtifact(reader);
+        DocumentationSnapshot graph = try loader.Read(artifact, token);
+        if (!graph.Complete)
+            return Result<void,string>.Failure("expected a complete selected surface");
+
+        DocumentationSymbol? api = DocumentationQuery.Find(graph, "Fixture.Api");
+        if (!api.HasValue || api.Value.References.Count != 3)
+            return Result<void,string>.Failure("API lookup lost references");
+        DocumentationSymbol? overload = DocumentationQuery.Follow(graph, api.Value.References.At(0));
+        if (!overload.HasValue || overload.Value.Id != "Contract.Tools.Choose(string)")
+            return Result<void,string>.Failure("overload reference does not use the refreshed target");
+        string? summary = DocumentationQuery.Summary(overload.Value);
+        if (!summary.HasValue || summary.Value != "Chooses the string.")
+            return Result<void,string>.Failure("overload summary changed");
+
+        DocumentationSymbol? generic = DocumentationQuery.Follow(graph, api.Value.References.At(1));
+        if (!generic.HasValue || generic.Value.QualifiedSignature != "Contract.Tools.Echo<T>(T)")
+            return Result<void,string>.Failure("generic declaration reference changed");
+        DocumentationSymbol? dependency = DocumentationQuery.Follow(graph, api.Value.References.At(2));
+        if (!dependency.HasValue)
+            return Result<void,string>.Failure("pinned dependency reference missing");
+        string? dependencySummary = DocumentationQuery.Summary(dependency.Value);
+        if (!dependencySummary.HasValue || dependencySummary.Value != "Updated pinned box.")
+            return Result<void,string>.Failure("pinned dependency summary is stale");
+
+        List<DocumentationSymbol> members = DocumentationQuery.DocumentedMembers(graph, "Fixture.Api");
+        if (members.Count != 1 || members.At(0).Id != "Fixture.Api.Use(int)")
+            return Result<void,string>.Failure("documented member enumeration changed");
+        DocumentationSymbol? undocumented = DocumentationQuery.Find(graph, "Fixture.Api.Undocumented()");
+        if (!undocumented.HasValue || DocumentationQuery.Summary(undocumented.Value).HasValue)
+            return Result<void,string>.Failure("missing documentation did not remain optional");
+        if (DocumentationQuery.Find(graph, "Fixture.Api.Secret()").HasValue)
+            return Result<void,string>.Failure("private declaration escaped the selected surface");
+
+        DocumentationSnapshot partialGraph = try loader.Read(incomplete, token);
+        DocumentationSymbol? links = DocumentationQuery.Find(partialGraph, "Diagnostic.Links.Read()");
+        if (partialGraph.Complete || !links.HasValue || links.Value.References.Count != 2)
+            return Result<void,string>.Failure("incomplete graph did not retain known declarations");
+        if (DocumentationQuery.Follow(partialGraph, links.Value.References.At(0)).HasValue ||
+            DocumentationQuery.Follow(partialGraph, links.Value.References.At(1)).HasValue)
+            return Result<void,string>.Failure("incomplete graph fabricated a target");
+
+        Result<DocumentationSnapshot,string> rejected = loader.Read(incompatible, token);
+        if (!rejected.IsFailure || rejected.Error != "documentation.incompatible_version")
+            return Result<void,string>.Failure("future artifact version did not fail explicitly");
+        return Result<void,string>.Success();
+    }
+}

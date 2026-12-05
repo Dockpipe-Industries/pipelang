@@ -76,6 +76,8 @@ struct Field {
     std::string declaringClass = {};
     Expr constantValue = {};
     std::optional<std::string> jsonWireName = {};
+    std::size_t nameOffset = 0;
+    std::size_t endOffset = 0;
 };
 
 struct Statement {
@@ -169,6 +171,10 @@ struct Declaration {
     std::vector<Field> constants = {};
     std::string jsonNaming = {};
     std::vector<std::string> generatedJsonImports = {};
+    std::size_t startOffset = 0;
+    std::size_t nameOffset = 0;
+    std::size_t endOffset = 0;
+    std::vector<std::size_t> enumValueOffsets = {};
 };
 
 struct Program {

@@ -41,6 +41,10 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
             COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2;@${lowering_resource_profile}>")
         set_property(SOURCE ../model-compiler/native-ir/ScalarLowering.cpp APPEND PROPERTY
             OBJECT_DEPENDS "${lowering_resource_profile}")
+    elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+        # Limit host optimization of this translation unit to fit macOS build containment.
+        set_property(SOURCE ../model-compiler/native-ir/ScalarLowering.cpp APPEND PROPERTY
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2>")
     endif()
 endif()
 foreach(target pipelang_tool_support pipelang_sdk_tools pipelang-sdk-tool)

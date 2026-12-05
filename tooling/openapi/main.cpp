@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "Export.hpp"
+#include "DocumentationOutput.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -61,15 +62,15 @@ void generate(Arguments& options) {
         return;
     }
 
-    const auto destination = fs::absolute(outputPath).lexically_normal();
-    require(destination.extension() == ".json" && !symbolicPath(destination), "output must be a regular .json path");
-    require(fs::weakly_canonical(destination) == destination, "output path has symbolic ancestors");
+    const auto requested = fs::absolute(outputPath).lexically_normal();
+    require(requested.extension() == ".json" && !symbolicPath(requested), "output must be a regular .json path");
+    const auto destination = fs::weakly_canonical(requested.parent_path()) / requested.filename();
     if (fs::exists(destination)) {
         require(fs::is_regular_file(destination), "output must be a regular .json path");
         for (const auto& input : {contractPath, documentationPath, modelPath, receiptPath})
             require(!fs::equivalent(destination, input), "output must not replace an input artifact");
     }
-    atomicWrite(destination, output);
+    DocumentationOutput(destination).write(output);
 }
 
 }

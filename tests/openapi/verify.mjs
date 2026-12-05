@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [exporter, bindings, documentation, contractPath, output] = process.argv.slice(2);
@@ -136,6 +136,11 @@ try {
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout, '');
     assert.equal(readFileSync(published, 'utf8'), first.stdout);
+    if (process.platform !== 'win32') {
+        chmodSync(published, 0o600);
+        assert.equal(run(contractPath, bindings, documentation, ['--output', published]).status, 0);
+        assert.equal(statSync(published).mode & 0o077, 0);
+    }
     const refused = run(input, bindings, documentation, ['--output', published]);
     assert.equal(refused.status, 1, refused.stderr);
     assert.equal(readFileSync(published, 'utf8'), first.stdout);

@@ -18,7 +18,8 @@ cmake --install "$proof/exporter"
 ```
 
 `--output` replaces the document only after a successful export. Omit it to
-write the validated document to standard output.
+write the validated document to standard output. On POSIX, published files
+are owner-only. On Windows, publication uses the directory's access policy.
 
 Generate the checked artifacts with the installed `pipelang_add_model` project
 entry point or the equivalent pinned `pipelang-sdk-tool model-bindings` command.

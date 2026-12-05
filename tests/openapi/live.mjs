@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
@@ -110,7 +110,7 @@ try {
         clients.set(name, { ca: secrets('ca.crt'), cert: secrets(name + '.crt'), key: secrets(name + '.key') });
     const certificate = openssl('x509', '-in', 'allowed.crt', '-outform', 'DER');
     const fingerprint = createHash('sha256').update(certificate).digest('hex');
-    server = spawn(serverPath, ['server.crt', 'server.key', 'ca.crt', fingerprint], {
+    server = spawn(resolve(serverPath), ['server.crt', 'server.key', 'ca.crt', fingerprint], {
         cwd: directory,
         stdio: ['ignore', 'pipe', 'inherit'],
     });

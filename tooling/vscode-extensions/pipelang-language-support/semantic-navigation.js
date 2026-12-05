@@ -46,6 +46,11 @@ function implementation(result, fileName, point) {
   return method ? (method.implementations || []).map((item) => location(item.range)) : [];
 }
 
+function documentationDefinition(result, fileName, point) {
+  return result.documentationReferences?.find((item) =>
+    item.range.file === fileName && containsToken(item.range, point))?.target;
+}
+
 function signatureLabel(signature, parameters) {
   const name = signature.qualified_name || signature.name;
   const declaration = `${name}(${parameters.map((item) => item.label).join(", ")})`;
@@ -67,6 +72,19 @@ function sameCheckedCall(left, right, label) {
     label === signatureLabel(right.signature, signatureParameters(right.signature));
 }
 
+function declarationLabel(declaration) {
+  const { kind, owner, type } = declaration;
+  if (kind === "method" || kind === "constructor") {
+    const qualifiedName = kind === "constructor" ? owner : declaration.signature.split("(", 1)[0];
+    const signature = { qualified_name: qualifiedName, return_type: type, parameters: declaration.parameters, kind };
+    return `(${kind}) ${signatureLabel(signature, signatureParameters(signature))}`;
+  }
+  if (!owner)
+    return `${kind} ${declaration.signature}`;
+
+  return `(${kind}) ${type} ${declaration.signature}`;
+}
+
 function hover(result, fileName, point) {
   const atPoint = (item) => item.range?.file === fileName && containsToken(item.range, point);
   const calls = (result.calls || []).filter(atPoint);
@@ -74,13 +92,18 @@ function hover(result, fileName, point) {
   const symbols = result.symbols.filter((item) =>
     (!item.range?.file || item.range.file === fileName) && containsToken(item.range, point));
   const type = (result.types || []).find(atPoint);
+  const declaration = result.documentationDeclarations?.find(atPoint);
   const typeUse = symbols.find((item) => item.kind === "type-use");
   const callable = calls.length ? calls : methods;
 
   let range;
   let facts;
   let documentation;
-  if (callable.length) {
+  if (declaration && calls.length === 0) {
+    range = declaration.range;
+    facts = [declarationLabel(declaration)];
+    documentation = declaration.documentation;
+  } else if (callable.length) {
     range = callable[0].range;
     facts = callable.map((item) => {
       const signature = item.signature || item;
@@ -187,4 +210,7 @@ function callHierarchy(result, item, incoming) {
   return [...grouped.values()];
 }
 
-module.exports = { typeDefinition, implementation, hover, signatureHelp, prepareCallHierarchy, callHierarchy, methodAt, methodAliases };
+module.exports = {
+  typeDefinition, implementation, documentationDefinition, hover, signatureHelp,
+  prepareCallHierarchy, callHierarchy, methodAt, methodAliases
+};

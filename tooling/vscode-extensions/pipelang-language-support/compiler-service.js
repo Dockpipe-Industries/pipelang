@@ -2,6 +2,7 @@
 const childProcess = require("child_process");
 const path = require("path");
 const { collectSources, sourceOffset, createSourceIndex } = require("./source-project");
+const { DOCUMENTATION_PROTOCOL, normalizeDocumentationGraph } = require("./api-documentation");
 
 function normalizeAnalysis(result, modules, document, expectedProtocol = "pipelang.native-model-analysis.v1") {
   if (!result || result.protocol !== expectedProtocol || !Array.isArray(result.diagnostics))
@@ -19,6 +20,14 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
   const coordinatesFor = (item) => coordinates.get(moduleFor(item)?.path) || emptyCoordinates;
   const fileFor = (item) => moduleFor(item)?.fileName || document.fileName;
   const locationFor = (item) => ({ file: fileFor(item), ...coordinatesFor(item).range(item.offset, item.length) });
+  const graph = result.documentation_graph;
+  const { declarations, aliases, references } = normalizeDocumentationGraph(graph, (filePath, offset, length) => {
+    const module = byPath.get(filePath);
+    if (!module || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length))
+      return undefined;
+
+    return locationFor({ path: filePath, offset, length });
+  });
   const symbols = (result.symbols || []).map((item) => {
     const file = fileFor(item);
     const symbol = { ...item, isDeclaration: item.declaration === true,
@@ -37,24 +46,29 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
       symbol.typeDefinition = locationFor(item.type_definition);
     if (item.definition)
       symbol.definition = locationFor(item.definition);
+    if (item.kind === "type-use")
+      symbol.documentation = aliases.get(item.definition?.id);
     return symbol;
   });
-  const diagnostics = result.diagnostics.map((item) => {
+  const documentationDiagnostics = graph?.protocol === DOCUMENTATION_PROTOCOL ? graph.diagnostics : [];
+  const diagnostics = [...result.diagnostics, ...documentationDiagnostics].map((item) => {
     const file = fileFor(item);
     return { code: item.code, severity: 1, source: "PipeLang", message: String(item.message), file,
       range: coordinatesFor(item).range(item.offset || 0, item.length || 1) };
   });
   const methods = (result.methods || []).map((item) => ({ ...item, range: locationFor(item),
+    documentation: aliases.get(item.id),
     extent: Number.isSafeInteger(item.end_offset) ? coordinatesFor(item).range(item.offset, item.end_offset - item.offset) : undefined,
     implementations: (item.implementations || []).map((target) => ({ ...target, range: locationFor(target) })) }));
-  const types = (result.types || []).map((item) => ({ ...item, range: locationFor(item) }));
+  const types = (result.types || []).map((item) => ({ ...item, range: locationFor(item), documentation: aliases.get(item.id) }));
   const calls = (result.calls || []).map((item) => ({ ...item, range: locationFor(item),
+    documentation: aliases.get(item.callable),
     definition: item.definition ? { ...item.definition, range: locationFor(item.definition) } : undefined,
     arguments: (item.arguments || []).map((argument) => coordinatesFor(item).range(argument.offset, argument.length)),
     argumentStarts: item.argument_starts?.map((offset) => coordinatesFor(item).position(offset)),
     openParen: Number.isSafeInteger(item.open_paren) ? coordinatesFor(item).position(item.open_paren) : undefined,
     closeParen: Number.isSafeInteger(item.close_paren) ? coordinatesFor(item).position(item.close_paren) : undefined }));
-  return { symbols, diagnostics, methods, types, calls,
+  return { symbols, diagnostics, methods, types, calls, documentationDeclarations: declarations, documentationReferences: references,
     sources: modules.map((item) => ({ fileName: item.fileName, text: item.source })) };
 }
 
@@ -134,8 +148,11 @@ async function compile(document, settings, signal, execute = childProcess.execFi
 
   const modules = allModules.filter((item) => closure.has(indexed.get(item.path)?.name))
     .map((item) => ({ ...item, name: indexed.get(item.path).name }));
-  const response = await compilerRequest({ protocol: "pipelang.native-model-analysis.v1",
-    modules: modules.map(({ fileName, ...item }) => item), entry }, document, settings, signal, execute, deadline);
+  const analysis = { protocol: "pipelang.native-model-analysis.v1",
+    modules: modules.map(({ fileName, ...item }) => item), entry };
+  if (index.documentation_graph === DOCUMENTATION_PROTOCOL)
+    analysis.include_documentation = true;
+  const response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
   return normalizeAnalysis(response, modules, document);
 }
 

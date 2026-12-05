@@ -75,6 +75,7 @@ async function main() {
 public Class Utility {
     public static pure int Read() { var count = 2; return count; }
     /// <summary>Adds two integers</summary>
+    /// <remarks>See <see cref="Parent"/> for measurements</remarks>
     /// <param name="second">The addend</param>
     /// <returns>The integer sum</returns>
     public static pure int Add(int first, int second) => first + second;
@@ -187,10 +188,13 @@ public Class AsyncApp {
     assert.strictEqual(methodReferences.length, 2, JSON.stringify(methodReferences));
     const methodRename = await call("textDocument/rename", { ...sourceMethod, newName: "Fetch" });
     assert.strictEqual(methodRename.documentChanges.length, 2, JSON.stringify(methodRename));
+    const referenceTarget = point(library, "Class Parent", "Class ".length);
+    const referenceLink = `**See also** — [Parent](${libraryUri}#L${referenceTarget.line + 1},${referenceTarget.character + 1})`;
     const signature = await call("textDocument/signatureHelp", params("Utility.Add(1, input)", "Utility.Add(1,".length));
     assert.deepStrictEqual(signature, { activeSignature: 0, activeParameter: 1, signatures: [{
       label: "int Shared.Utility.Add(int first, int second)",
-      documentation: { kind: "markdown", value: "Adds two integers\n\n**Returns** — The integer sum" },
+      documentation: { kind: "markdown",
+        value: ["Adds two integers", "See Parent for measurements", "**Returns** — The integer sum", referenceLink].join("\n\n") },
       parameters: [
         { label: "int first" },
         { label: "int second", documentation: { kind: "markdown", value: "The addend" } }
@@ -265,13 +269,21 @@ public Class AsyncApp {
     const beforeEdit = await call("textDocument/hover", add);
     assert.deepStrictEqual(beforeEdit.contents, { kind: "markdown", value: [
       "```pipelang", "(method) int Shared.Utility.Add(int first, int second)", "```", "",
-      "Adds two integers", "", "**second** — The addend", "", "**Returns** — The integer sum"
+      "Adds two integers", "", "See Parent for measurements", "", "**second** — The addend",
+      "", "**Returns** — The integer sum", "", referenceLink
     ].join("\n") });
     send("textDocument/didOpen", { textDocument: { uri: libraryUri, version: 1, text: library } });
     const declaration = await call("textDocument/hover", {
       textDocument: { uri: libraryUri }, position: point(library, "Add(int")
     });
     assert.deepStrictEqual(declaration.contents, beforeEdit.contents);
+    const referencePosition = point(library, 'cref="Parent"', 'cref="'.length);
+    assert.deepStrictEqual(await call("textDocument/definition", {
+      textDocument: { uri: libraryUri }, position: referencePosition
+    }), {
+      uri: libraryUri,
+      range: { start: referenceTarget, end: point(library, "Class Parent", "Class Parent".length) }
+    });
     send("textDocument/didChange", { textDocument: { uri: libraryUri, version: 2 },
       contentChanges: [{ text: library.replace("Adds two integers", "Computes an integer sum") }] });
     const edited = await call("textDocument/hover", add);
@@ -279,6 +291,16 @@ public Class AsyncApp {
       ...beforeEdit,
       contents: { ...beforeEdit.contents, value: beforeEdit.contents.value.replace("Adds two integers", "Computes an integer sum") }
     });
+    send("textDocument/didChange", { textDocument: { uri: libraryUri, version: 3 },
+      contentChanges: [{ text: library.replace('cref="Parent"', 'cref="Unknown"') }] });
+    assert.strictEqual(await call("textDocument/definition", {
+      textDocument: { uri: libraryUri }, position: referencePosition
+    }), null);
+    assert(notifications.some((item) => item.method === "textDocument/publishDiagnostics" &&
+      item.params.uri === libraryUri && item.params.version === 3 &&
+      item.params.diagnostics.some((diagnostic) => diagnostic.code === "PLDOC003")),
+    JSON.stringify(notifications));
+    assert.deepStrictEqual(await call("textDocument/definition", sourceMethod), staticDefinition);
 
     const target = "Echo<int>(Utility.Read() + input)";
     send("textDocument/didChange", { textDocument: { uri, version: 2 }, contentChanges: [{
@@ -295,7 +317,10 @@ public Class AsyncApp {
     const exited = new Promise((resolve) => child.on("exit", resolve));
     send("exit");
     assert.strictEqual(await exited, 0);
-    console.log("PipeLang real compiler LSP integration passed: imports, inference, UTF-16, generic variants, nullable/await/Result, navigation, rename, semantic tokens, symbols, inlays, folding, compiler-indexed imports, source method signatures/references/rename, type and implementation navigation, call hierarchy, compiler formatting/explicit-type actions, incremental edits, diagnostics, cancellation and lifecycle");
+    console.log("PipeLang real compiler LSP integration passed: checked documentation, overloads, generics, inheritance, " +
+      "reference navigation, diagnostics, incremental edits, formatting, rename, cancellation and lifecycle");
+    if (installedSdk)
+      console.log("Checksum-pinned installed PipeLang.Testing documentation passed");
   } finally {
     clearTimeout(timer);
     child.kill();

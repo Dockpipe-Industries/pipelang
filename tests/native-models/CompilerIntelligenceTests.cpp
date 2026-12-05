@@ -413,6 +413,41 @@ void outputBudget() {
     }
     require(refused, "enriched semantic metadata bypassed the configured output bound");
 }
+
+void checkedDocumentation() {
+    auto sources = modules();
+    auto& librarySource = sources.front().source;
+    const std::string reference = R"(<see cref="Payload"/>)";
+    const auto declaration = librarySource.find("    public static pure int Scale");
+    librarySource.insert(declaration, "    /// <summary>Scales values. " + reference + "</summary>\n");
+
+    const auto semantic = analyzeProjectModules(sources, "Consumer");
+    const auto withDocumentation = analyzeProjectModules(sources, "Consumer", true);
+    const auto& graph = withDocumentation.at("documentation_graph");
+    require(graph == documentProjectModules(sources, "Consumer", {}),
+        "editor and standalone documentation used different checked graphs");
+    require(graph.at("complete") == true, "valid editor documentation was rejected");
+
+    const auto& rows = graph.at("symbols");
+    const auto scale = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+        return row.at("id") == "Library.Utility.Scale(int,int)";
+    });
+    require(scale != rows.end(), "editor graph omitted the checked overload");
+    const auto& checked = methodNamed(withDocumentation, "Library.Utility", "Scale");
+    const auto& aliases = scale->at("checked_identities");
+    require(std::find(aliases.begin(), aliases.end(), checked.at("id")) != aliases.end(),
+        "documentation alias does not join to semantic analysis");
+    const auto& edge = scale->at("references").at(0);
+    require(edge.at("target") == "Library.Payload" && edge.at("status") == "resolved" &&
+        edge.at("length") == reference.size() && edge.at("offset") == librarySource.find(reference),
+        "checked documentation reference lost its navigable source span");
+
+    auto limited = resourceBudget();
+    limited.outputBytes = semantic.dump().size() + 1;
+    ScopedResourceBudget scope(limited);
+    require(analyzeProjectModules(sources, "Consumer", true) == semantic,
+        "optional documentation prevented a bounded semantic response");
+}
 }
 
 int main() {
@@ -425,6 +460,7 @@ int main() {
         exactCallGraph(analysis);
         refusesUnknownMembers();
         outputBudget();
+        checkedDocumentation();
         jsonCodecMemberBudget();
         std::cout << assertions << " compiler intelligence assertions passed\n";
         return 0;

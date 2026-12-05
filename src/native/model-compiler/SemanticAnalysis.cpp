@@ -597,6 +597,7 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
         }
     }
     nlohmann::json response{{"protocol", "pipelang.native-model-index.v1"}, {"ok", true},
+        {"documentation_graph", "pipelang.documentation-graph.v1"},
         {"fragments", std::move(fragments)}, {"diagnostics", nlohmann::json::array()}};
     OutputBudgetStream counter(resourceBudget().outputBytes - 1);
     std::ostream output(&counter);
@@ -606,16 +607,30 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
     return response;
 }
 
-nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry) {
-    const auto checked = CheckedProgram::project(modules, entry);
+nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry,
+                                    bool includeDocumentation) {
+    nlohmann::json documentation;
+    const auto checked = includeDocumentation
+        ? CheckedProgram::documentedProject(modules, entry, {}, documentation, true)
+        : CheckedProgram::project(modules, entry);
     auto response = SemanticSymbols(modules).collect(checked.definition());
     response["protocol"] = "pipelang.native-model-analysis.v1";
     response["ok"] = true;
     response["diagnostics"] = nlohmann::json::array();
-    OutputBudgetStream counter(resourceBudget().outputBytes - 1);
-    std::ostream output(&counter);
-    output << response;
-    if (!output || counter.exceeded())
+    const auto fitsOutputBudget = [&] {
+        OutputBudgetStream counter(resourceBudget().outputBytes - 1);
+        std::ostream output(&counter);
+        output << response;
+        return output.good() && !counter.exceeded();
+    };
+    if (!documentation.is_null()) {
+        response["documentation_graph"] = std::move(documentation);
+        if (fitsOutputBudget())
+            return response;
+
+        response.erase("documentation_graph");
+    }
+    if (!fitsOutputBudget())
         throw Diagnostic("semantic output_bytes resource budget exceeded; configure output_bytes", 0);
     return response;
 }

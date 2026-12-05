@@ -17,6 +17,12 @@ public:
                                   bool activeHostNumericEnvironment = false,
                                   const std::function<void(const Program&)>& observeLinked = {});
 
+    static CheckedProgram documentedProject(const std::vector<ModuleSource>& modules,
+                                             const std::string& entry,
+                                             const std::vector<std::string>& selectedTypes,
+                                             nlohmann::json& documentation,
+                                             bool allowMissingDocumentation = false);
+
     const Program& definition() const
     {
         return program_;

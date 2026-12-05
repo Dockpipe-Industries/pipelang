@@ -396,7 +396,8 @@ class LanguageServer {
     const symbol = matches[0];
     if (method === "textDocument/definition" || method === "textDocument/declaration") {
       const call = result.calls?.find((item) => item.range.file === document.fileName && contains(item.range, point));
-      const target = symbol?.definition || call?.definition?.range;
+      const target = navigation.documentationDefinition(result, document.fileName, point) ||
+        symbol?.definition || call?.definition?.range;
       this.respond(id, target ? { uri: pathToFileURL(target.file || document.fileName).toString(), range: { start: target.start, end: target.end } } : null);
       return;
     }

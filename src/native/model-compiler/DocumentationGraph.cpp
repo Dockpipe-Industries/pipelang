@@ -89,6 +89,14 @@ struct DocumentationSymbol {
     std::set<std::string> checkedIdentities = {};
 };
 
+class DocumentationOutputBudgetExceeded final : public std::runtime_error {
+public:
+    DocumentationOutputBudgetExceeded()
+        : std::runtime_error("documentation output_bytes resource budget exceeded; configure output_bytes")
+    {
+    }
+};
+
 std::string genericSuffix(const std::vector<std::string>& parameters)
 {
     if (parameters.empty())
@@ -227,12 +235,15 @@ public:
                 continue;
 
             const auto& source = sources_.at(entry.origin);
+            const auto separator = symbol.qualifiedName.rfind('.');
+            const auto nameLength = separator == std::string::npos ? symbol.qualifiedName.size()
+                : symbol.qualifiedName.size() - separator - 1;
             Json row{{"id", identity}, {"kind", symbol.kind}, {"owner", symbol.owner},
                      {"qualified_signature", signature(symbol)}, {"type", symbol.type},
                      {"type_parameters", symbol.typeParameters}, {"checked_identities", symbol.checkedIdentities},
                      {"path", entry.origin.second}, {"module", entry.origin.first},
                      {"offset", symbol.start}, {"length", symbol.end - symbol.start},
-                     {"name_offset", symbol.name}, {"parameters", Json::array()},
+                     {"name_offset", symbol.name}, {"name_length", nameLength}, {"parameters", Json::array()},
                      {"documentation", Json::array()}, {"references", Json::array()}};
             for (const auto& [name, type] : symbol.parameters)
                 row["parameters"].push_back({{"name", name}, {"type", type}});
@@ -283,7 +294,7 @@ private:
     {
         const auto bytes = value.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1;
         if (budgetExceeded(outputBytes_, bytes, resourceBudget().outputBytes))
-            throw std::runtime_error("documentation output_bytes resource budget exceeded; configure output_bytes");
+            throw DocumentationOutputBudgetExceeded();
         outputBytes_ += bytes;
     }
 
@@ -458,7 +469,7 @@ private:
         }
 
         Json edge{{"spelling", reference.spelling}, {"section", section},
-                  {"offset", reference.offset}, {"status", status}, {"target", ""}};
+                  {"offset", reference.offset}, {"length", reference.length}, {"status", status}, {"target", ""}};
         if (status == "resolved")
             edge["target"] = candidates.front();
         charge(edge);
@@ -509,14 +520,33 @@ private:
 
 }
 
+CheckedProgram CheckedProgram::documentedProject(const std::vector<ModuleSource>& modules,
+                                                const std::string& entry,
+                                                const std::vector<std::string>& selectedTypes,
+                                                Json& documentation,
+                                                bool allowMissingDocumentation)
+{
+    DocumentationGraph graph(modules, selectedTypes);
+    auto checked = project(modules, entry, false,
+        [&](const Program& linked) { graph.indexLinked(linked); });
+    graph.attachCheckedIdentities(checked.definition());
+    try {
+        documentation = graph.publish(entry);
+    } catch (const DocumentationOutputBudgetExceeded&) {
+        if (!allowMissingDocumentation)
+            throw;
+
+        documentation = nullptr;
+    }
+    return checked;
+}
+
 Json documentProjectModules(const std::vector<ModuleSource>& modules, const std::string& entry,
                             const std::vector<std::string>& selectedTypes)
 {
-    DocumentationGraph graph(modules, selectedTypes);
-    const auto checked = CheckedProgram::project(modules, entry, false,
-        [&](const Program& linked) { graph.indexLinked(linked); });
-    graph.attachCheckedIdentities(checked.definition());
-    return graph.publish(entry);
+    Json documentation;
+    CheckedProgram::documentedProject(modules, entry, selectedTypes, documentation);
+    return documentation;
 }
 
 }

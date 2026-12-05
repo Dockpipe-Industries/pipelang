@@ -56,7 +56,7 @@ public:
                     skipSpace();
                     expect("/>");
                     section.text += spelling;
-                    section.references.push_back({std::move(spelling), referenceOffset});
+                    section.references.push_back({std::move(spelling), referenceOffset, sourceOffset() - referenceOffset});
                 } else {
                     character(section.text, false);
                 }

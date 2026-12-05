@@ -1055,10 +1055,11 @@ std::string moduleIdentityFromStem(const std::string& stem) {
     }
 }
 
-Program parseModuleHeader(const std::string& source) {
+Program parseModuleHeader(const std::string& source, native::LexicalExtent extent) {
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("indexed source input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens);
+    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens,
+                             false, extent);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)

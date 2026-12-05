@@ -33,10 +33,11 @@ struct LexResult {
 };
 
 enum class NumericSyntax { Legacy, Binary64 };
+enum class LexicalExtent { EntireSource, ModuleHeader };
 
 LexResult lex(const std::string& source);
 LexResult lex(const std::string& source, NumericSyntax numericSyntax);
 LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
-              bool retainDocumentation = false);
+              bool retainDocumentation = false, LexicalExtent extent = LexicalExtent::EntireSource);
 
 }

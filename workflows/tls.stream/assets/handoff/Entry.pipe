@@ -189,6 +189,7 @@ public Class Entry {
         int limit = 10485760;
         var mode = try File.ReadBytes("mode", 24, token);
         string scenario = mode.DecodeUtf8();
+        bool serverOnly = scenario == "server-only";
         bool excess = scenario == "over";
         bool cancel = scenario == "cancel";
         bool rejectedServer = scenario == "wrong-ip" || scenario == "untrusted-server";
@@ -210,7 +211,7 @@ public Class Entry {
             }
             var certificate = ByteBuffer.Empty();
             var key = ByteBuffer.Empty();
-            if (scenario != "missing-client") {
+            if (scenario != "missing-client" && !serverOnly) {
                 certificate = try File.ReadBytes(certificateFile, 262144, token);
                 key = try File.ReadBytes(keyFile, 262144, token);
             }
@@ -292,6 +293,13 @@ public Class Entry {
                     VerifyAcceptOwnership(accepted, token);
                 } else if (stall || cancelUpgrade || cancelReply) {
                     Stall(accepted, deadline, token);
+                } else if (serverOnly) {
+                    var opening = Tls.AcceptServerOnly(accepted.handle, certificate, key,
+                        TlsKeyExchange.RequireX25519MLKEM768, token);
+                    if (!opening.IsSuccess)
+                        throw Error("server-only TLS accept failed " + opening.Error.code);
+                    Verify(opening.Value, accepted, deadline, "\n");
+                    Send(opening.Value, limit, false, false, token);
                 } else {
                     var opening = Tls.Accept(accepted.handle, TlsCredentials(trust, certificate, key),
                                              TlsKeyExchange.RequireX25519MLKEM768, token);

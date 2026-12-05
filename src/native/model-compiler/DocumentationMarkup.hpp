@@ -11,6 +11,7 @@ namespace pipelang::models {
 struct DocumentationReference {
     std::string spelling;
     std::size_t offset;
+    std::size_t length;
 };
 
 struct DocumentationSection {

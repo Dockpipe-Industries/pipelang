@@ -87,6 +87,8 @@ int main(int argc, char** argv) {
         }
         if (documentation) {
             optional = {"select"};
+        } else if (analysis) {
+            optional.insert("include_documentation");
         } else if (project && !analysis) {
             optional.insert("native_numeric_environment");
             optional.insert("composition_emission");
@@ -177,7 +179,10 @@ int main(int argc, char** argv) {
             } else if (index) {
                 response = pipelang::models::indexProjectSources(modules);
             } else if (analysis) {
-                response = pipelang::models::analyzeProjectModules(modules, request["entry"].get<std::string>());
+                if (request.contains("include_documentation") && !request.at("include_documentation").is_boolean())
+                    throw std::runtime_error("include_documentation must be a boolean");
+                response = pipelang::models::analyzeProjectModules(modules, request["entry"].get<std::string>(),
+                    request.value("include_documentation", false));
             } else if (documentation) {
                 response = pipelang::models::documentProjectModules(
                     modules, request["entry"].get<std::string>(), documentationSelection);

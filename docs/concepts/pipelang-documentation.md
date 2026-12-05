@@ -117,10 +117,20 @@ symbols. A documentation-check failure retains checked declaration rows and
 represents each unresolved or ambiguous link without a target. The SDK
 publisher requires a complete graph.
 
+An editor can request the graph alongside semantic facts from the same check.
+When `pipelang.native-model-index.v1` advertises
+`"documentation_graph": "pipelang.documentation-graph.v1"`, pass
+`"include_documentation": true` to `pipelang.native-model-analysis.v1`. The
+response includes the unrestricted graph in `documentation_graph` when it fits
+within the compiler's output budget. A checked project whose graph exceeds the
+budget still returns its semantic analysis. A symbol that exceeds the SDK's
+128 KiB query limit keeps its declaration and reports `PLDOC006` in the editor
+graph. Its documentation and links are omitted.
+
 Each `pipelang.documentation-graph.v1` symbol row includes `id`, `kind`,
 `owner`, `qualified_signature`, `type`, parameter types and names, generic
 parameters, `module`, `path`, declaration `offset` and `length`, and
-`name_offset`. Symbol identities are nonempty, unique and ordered by UTF-8 byte
+`name_offset` and `name_length`. Symbol identities are nonempty, unique and ordered by UTF-8 byte
 sequence. The SDK verifies that order when it opens an artifact. Type IDs use
 the qualified authored type name. Member IDs use the qualified declaration signature.
 Generic methods use the authored parameters in their ID. The graph includes
@@ -131,7 +141,7 @@ dependency changes. An unopened generic retains its linked declaration
 signature. Checked aliases describe concrete specializations the program uses.
 
 Each description section contains `kind`, `name` and `text`. References use a
-zero-based section index and carry the original spelling, source offset,
+zero-based section index and carry the original spelling, source offset and byte length,
 resolution status, and target ID where available. Export tools can join
 independently selected route or SDK metadata to these canonical declaration
 IDs and use the typed descriptions without parsing the comments. Sections and

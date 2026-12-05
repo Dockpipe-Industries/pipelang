@@ -197,7 +197,8 @@ struct Program {
 Program parse(const std::string& source, bool objectSyntax = false, std::size_t parameterLimit = 32, bool projectSyntax = false);
 Program parseGeneratedJsonCodec(const std::string& source);
 // Inspect only the module/import prefix using the owning lexer and parser.
-Program parseModuleHeader(const std::string& source);
+Program parseModuleHeader(const std::string& source,
+                          native::LexicalExtent extent = native::LexicalExtent::EntireSource);
 // Project convention uses one ordinary source identifier as its implicit module.
 std::string moduleIdentityFromStem(const std::string& stem);
 // A normalizer-owned resolver admits concrete closed generic member applications.

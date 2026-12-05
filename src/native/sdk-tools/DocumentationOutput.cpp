@@ -65,19 +65,28 @@ private:
 
 FileDescriptor openDirectory(const fs::path& path, bool create)
 {
-    constexpr int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+#if defined(O_SEARCH)
+    constexpr int access = O_SEARCH;
+#elif defined(O_PATH)
+    constexpr int access = O_PATH;
+#else
+    constexpr int access = O_RDONLY;
+#endif
+    constexpr int flags = access | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
     FileDescriptor directory(::open(path.root_path().c_str(), flags));
     require(directory.get() >= 0, "cannot open documentation output root");
 
     for (const auto& component : path.relative_path()) {
-        if (create) {
+        int child = ::openat(directory.get(), component.c_str(), flags);
+        if (child < 0 && errno == ENOENT && create) {
             const int result = ::mkdirat(directory.get(), component.c_str(), 0700);
             require(result == 0 || errno == EEXIST, "cannot create documentation output directory");
+            child = ::openat(directory.get(), component.c_str(), flags);
         }
-        FileDescriptor child(::openat(directory.get(), component.c_str(), flags));
-        require(child.get() >= 0, "cannot pin documentation output directory");
+        FileDescriptor opened(child);
+        require(opened.get() >= 0, "cannot pin documentation output directory");
         // Keep the current directory alive until its verified child is open.
-        directory.swap(child);
+        directory.swap(opened);
     }
     return directory;
 }
@@ -125,7 +134,7 @@ public:
 
     void write(const fs::path& path, std::string_view bytes) const
     {
-        atomicWrite(path, bytes);
+        atomicWriteWindowsOwnerOnly(path, bytes);
     }
 
 private:

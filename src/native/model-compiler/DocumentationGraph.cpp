@@ -248,7 +248,6 @@ public:
                      {"documentation", Json::array()}, {"references", Json::array()}};
             for (const auto& [name, type] : symbol.parameters)
                 row["parameters"].push_back({{"name", name}, {"type", type}});
-            const auto before = outputBytes_;
             charge(row);
             try {
                 addDocumentation(row, entry, source);
@@ -256,7 +255,7 @@ public:
                 appendDiagnostic("PLDOC001", diagnostic.what(), entry.origin, diagnostic.offset);
             }
 
-            if (outputBytes_ - before > maximumSymbolBytes) {
+            if (row.dump().size() > maximumSymbolBytes) {
                 Diagnostic diagnostic("documentation symbol exceeds the 128 KiB query limit", symbol.start);
                 diagnostic.module = entry.origin.first;
                 diagnostic.path = entry.origin.second;

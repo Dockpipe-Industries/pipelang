@@ -196,17 +196,24 @@ TlsStream::~TlsStream() = default;
 
 OpenResult TlsStream::connect(std::unique_ptr<OwnedDuplex> transport, const Credentials& credentials,
                               std::string_view serverIp, KeyExchange mode, const Operation& operation) {
-    return open(std::move(transport), credentials, serverIp, false, mode, operation);
+    return open(std::move(transport), credentials, serverIp, Role::Client, mode, operation);
 }
 
 OpenResult TlsStream::accept(std::unique_ptr<OwnedDuplex> transport, const Credentials& credentials,
                              KeyExchange mode, const Operation& operation) {
-    return open(std::move(transport), credentials, {}, true, mode, operation);
+    return open(std::move(transport), credentials, {}, Role::MutualServer, mode, operation);
+}
+
+OpenResult TlsStream::acceptServerOnly(std::unique_ptr<OwnedDuplex> transport, std::string_view certificateChainPem,
+                                       std::string_view privateKeyPem, KeyExchange mode, const Operation& operation) {
+    return open(std::move(transport), {{}, certificateChainPem, privateKeyPem}, {}, Role::ServerOnly, mode, operation);
 }
 
 OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credentials& credentials,
-                           std::string_view serverIp, bool server, KeyExchange mode,
+                           std::string_view serverIp, Role role, KeyExchange mode,
                            const Operation& operation) {
+    const bool server = role != Role::Client;
+    const bool verifyPeer = role != Role::ServerOnly;
     if (!transport || (mode != KeyExchange::Compatible && mode != KeyExchange::RequireX25519MLKEM768))
         return {Status::InvalidArgument, nullptr};
     if (!server && (serverIp.empty() || serverIp.size() > 45 ||
@@ -233,8 +240,11 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
         return {Status::HandshakeFailed, nullptr};
     SSL_CTX_set_max_cert_list(context.get(), MaxCredentialBytes);
     SSL_CTX_set_mode(context.get(), SSL_MODE_ENABLE_PARTIAL_WRITE);
-    SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER | (server ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0), nullptr);
-    if (!loadCredentials(*context, credentials, server))
+    int verification = SSL_VERIFY_NONE;
+    if (verifyPeer)
+        verification = SSL_VERIFY_PEER | (server ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0);
+    SSL_CTX_set_verify(context.get(), verification, nullptr);
+    if (!loadCredentials(*context, credentials, server, verifyPeer))
         return {Status::InvalidCredentials, nullptr};
 
     auto session = std::make_unique<Session>(std::move(transport));
@@ -263,12 +273,15 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
     if (hybrid && peer.group != HybridGroup)
         return {Status::NoSharedGroup, nullptr};
 
-    auto* certificate = SSL_get0_peer_certificate(session->connection.get());
-    unsigned int length = 0;
-    if (SSL_get_verify_result(session->connection.get()) != X509_V_OK || !certificate ||
-        X509_digest(certificate, EVP_sha256(), reinterpret_cast<unsigned char*>(peer.certificateSha256.data()),
-                    &length) != 1 || length != peer.certificateSha256.size()) {
-        return {Status::PeerVerificationFailed, nullptr};
+    if (verifyPeer) {
+        auto* certificate = SSL_get0_peer_certificate(session->connection.get());
+        unsigned int length = 0;
+        if (SSL_get_verify_result(session->connection.get()) != X509_V_OK || !certificate ||
+            X509_digest(certificate, EVP_sha256(), reinterpret_cast<unsigned char*>(peer.certificateSha256.data()),
+                        &length) != 1 || length != peer.certificateSha256.size()) {
+            return {Status::PeerVerificationFailed, nullptr};
+        }
+        peer.hasVerifiedPeer = true;
     }
     return {Status::Success, std::unique_ptr<TlsStream>(new TlsStream(std::move(session), std::move(peer)))};
 }

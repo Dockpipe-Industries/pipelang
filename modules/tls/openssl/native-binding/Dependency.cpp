@@ -49,6 +49,8 @@ std::string packPeer(const NegotiatedPeer& peer, std::int64_t milliseconds)
 {
     constexpr std::string_view digits = "0123456789abcdef";
     auto fields = std::to_string(milliseconds) + "\n" + peer.protocol + "\n" + peer.group + "\n";
+    if (!peer.hasVerifiedPeer)
+        return fields;
     for (const auto byte : peer.certificateSha256) {
         const auto value = std::to_integer<unsigned int>(byte);
         fields.push_back(digits[value >> 4]);
@@ -65,6 +67,14 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
         return;
     }
     std::string_view input(reinterpret_cast<const char*>(request.bytes), request.size);
+    // The optional S prefix is valid only for a server-only accept.
+    const bool serverOnly = server && input.front() == 'S';
+    if (serverOnly)
+        input.remove_prefix(1);
+    if (input.size() < 2) {
+        fail(reply, Status::InvalidArgument);
+        return;
+    }
     const bool hybrid = input.front() == 'H';
     if ((!hybrid && input.front() != 'C') || input[1] != '\n') {
         fail(reply, Status::InvalidArgument);
@@ -78,7 +88,8 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
     std::size_t key = 0;
     if (!sizeFromHeader(input, ip) || !sizeFromHeader(input, trust) ||
         !sizeFromHeader(input, chain) || !sizeFromHeader(input, key) ||
-        ip > 45 || (server ? ip != 0 : ip == 0) || ip + trust + chain + key != input.size()) {
+        ip > 45 || (server ? ip != 0 : ip == 0) || (serverOnly && trust != 0) ||
+        ip + trust + chain + key != input.size()) {
         fail(reply, Status::InvalidArgument);
         return;
     }
@@ -101,8 +112,16 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
     auto session = std::make_unique<Session>();
     session->deadline = std::chrono::steady_clock::time_point(std::chrono::milliseconds(milliseconds));
     const auto policy = hybrid ? KeyExchange::RequireX25519MLKEM768 : KeyExchange::Compatible;
-    auto result = server ? TlsStream::accept(std::move(transport), credentials, policy, session->operation(request))
-                         : TlsStream::connect(std::move(transport), credentials, address, policy, session->operation(request));
+    const auto operation = session->operation(request);
+    OpenResult result;
+    if (serverOnly) {
+        result = TlsStream::acceptServerOnly(std::move(transport), credentials.certificateChainPem,
+                                             credentials.privateKeyPem, policy, operation);
+    } else if (server) {
+        result = TlsStream::accept(std::move(transport), credentials, policy, operation);
+    } else {
+        result = TlsStream::connect(std::move(transport), credentials, address, policy, operation);
+    }
     if (result.status != Status::Success) {
         fail(reply, result.status);
         return;

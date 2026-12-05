@@ -9,18 +9,21 @@ archives separately.
 
 ## Stream contract
 
-- `connect` and `accept` consume the transport on every outcome. One owner
+- `connect`, `accept`, and `acceptServerOnly` consume the transport on every outcome. One owner
   makes serialized calls on a stream. The transport implements bounded
   partial binary I/O, and its destructor promptly releases the connection.
   The same absolute monotonic deadline and cancellation token can be supplied
   to connect, handshake, I/O and close. Each transport callback receives them.
 - Client verification uses explicit in-memory CA roots and the expected
-  literal IPv4 or IPv6 address. A server requires a verified client certificate.
+  literal IPv4 or IPv6 address. `accept` requires a verified client certificate.
   A client can supply a certificate and key for mTLS. Trust PEM and identity
   PEM are each bounded at 256 KiB per input, with at most 64 certificates per
   PEM list. Supply an unencrypted private key and a leaf-first chain.
   `TlsStream::peer()` reports the accepted protocol, group and SHA-256
   fingerprint of the verified leaf.
+  `acceptServerOnly` takes the server chain and key and skips requesting a
+  client certificate. For that session, `peer().hasVerifiedPeer` is false and
+  the fingerprint array has no identity meaning.
 - `Compatible` admits TLS 1.2 and later with the provider's normal group
   policy. `RequireX25519MLKEM768` permits exactly TLS 1.3 and
   X25519MLKEM768 and checks both negotiated values before exposing the stream.
@@ -92,7 +95,7 @@ when distributing binaries linked with the provider.
 
 Set `PIPELANG_TLS_WITH_BYTE_STREAMS=ON` and supply an installed SDK containing
 `PipeLang::ByteStreams` from [PipeLang PR #160](https://github.com/Dockpipe-Industries/pipelang/pull/160).
-This installs `PipeLang::TlsByteStreams`, which consumes a verified
+This installs `PipeLang::TlsByteStreams`, which consumes an owned
 `TlsStream` and implements both bounded endpoint interfaces. It forwards the
 shared cancellation token and deadline. `finish` sends the authenticated
 shutdown marker. The endpoint's context-free `close` releases ownership
@@ -156,3 +159,50 @@ The provider proof also covers compatibility with the pinned OpenSSL 3.0.2
 fixture and downgrade refusals against classical-only TLS 1.3 and TLS 1.2
 peers. The cross-project trust review remains under #105, and PipeServe owns
 the product's HTTP policy and replay.
+
+## Linux x64 server-only HTTPS catalog proof
+
+`Tls.AcceptServerOnly` is an explicit alternative to the mTLS listener. The
+installed handoff workflow tests a no-certificate client against the required
+hybrid policy and checks both sides of the peer identity contract. The server
+reports an empty verified-peer fingerprint, and the client verifies the
+server's leaf fingerprint and literal loopback IP. The same workflow checks
+missing-client refusal through `Tls.Accept`.
+
+The optional catalog consumer is an ordinary PipeLang executable. It binds an
+ephemeral IPv4 loopback port, serves two fixed HTTP paths, and writes TLS
+records from bounded slices. Its private test workspaces use synthetic
+credentials. The pinned MCP replay DockPipe CLI runs with the fixture CA as
+its only trust input and no client credentials. The driver checks:
+
+- The CLI fetches both catalog and archive and installs exactly the pinned
+  archive bytes into the private package store.
+- An unrelated CA causes the CLI to reject the handshake before the catalog
+  is served, and the server retires the TCP handoff.
+- The CLI refuses a same-size archive with one changed byte while retaining
+  the original digest in both the catalog and the CLI argument. The failed
+  installs leave no published archive in their stores.
+
+Run the SDK build and installed handoff with the absolute pinned tool and
+artifact paths. Use a fresh proof location outside the checkout:
+
+```sh
+"$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
+export PIPELANG_TLS_SDK_PREFIX=/absolute/path/to/fresh-proof/sdk
+export PIPELANG_TLS_SDK_SHA256="$(sha256sum "$PIPELANG_TLS_SDK_PREFIX/share/pipelang-model/sdk-manifest.json" | cut -d ' ' -f 1)"
+export PIPELANG_TLS_RUNNER_SHA256="$(sha256sum "$PIPELANG_TLS_SDK_PREFIX/bin/pipelang-contained" | cut -d ' ' -f 1)"
+export PIPELANG_TLS_OPENSSL_ROOT=/absolute/path/to/static-openssl-3.5.10
+export PIPELANG_TLS_OPENSSL_SSL_SHA256=36912980572b1ae03ea49db96eb93da6a610a5473ae997dd4469d3da6cb4b107
+export PIPELANG_TLS_OPENSSL_CRYPTO_SHA256=b044167ce2ccb0a5f8070679b9f0a4a0ed83735635d523a324f51bed0ccbf662
+export PIPELANG_TLS_LLC=/absolute/path/to/llc
+export PIPELANG_TLS_STREAM_PROOF=/absolute/path/to/fresh-handoff-proof
+export PIPELANG_TLS_MCP_CLI=/absolute/path/to/pinned-dockpipe-rest-runtime
+export PIPELANG_TLS_MCP_ARCHIVE=/absolute/path/to/dockpipe-workflow-dockpipe-mcp-0.1.0.tar.gz
+"$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/handoff.config.yml
+```
+
+Supply the published DockPipe build from the repository lock for
+`DOCKPIPE_BIN`. The catalog driver checks the replay binary and archive
+against the consumer pins from [PipeServe PR #18](https://github.com/Dockpipe-Industries/pipeserve/pull/18).
+The separate MCP adapter and its missing-certificate check remain in the
+[pinned acceptance harness](https://github.com/Dockpipe-Industries/dockpipe-mcp/blob/658fc0bb46310b4a6f9ab809d8ae5a9e80a29227/workflows/acceptance/assets/scripts/adapter_contract.py).

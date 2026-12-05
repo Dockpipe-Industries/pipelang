@@ -4,6 +4,7 @@ const path = require("path");
 const { fileURLToPath, pathToFileURL } = require("url");
 const { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } = require("./protocol");
 const { compile, normalizeAnalysis, formatDocument } = require("./compiler-service");
+const { readSourceBytes } = require("./source-project");
 
 const features = require("./semantic-features");
 const navigation = require("./semantic-navigation");
@@ -19,6 +20,10 @@ function compare(left, right) {
 
 function contains(value, point) {
   return value && compare(value.start, point) <= 0 && compare(point, value.end) < 0;
+}
+
+function hasSemanticErrors(result) {
+  return !result || (result.semanticDiagnostics || result.diagnostics).some((item) => item.severity !== 2);
 }
 
 
@@ -305,7 +310,7 @@ class LanguageServer {
         if (this.pending.get(id) !== request)
           return;
         this.pending.delete(id);
-        if (!checked || checked.diagnostics.some((item) => item.severity !== 2))
+        if (hasSemanticErrors(checked))
           continue;
 
         actions.push({ title: "Use explicit inferred type '" + types[0] + "'", kind: "refactor.rewrite", edit: {
@@ -373,7 +378,8 @@ class LanguageServer {
 
       // Recheck the complete proposed source through modelc before returning edits.
       // This rejects reserved identifiers, capture and changes in overload binding.
-      const prospective = new Map((result.sources || document.overlays).map((item) => [item.fileName, item.text]));
+      const originals = new Map((result.sources || document.overlays).map((item) => [item.fileName, item.text]));
+      const prospective = new Map(originals);
       for (const change of edit.documentChanges) {
         const fileName = fileURLToPath(change.textDocument.uri);
         const original = prospective.get(fileName);
@@ -391,9 +397,25 @@ class LanguageServer {
       const cancel = () => request.controller.abort();
       const documentSignal = document.controller.signal;
       documentSignal.addEventListener("abort", cancel, { once: true });
-      let checked;
+      let validEdit;
+      let sourcesMatch = true;
       try {
-        checked = await this.scheduleAnalysis(candidate, request.controller.signal);
+        const checked = await this.scheduleAnalysis(candidate, request.controller.signal);
+        validEdit = !hasSemanticErrors(checked);
+        if (validEdit) {
+          for (const { textDocument } of edit.documentChanges) {
+            if (textDocument.version !== null)
+              continue;
+
+            const fileName = fileURLToPath(textDocument.uri);
+            const original = Buffer.from(originals.get(fileName), "utf8");
+            const current = await readSourceBytes(fileName, original.length, request.controller.signal).catch(() => null);
+            if (!current?.equals(original)) {
+              sourcesMatch = false;
+              break;
+            }
+          }
+        }
       } catch (error) {
         if (this.pending.get(id) !== request)
           return;
@@ -406,8 +428,12 @@ class LanguageServer {
         return;
 
       this.pending.delete(id);
-      if (!checked || checked.diagnostics.some((item) => item.severity !== 2)) {
+      if (!validEdit) {
         this.error(id, -32803, "Compiler rejected the proposed rename");
+        return;
+      }
+      if (!sourcesMatch) {
+        this.error(id, -32801, "A rename target changed on disk");
         return;
       }
       this.respond(id, edit);

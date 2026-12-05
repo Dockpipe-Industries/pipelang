@@ -59,6 +59,22 @@ class LanguageClient {
     }
   }
 
+  async waitForWritable() {
+    const stream = this.process.stdin;
+    if (this.disposed || stream.destroyed || !stream.writableNeedDrain)
+      return;
+
+    await new Promise((resolve) => {
+      const finish = () => {
+        stream.removeListener("drain", finish);
+        stream.removeListener("close", finish);
+        resolve();
+      };
+      stream.once("drain", finish);
+      stream.once("close", finish);
+    });
+  }
+
   request(method, params, token) {
     if (this.disposed || token?.isCancellationRequested)
       return Promise.resolve(null);

@@ -1,7 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const { pathToFileURL } = require("url");
 const navigation = require("./semantic-navigation");
-const { fileIdentity } = require("./protocol");
+const { fileIdentity, MAX_DOCUMENT_BYTES, MAX_FRAME_BYTES } = require("./protocol");
 
 const TOKEN_TYPES = ["variable", "parameter", "property", "method", "type"];
 const TOKEN_MODIFIERS = ["declaration"];
@@ -232,18 +232,20 @@ function applyChanges(text, changes) {
       throw new Error("Incremental change requires text");
     if (!change.range) {
       text = change.text;
-      continue;
+    } else {
+      const start = offset(change.range.start);
+      const end = offset(change.range.end);
+      if (end < start)
+        throw new Error("Incremental range is reversed");
+
+      text = text.slice(0, start) + change.text + text.slice(end);
     }
-
-    const start = offset(change.range.start);
-    const end = offset(change.range.end);
-    if (end < start)
-      throw new Error("Incremental range is reversed");
-
-    text = text.slice(0, start) + change.text + text.slice(end);
-    if (Buffer.byteLength(text, "utf8") > 1024 * 1024)
-      throw new Error("Incremental document exceeds 1 MiB limit");
+    if (Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES + MAX_FRAME_BYTES)
+      throw new Error("Incremental change batch exceeds its working byte limit");
   }
+  if (Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES)
+    throw new Error("Incremental document exceeds 1 MiB limit");
+
   return text;
 }
 

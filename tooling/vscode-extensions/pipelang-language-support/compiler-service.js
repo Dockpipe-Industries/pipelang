@@ -51,11 +51,13 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
     return symbol;
   });
   const documentationDiagnostics = graph?.protocol === DOCUMENTATION_PROTOCOL ? graph.diagnostics : [];
-  const diagnostics = [...result.diagnostics, ...documentationDiagnostics].map((item) => {
+  const diagnosticFor = (item) => {
     const file = fileFor(item);
     return { code: item.code, severity: 1, source: "PipeLang", message: String(item.message), file,
       range: coordinatesFor(item).range(item.offset || 0, item.length || 1) };
-  });
+  };
+  const semanticDiagnostics = result.diagnostics.map(diagnosticFor);
+  const diagnostics = [...semanticDiagnostics, ...documentationDiagnostics.map(diagnosticFor)];
   const methods = (result.methods || []).map((item) => ({ ...item, range: locationFor(item),
     documentation: aliases.get(item.id),
     extent: Number.isSafeInteger(item.end_offset) ? coordinatesFor(item).range(item.offset, item.end_offset - item.offset) : undefined,
@@ -68,7 +70,8 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
     argumentStarts: item.argument_starts?.map((offset) => coordinatesFor(item).position(offset)),
     openParen: Number.isSafeInteger(item.open_paren) ? coordinatesFor(item).position(item.open_paren) : undefined,
     closeParen: Number.isSafeInteger(item.close_paren) ? coordinatesFor(item).position(item.close_paren) : undefined }));
-  return { symbols, diagnostics, methods, types, calls, documentationDeclarations: declarations, documentationReferences: references,
+  return { symbols, diagnostics, semanticDiagnostics, methods, types, calls,
+    documentationDeclarations: declarations, documentationReferences: references,
     sources: modules.map((item) => ({ fileName: item.fileName, text: item.source })) };
 }
 
@@ -114,23 +117,34 @@ function compilerRequest(request, document, settings, signal, execute, deadline)
     throw new Error("PipeLang analysis time limit exceeded");
 
   return new Promise((resolve, reject) => {
-    const child = execute(settings.executablePath, [],
-      { cwd: path.dirname(document.fileName), shell: false, windowsHide: true,
-        timeout: remaining, maxBuffer: settings.maxOutputBytes, signal },
-      (error, stdout) => {
-        if (error && (error.killed || error.name === "AbortError" || !Number.isInteger(error.code))) {
-          reject(error);
-          return;
-        }
+    let child;
+    const timer = setTimeout(() => {
+      child?.kill("SIGKILL");
+      reject(new Error("PipeLang analysis time limit exceeded"));
+    }, remaining);
+    try {
+      child = execute(settings.executablePath, [],
+        { cwd: path.dirname(document.fileName), shell: false, windowsHide: true,
+          killSignal: "SIGKILL", maxBuffer: settings.maxOutputBytes, signal },
+        (error, stdout) => {
+          clearTimeout(timer);
+          if (error && (error.killed || error.name === "AbortError" || !Number.isInteger(error.code))) {
+            reject(error);
+            return;
+          }
 
-        try {
-          resolve(JSON.parse(stdout));
-        } catch (failure) {
-          reject(failure);
-        }
-      });
-    child.stdin.on("error", () => {});
-    child.stdin.end(input, "utf8");
+          try {
+            resolve(JSON.parse(stdout));
+          } catch (failure) {
+            reject(failure);
+          }
+        });
+      child.stdin.on("error", () => {});
+      child.stdin.end(input, "utf8");
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
   });
 }
 
@@ -152,8 +166,13 @@ async function compile(document, settings, signal, execute = childProcess.execFi
   const indexed = new Map(index.fragments.map((item) => [item.path, item]));
   const entrySource = allModules.find((item) => item.fileName === document.fileName);
   const entry = indexed.get(entrySource?.path)?.name;
-  if (!entry)
+  if (!entry) {
+    const diagnostics = index.diagnostics.filter((item) => item.path === entrySource?.path);
+    if (diagnostics.length)
+      return normalizeAnalysis({ ...index, diagnostics }, allModules, document, "pipelang.native-model-index.v1");
+
     throw new Error("Compiler source index omitted the entry document");
+  }
 
   const byName = new Map();
   for (const fragment of index.fragments) {

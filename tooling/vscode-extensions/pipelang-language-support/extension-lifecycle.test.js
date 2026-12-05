@@ -20,8 +20,9 @@ class MarkdownString {
   appendMarkdown(value) { this.value += value; }
 }
 class FakeClient {
-  constructor(settings, _notification, reportError) {
+  constructor(settings, receive, reportError) {
     this.settings = settings;
+    this.receive = receive;
     this.reportError = reportError;
     this.ready = (settings.sourceRoots[0] === "/tmp/second")
       ? new Promise((resolve) => { this.finishStartup = resolve; }) : Promise.resolve();
@@ -29,6 +30,7 @@ class FakeClient {
     clients.push(this);
   }
   notify(method, params) { this.notifications.push({ method, params }); return true; }
+  async waitForWritable() {}
   async request() { return null; }
   dispose() { this.disposed = true; }
 }
@@ -50,7 +52,7 @@ const vscode = {
     isTrusted: false,
     textDocuments: [document],
     getConfiguration: (_section, resource) => ({ get: (key, fallback) =>
-      key === "sourceRoots" && resource ? [resource === otherUri ? "/tmp/second" : "/tmp/first"] : fallback }),
+      key === "sourceRoots" && resource ? (resource === otherUri ? ["/tmp/second"] : ["/tmp/first", "/tmp/second"]) : fallback }),
     getWorkspaceFolder: (resource) => ({ uri: { toString: () => resource === otherUri ? "file:///tmp/second" : "file:///tmp/first" } }),
     onDidOpenTextDocument: event("open"), onDidChangeTextDocument: event("change"),
     onDidCloseTextDocument: event("close"), onDidSaveTextDocument: event("save"),
@@ -92,7 +94,7 @@ Module._load = originalLoad;
   await new Promise(setImmediate);
   assert.strictEqual(clients.length, 1);
   const client = clients[0];
-  assert.deepStrictEqual(client.settings.sourceRoots, ["/tmp/first"]);
+  assert.deepStrictEqual(client.settings.sourceRoots, ["/tmp/first", "/tmp/second"]);
   assert(client.notifications.some((item) => item.method === "textDocument/didOpen" && item.params.textDocument.text === document.getText()));
   const provider = providers.get("registerHoverProvider");
   let finish;
@@ -144,6 +146,14 @@ Module._load = originalLoad;
   emit("change", { document, contentChanges: [] });
   assert.strictEqual(client.notifications.at(-1).method, "textDocument/didOpen");
   assert.strictEqual(client.notifications.at(-1).params.textDocument.text, document.getText());
+  const lastFullVersion = document.version;
+  ++document.version;
+  emit("change", { document, contentChanges: [change] });
+  client.receive("pipelang/documentResyncRequired", { uri: document.uri.toString(), version: lastFullVersion });
+  client.request = async () => null;
+  await provider.provideHover(document, { line: 0, character: 1 });
+  assert.strictEqual(client.notifications.at(-1).method, "textDocument/didOpen");
+  assert.strictEqual(client.notifications.at(-1).params.textDocument.version, document.version);
 
   vscode.workspace.textDocuments.push(otherDocument);
   emit("open", otherDocument);
@@ -156,6 +166,9 @@ Module._load = originalLoad;
   otherClient.finishStartup();
   assert.strictEqual(await startupHover, null);
   assert.strictEqual(otherClient.notifications.at(-1).params.textDocument.version, otherDocument.version);
+  emit("save", otherDocument);
+  assert.strictEqual(otherClient.notifications.at(-1).method, "textDocument/didSave");
+  assert.strictEqual(client.notifications.at(-1).method, "workspace/didChangeWatchedFiles");
 
   const peerUri = { scheme: "file", toString: () => "file:///tmp/first/A%2BB.pipe" };
   const peer = { ...document, uri: peerUri, version: 1 };
@@ -183,6 +196,7 @@ Module._load = originalLoad;
   assert.deepStrictEqual(reconnected.map((item) => item.params.textDocument.uri),
     [document.uri.toString(), peerUri.toString()]);
   for (const subscription of context.subscriptions) subscription.dispose();
-  assert(client.disposed);
+  assert(clients[2].disposed);
+  assert(otherClient.disposed);
   console.log("PipeLang extension trust, lifecycle, incremental forwarding, stale hover and literal type presentation passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

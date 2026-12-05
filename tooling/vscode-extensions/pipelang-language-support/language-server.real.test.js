@@ -30,7 +30,7 @@ async function main() {
     sourceRoots.push(librarySource);
   }
 
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pipelang-real-lsp-"));
+  const directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "pipelang-real-lsp-"));
   sourceRoots.push(directory);
   const child = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill(), 60000);
@@ -72,6 +72,7 @@ async function main() {
     const libraryFile = path.join(directory, "Utility.pipe");
     const libraryUri = pathToFileURL(libraryFile).href;
     await fs.writeFile(path.join(directory, "Scratch.pipe"), 'module Scratch; public Class Broken { string Value = "unfinished');
+    await fs.writeFile(path.join(directory, "BrokenHeader.pipe"), "module Missing.");
     const library = `module Shared;
 public Class Utility {
     public static pure int Read() { var count = 2; return count; }
@@ -191,6 +192,9 @@ public Class AsyncApp {
     assert.strictEqual(methodReferences.length, 2, JSON.stringify(methodReferences));
     const methodRename = await call("textDocument/rename", { ...sourceMethod, newName: "Fetch" });
     assert.strictEqual(methodRename.documentChanges.length, 2, JSON.stringify(methodRename));
+    await fs.writeFile(libraryFile, "\n" + library);
+    await assert.rejects(call("textDocument/rename", { ...sourceMethod, newName: "Fetch" }), /changed on disk/);
+    await fs.writeFile(libraryFile, library);
     assert.strictEqual(await call("textDocument/prepareRename", params("Utility.Read()", "Utility.Read".length)), null);
     const baseType = await call("textDocument/hover", params("Parent receiver"));
     assert.deepStrictEqual(baseType.contents, { kind: "markdown", value: [
@@ -313,6 +317,7 @@ public Class AsyncApp {
       item.params.diagnostics.some((diagnostic) => diagnostic.code === "PLDOC003")),
     JSON.stringify(notifications));
     assert.deepStrictEqual(await call("textDocument/definition", sourceMethod), staticDefinition);
+    assert((await call("textDocument/rename", { ...referencePoint, newName: "total" })).documentChanges.length > 0);
 
     const target = "Echo<int>(Utility.Read() + input)";
     send("textDocument/didChange", { textDocument: { uri, version: 2 }, contentChanges: [{

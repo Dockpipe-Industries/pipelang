@@ -192,6 +192,7 @@ function activateModelEditor(context) {
   }
 
   function closeSnapshot(session, uri) {
+    session.fullVersions.delete(uri);
     if (session.versions.delete(uri))
       session.client.notify("textDocument/didClose", { textDocument: { uri } });
   }
@@ -213,7 +214,8 @@ function activateModelEditor(context) {
 
     const textDocument = { uri, version: document.version };
     if (previous !== undefined) {
-      const contentChanges = changes?.length && document.version === previous + 1
+      const incremental = changes?.length && document.version === previous + 1;
+      const contentChanges = incremental
         ? changes.map((change) => ({
           text: change.text,
           range: { start: { line: change.range.start.line, character: change.range.start.character },
@@ -221,25 +223,34 @@ function activateModelEditor(context) {
         })) : [{ text }];
       if (session.client.notify("textDocument/didChange", { textDocument, contentChanges })) {
         session.versions.set(uri, document.version);
+        if (!incremental)
+          session.fullVersions.set(uri, document.version);
         return;
       }
       closeSnapshot(session, uri);
     }
 
-    if (session.client.notify("textDocument/didOpen", { textDocument: { ...textDocument, languageId: "pipelang", text } }))
+    if (session.client.notify("textDocument/didOpen", { textDocument: { ...textDocument, languageId: "pipelang", text } })) {
       session.versions.set(uri, document.version);
+      session.fullVersions.set(uri, document.version);
+    }
   }
 
   function startSession(key, settings) {
-    const session = { key, versions: new Map(), documents: new Set(), started: false };
+    const session = { key, settings, versions: new Map(), fullVersions: new Map(), documents: new Set(), started: false };
     session.client = new LanguageClient(settings, (method, params) => {
       if (sessions.get(key) !== session)
         return;
 
       if (method === "textDocument/publishDiagnostics" && documentSessions.get(params.uri) === session)
         publish(params);
-      if (method === "pipelang/documentResyncRequired" && session.versions.get(params.uri) === params.version)
-        session.versions.delete(params.uri);
+      if (method === "pipelang/documentResyncRequired") {
+        const latestFull = session.fullVersions.get(params.uri);
+        if (latestFull === undefined || latestFull <= params.version) {
+          session.fullVersions.delete(params.uri);
+          session.versions.delete(params.uri);
+        }
+      }
       if (method === "window/logMessage")
         output.appendLine(params.message);
     }, (error, terminal) => {
@@ -249,14 +260,21 @@ function activateModelEditor(context) {
         output.appendLine(error.message);
     });
     sessions.set(key, session);
-    session.client.ready.then(() => {
+    session.initialization = session.client.ready.then(async () => {
       if (sessions.get(key) !== session)
         return;
 
       session.started = true;
       retryAfter.delete(key);
-      for (const uri of session.documents)
-        synchronize(session, documents.get(uri));
+      for (const uri of session.documents) {
+        await session.client.waitForWritable();
+        if (sessions.get(key) !== session)
+          return;
+
+        const document = documents.get(uri);
+        if (documentSessions.get(uri) === session && document)
+          synchronize(session, document);
+      }
     }).catch((error) => loseSession(session, error));
     return session;
   }
@@ -337,11 +355,7 @@ function activateModelEditor(context) {
       return null;
 
     const version = document.version;
-    try {
-      await session.client.ready;
-    } catch {
-      return null;
-    }
+    await session.initialization;
     const isCurrent = () => documentSessions.get(uri) === session && session.versions.get(uri) === version &&
       document.version === version && !token?.isCancellationRequested;
     if (documentSessions.get(uri) === session && document.version === version && !token?.isCancellationRequested)
@@ -367,10 +381,29 @@ function activateModelEditor(context) {
       synchronize(session, document, contentChanges);
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
+      if (!isSupported(document))
+        return;
+
       const uri = document.uri.toString();
       const session = documentSessions.get(uri);
       if (session?.versions.has(uri))
         session.client.notify("textDocument/didSave", { textDocument: { uri } });
+
+      const fileName = fileIdentity(uri);
+      for (const dependent of sessions.values()) {
+        if (dependent === session || !Array.isArray(dependent.settings.sourceRoots))
+          continue;
+
+        const withinRoots = dependent.settings.sourceRoots.some((root) => {
+          if (typeof root !== "string" || !path.isAbsolute(root))
+            return false;
+
+          const relative = path.relative(root, fileName);
+          return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+        });
+        if (withinRoots)
+          dependent.client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 2 }] });
+      }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       const uri = document.uri.toString();
@@ -445,17 +478,19 @@ function activateModelEditor(context) {
         return { range: editorRange(result.range), placeholder: result.placeholder };
       },
       async provideRenameEdits(document, position, newName, token) {
-        const versions = () => new Map(vscode.workspace.textDocuments.filter((item) => item.uri.scheme === "file")
-          .map((item) => [fileIdentity(item.uri), item.version]));
-        const openVersions = versions();
+        const openSnapshots = () => new Map(vscode.workspace.textDocuments.filter((item) => item.uri.scheme === "file")
+          .map((item) => [fileIdentity(item.uri), { document: item, version: item.version }]));
+        const original = openSnapshots();
         const result = await query("textDocument/rename", document, position, token, { newName });
         if (!result) return null;
 
-        const currentVersions = versions();
+        const current = openSnapshots();
         for (const { textDocument } of result.documentChanges) {
           const identity = fileIdentity(textDocument.uri);
-          const current = currentVersions.get(identity);
-          if (current !== openVersions.get(identity) || (current ?? null) !== textDocument.version)
+          const before = original.get(identity);
+          const after = current.get(identity);
+          if (before?.document !== after?.document || before?.version !== after?.version ||
+            (after?.version ?? null) !== textDocument.version)
             return null;
         }
 

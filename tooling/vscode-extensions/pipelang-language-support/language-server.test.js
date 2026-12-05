@@ -10,6 +10,8 @@ const { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } = require("./protocol"
 const { LanguageServer, compile, normalizeAnalysis } = require("./language-server");
 const { collectSources, sourcePosition } = require("./source-project");
 const navigation = require("./semantic-navigation");
+const { applyChanges } = require("./semantic-features");
+const { compilerRequest } = require("./compiler-service");
 
 function request(id, method, params) {
   return { jsonrpc: "2.0", id, method, params };
@@ -124,6 +126,29 @@ async function testDiscoveryDeadline(directory) {
     release?.(document.fileName);
     await new Promise(setImmediate);
   }
+}
+
+async function testCompilerDeadline(directory) {
+  const document = { fileName: path.join(directory, "CompilerDeadline.pipe") };
+  let killSignal;
+  const execute = () => ({
+    stdin: { on() {}, end() {} },
+    kill(signal) { killSignal = signal; }
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(compilerRequest({}, document, { executablePath: "modelc" }, signal, execute, Date.now() + 100),
+    /analysis time limit exceeded/);
+  assert.strictEqual(killSignal, "SIGKILL");
+}
+
+function testCompletedChangeBatch() {
+  const original = "x".repeat(MAX_DOCUMENT_BYTES);
+  const range = (start, end) => ({ start: { line: 0, character: start }, end: { line: 0, character: end } });
+  const changes = [
+    { range: range(MAX_DOCUMENT_BYTES, MAX_DOCUMENT_BYTES), text: "y" },
+    { range: range(0, 1), text: "" }
+  ];
+  assert.strictEqual(applyChanges(original, changes), original.slice(1) + "y");
 }
 
 async function testSources(directory) {
@@ -332,6 +357,8 @@ async function testStdioServer() {
     await testCompilerContract(directory);
     await testDocumentationOutputFallback(directory);
     await testDiscoveryDeadline(directory);
+    await testCompilerDeadline(directory);
+    testCompletedChangeBatch();
     await testSemanticConversion();
     testDocumentedSignatures(directory);
     await testServer();

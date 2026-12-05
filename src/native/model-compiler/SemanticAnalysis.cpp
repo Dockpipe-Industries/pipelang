@@ -584,6 +584,7 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
         throw Diagnostic("index source fragment resource budget exceeded; configure source_fragments", 0);
 
     auto fragments = nlohmann::json::array();
+    auto diagnostics = nlohmann::json::array();
     std::size_t bytes = 0;
     std::set<std::string> paths;
     for (const auto& source : sources) {
@@ -599,14 +600,14 @@ nlohmann::json indexProjectSources(const std::vector<ModuleSource>& sources) {
                 ? moduleIdentityFromStem(std::filesystem::path(source.path).stem().string())
                 : header.module;
             fragments.push_back({{"path", source.path}, {"name", name}, {"imports", header.imports}});
-        } catch (Diagnostic& diagnostic) {
-            diagnostic.path = source.path;
-            throw;
+        } catch (const Diagnostic& diagnostic) {
+            diagnostics.push_back({{"code", "PLM1001"}, {"message", diagnostic.what()},
+                {"path", source.path}, {"offset", diagnostic.offset}});
         }
     }
     nlohmann::json response{{"protocol", "pipelang.native-model-index.v1"}, {"ok", true},
         {"documentation_graph", "pipelang.documentation-graph.v1"},
-        {"fragments", std::move(fragments)}, {"diagnostics", nlohmann::json::array()}};
+        {"fragments", std::move(fragments)}, {"diagnostics", std::move(diagnostics)}};
     OutputBudgetStream counter(resourceBudget().outputBytes - 1);
     std::ostream output(&counter);
     output << response;

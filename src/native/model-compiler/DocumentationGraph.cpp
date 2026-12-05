@@ -259,7 +259,6 @@ public:
                      {"documentation", Json::array()}, {"references", Json::array()}};
             for (const auto& [name, type] : symbol.parameters)
                 row["parameters"].push_back({{"name", name}, {"type", type}});
-            const auto before = outputBytes_;
             charge(row);
             try {
                 addDocumentation(row, entry, source);
@@ -267,7 +266,7 @@ public:
                 appendDiagnostic("PLDOC001", diagnostic.what(), entry.origin, diagnostic.offset);
             }
 
-            if (outputBytes_ - before > maximumSymbolBytes) {
+            if (serializedBytes(row) > maximumSymbolBytes) {
                 const std::string message = "documentation symbol exceeds the 128 KiB query limit";
                 if (!allowMissingDocumentation) {
                     Diagnostic diagnostic(message, symbol.start);
@@ -316,9 +315,14 @@ private:
         add(origin, std::move(member));
     }
 
+    static std::size_t serializedBytes(const Json& value)
+    {
+        return value.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1;
+    }
+
     void charge(const Json& value)
     {
-        const auto bytes = value.dump(-1, ' ', false, Json::error_handler_t::replace).size() + 1;
+        const auto bytes = serializedBytes(value);
         if (budgetExceeded(outputBytes_, bytes, resourceBudget().outputBytes))
             throw DocumentationOutputBudgetExceeded();
         outputBytes_ += bytes;

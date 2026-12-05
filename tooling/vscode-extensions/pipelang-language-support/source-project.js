@@ -8,6 +8,24 @@ const MAX_FILES = 4096;
 const MAX_ENTRIES = 32768;
 const MAX_DEPTH = 32;
 
+async function readSourceBytes(fileName, maximumBytes, signal) {
+  const metadata = await fs.lstat(fileName);
+  if (!metadata.isFile() || metadata.isSymbolicLink())
+    throw new Error("PipeLang source must be a regular file");
+  if (metadata.size > maximumBytes)
+    throw new Error("PipeLang editor source byte limit exceeded");
+
+  const chunks = [];
+  let used = 0;
+  for await (const chunk of createReadStream(fileName, { highWaterMark: 65536, signal })) {
+    used += chunk.length;
+    if (used > maximumBytes)
+      throw new Error("PipeLang editor source byte limit exceeded");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 async function collectSources(document, roots, overlays = [], signal) {
   const sources = new Map();
   let entries = 0;
@@ -23,18 +41,6 @@ async function collectSources(document, roots, overlays = [], signal) {
       throw new Error("PipeLang editor source byte limit exceeded");
 
     sources.set(identity, { source: text, path: fileName });
-  }
-
-  async function readSource(fileName) {
-    const chunks = [];
-    let used = 0;
-    for await (const chunk of createReadStream(fileName, { highWaterMark: 65536, signal })) {
-      used += chunk.length;
-      if (used > MAX_SOURCE_BYTES - bytes)
-        throw new Error("PipeLang editor source byte limit exceeded");
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks).toString("utf8");
   }
 
   const live = new Map();
@@ -69,18 +75,16 @@ async function collectSources(document, roots, overlays = [], signal) {
         if (sources.has(fileName))
           continue;
 
-        const metadata = await fs.lstat(fileName);
-        if (!metadata.isFile() || metadata.isSymbolicLink())
-          throw new Error("PipeLang source must be a regular file");
-
         if (live.has(fileName)) {
+          const metadata = await fs.lstat(fileName);
+          if (!metadata.isFile() || metadata.isSymbolicLink())
+            throw new Error("PipeLang source must be a regular file");
+
           const item = live.get(fileName);
           admit(fileName, item.fileName, item.text);
         } else {
-          if (metadata.size > MAX_SOURCE_BYTES - bytes)
-            throw new Error("PipeLang editor source byte limit exceeded");
-
-          admit(fileName, fileName, await readSource(fileName));
+          const contents = await readSourceBytes(fileName, MAX_SOURCE_BYTES - bytes, signal);
+          admit(fileName, fileName, contents.toString("utf8"));
         }
       }
     }
@@ -193,4 +197,4 @@ function sourceOffset(source, position) {
   return Buffer.byteLength(source.slice(0, start + position.character), "utf8");
 }
 
-module.exports = { collectSources, sourcePosition, sourceRange, sourceOffset, createSourceIndex };
+module.exports = { collectSources, readSourceBytes, sourcePosition, sourceRange, sourceOffset, createSourceIndex };

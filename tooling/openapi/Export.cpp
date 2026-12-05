@@ -62,6 +62,23 @@ PathTemplate parsePath(const std::string& path, const std::string& location) {
     return result;
 }
 
+bool overlaps(std::string_view left, std::string_view right) {
+    if (left.find("{}") == std::string_view::npos || right.find("{}") == std::string_view::npos)
+        return false;
+    for (;;) {
+        const auto leftEnd = left.find('/');
+        const auto rightEnd = right.find('/');
+        const auto leftSegment = left.substr(0, leftEnd);
+        const auto rightSegment = right.substr(0, rightEnd);
+        if (leftSegment != rightSegment && leftSegment != "{}" && rightSegment != "{}")
+            return false;
+        if (leftEnd == std::string_view::npos || rightEnd == std::string_view::npos)
+            return leftEnd == rightEnd;
+        left.remove_prefix(leftEnd + 1);
+        right.remove_prefix(rightEnd + 1);
+    }
+}
+
 const Json& owner(const Json& model, const std::string& name) {
     for (const auto* category : {"interfaces", "sourceInterfaces", "classes", "objects"}) {
         for (const auto& declaration : model.at(category)) {
@@ -220,6 +237,12 @@ Json exportDocument(const Json& contract, const Json& model, const Documentation
         require(security == "anonymous" || security == "mutualTLS", location + "/security: unsupported authentication policy");
         const auto [prior, inserted] = shapes.try_emplace(pattern.shape, path, location);
         require(inserted || prior->second.first == path, location + "/path: equivalent template at " + prior->second.second);
+        if (inserted) {
+            for (const auto& [shape, routeSource] : shapes) {
+                require(shape == pattern.shape || !overlaps(shape, pattern.shape),
+                        location + "/path: overlapping template at " + routeSource.second);
+            }
+        }
         const auto [endpoint, available] = endpoints.try_emplace(std::pair{path, verb}, location);
         require(available, location + ": conflicting route " + verb + " " + path + " at " + endpoint->second);
         const auto [previous, unique] = operations.try_emplace(name, location);

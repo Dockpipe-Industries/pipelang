@@ -9,6 +9,7 @@
 #include <memory>
 #include <string_view>
 #include <thread>
+#include <unistd.h>
 
 namespace {
 
@@ -93,6 +94,8 @@ private:
 int main(int argc, char** argv) {
     if (argc != 5)
         return 2;
+    // Bound an abandoned fixture even when its parent is forcibly terminated.
+    ::alarm(30);
     try {
         pipeserve::TlsConfiguration configuration;
         configuration.port = 0;

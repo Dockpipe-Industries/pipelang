@@ -22,9 +22,12 @@ void generate(Arguments& options) {
     const fs::path contractPath = options.take("--contract");
     const fs::path artifact = options.take("--bindings");
     const fs::path documentationPath = options.take("--docs");
+    const fs::path outputPath = options.optional("--output");
     options.finish();
 
-    const auto receipt = readJson(artifact / "bindings.json", maximumArtifactBytes);
+    const auto receiptPath = artifact / "bindings.json";
+    const auto modelPath = artifact / "model.json";
+    const auto receipt = readJson(receiptPath, maximumArtifactBytes);
     const auto protocol = receipt.at("protocol");
     require(protocol == "pipelang.native-model-artifacts.v3" || protocol == "pipelang.native-model-artifacts.v4",
             "bindings.json: expected a checked project-mode artifact receipt");
@@ -32,8 +35,8 @@ void generate(Arguments& options) {
     require((protocol == "pipelang.native-model-artifacts.v3" && compilerProtocol == "pipelang.native-model-project.v1") ||
                 (protocol == "pipelang.native-model-artifacts.v4" && compilerProtocol == "pipelang.native-model-project.v2"),
             "bindings.json: unsupported checked model compiler protocol");
-    const auto modelBytes = readFile(artifact / "model.json", maximumArtifactBytes);
-    require(sha256(modelBytes) == receipt.at("generated").at("model.json"),
+    const auto modelBytes = readFile(modelPath, maximumArtifactBytes);
+    require(sha256(modelBytes) == receipt.at("generated").at("model.json").get<std::string>(),
             "model.json: checksum differs from bindings.json");
     const auto model = parseJson(modelBytes, maximumArtifactBytes);
     const auto contract = readJson(contractPath, maximumContractBytes);
@@ -52,8 +55,21 @@ void generate(Arguments& options) {
     } catch (const std::exception& error) {
         throw std::runtime_error(contractPath.string() + ": " + error.what());
     }
-    std::cout << output << std::flush;
-    require(std::cout.good(), "could not write OpenAPI document");
+    if (outputPath.empty()) {
+        std::cout << output << std::flush;
+        require(std::cout.good(), "could not write OpenAPI document");
+        return;
+    }
+
+    const auto destination = fs::absolute(outputPath).lexically_normal();
+    require(destination.extension() == ".json" && !symbolicPath(destination), "output must be a regular .json path");
+    require(fs::weakly_canonical(destination) == destination, "output path has symbolic ancestors");
+    if (fs::exists(destination)) {
+        require(fs::is_regular_file(destination), "output must be a regular .json path");
+        for (const auto& input : {contractPath, documentationPath, modelPath, receiptPath})
+            require(!fs::equivalent(destination, input), "output must not replace an input artifact");
+    }
+    atomicWrite(destination, output);
 }
 
 }

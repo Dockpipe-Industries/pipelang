@@ -27,7 +27,10 @@ function validates(value, pointer) {
 
 const directory = mkdtempSync(join(tmpdir(), 'pipelang-openapi-mtls-'));
 const secrets = name => readFileSync(join(directory, name));
-const deadline = AbortSignal.timeout(30000);
+const interruption = new AbortController();
+const deadline = AbortSignal.any([interruption.signal, AbortSignal.timeout(30000)]);
+const stop = () => interruption.abort(new Error('PipeServe verification interrupted'));
+const clients = new Map();
 let server;
 let exit;
 
@@ -55,9 +58,7 @@ function send(port, identity, path, body) {
             port,
             method: 'PUT',
             path,
-            ca: secrets('ca.crt'),
-            cert: secrets(identity + '.crt'),
-            key: secrets(identity + '.key'),
+            ...clients.get(identity),
             agent: false,
             headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
             signal: deadline,
@@ -98,16 +99,19 @@ async function verify(port, identity, id, expand, details, status, expected) {
 }
 
 try {
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
     openssl('req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
         '-nodes', '-subj', '/CN=OpenAPI fixture CA', '-days', '1', '-keyout', 'ca.key', '-out', 'ca.crt');
     issue('server', 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n');
     issue('allowed', 'extendedKeyUsage=clientAuth\n');
     issue('denied', 'extendedKeyUsage=clientAuth\n');
+    for (const name of ['allowed', 'denied'])
+        clients.set(name, { ca: secrets('ca.crt'), cert: secrets(name + '.crt'), key: secrets(name + '.key') });
     const certificate = openssl('x509', '-in', 'allowed.crt', '-outform', 'DER');
     const fingerprint = createHash('sha256').update(certificate).digest('hex');
     server = spawn(serverPath, ['server.crt', 'server.key', 'ca.crt', fingerprint], {
         cwd: directory,
-        signal: deadline,
         stdio: ['ignore', 'pipe', 'inherit'],
     });
     exit = once(server, 'exit');
@@ -117,6 +121,8 @@ try {
         exit.then(() => { throw new Error('PipeServe fixture exited before reporting its port'); }),
     ]);
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+    // The server has loaded its TLS context and the client credentials are in memory.
+    rmSync(directory, { recursive: true, force: true });
 
     const details = route.requestBody.content['application/json'].example;
     const updated = route.responses['200'].content['application/json'].example;
@@ -138,4 +144,6 @@ try {
         await exit.catch(() => {});
     }
     rmSync(directory, { recursive: true, force: true });
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
 }

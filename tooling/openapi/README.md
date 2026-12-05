@@ -3,7 +3,7 @@
 `pipelang-openapi` projects a selected PipeLang service into [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html).
 It runs as a separate command against the installed SDK's checked project-mode
 artifacts. Install it explicitly. The exporter reads local metadata and writes
-JSON to standard output. The service is only needed for the separate live check.
+JSON. The service is only needed for the separate live check.
 
 ```sh
 cmake -S tooling/openapi -B "$proof/exporter" -DCMAKE_BUILD_TYPE=Release \
@@ -14,8 +14,11 @@ cmake --install "$proof/exporter"
 "$proof/plugin/bin/pipelang-openapi" --version
 "$proof/plugin/bin/pipelang-openapi" \
   --contract path/to/routes.json --bindings path/to/checked \
-  --docs path/to/documentation.json > openapi.json
+  --docs path/to/documentation.json --output openapi.json
 ```
+
+`--output` replaces the document only after a successful export. Omit it to
+write the validated document to standard output.
 
 Generate the checked artifacts with the installed `pipelang_add_model` project
 entry point or the equivalent pinned `pipelang-sdk-tool model-bindings` command.

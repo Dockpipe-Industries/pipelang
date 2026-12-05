@@ -11,8 +11,8 @@ const temporary = mkdtempSync(join(bindings, '../openapi-probes-'));
 const input = join(temporary, 'routes.json');
 const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
 
-function run(contractFile = contractPath, artifact = bindings, docs = documentation) {
-    const result = spawnSync(exporter, ['--contract', contractFile, '--bindings', artifact, '--docs', docs], {
+function run(contractFile = contractPath, artifact = bindings, docs = documentation, options = []) {
+    const result = spawnSync(exporter, ['--contract', contractFile, '--bindings', artifact, '--docs', docs, ...options], {
         encoding: 'utf8',
         timeout: 5000,
     });
@@ -119,6 +119,10 @@ try {
     refuse((route, candidate) => candidate.routes.push(route), /\/routes\/1: conflicting route/);
     refuse((route, candidate) => candidate.routes.push({ ...route, path: '/widgets/{other}' }),
         /\/routes\/1\/path: equivalent template at \/routes\/0/);
+    refuse((route, candidate) => {
+        route.path = '/widgets/{id}/edit';
+        candidate.routes.push({ ...route, path: '/widgets/edit/{other}' });
+    }, /\/routes\/1\/path: overlapping template at \/routes\/0/);
     refuse(route => { route.parameters[0].required = false; }, /\/parameters\/0: path parameter/);
     refuse(route => { route.parameters[1].argument = 'missing'; }, /\/argument: unknown or repeated/);
     refuse(route => { route.body.mediaType = 'text/plain'; }, /\/body\/mediaType: only application\/json/);
@@ -127,6 +131,17 @@ try {
     refuse(route => { route.security = 'basic'; }, /\/security: unsupported authentication/);
     refuse(route => { route.credentials = 'example-value'; }, /unexpected field credentials/);
     refuse((_, candidate) => { candidate.json.optionalValues = 'omit'; }, /\/json\/optionalValues: unsupported/);
+    const published = join(temporary, 'published.json');
+    const written = run(contractPath, bindings, documentation, ['--output', published]);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(written.stdout, '');
+    assert.equal(readFileSync(published, 'utf8'), first.stdout);
+    const refused = run(input, bindings, documentation, ['--output', published]);
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(readFileSync(published, 'utf8'), first.stdout);
+    const protectInput = run(contractPath, bindings, documentation, ['--output', contractPath]);
+    assert.equal(protectInput.status, 1, protectInput.stderr);
+    assert.match(protectInput.stderr, /output must not replace an input artifact/);
 
     writeFileSync(join(temporary, 'bindings.json'), readFileSync(join(bindings, 'bindings.json')));
     writeFileSync(join(temporary, 'model.json'), 'modified manifest\n');

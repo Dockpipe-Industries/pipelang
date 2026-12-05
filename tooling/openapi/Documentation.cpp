@@ -20,13 +20,13 @@ void checkProvenance(const Json& graph, const Json& bindings) {
         if (selected.contains(row.at("path").get<std::string>()))
             closure.push_back({{"path", row.at("path")}, {"sha256", row.at("sha256")}});
     }
-    require(provenance.at("closure_sha256") == tools::sha256(tools::canonical(closure)),
+    require(provenance.at("closure_sha256").get<std::string>() == tools::sha256(tools::canonical(closure)),
             "documentation and checked bindings describe different source bytes");
     if (project.contains("source_libraries")) {
         auto pins = project.at("source_libraries");
         for (auto& pin : pins)
             pin.erase("root");
-        require(provenance.at("source_libraries_sha256") == tools::sha256(tools::canonical(pins)),
+        require(provenance.at("source_libraries_sha256").get<std::string>() == tools::sha256(tools::canonical(pins)),
                 "documentation and checked bindings use different source libraries");
     } else {
         require(!provenance.contains("source_libraries_sha256"),
@@ -75,7 +75,7 @@ const Json& Documentation::method(const std::string& owner, const Json& checkedO
     }
     identity += ')';
     const auto entry = methods_.find(identity);
-    require(entry != methods_.end() && entry->second->at("owner") == owner,
+    require(entry != methods_.end() && entry->second->at("owner").get<std::string>() == owner,
             location + ": selected handler is missing from the checked documentation graph");
     return *entry->second;
 }
@@ -84,7 +84,7 @@ std::string Documentation::section(const Json* symbol, const std::string& kind, 
     if (symbol == nullptr)
         return {};
     for (const auto& part : symbol->at("documentation")) {
-        if (part.at("kind") == kind && part.at("name") == name)
+        if (part.at("kind").get<std::string>() == kind && part.at("name").get<std::string>() == name)
             return part.at("text").get<std::string>();
     }
     return {};

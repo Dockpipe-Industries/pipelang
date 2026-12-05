@@ -17,6 +17,9 @@ on:
       json-shadow:
         type: boolean
         default: false
+    outputs:
+      analyzer-sarif-id:
+        value: ${{ jobs.build.outputs.analyzer-sarif-id }}
 permissions:
   contents: read
 defaults:
@@ -37,6 +40,7 @@ jobs:
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
       archive-sha256: ${{ steps.bundle.outputs.sha256 }}
+      analyzer-sarif-id: ${{ steps.upload-analyzer-sarif.outputs.artifact-id }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -95,6 +99,7 @@ jobs:
           export PIPELANG_NATIVE_RUNNER_SHA256
           "$DOCKPIPE_BIN" --workflow-file workflows/test/analyzer.config.yml
       - name: Save the analyzer qualification SARIF
+        id: upload-analyzer-sarif
         if: >-
           ${{ runner.os == 'Linux' && inputs.architecture == 'x86_64' &&
           github.event_name == 'workflow_dispatch' && github.event.inputs.upload_analyzer_fixture == 'true' &&

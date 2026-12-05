@@ -1,30 +1,43 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ManagedChildCleanup.hpp"
 
+#include <charconv>
 #include <compare>
+#include <cstdint>
 #include <iterator>
 #include <limits>
+#include <utility>
 
 namespace pipelang::models {
 namespace {
 
 enum class Flow { Next, Return, Throw, Break, Continue };
 enum class ValueKind { Unknown, Boolean, Outcome, Started, Rejected, Handle, StopResult };
-constexpr auto noSite = std::numeric_limits<std::size_t>::max();
+struct Invocation {
+    std::size_t identity;
+    std::size_t offset;
+    auto operator<=>(const Invocation&) const = default;
+};
 
 struct Value {
     ValueKind kind = ValueKind::Unknown;
-    std::size_t site = noSite;
+    std::optional<Invocation> invocation;
     std::string_view text;
-    std::set<std::size_t> inspectedStops = {};
+    std::set<Invocation> inspectedStops = {};
+    std::optional<std::int64_t> integer = {};
     auto operator<=>(const Value&) const = default;
 };
 
 struct State {
     std::map<std::string, Value> locals;
-    std::set<std::size_t> live;
-    std::set<std::size_t> needsStop;
-    std::map<std::size_t, std::optional<std::size_t>> needsOutcome;
+    std::set<Invocation> live;
+    std::set<Invocation> needsStop;
+    std::map<Invocation, std::optional<std::size_t>> needsOutcome;
+    std::set<std::size_t> abandonedLaunches;
+    std::map<std::size_t, std::optional<std::size_t>> abandonedStops;
+    Value returnValue = {};
+    std::vector<Value> suspendedReturns;
+    std::size_t nextIdentity = 0;
     Flow flow = Flow::Next;
     std::size_t exit = 0;
     auto operator<=>(const State&) const = default;
@@ -71,7 +84,7 @@ bool hasLifecycle(const Statements& statements)
 
 Value boolean(bool value)
 {
-    return {ValueKind::Boolean, noSite, value ? "true" : "false"};
+    return {ValueKind::Boolean, std::nullopt, value ? "true" : "false"};
 }
 
 bool possible(const Value& value, bool truth)
@@ -81,10 +94,89 @@ bool possible(const Value& value, bool truth)
 
 void observe(State& state, const Value& value)
 {
-    if (value.kind == ValueKind::StopResult || value.kind == ValueKind::Outcome)
-        state.needsOutcome.erase(value.site);
-    for (const auto site : value.inspectedStops)
-        state.needsOutcome.erase(site);
+    if (value.invocation && (value.kind == ValueKind::StopResult || value.kind == ValueKind::Outcome))
+        state.needsOutcome.erase(*value.invocation);
+    for (const auto& invocation : value.inspectedStops)
+        state.needsOutcome.erase(invocation);
+}
+
+void normalizeLoopHeader(State& state)
+{
+    std::set<Invocation> reachable;
+    const auto collect = [&](Value& value) {
+        if (value.invocation)
+            reachable.insert(*value.invocation);
+        std::erase_if(value.inspectedStops, [&](const auto& stop) {
+            return !state.needsOutcome.contains(stop);
+        });
+        reachable.insert(value.inspectedStops.begin(), value.inspectedStops.end());
+    };
+    for (auto& [name, value] : state.locals)
+        collect(value);
+    for (auto& value : state.suspendedReturns)
+        collect(value);
+
+    // An invocation with no remaining alias cannot be recovered by another
+    // iteration. Keep its finding on the path, without growing the loop state.
+    for (const auto& launch : state.needsStop) {
+        if (!reachable.contains(launch))
+            state.abandonedLaunches.insert(launch.offset);
+    }
+    for (const auto& [stop, launch] : state.needsOutcome) {
+        if (!reachable.contains(stop))
+            state.abandonedStops.try_emplace(stop.offset, launch);
+    }
+
+    // Canonicalize identities for the fixed point, preserving alias equality
+    // and keeping all simultaneously reachable invocations distinct.
+    std::map<Invocation, Invocation> identities;
+    state.nextIdentity = 0;
+    for (const auto& invocation : reachable)
+        identities.emplace(invocation, Invocation{state.nextIdentity++, invocation.offset});
+    const auto remap = [&](Value& value) {
+        if (value.invocation)
+            value.invocation = identities.at(*value.invocation);
+        std::set<Invocation> inspected;
+        for (const auto& stop : value.inspectedStops)
+            inspected.insert(identities.at(stop));
+        value.inspectedStops = std::move(inspected);
+    };
+    for (auto& [name, value] : state.locals)
+        remap(value);
+    for (auto& value : state.suspendedReturns)
+        remap(value);
+
+    const auto remapSet = [&](std::set<Invocation>& invocations) {
+        std::set<Invocation> retained;
+        for (const auto& invocation : invocations) {
+            if (const auto found = identities.find(invocation); found != identities.end())
+                retained.insert(found->second);
+        }
+        invocations = std::move(retained);
+    };
+    remapSet(state.live);
+    remapSet(state.needsStop);
+    std::map<Invocation, std::optional<std::size_t>> retainedOutcomes;
+    for (const auto& [stop, launch] : state.needsOutcome) {
+        if (const auto found = identities.find(stop); found != identities.end())
+            retainedOutcomes.emplace(found->second, launch);
+    }
+    state.needsOutcome = std::move(retainedOutcomes);
+}
+
+Value integerLiteral(const Expression& node)
+{
+    Value value;
+    if (node.resolution == "minimum_int") {
+        value.integer = std::numeric_limits<std::int64_t>::min();
+        return value;
+    }
+    const auto& text = node.kind == "uint32" ? node.resolution : node.text;
+    std::int64_t number;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
+    if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size())
+        value.integer = number;
+    return value;
 }
 
 bool isOutcomePredicate(const Expr& expression)
@@ -114,10 +206,17 @@ public:
         if (!hasLifecycle(method.body))
             return {};
 
-        for (const auto& path : block(method.body, {State{}})) {
-            for (const auto site : path.needsStop)
-                missingStop(site, path.flow == Flow::Next ? method.endOffset : path.exit);
-            for (const auto& [site, launch] : path.needsOutcome)
+        for (auto& path : block(method.body, {State{}})) {
+            if (path.flow == Flow::Return)
+                observe(path, path.returnValue);
+            const auto exit = path.flow == Flow::Next ? method.endOffset : path.exit;
+            for (const auto& launch : path.needsStop)
+                missingStop(launch.offset, exit);
+            for (const auto site : path.abandonedLaunches)
+                missingStop(site, exit);
+            for (const auto& [stop, launch] : path.needsOutcome)
+                findings_.try_emplace({ManagedChildProblem::UncheckedStop, stop.offset}, launch);
+            for (const auto& [site, launch] : path.abandonedStops)
                 findings_.try_emplace({ManagedChildProblem::UncheckedStop, site}, launch);
         }
 
@@ -231,7 +330,7 @@ private:
                     next.locals[target->text] = target == statement.target ? evaluated.value : Value{};
             } else if (kind == "return" || kind == "throw") {
                 if (kind == "return")
-                    observe(next, evaluated.value);
+                    next.returnValue = std::move(evaluated.value);
                 next.flow = kind == "return" ? Flow::Return : Flow::Throw;
                 next.exit = statement.offset;
             }
@@ -255,11 +354,17 @@ private:
                 const auto flow = path.flow;
                 const auto exit = path.exit;
                 path.flow = Flow::Next;
+                if (flow == Flow::Return)
+                    path.suspendedReturns.push_back(std::exchange(path.returnValue, {}));
                 for (auto& finished : block(statement.cleanup, {std::move(path)})) {
                     if (finished.flow == Flow::Next) {
                         finished.flow = flow;
                         finished.exit = exit;
+                        if (flow == Flow::Return)
+                            finished.returnValue = std::move(finished.suspendedReturns.back());
                     }
+                    if (flow == Flow::Return)
+                        finished.suspendedReturns.pop_back();
                     result.push_back(std::move(finished));
                     bound(result.size(), statement.offset);
                 }
@@ -289,6 +394,7 @@ private:
                 continue;
             }
             header.exit = 0;
+            normalizeLoopHeader(header);
             if (!seen.insert(header).second)
                 continue;
             bound(seen.size(), statement.offset);
@@ -334,7 +440,11 @@ private:
         if (node.kind == "boolean")
             return {{std::move(state), boolean(node.text == "true")}};
         if (node.resolution == "enum")
-            return {{std::move(state), {ValueKind::Outcome, noSite, node.text}}};
+            return {{std::move(state), {ValueKind::Outcome, std::nullopt, node.text}}};
+        if (node.resolution == "constant" && node.constantValue)
+            return evaluate(node.constantValue, std::move(state));
+        if (node.kind == "integer" || node.kind == "uint32" || node.resolution == "minimum_int")
+            return {{std::move(state), integerLiteral(node)}};
         if (node.kind == "conditional" || (node.kind == "binary" && (node.text == "&&" || node.text == "||")))
             return shortCircuit(node, std::move(state));
         if (node.kind == "call")
@@ -345,8 +455,14 @@ private:
             Evaluations next;
             for (auto& left : current) {
                 for (auto& right : evaluate(node.children[index], std::move(left.state))) {
-                    if (node.kind == "binary" && index == 1 && (node.text == "==" || node.text == "!="))
-                        right.value = compare(node, left.value, right.value);
+                    if (node.kind == "binary" && index == 1 && right.state.flow == Flow::Next) {
+                        if (node.text == "==" || node.text == "!=") {
+                            right.value = compare(node, left.value, right.value);
+                        } else if (node.text == "/" && (node.type.name == "int" || node.type.name == "uint32")) {
+                            append(next, checkedDivision(node, left.value, std::move(right)));
+                            continue;
+                        }
+                    }
                     next.push_back(std::move(right));
                 }
             }
@@ -359,6 +475,9 @@ private:
             } else if (node.kind == "unary" && node.text == "!") {
                 if (value.value.kind == ValueKind::Boolean)
                     value.value.text = value.value.text == "true" ? "false" : "true";
+            } else if (node.kind == "unary" && node.text == "-" && value.value.integer &&
+                       *value.value.integer != std::numeric_limits<std::int64_t>::min()) {
+                value.value.integer = -*value.value.integer;
             } else if (node.kind != "binary" || (node.text != "==" && node.text != "!=")) {
                 value.value = {};
             }
@@ -368,6 +487,30 @@ private:
         else if (node.kind == "await" || node.kind == "index" || node.resolution == "object_field")
             addExit(current, Flow::Throw, node.offset);
         return current;
+    }
+
+    Evaluations checkedDivision(const Expression& node, const Value& left, Evaluation right)
+    {
+        const auto divisor = right.value.integer;
+        const auto dividend = left.integer;
+        const auto minimum = std::numeric_limits<std::int64_t>::min();
+        const bool signedDivision = node.type.name == "int";
+        const bool mayDivideByZero = !divisor || *divisor == 0;
+        const bool mayOverflow = signedDivision && (!dividend || *dividend == minimum) &&
+            (!divisor || *divisor == -1);
+        const bool alwaysFails = divisor == 0 || (signedDivision && dividend == minimum && divisor == -1);
+
+        right.value = {};
+        Evaluations paths;
+        if (mayDivideByZero || mayOverflow) {
+            auto fault = right.state;
+            fault.flow = Flow::Throw;
+            fault.exit = node.offset;
+            paths.push_back({std::move(fault), {}});
+        }
+        if (!alwaysFails)
+            paths.push_back(std::move(right));
+        return paths;
     }
 
     Value compare(const Expression& node, const Value& left, const Value& right)
@@ -384,26 +527,24 @@ private:
 
         result.inspectedStops = left.inspectedStops;
         result.inspectedStops.insert(right.inspectedStops.begin(), right.inspectedStops.end());
-        if (left.kind == ValueKind::Outcome && right.kind == ValueKind::Outcome) {
-            if (left.site != noSite)
-                result.inspectedStops.insert(left.site);
-            if (right.site != noSite)
-                result.inspectedStops.insert(right.site);
-        }
+        if (left.kind == ValueKind::Outcome && left.invocation)
+            result.inspectedStops.insert(*left.invocation);
+        if (right.kind == ValueKind::Outcome && right.invocation)
+            result.inspectedStops.insert(*right.invocation);
         return result;
     }
 
     Value member(const Expression& node, const Value& receiver)
     {
         if (node.text == "handle" && receiver.kind == ValueKind::Started)
-            return {ValueKind::Handle, receiver.site, {}};
+            return {ValueKind::Handle, receiver.invocation, {}};
         if (node.text == "outcome") {
             if (receiver.kind == ValueKind::Started)
-                return {ValueKind::Outcome, noSite, "Started"};
+                return {ValueKind::Outcome, std::nullopt, "Started"};
             if (receiver.kind == ValueKind::Rejected)
-                return {ValueKind::Outcome, noSite, "rejected"};
+                return {ValueKind::Outcome, std::nullopt, "rejected"};
             if (receiver.kind == ValueKind::StopResult)
-                return {ValueKind::Outcome, receiver.site, receiver.text};
+                return {ValueKind::Outcome, receiver.invocation, receiver.text};
         }
         return {};
     }
@@ -480,12 +621,18 @@ private:
                 method.body.front().kind == "return" && isOutcomePredicate(method.body.front().expression)) {
                 Evaluations result;
                 for (auto& argument : arguments) {
+                    if (argument.state.flow != Flow::Next) {
+                        result.push_back(std::move(argument));
+                        continue;
+                    }
                     State state = std::move(argument.state);
                     auto callerLocals = std::move(state.locals);
                     state.locals.clear();
                     state.locals.emplace(method.parameters.front().name, argument.value);
                     for (auto& resultPath : evaluate(method.body.front().expression, std::move(state))) {
                         resultPath.state.locals = callerLocals;
+                        if (resultPath.state.flow != Flow::Next)
+                            resultPath.state.exit = node.offset;
                         result.push_back(std::move(resultPath));
                     }
                 }
@@ -504,27 +651,26 @@ private:
                 continue;
             }
             if (node.resolution == "process_start") {
-                result.push_back({next, {ValueKind::Rejected, node.offset, {}}});
-                if (!next.needsStop.insert(node.offset).second)
-                    missingStop(node.offset, node.offset);
-                next.live.insert(node.offset);
-                result.push_back({std::move(next), {ValueKind::Started, node.offset, {}}});
+                result.push_back({next, {ValueKind::Rejected, std::nullopt, {}}});
+                const Invocation launch{next.nextIdentity++, node.offset};
+                next.needsStop.insert(launch);
+                next.live.insert(launch);
+                result.push_back({std::move(next), {ValueKind::Started, launch, {}}});
             } else if (node.resolution == "process_stop") {
-                const auto handle = argument.value;
-                const auto launch = handle.kind == ValueKind::Handle ? std::optional(handle.site) : std::nullopt;
-                if (!next.needsOutcome.try_emplace(node.offset, launch).second)
-                    findings_.try_emplace({ManagedChildProblem::UncheckedStop, node.offset}, launch);
+                const auto launch = argument.value.kind == ValueKind::Handle ? argument.value.invocation : std::nullopt;
+                const Invocation stop{next.nextIdentity++, node.offset};
+                next.needsOutcome.emplace(stop, launch ? std::optional(launch->offset) : std::nullopt);
                 if (launch && next.live.contains(*launch)) {
                     next.needsStop.erase(*launch);
-                    result.push_back({next, {ValueKind::StopResult, node.offset, "Failed"}});
-                    result.push_back({next, {ValueKind::StopResult, node.offset, "InvalidRequest"}});
+                    result.push_back({next, {ValueKind::StopResult, stop, "Failed"}});
+                    result.push_back({next, {ValueKind::StopResult, stop, "InvalidRequest"}});
                     next.live.erase(*launch);
-                    result.push_back({next, {ValueKind::StopResult, node.offset, "Stopped"}});
-                    result.push_back({std::move(next), {ValueKind::StopResult, node.offset, "ReapDeferred"}});
+                    result.push_back({next, {ValueKind::StopResult, stop, "Stopped"}});
+                    result.push_back({std::move(next), {ValueKind::StopResult, stop, "ReapDeferred"}});
                 } else if (launch) {
-                    result.push_back({std::move(next), {ValueKind::StopResult, node.offset, "InvalidRequest"}});
+                    result.push_back({std::move(next), {ValueKind::StopResult, stop, "InvalidRequest"}});
                 } else {
-                    result.push_back({std::move(next), {ValueKind::StopResult, node.offset, {}}});
+                    result.push_back({std::move(next), {ValueKind::StopResult, stop, {}}});
                 }
             } else {
                 result.push_back({std::move(next), {}});

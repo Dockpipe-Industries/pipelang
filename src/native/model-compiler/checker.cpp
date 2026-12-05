@@ -1674,8 +1674,11 @@ private:
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
                 fail("Native.Call requires an ordinary native project", node->offset);
-            if (target->text != "Call")
+            const bool nonblocking = target->text == "CallNonblocking";
+            if (target->text != "Call" && !nonblocking)
                 fail("unknown Native operation", target->offset);
+            if (!nonblocking && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+                fail("blocking Native.Call is forbidden in async, lock and finally bodies", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
                 fail("Native.Call requires a nonparallel effect outside a constructor", node->offset);
             if (!nativePacket_ || !nativeError_)
@@ -1687,7 +1690,7 @@ private:
             const auto& operation = node->children[1];
             if (operation->kind != "text" || !validNativeOperation(operation->text))
                 fail("Native.Call requires a literal operation identifier", operation->offset);
-            node->resolution = "native_dependency_call";
+            node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
             return Type{"Result", {packet, nominal(*nativeError_)}};
         }
         if (receiver->kind == "name" && receiver->text == "File" &&
@@ -2428,7 +2431,7 @@ private:
             }
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
-            if (node->resolution == "native_dependency_call")
+            if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
@@ -2490,7 +2493,7 @@ private:
                 return;
             if (node->resolution == "floating_environment_observe")
                 fail("parallel helpers cannot observe the floating environment", node->offset);
-            if (node->resolution == "native_dependency_call")
+            if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
@@ -2614,6 +2617,8 @@ private:
                     fail("async call closures cannot observe the floating environment", node->offset);
                 if (node->resolution == "sync_wait" || node->resolution == "sync_wait_timed")
                     fail("blocking SemaphoreSlim.Wait is forbidden in async, lock and finally call closures", node->offset);
+                if (node->resolution == "native_dependency_call")
+                    fail("blocking Native.Call is forbidden in async, lock and finally call closures", node->offset);
                 if (node->resolution == "tcp_wait")
                     fail("blocking Tcp calls are forbidden in async, lock and finally call closures", node->offset);
                 if (context == Context::Lock &&

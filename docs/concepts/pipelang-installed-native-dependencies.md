@@ -110,3 +110,9 @@ depends on [bounded TCP](https://github.com/Dockpipe-Industries/pipelang/issues/
 and [verified TLS](https://github.com/Dockpipe-Industries/pipelang/issues/158).
 The shared transport deadline, endpoint and certificate policy, and streaming
 over the scalar byte ceiling belong to those SDK and PipeServe contracts.
+
+`Native.Call` can block and is only admitted outside async, lock and finally
+call closures. Use `Native.CallNonblocking` for operations guaranteed to return
+without waiting. The checksum-pinned manifest must list every such operation in
+`nonblocking_operations`. This declaration is a contract of the trusted native
+provider. Both call forms still honor invocation cancellation.

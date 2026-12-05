@@ -1817,7 +1817,7 @@ private:
         }
         if (value->resolution == "cancellation_none")
             return "pipelang::model::CancellationToken{}";
-        if (value->resolution == "native_dependency_call")
+        if (value->resolution.starts_with("native_dependency_"))
             throw Diagnostic("Native.Call requires the ordinary executable backend", value->offset);
         if (value->resolution.starts_with("workspace_"))
             throw Diagnostic("Workspace operations require the direct native backend", value->offset);

@@ -130,7 +130,7 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     const auto source = readFile(manifest_, maximumManifestBytes);
     require(sha256(source) == digest_, "native dependency manifest checksum mismatch");
     const auto descriptor = parseJson(source, maximumManifestBytes);
-    exactObject(descriptor, {"abi", "target", "archives"}, {}, "native dependency manifest");
+    exactObject(descriptor, {"abi", "target", "archives"}, {"nonblocking_operations"}, "native dependency manifest");
     require(text(descriptor.at("abi"), "native dependency ABI") == nativeDependencyAbi,
         "native dependency ABI signature mismatch");
     require(text(descriptor.at("target"), "native dependency target") == target.name,
@@ -164,12 +164,28 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
         archives_.push_back({name, hash, std::move(archiveOperations)});
     }
     require(!operations_.empty(), "native dependency manifest must declare at least one operation");
+    if (descriptor.contains("nonblocking_operations")) {
+        const auto& nonblocking = descriptor.at("nonblocking_operations");
+        require(nonblocking.is_array() && nonblocking.size() <= operations_.size(),
+                "invalid nonblocking native operations");
+        for (const auto& operation : nonblocking) {
+            const auto identifier = text(operation, "nonblocking native operation", 64);
+            require(operations_.contains(identifier) && nonblocking_.insert(identifier).second,
+                    "undeclared or duplicate nonblocking native operation: " + identifier);
+        }
+    }
 }
 
 void NativeDependencySet::requireOperations(const std::set<std::string>& operations) const
 {
     for (const auto& operation : operations)
         tools::require(operations_.contains(operation), "missing installed native operation: " + operation);
+}
+
+void NativeDependencySet::requireNonblocking(const std::set<std::string>& operations) const
+{
+    for (const auto& operation : operations)
+        tools::require(nonblocking_.contains(operation), "native operation is not declared nonblocking: " + operation);
 }
 
 void NativeDependencySet::verifySources(const tools::fs::path& output) const

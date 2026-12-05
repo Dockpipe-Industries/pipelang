@@ -76,6 +76,7 @@ jq -n --arg witness "$(digest "$proof/provider/libwitness.a")" \
     --arg ssl "$PIPELANG_TLS_OPENSSL_SSL_SHA256" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" '{
         abi: "pipelang.native-dependency.v1",
         target: "linux-x64",
+        nonblocking_operations: ["tls_abort"],
         archives: [
             {path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply"]},
             {path: "libpipelang_tls_native.a", sha256: $native,

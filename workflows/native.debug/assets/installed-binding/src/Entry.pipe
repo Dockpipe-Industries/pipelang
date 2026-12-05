@@ -48,7 +48,7 @@ public Class Entry {
         if (opened)
             return Result<int, string>.Failure("the first wait did not expire");
 
-        var outcome = Native.Call("fixture", NativePacket(31, ByteBuffer.FromUtf8("owned")), 8,
+        var outcome = Native.CallNonblocking("fixture_async", NativePacket(31, ByteBuffer.FromUtf8("owned")), 8,
             CancellationToken.None);
         if (!outcome.IsSuccess)
             return Result<int, string>.Failure("the native provider failed during an async invocation");

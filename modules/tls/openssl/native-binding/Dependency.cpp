@@ -208,7 +208,7 @@ void digest(const pipelang_dependency_request_v1& request, pipelang_dependency_r
     reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, static_cast<std::int64_t>(transfer.bytesWritten), 32};
 }
 
-void finish(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply, bool graceful)
+void finish(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply, bool graceful, bool& retired)
 {
     auto* session = static_cast<Session*>(pipelang_dependency_borrow_v1(&request, &sessionType));
     if (!session) {
@@ -216,6 +216,7 @@ void finish(const pipelang_dependency_request_v1& request, pipelang_dependency_r
         return;
     }
     pipelang_dependency_retire_v1(&request);
+    retired = true;
     const auto status = graceful ? session->stream->finish(session->operation(request)) : Status::Success;
     if (status == Status::Success)
         reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
@@ -267,12 +268,16 @@ PIPELANG_DEFINE_DEPENDENCY_V1(tls_write)
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_close)
 {
-    protect(request, reply, [](const auto& input, auto& output) { finish(input, output, true); });
+    bool retired = false;
+    protect(request, reply, [&](const auto& input, auto& output) { finish(input, output, true, retired); });
+    if (retired && reply->outcome != PIPELANG_DEPENDENCY_SUCCESS_V1)
+        reply->scalar += 1024;
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_abort)
 {
-    protect(request, reply, [](const auto& input, auto& output) { finish(input, output, false); });
+    bool retired = false;
+    protect(request, reply, [&](const auto& input, auto& output) { finish(input, output, false, retired); });
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_digest)

@@ -14,8 +14,11 @@ ticket was invalidated and TLS is responsible for cleanup. A false value
 means this upgrade did not take the ticket. The caller can keep or close
 a ticket it still owns. Use the same session for bounded partial `Read` and
 `Write` calls. An empty successful read reports authenticated EOF. `Close`
-sends the TLS shutdown marker and releases ownership. `Abort` releases
-ownership immediately. Invocation exit disposes outstanding native resources.
+sends the TLS shutdown marker and releases ownership. On failure or
+cancellation, `TlsCloseError.sessionRetired` reports whether this call
+retired the session. `Abort` releases ownership without network I/O when
+dispatched. If invocation cancellation skips dispatch, teardown disposes the
+outstanding session.
 Each call borrows its cancellation signal for the duration of the operation.
 
 Use `Tls.DigestToLimit` to validate a large binary stream in a bounded
@@ -27,7 +30,8 @@ The source library is part of the installed PipeLang SDK. To link an application
 install the optional OpenSSL TLS package with `PIPELANG_TLS_WITH_BYTE_STREAMS=ON`
 and `PIPELANG_TLS_WITH_NATIVE_BINDING=ON`. Pin its native archive, the TLS and
 ByteStreams wrapper archives, and both static provider archives in the native
-dependency manifest. The installed workflow shows the manifest and the
+dependency manifest. Declare `tls_abort` in the manifest’s
+`nonblocking_operations` list. The installed workflow shows the manifest and the
 `pipelang build` command. HTTP framing, redirects, proxies and other HTTP
 policy belong to PipeServe.
 

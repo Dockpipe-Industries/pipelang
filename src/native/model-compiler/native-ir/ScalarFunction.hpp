@@ -183,6 +183,7 @@ struct NativeDependencyCall {
     Operand request;
     Operand maximumBytes;
     Operand cancellation;
+    bool nonblocking;
 };
 
 struct FileReadCall {
@@ -720,13 +721,14 @@ struct ScalarProgram {
     std::optional<std::string> numericExport = {};
 };
 
-inline std::set<std::string> nativeOperations(const ScalarProgram& program)
+inline std::set<std::string> nativeOperations(const ScalarProgram& program, bool nonblockingOnly = false)
 {
     std::set<std::string> operations;
     for (const auto& function : program.functions) {
         for (const auto& block : function.blocks) {
             for (const auto& instruction : block.instructions) {
-                if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation))
+                if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation);
+                    call && (!nonblockingOnly || call->nonblocking))
                     operations.insert(call->operation);
             }
         }

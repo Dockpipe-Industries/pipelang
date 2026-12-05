@@ -2395,7 +2395,9 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                 return;
             }
             if (reply.outcome == PIPELANG_DEPENDENCY_SUCCESS_V1 && reply.size <= buffer.size()) {
-                if (cancellation.is_cancelled()) {
+                // Effects on an existing resource have already happened. Only
+                // unpublished resources and ordinary replies can be suppressed.
+                if (cancellation.is_cancelled() && !resourceCall.hasCompletedResourceOperation()) {
                     fields.tag = ResultTag::Cancelled;
                     fields.error = tcpTicketConsumed ? PIPELANG_TCP_HANDOFF_REPLY_CANCELLED_V1 : -2;
                 } else {

@@ -1550,7 +1550,7 @@ private:
                 return {type, static_cast<std::int64_t>(ordinal - members.begin())};
             }
         }
-        if (expression->resolution == "native_dependency_call") {
+        if (expression->resolution.starts_with("native_dependency_")) {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("Native.Call requires an ordinary executable", expression->offset);
 
@@ -1575,7 +1575,8 @@ private:
             const auto arguments = evaluateOperands(std::span(expression->children).subspan(2), bindings, block);
             const Register result{registers_++};
             function_.blocks[block].instructions.push_back({expression->offset,
-                NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2]}});
+                NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2],
+                    expression->resolution == "native_dependency_nonblocking"}});
             return {type, result};
         }
         if (expression->resolution == "file_read_bytes") {

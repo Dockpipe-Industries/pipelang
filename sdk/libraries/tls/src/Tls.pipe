@@ -68,12 +68,21 @@ public Class Tls {
         return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError(error.code, bytesWritten));
     }
 
-    public static Result<void,TlsError> Close(TlsSession session, CancellationToken token) {
-        return CloseResult(Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token));
+    public static Result<void,TlsCloseError> Close(TlsSession session, CancellationToken token) {
+        var response = Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
+        if (response.IsSuccess)
+            return Result<void,TlsCloseError>.Success();
+
+        int encoded = response.Error.code;
+        bool retired = encoded >= 1024;
+        if (response.IsCancelled)
+            return Result<void,TlsCloseError>.Cancelled(TlsCloseError("tls.cancelled", retired));
+        var reason = DecodeError(encoded % 1024);
+        return Result<void,TlsCloseError>.Failure(TlsCloseError(reason.code, retired));
     }
 
     public static Result<void,TlsError> Abort(TlsSession session) {
-        return CloseResult(Native.Call("tls_abort", NativePacket(session.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
+        return CloseResult(Native.CallNonblocking("tls_abort", NativePacket(session.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
     }
 
     private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy) {
@@ -134,7 +143,7 @@ public Class Tls {
     }
 
     private static Result<TlsSession,TlsUpgradeError> InvalidPeerMetadata(int ticket) {
-        var released = Native.Call("tls_abort", NativePacket(ticket, ByteBuffer.Empty()), 0, CancellationToken.None);
+        var released = Native.CallNonblocking("tls_abort", NativePacket(ticket, ByteBuffer.Empty()), 0, CancellationToken.None);
         return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_peer_metadata", true));
     }
 

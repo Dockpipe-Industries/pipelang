@@ -11,6 +11,7 @@ public:
     NativeDependencySet(const Target& target, const tools::fs::path& manifest, std::string digest);
 
     void requireOperations(const std::set<std::string>& operations) const;
+    void requireNonblocking(const std::set<std::string>& operations) const;
     void verifySources(const tools::fs::path& output) const;
     std::vector<tools::fs::path> stage(const tools::fs::path& directory) const;
 
@@ -26,6 +27,7 @@ private:
     std::string digest_;
     std::vector<Archive> archives_;
     std::set<std::string> operations_;
+    std::set<std::string> nonblocking_;
 };
 
 }

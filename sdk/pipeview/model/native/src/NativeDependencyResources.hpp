@@ -32,6 +32,7 @@ public:
         static Call* active(const pipelang_dependency_request_v1*) noexcept;
         bool publish(const void*, void*, pipelang_dependency_resource_dispose_v1*, std::int64_t*);
         void* borrow(const void*);
+        bool hasCompletedResourceOperation() const noexcept { return borrowed_ != 0 && published_ == 0; }
         void retire() noexcept { retire_ = true; }
 
     private:

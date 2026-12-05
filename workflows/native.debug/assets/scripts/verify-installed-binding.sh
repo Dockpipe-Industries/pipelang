@@ -32,6 +32,7 @@ write_manifest() {
 {
   "abi": "$abi",
   "target": "$target",
+  "nonblocking_operations": ["fixture_async"],
   "archives": [{
     "path": "libfixture_support.a",
     "sha256": "$(digest "$support_archive")",
@@ -39,7 +40,7 @@ write_manifest() {
   }, {
     "path": "libfixture.a",
     "sha256": "$(digest "$archive")",
-    "operations": ["$operation"]
+    "operations": ["$operation", "fixture_async"]
   }]
 }
 MANIFEST
@@ -105,7 +106,7 @@ expect_rejection missing-support 'undefined reference to' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 grep -Fq 'binding_fixture::copyPayload' "$proof/missing-support.log"
 cp "$proof/reference.json" "$manifest"
-jq '.archives[0].operations = ["fixture"] | .archives[1].operations = []' \
+jq '.archives[0].operations = ["fixture"] | .archives[1].operations = ["fixture_async"]' \
     "$proof/reference.json" > "$manifest"
 expect_rejection wrong-provider 'missing native dependency export in libfixture_support.a: pipelang_dependency_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"

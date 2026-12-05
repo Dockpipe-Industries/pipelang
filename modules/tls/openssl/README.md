@@ -108,8 +108,10 @@ Import `PipeLang.Tls` and use `Tls.Connect` or `Tls.Accept` with a connected
 TCP ticket and explicit in-memory `TlsCredentials`. On handoff, the original
 TCP ticket becomes invalid and the invocation owns the resulting TLS session.
 Use its bounded partial `Read` and `Write` operations, followed by `Close`
-or `Abort`. An empty successful read is authenticated EOF. An invocation
-disposes any session it still owns on exit. Calls share the original absolute
+or `Abort`. An empty successful read is authenticated EOF. A failed or
+cancelled close reports whether it retired the ticket. Abort releases the
+session without network I/O when dispatched. Invocation teardown disposes
+remaining sessions, including when cancellation skips an abort. Calls share the original absolute
 TCP deadline and borrow cancellation for the duration of each native call.
 
 The installed binding uses the checked ABI from [PR #163](https://github.com/Dockpipe-Industries/pipelang/pull/163),

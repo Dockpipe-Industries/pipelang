@@ -45,8 +45,9 @@ scalars, public record fields, nullable values, lists, and arrays. The required
 `json` policy selects identity names, explicit nulls and rejection of unknown
 properties. Every selected record field is required on the wire, including
 nullable fields. Nested nullable layers would lose information on this wire
-format and are rejected. Unknown and unsupported entries identify their
-location in the contract.
+format and are rejected. Recursive records and types whose schema exceeds
+the supported depth are also rejected. Unknown and unsupported entries
+identify their location in the contract.
 
 The supported authentication declarations are `anonymous` and `mutualTLS`.
 The input schema has no credential fields. The emitter uses the declared
@@ -54,7 +55,8 @@ authentication scheme name and reads no certificates, grants, or configuration
 from the service environment. Only the selected operations and schemas
 reachable from their contracts are exported.
 
-The exporter looks up each handler by its checked method identity. The
+The exporter looks up each handler by its checked method identity. Include the
+declaring type in the graph selection when a service inherits a handler. The
 documentation graph provides service and method summaries, remarks,
 parameter text, return descriptions, and available record and field summaries.
 An optional method `<example>` contains a JSON object with a
@@ -96,6 +98,8 @@ manifest_hash=$(cmake -E sha256sum "$manifest" | cut -d ' ' -f 1)
   --project-root "$proof/consumer" --entry WidgetApi.pipe \
   --select Fixture.Widgets.WidgetApi --select Fixture.Widgets.Widget \
   --select Fixture.Widgets.WidgetDetails --select Fixture.Widgets.WidgetError \
+  --select Fixture.Widgets.BaseApi --select Fixture.Widgets.InheritedApi \
+  --select Fixture.Widgets.OverridingApi \
   --output "$proof/documentation.json"
 node tests/openapi/verify.mjs "$proof/plugin/bin/pipelang-openapi" \
   "$proof/offline/checked" "$proof/documentation.json" \

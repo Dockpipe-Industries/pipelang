@@ -41,7 +41,8 @@ file(SHA256 "${manifest}" manifest_hash)
 run("${sdk_tool}" project-docs --sdk-prefix "${SDK}" --sdk-manifest "${manifest}"
     --sdk-manifest-sha256 "${manifest_hash}" --project-root "${consumer}" --entry WidgetApi.pipe
     --select Fixture.Widgets.WidgetApi --select Fixture.Widgets.Widget --select Fixture.Widgets.WidgetDetails
-    --select Fixture.Widgets.WidgetError --output "${docs}")
+    --select Fixture.Widgets.WidgetError --select Fixture.Widgets.BaseApi --select Fixture.Widgets.InheritedApi
+    --select Fixture.Widgets.OverridingApi --output "${docs}")
 
 set(arguments --contract "${consumer}/routes.json" --bindings "${consumer_build}/checked" --docs "${docs}")
 execute_process(COMMAND "${exporter}" ${arguments} OUTPUT_VARIABLE document COMMAND_ERROR_IS_FATAL ANY)
@@ -49,6 +50,18 @@ execute_process(COMMAND "${exporter}" ${arguments} OUTPUT_VARIABLE repeated COMM
 if(NOT document STREQUAL repeated)
     message(FATAL_ERROR "Repeated OpenAPI export changed bytes")
 endif()
+
+set(compiled_build "${PROOF}/compiled-consumer")
+run("${CMAKE_COMMAND}" -S "${consumer}" -B "${compiled_build}" "-DCMAKE_PREFIX_PATH=${SDK}"
+    "-DCMAKE_CXX_COMPILER=${HOST_CXX}" -DCMAKE_BUILD_TYPE=Release -DOPENAPI_COMPILED=ON)
+run("${CMAKE_COMMAND}" --build "${compiled_build}" --config Release --target widget-model_generate --parallel 1)
+execute_process(COMMAND "${exporter}" --contract "${consumer}/routes.json"
+    --bindings "${compiled_build}/checked" --docs "${docs}"
+    OUTPUT_VARIABLE compiled_document COMMAND_ERROR_IS_FATAL ANY)
+if(NOT document STREQUAL compiled_document)
+    message(FATAL_ERROR "Compiled and header-only model export produced different documents")
+endif()
+
 string(JSON version GET "${document}" openapi)
 string(JSON operation GET "${document}" paths "/widgets/{id}" put operationId)
 string(JSON security GET "${document}" components securitySchemes mutualTLS type)

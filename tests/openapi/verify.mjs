@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -34,6 +35,52 @@ function refuse(change, diagnostic) {
     assert.match(result.stderr, diagnostic);
 }
 
+function selectVersion(candidate, service) {
+    candidate.service.symbol = 'Fixture.Widgets.' + service;
+    candidate.routes = [{
+        handler: 'Version', method: 'get', path: '/version', security: 'anonymous', parameters: [],
+        successStatus: '200', responses: { '200': { type: 'int', mediaType: 'application/json' } },
+    }];
+}
+
+function verifySchemaDepth() {
+    // A bounded schema test uses synthetic record rows with the real checked route handlers.
+    const model = JSON.parse(readFileSync(join(bindings, 'model.json'), 'utf8'));
+    for (let depth = 1; depth <= 31; ++depth) {
+        model.records.push({
+            sourceName: 'Fixture.Depth.Record' + depth,
+            fields: [{ name: 'value', type: depth < 31 ? 'Fixture.Depth.Record' + (depth + 1) : 'int' }],
+        });
+    }
+    const modelBytes = JSON.stringify(model);
+    const receipt = JSON.parse(readFileSync(join(bindings, 'bindings.json'), 'utf8'));
+    receipt.generated['model.json'] = createHash('sha256').update(modelBytes).digest('hex');
+    writeFileSync(join(temporary, 'model.json'), modelBytes);
+    writeFileSync(join(temporary, 'bindings.json'), JSON.stringify(receipt));
+
+    const candidate = structuredClone(contract);
+    candidate.routes[0].responses['422'] = { type: 'Fixture.Depth.Record1', mediaType: 'application/json' };
+    writeFileSync(input, JSON.stringify(candidate));
+    const boundary = run(input, temporary);
+    assert.equal(boundary.status, 0, boundary.stderr);
+    candidate.routes.push({
+        handler: 'Maintenance', method: 'get', path: '/maintenance', security: 'anonymous', parameters: [],
+        successStatus: '200',
+        responses: {
+            '200': { type: 'bool', mediaType: 'application/json' },
+            '422': { type: 'List<Fixture.Depth.Record1>', mediaType: 'application/json' },
+        },
+    });
+    for (let order = 0; order < 2; ++order) {
+        writeFileSync(input, JSON.stringify(candidate));
+        const rejected = run(input, temporary);
+        assert.equal(rejected.status, 1, rejected.stderr);
+        assert.equal(rejected.stdout, '');
+        assert.match(rejected.stderr, /exceeds schema depth/);
+        candidate.routes.reverse();
+    }
+}
+
 try {
     const first = run();
     assert.equal(first.status, 0, first.stderr);
@@ -46,6 +93,8 @@ try {
     assert.deepEqual(document.components.securitySchemes, { mutualTLS: { type: 'mutualTLS' } });
     assert.deepEqual(Object.keys(operation.responses), ['200', '400', '403', '404']);
     assert.equal(operation.parameters[0].schema.type, 'integer');
+    assert.match(first.stdout, /"maximum": 9223372036854775807/);
+    assert.match(first.stdout, /"minimum": -9223372036854775808/);
     assert.equal(operation.parameters[1].schema.type, 'boolean');
     assert.equal(operation.summary, 'Replace the editable details of an existing widget.');
     assert.equal(operation.parameters[0].description, 'The widget identifier.');
@@ -58,6 +107,14 @@ try {
         { type: 'string' }, { type: 'null' },
     ]);
     assert.doesNotMatch(first.stdout, /Maintenance|pl_module_type_|privateKey/i);
+    for (const [service, summary] of [
+        ['InheritedApi', 'Read the base version.'],
+        ['OverridingApi', 'Read the overridden version.'],
+    ]) {
+        const exported = mutation((_, candidate) => selectVersion(candidate, service));
+        assert.equal(exported.status, 0, exported.stderr);
+        assert.equal(JSON.parse(exported.stdout).paths['/version'].get.summary, summary);
+    }
 
     refuse((route, candidate) => candidate.routes.push(route), /\/routes\/1: conflicting route/);
     refuse((route, candidate) => candidate.routes.push({ ...route, path: '/widgets/{other}' }),
@@ -100,6 +157,28 @@ try {
     assert.equal(badExample.status, 1);
     assert.equal(badExample.stdout, '');
     assert.match(badExample.stderr, /WidgetApi.pipe:\d+ <example>\/request: example disagrees/);
+    const example = method.documentation.find(section => section.kind === 'example');
+    for (const [number, expected] of [['7.0', 0], ['7.5', 1], ['9223372036854775808', 1]]) {
+        example.text = '{"responses":{"200":{"id":' + number
+            + ',"expanded":true,"details":{"title":"Fixture","note":null}}}}';
+        writeFileSync(incorrectDocs, JSON.stringify(graph));
+        const numeric = run(contractPath, bindings, incorrectDocs);
+        assert.equal(numeric.status, expected, numeric.stderr);
+        if (expected !== 0)
+            assert.match(numeric.stderr, /example disagrees with the checked JSON schema/);
+    }
+    const unsignedContract = structuredClone(contract);
+    unsignedContract.routes[0].responses['404'].type = 'uint32';
+    writeFileSync(input, JSON.stringify(unsignedContract));
+    for (const [number, expected] of [['1.0', 0], ['1.5', 1], ['4294967296', 1], ['-1', 1]]) {
+        example.text = '{"responses":{"404":' + number + '}}';
+        writeFileSync(incorrectDocs, JSON.stringify(graph));
+        const numeric = run(input, bindings, incorrectDocs);
+        assert.equal(numeric.status, expected, numeric.stderr);
+        if (expected !== 0)
+            assert.match(numeric.stderr, /example disagrees with the checked JSON schema/);
+    }
+    verifySchemaDepth();
     writeFileSync(output, first.stdout);
     console.log('Offline export, deterministic bytes, and diagnostic checks passed');
 } finally {

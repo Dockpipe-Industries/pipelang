@@ -40,8 +40,10 @@ void methods(const Json& values, bool identifiers, bool allowStatic) {
     std::set<std::string> signatures;
     for (const auto& method : values) {
         std::set<std::string> optional{"sourceName"};
-        if (allowStatic)
+        if (allowStatic) {
             optional.insert("static");
+            optional.insert("declaringType");
+        }
 
         exactObject(method, {"name", "returnType", "parameters", "async", "pure"}, optional, "method");
         if (method.contains("static"))
@@ -57,6 +59,8 @@ void methods(const Json& values, bool identifiers, bool allowStatic) {
         require(method.at("async").is_boolean() && method.at("pure").is_boolean(), "method effects require exact booleans");
         if (method.contains("sourceName"))
             text(method.at("sourceName"), "authored method identity", 4096);
+        if (method.contains("declaringType"))
+            text(method.at("declaringType"), "authored declaring type identity", 4096);
         if (identifiers)
             identifier(method.at("name"));
     }

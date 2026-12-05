@@ -28,7 +28,9 @@ void generate(Arguments& options) {
     const auto protocol = receipt.at("protocol");
     require(protocol == "pipelang.native-model-artifacts.v3" || protocol == "pipelang.native-model-artifacts.v4",
             "bindings.json: expected a checked project-mode artifact receipt");
-    require(receipt.at("tools").at("model").at("protocol") == "pipelang.native-model-project.v1",
+    const auto& compilerProtocol = receipt.at("tools").at("model").at("protocol");
+    require((protocol == "pipelang.native-model-artifacts.v3" && compilerProtocol == "pipelang.native-model-project.v1") ||
+                (protocol == "pipelang.native-model-artifacts.v4" && compilerProtocol == "pipelang.native-model-project.v2"),
             "bindings.json: unsupported checked model compiler protocol");
     const auto modelBytes = readFile(artifact / "model.json", maximumArtifactBytes);
     require(sha256(modelBytes) == receipt.at("generated").at("model.json"),

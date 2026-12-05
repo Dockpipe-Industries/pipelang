@@ -2,7 +2,7 @@
 #include "Examples.hpp"
 
 #include <algorithm>
-#include <limits>
+#include <cmath>
 #include <stdexcept>
 
 namespace pipelang::openapi {
@@ -10,6 +10,25 @@ namespace {
 
 using tools::Json;
 using tools::require;
+
+bool matchesInteger(const Json& example, const Json& schema) {
+    const auto minimum = schema.at("minimum").get<std::int64_t>();
+    const auto maximum = schema.at("maximum").get<std::int64_t>();
+    if (example.is_number_unsigned())
+        return example.get<std::uint64_t>() <= static_cast<std::uint64_t>(maximum);
+    if (example.is_number_integer()) {
+        const auto value = example.get<std::int64_t>();
+        return value >= minimum && value <= maximum;
+    }
+    if (!example.is_number_float())
+        return false;
+    const auto value = example.get<double>();
+    // The exclusive upper bound avoids rounding INT64_MAX up before conversion.
+    if (!(value >= -0x1p63 && value < 0x1p63) || std::trunc(value) != value)
+        return false;
+    const auto integral = static_cast<std::int64_t>(value);
+    return integral >= minimum && integral <= maximum;
+}
 
 bool matches(const Json& example, const Json& schema, const Json& components, std::size_t depth) {
     if (depth >= 64)
@@ -34,13 +53,8 @@ bool matches(const Json& example, const Json& schema, const Json& components, st
         return example.is_boolean();
     if (type == "number")
         return example.is_number();
-    if (type == "integer") {
-        if (!example.is_number_integer())
-            return false;
-        if (schema.contains("minimum"))
-            return example >= schema.at("minimum") && example <= schema.at("maximum");
-        return !example.is_number_unsigned() || example.get<std::uint64_t>() <= std::numeric_limits<std::int64_t>::max();
-    }
+    if (type == "integer")
+        return matchesInteger(example, schema);
     if (type == "array") {
         return example.is_array() && std::ranges::all_of(example, [&](const Json& item) {
             return matches(item, schema.at("items"), components, depth + 1);

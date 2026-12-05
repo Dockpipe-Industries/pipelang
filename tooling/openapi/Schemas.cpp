@@ -2,6 +2,7 @@
 #include "Schemas.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 
 namespace pipelang::openapi {
@@ -16,7 +17,9 @@ std::optional<Json> scalar(const std::string& type) {
     if (type == "bool")
         return Json{{"type", "boolean"}};
     if (type == "int")
-        return Json{{"type", "integer"}, {"format", "int64"}};
+        return Json{{"type", "integer"}, {"format", "int64"},
+                    {"minimum", std::numeric_limits<std::int64_t>::min()},
+                    {"maximum", std::numeric_limits<std::int64_t>::max()}};
     if (type == "uint32")
         return Json{{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295ULL}};
     if (type == "float")
@@ -56,31 +59,45 @@ Json Schemas::parameter(const std::string& type, const std::string& location) {
     return result.value();
 }
 
-Json Schemas::json(const std::string& type, const std::string& location, std::size_t depth) {
-    require(depth < 32, location + ": checked JSON type exceeds schema depth");
+Json Schemas::json(const std::string& type, const std::string& location) {
+    return project(type, location, 0).schema;
+}
+
+Schemas::Projection Schemas::project(const std::string& type, const std::string& location, std::size_t depth) {
+    constexpr std::size_t maximumDepth = 32;
+    require(depth < maximumDepth, location + ": checked JSON type exceeds schema depth");
     if (auto primitive = scalar(type))
-        return *primitive;
+        return {std::move(*primitive)};
     if (auto item = itemType(type, "Optional")) {
         require(!itemType(*item, "Optional"), location + ": nested nullable values cannot distinguish both layers in JSON");
-        return {{"anyOf", Json::array({json(*item, location, depth + 1), Json{{"type", "null"}}})}};
+        auto value = project(*item, location, depth + 1);
+        return {Json{{"anyOf", Json::array({std::move(value.schema), Json{{"type", "null"}}})}}, value.height + 1};
     }
     for (const auto& wrapper : {"List", "Array"}) {
-        if (auto item = itemType(type, wrapper))
-            return {{"type", "array"}, {"items", json(*item, location, depth + 1)}};
+        if (auto item = itemType(type, wrapper)) {
+            auto value = project(*item, location, depth + 1);
+            return {Json{{"type", "array"}, {"items", std::move(value.schema)}}, value.height + 1};
+        }
     }
 
     const auto record = records_.find(type);
     require(record != records_.end() && !type.empty() && std::ranges::all_of(type, componentCharacter),
             location + ": unsupported checked JSON type " + type);
-    if (!components_.contains(type)) {
-        // Reserve the component before following its fields so references can be recursive.
+    const auto knownHeight = heights_.find(type);
+    if (knownHeight != heights_.end()) {
+        require(knownHeight->second < maximumDepth - depth, location + ": checked JSON type exceeds schema depth");
+    } else {
+        require(!components_.contains(type), location + ": recursive checked JSON types are unsupported");
         components_[type] = Json::object();
         Json properties = Json::object();
         Json required = Json::array();
+        std::size_t height = 0;
         for (const auto& field : record->second->at("fields")) {
             const auto name = field.at("name").get<std::string>();
             const auto fieldType = field.at("type").get<std::string>();
-            properties[name] = json(fieldType, location + " (" + type + "." + name + ")", depth + 1);
+            auto value = project(fieldType, location + " (" + type + "." + name + ")", depth + 1);
+            height = std::max(height, value.height + 1);
+            properties[name] = std::move(value.schema);
             const auto description = Documentation::section(docs_.find(type + "." + name), "summary");
             if (!description.empty())
                 properties[name]["description"] = description;
@@ -94,8 +111,9 @@ Json Schemas::json(const std::string& type, const std::string& location, std::si
         if (!description.empty())
             schema["description"] = description;
         components_[type] = std::move(schema);
+        heights_.emplace(type, height);
     }
-    return {{"$ref", "#/components/schemas/" + type}};
+    return {Json{{"$ref", "#/components/schemas/" + type}}, heights_.at(type)};
 }
 
 }

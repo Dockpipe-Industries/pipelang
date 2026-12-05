@@ -180,6 +180,18 @@ public Class Base {
     require(failedGraph.at("protocol") == "pipelang.documentation-graph.v1" &&
             failedGraph.at("complete") == false && failedGraph.at("symbols").empty() &&
             !failedGraph.at("diagnostics").empty(), "source failure fabricated documentation facts");
+
+    std::string repeated = "module Diagnostic;\n";
+    for (int section = 0; section < 1500; ++section)
+        repeated += "/// <returns>Inapplicable.</returns>\n";
+    repeated += "public Record Repeated {}\n";
+    request["select"] = Json::array({"Diagnostic.Repeated"});
+    request["modules"].at(0)["source"] = repeated;
+    const auto verbose = process({compiler.string()}, request.dump(), 45s, 4U << 20);
+    require(verbose.exit == 0, "documentation diagnostics consumed the symbol query allowance");
+    const auto verboseGraph = parseJson(verbose.output);
+    require(verboseGraph.at("symbols").size() == 1 && verboseGraph.at("diagnostics").size() == 1500,
+            "documentation diagnostics erased the otherwise queryable symbol");
 }
 
 void inheritedInterfaceContracts(const fs::path& sdk)
@@ -243,13 +255,16 @@ void largeArtifactContract(const fs::path& sdk, const fs::path& proof)
     fs::remove_all(project);
 }
 
-#ifndef _WIN32
 void outputDirectoryContract(const fs::path& proof)
 {
     const auto directory = proof / "selected";
-    const auto replacement = proof / "protected";
     const DocumentationOutput output(fs::weakly_canonical(directory) / "graph.json");
     output.write("selected");
+#ifdef _WIN32
+    require(windowsPrivateFile(directory / "graph.json"),
+            "documentation staging did not preserve the owner-only Windows ACL");
+#else
+    const auto replacement = proof / "protected";
     const auto sharedPermissions = fs::perms::group_all | fs::perms::others_all;
     require((fs::status(directory).permissions() & sharedPermissions) == fs::perms::none &&
             (fs::status(directory / "graph.json").permissions() & sharedPermissions) == fs::perms::none,
@@ -266,8 +281,24 @@ void outputDirectoryContract(const fs::path& proof)
     require(refused && readFile(replacement / "graph.json", 32) == "preserve",
             "publication followed a directory substituted after validation");
     fs::remove(directory);
-}
 #endif
+#ifdef __linux__
+    const auto searchOnly = proof / "search-only";
+    const auto writable = searchOnly / "output";
+    fs::create_directories(writable);
+    fs::permissions(searchOnly, fs::perms::owner_exec);
+    try {
+        const DocumentationOutput traversed(writable / "graph.json");
+        traversed.write("searchable");
+    } catch (...) {
+        fs::permissions(searchOnly, fs::perms::owner_all);
+        throw;
+    }
+    fs::permissions(searchOnly, fs::perms::owner_all);
+    require(readFile(writable / "graph.json", 32) == "searchable",
+            "documentation output needed listing permissions on an ancestor");
+#endif
+}
 
 }
 
@@ -330,13 +361,14 @@ void documentationContracts(const std::filesystem::path& sdk, const std::filesys
     const auto invalidResult = emit(sdk, project, references, output);
     require(invalidResult.exit != 0 && invalidResult.diagnostic.find("PLDOC003") != std::string::npos &&
             readFile(output, 4U << 20) == incremental, "strict publication accepted a broken link");
+    const auto missing = proof / "validation-must-not-create-output";
+    require(emit(sdk, project, references, missing / "graph.json").exit != 0 && !fs::exists(missing),
+            "a documentation validation failure created output directories");
 
     diagnosticContracts(sdk, proof);
     inheritedInterfaceContracts(sdk);
     largeArtifactContract(sdk, proof);
-#ifndef _WIN32
     outputDirectoryContract(proof);
-#endif
     atomicWrite(proof / "incompatible.json", R"({"protocol":"pipelang.documentation-graph.v2"})");
     fs::remove_all(project);
     fs::remove_all(clean);

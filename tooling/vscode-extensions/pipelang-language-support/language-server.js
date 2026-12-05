@@ -12,6 +12,7 @@ const navigation = require("./semantic-navigation");
 const MAX_OPEN_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENTS = 64;
 const MAX_PENDING_REQUESTS = 64;
+const MAX_DISCOVERY_RETRIES = 3;
 const DOCUMENT_LIMIT_MESSAGE = "PipeLang document exceeds the compiler/editor resource limit (1 MiB per document, 16 MiB total, 64 open documents).";
 
 function compare(left, right) {
@@ -46,6 +47,7 @@ class LanguageServer {
     this.documents = new Map();
     this.desynchronized = new Map();
     this.pending = new Map();
+    this.analysisWaiters = 0;
     this.settings = settingsFrom();
     this.initialized = false;
     this.shutdown = false;
@@ -110,7 +112,7 @@ class LanguageServer {
   retire(document) {
     clearTimeout(document.timer);
     document.controller?.abort();
-    delete document.retriedDiscovery;
+    delete document.discoveryRetries;
     const queued = this.queued.get(document.uri);
     if (queued) {
       this.queued.delete(document.uri);
@@ -169,7 +171,27 @@ class LanguageServer {
   }
 
   scheduleDiagnostics(document) {
+    clearTimeout(document.timer);
     document.timer = setTimeout(() => { void this.analysis(document); }, 150);
+  }
+
+  projectDiagnostics(document, result) {
+    const fileName = path.normalize(document.fileName);
+    const own = result.diagnostics.filter((item) => path.normalize(item.file || "") === fileName);
+    if (own.length || !hasSemanticErrors(result))
+      return own;
+
+    const openFiles = new Set([...this.documents.values()].map((item) => path.normalize(item.fileName)));
+    const dependency = (result.semanticDiagnostics || result.diagnostics).find((item) =>
+      item.severity !== 2 && item.file && !openFiles.has(path.normalize(item.file)));
+    if (!dependency)
+      return own;
+
+    const start = { line: 0, character: 0 };
+    return [{ code: dependency.code, severity: dependency.severity, source: dependency.source,
+      message: `Checked dependency ${path.basename(dependency.file)}: ${dependency.message}`,
+      range: { start, end: start }, relatedInformation: [{ message: dependency.message,
+        location: { uri: pathToFileURL(dependency.file).href, range: dependency.range } }] }];
   }
 
   analysis(document) {
@@ -184,7 +206,7 @@ class LanguageServer {
       if (!result || this.documents.get(document.uri) !== document || controller.signal.aborted)
         return null;
 
-      const diagnostics = result.diagnostics.filter((item) => path.normalize(item.file || "") === path.normalize(document.fileName));
+      const diagnostics = this.projectDiagnostics(document, result);
       this.notify("textDocument/publishDiagnostics", { uri: document.uri, version: document.version, diagnostics: diagnostics.map(({ file, ...item }) => item) });
       document.result = result;
       return result;
@@ -194,8 +216,9 @@ class LanguageServer {
 
       if (document.analysis === attempt)
         delete document.analysis;
-      if (error.discoverySettled && !document.retriedDiscovery) {
-        document.retriedDiscovery = true;
+      const retries = document.discoveryRetries || 0;
+      if (error.discoverySettled && retries < MAX_DISCOVERY_RETRIES) {
+        document.discoveryRetries = retries + 1;
         void error.discoverySettled.then(() => {
           if (this.documents.get(document.uri) === document && !controller.signal.aborted && !document.analysis)
             this.scheduleDiagnostics(document);
@@ -207,6 +230,15 @@ class LanguageServer {
     });
     document.analysis = attempt;
     return attempt;
+  }
+
+  async awaitAnalysis(document) {
+    ++this.analysisWaiters;
+    try {
+      return await this.analysis(document);
+    } finally {
+      --this.analysisWaiters;
+    }
   }
 
   async format(message) {
@@ -255,14 +287,14 @@ class LanguageServer {
       return;
     }
 
-    if (this.pending.size >= MAX_PENDING_REQUESTS) {
+    if (this.pending.size >= MAX_PENDING_REQUESTS || this.analysisWaiters >= MAX_PENDING_REQUESTS) {
       this.error(id, -32000, "PipeLang pending request limit exceeded");
       return;
     }
 
     const request = { uri };
     this.pending.set(id, request);
-    const result = await this.analysis(document);
+    const result = await this.awaitAnalysis(document);
     if (this.pending.get(id) !== request)
       return;
 
@@ -477,7 +509,7 @@ class LanguageServer {
   }
 
   async workspaceSymbols(id, query) {
-    if (this.pending.size >= MAX_PENDING_REQUESTS) {
+    if (this.pending.size >= MAX_PENDING_REQUESTS || this.analysisWaiters >= MAX_PENDING_REQUESTS) {
       this.error(id, -32000, "PipeLang pending request limit exceeded");
       return;
     }
@@ -487,7 +519,7 @@ class LanguageServer {
     this.pending.set(id, request);
     const symbols = new Map();
     for (const document of this.documents.values()) {
-      const result = await this.analysis(document);
+      const result = await this.awaitAnalysis(document);
       if (this.pending.get(id) !== request)
         return;
       if (!result)

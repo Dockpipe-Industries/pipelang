@@ -108,6 +108,7 @@ async function testDocumentationOutputFallback(directory) {
   const result = await compile(document, { sourceRoots: [], timeoutMs: 5000, maxOutputBytes: 1024 }, controller.signal, execute);
   assert.deepStrictEqual(requests.map((item) => item.include_documentation), [undefined, true, undefined]);
   assert.deepStrictEqual(result.diagnostics, []);
+  assert.strictEqual(result.documentationReferencesComplete, false);
 }
 
 async function testDiscoveryDeadline(directory) {
@@ -349,6 +350,42 @@ async function testStdioServer() {
   assert.strictEqual(messages.length, 2);
 }
 
+async function testDependencyDiagnosticsAndCancelledWaiters(directory) {
+  const messages = [];
+  let finish;
+  const server = new LanguageServer((message) => messages.push(message),
+    () => new Promise((resolve) => { finish = resolve; }));
+  const uri = pathToFileURL(path.join(directory, "Entry.pipe")).href;
+  const file = path.join(directory, "Closed.pipe");
+  const range = { start: { line: 2, character: 4 }, end: { line: 2, character: 9 } };
+  try {
+    server.handle(request(1, "initialize", {}));
+    notify(server, "textDocument/didOpen", { textDocument: { uri, version: 1, text: "entry" } });
+    const document = server.documents.get(uri);
+    const analysis = server.analysis(document);
+    for (let id = 2; id < 66; ++id) {
+      server.handle(request(id, "textDocument/hover", { textDocument: { uri }, position: range.start }));
+      notify(server, "$/cancelRequest", { id });
+    }
+    assert.strictEqual(server.pending.size, 0);
+    server.handle(request(66, "textDocument/hover", { textDocument: { uri }, position: range.start }));
+    assert.strictEqual(messages.at(-1).error?.code, -32000);
+
+    await new Promise(setImmediate);
+    finish({ diagnostics: [{ file, range, code: "PLTEST", severity: 1, message: "Missing type" }] });
+    await analysis;
+    await new Promise(setImmediate);
+    assert.strictEqual(server.analysisWaiters, 0);
+    const published = messages.find((item) => item.method === "textDocument/publishDiagnostics");
+    assert.strictEqual(published.params.uri, uri);
+    const [diagnostic] = published.params.diagnostics;
+    assert.match(diagnostic.message, /Closed\.pipe: Missing type/);
+    assert.deepStrictEqual(diagnostic.relatedInformation[0].location, { uri: pathToFileURL(file).href, range });
+  } finally {
+    server.dispose();
+  }
+}
+
 (async () => {
   const directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "pipelang-lsp-tests-"));
   try {
@@ -363,6 +400,7 @@ async function testStdioServer() {
     testDocumentedSignatures(directory);
     await testServer();
     await testDiagnosticsAndRecovery(directory);
+    await testDependencyDiagnosticsAndCancelledWaiters(directory);
     await testStdioServer();
     console.log("PipeLang compiler LSP tests passed");
   } finally {

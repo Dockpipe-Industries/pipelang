@@ -7,6 +7,7 @@ const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_HEADER_BYTES = 8192;
 
 class FrameTooLargeError extends Error {}
+class OutputQueueFullError extends Error {}
 
 function fileIdentity(uri) {
   return path.normalize(fileURLToPath(uri.toString()));
@@ -87,9 +88,10 @@ function writeMessage(stream, message) {
     throw new FrameTooLargeError("LSP output exceeds its byte limit");
 
   if (stream.writableLength > MAX_FRAME_BYTES * 2)
-    throw new Error("LSP output queue exceeds its byte limit");
+    throw new OutputQueueFullError("LSP output queue exceeds its byte limit");
 
   stream.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
 }
 
-module.exports = { MessageReader, writeMessage, fileIdentity, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES, FrameTooLargeError };
+module.exports = { MessageReader, writeMessage, fileIdentity, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES,
+  FrameTooLargeError, OutputQueueFullError };

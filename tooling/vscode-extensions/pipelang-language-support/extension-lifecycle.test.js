@@ -8,6 +8,7 @@ const callbacks = new Map();
 const providers = new Map();
 const clients = [];
 const commands = new Map();
+const watchers = [];
 const firstRoot = path.join(os.tmpdir(), "pipelang-extension-first");
 const secondRoot = path.join(os.tmpdir(), "pipelang-extension-second");
 const fileUri = (fileName) => ({ scheme: "file", toString: () => pathToFileURL(fileName).href });
@@ -37,7 +38,10 @@ class FakeClient {
     clients.push(this);
   }
   notify(method, params) { this.notifications.push({ method, params }); return true; }
-  async waitForWritable() {}
+  async waitForWritable() {
+    if (this.writeBackpressured)
+      await new Promise((resolve) => { this.finishDrain = resolve; });
+  }
   async request() { return null; }
   dispose() { this.disposed = true; }
 }
@@ -49,6 +53,7 @@ const otherUri = fileUri(otherFile);
 const otherDocument = { ...document, uri: otherUri, fileName: otherFile };
 const vscode = {
   Position: Value, Range: Value, Hover: Value, Location: Value, Diagnostic: Value, DiagnosticRelatedInformation: Value,
+  RelativePattern: Value,
   CodeAction: Value, CodeActionKind: { RefactorRewrite: "refactor.rewrite" },
   SemanticTokensLegend: Value, SemanticTokens: Value, InlayHint: Value, FoldingRange: Value, DocumentSymbol: Value,
   SymbolInformation: Value, CompletionItem: Value, TextEdit: Value,
@@ -61,6 +66,12 @@ const vscode = {
   workspace: {
     isTrusted: false,
     textDocuments: [document],
+    createFileSystemWatcher: (pattern) => {
+      const watcher = { pattern, onDidCreate() {}, onDidChange(callback) { this.change = callback; }, onDidDelete() {},
+        dispose() { this.disposed = true; } };
+      watchers.push(watcher);
+      return watcher;
+    },
     getConfiguration: (_section, resource) => ({ get: (key, fallback) =>
       key === "sourceRoots" && resource ? (resource === otherUri ? [secondRoot] : [firstRoot, secondRoot]) : fallback }),
     getWorkspaceFolder: (resource) => ({ uri: fileUri(resource === otherUri ? secondRoot : firstRoot) }),
@@ -151,6 +162,8 @@ Module._load = originalLoad;
   emit("change", { document, contentChanges: [] });
   assert.strictEqual(client.notifications.at(-1).method, "textDocument/didClose");
   assert.strictEqual(await provider.provideHover(document, { line: 0, character: 1 }), null);
+  emit("save", document);
+  assert.strictEqual(client.notifications.at(-1).method, "workspace/didChangeWatchedFiles");
   ++document.version;
   document.getText = () => "var value = 3;";
   emit("change", { document, contentChanges: [] });
@@ -164,6 +177,24 @@ Module._load = originalLoad;
   await provider.provideHover(document, { line: 0, character: 1 });
   assert.strictEqual(client.notifications.at(-1).method, "textDocument/didOpen");
   assert.strictEqual(client.notifications.at(-1).params.textDocument.version, document.version);
+
+  client.writeBackpressured = true;
+  const beforeBurst = client.notifications.length;
+  for (let i = 0; i < 3; ++i) {
+    ++document.version;
+    emit("change", { document, contentChanges: [change] });
+  }
+  const dependency = fileUri(path.join(firstRoot, "Closed.pipe"));
+  watchers[0].change(dependency);
+  assert.strictEqual(client.notifications.length, beforeBurst);
+  client.writeBackpressured = false;
+  client.finishDrain();
+  await new Promise(setImmediate);
+  assert.deepStrictEqual(client.notifications.slice(beforeBurst).map((message) => message.method),
+    ["textDocument/didChange", "workspace/didChangeWatchedFiles"]);
+  assert.strictEqual(client.notifications[beforeBurst].params.textDocument.version, document.version);
+  assert.deepStrictEqual(client.notifications[beforeBurst].params.contentChanges, [{ text: document.getText() }]);
+  assert.deepStrictEqual(client.notifications.at(-1).params.changes, [{ uri: dependency.toString(), type: 2 }]);
 
   vscode.workspace.textDocuments.push(otherDocument);
   emit("open", otherDocument);
@@ -199,6 +230,12 @@ Module._load = originalLoad;
   const codeActionEdit = { documentChanges: [{ textDocument: { uri: document.uri.toString(), version: document.version }, edits: [] }] };
   client.request = async () => [{ title: "Use explicit type", edit: codeActionEdit }];
   const [action] = await codeActions.provideCodeActions(document, change.range);
+  client.request = async (method, params) => {
+    assert.strictEqual(method, "textDocument/codeAction");
+    assert.deepStrictEqual(params.range, change.range);
+    return [];
+  };
+  assert.strictEqual(await commands.get(action.command.command)(...action.command.arguments), false);
   ++document.version;
   assert.strictEqual(await commands.get(action.command.command)(...action.command.arguments), false);
 
@@ -215,5 +252,6 @@ Module._load = originalLoad;
   for (const subscription of context.subscriptions) subscription.dispose();
   assert(clients[2].disposed);
   assert(otherClient.disposed);
+  assert(watchers.every((watcher) => watcher.disposed));
   console.log("PipeLang extension trust, lifecycle, incremental forwarding, stale hover and literal type presentation passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

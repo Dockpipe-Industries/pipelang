@@ -1,7 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const childProcess = require("child_process");
 const path = require("path");
-const { MessageReader, FrameTooLargeError, writeMessage } = require("./protocol");
+const { MessageReader, FrameTooLargeError, OutputQueueFullError, MAX_FRAME_BYTES, writeMessage } = require("./protocol");
 
 class LanguageClient {
   constructor(settings, onNotification, onError, spawn = childProcess.spawn) {
@@ -53,10 +53,14 @@ class LanguageClient {
       writeMessage(this.process.stdin, { jsonrpc: "2.0", method, params });
       return true;
     } catch (error) {
-      if (!(error instanceof FrameTooLargeError))
+      if (!(error instanceof FrameTooLargeError || error instanceof OutputQueueFullError))
         this.fail(error);
       return false;
     }
+  }
+
+  get writeBackpressured() {
+    return this.process.stdin.writableLength > MAX_FRAME_BYTES * 2;
   }
 
   async waitForWritable() {

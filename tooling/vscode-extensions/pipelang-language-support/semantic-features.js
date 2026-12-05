@@ -35,7 +35,8 @@ function uniqueLocations(symbols) {
 }
 
 function canRenameMethod(result, method) {
-  if (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
+  if (!method?.rename_safe || result.documentationReferencesComplete === false ||
+    result.uncheckedCallerModules?.has(method.module) ||
     !navigation.methodAliases(result, method).every((item) => item.rename_safe))
     return false;
 

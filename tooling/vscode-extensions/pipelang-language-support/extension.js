@@ -194,8 +194,63 @@ function activateModelEditor(context) {
   function closeSnapshot(session, uri) {
     session.fullVersions.delete(uri);
     session.versions.delete(uri);
-    if (session.openSnapshots.delete(uri))
+    if (!session.openSnapshots.has(uri))
+      return;
+
+    if (session.client.writeBackpressured) {
+      session.pendingCloses.add(uri);
+      scheduleSynchronization(session);
+    } else {
+      session.openSnapshots.delete(uri);
       session.client.notify("textDocument/didClose", { textDocument: { uri } });
+    }
+  }
+
+  function scheduleSynchronization(session) {
+    if (session.drain)
+      return;
+
+    session.drain = session.client.waitForWritable().then(() => {
+      session.drain = undefined;
+      if (sessions.get(session.key) !== session)
+        return;
+
+      for (const uri of session.pendingCloses) {
+        if (session.client.writeBackpressured)
+          break;
+
+        session.pendingCloses.delete(uri);
+        closeSnapshot(session, uri);
+      }
+      for (const uri of session.pendingSnapshots) {
+        if (session.client.writeBackpressured)
+          break;
+
+        session.pendingSnapshots.delete(uri);
+        const document = documents.get(uri);
+        if (documentSessions.get(uri) === session && document)
+          synchronize(session, document);
+      }
+      if (session.pendingFileChange && !session.client.writeBackpressured) {
+        const change = session.pendingFileChange;
+        session.pendingFileChange = undefined;
+        notifyFileChange(session, change.uri, change.type);
+      }
+      if (session.pendingCloses.size || session.pendingSnapshots.size || session.pendingFileChange)
+        scheduleSynchronization(session);
+    }).catch((error) => loseSession(session, error));
+  }
+
+  function notifyFileChange(session, uri, type) {
+    const change = { uri, type };
+    if (!session.started || session.client.writeBackpressured) {
+      // The server invalidates its checked projects for any watched-file event.
+      session.pendingFileChange = change;
+      if (session.started)
+        scheduleSynchronization(session);
+      return;
+    }
+    session.client.notify("workspace/didChangeWatchedFiles", { changes: [change] });
   }
 
   function synchronize(session, document, changes) {
@@ -206,6 +261,12 @@ function activateModelEditor(context) {
     const previous = session.versions.get(uri);
     if (previous === document.version)
       return;
+
+    if (session.pendingCloses.has(uri) || session.client.writeBackpressured) {
+      session.pendingSnapshots.add(uri);
+      scheduleSynchronization(session);
+      return;
+    }
 
     const text = document.getText();
     if (Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES) {
@@ -240,7 +301,8 @@ function activateModelEditor(context) {
 
   function startSession(key, settings) {
     const session = { key, settings, versions: new Map(), fullVersions: new Map(),
-      documents: new Set(), openSnapshots: new Set(), started: false };
+      documents: new Set(), openSnapshots: new Set(), pendingCloses: new Set(),
+      pendingSnapshots: new Set(), watchers: [], started: false };
     session.client = new LanguageClient(settings, (method, params) => {
       if (sessions.get(key) !== session)
         return;
@@ -263,6 +325,14 @@ function activateModelEditor(context) {
         output.appendLine(error.message);
     });
     sessions.set(key, session);
+    const roots = Array.isArray(settings.sourceRoots) ? settings.sourceRoots : [];
+    for (const root of new Set(roots.filter((root) => typeof root === "string" && path.isAbsolute(root)))) {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, "**/*.pipe"));
+      watcher.onDidCreate((uri) => notifyFileChange(session, uri.toString(), 1));
+      watcher.onDidChange((uri) => notifyFileChange(session, uri.toString(), 2));
+      watcher.onDidDelete((uri) => notifyFileChange(session, uri.toString(), 3));
+      session.watchers.push(watcher);
+    }
     session.initialization = session.client.ready.then(async () => {
       if (sessions.get(key) !== session)
         return;
@@ -278,6 +348,8 @@ function activateModelEditor(context) {
         if (documentSessions.get(uri) === session && document)
           synchronize(session, document);
       }
+      if (session.pendingFileChange)
+        scheduleSynchronization(session);
     }).catch((error) => loseSession(session, error));
     return session;
   }
@@ -292,8 +364,14 @@ function activateModelEditor(context) {
       documentSessions.delete(uri);
       diagnostics.delete(documents.get(uri).uri);
     }
-    session.client.dispose();
+    disposeSession(session);
     output.appendLine(error.message);
+  }
+
+  function disposeSession(session) {
+    for (const watcher of session.watchers)
+      watcher.dispose();
+    session.client.dispose();
   }
 
   function modelConfiguration(document) {
@@ -336,7 +414,7 @@ function activateModelEditor(context) {
 
   function disposeSessions() {
     for (const session of sessions.values())
-      session.client.dispose();
+      disposeSession(session);
     sessions.clear();
     retryAfter.clear();
     documentSessions.clear();
@@ -365,6 +443,8 @@ function activateModelEditor(context) {
       return null;
 
     synchronize(session, document);
+    while (session.drain && unchanged())
+      await session.drain;
     const isCurrent = () => unchanged() && session.versions.get(uri) === version;
     if (!isCurrent())
       return null;
@@ -398,8 +478,10 @@ function activateModelEditor(context) {
 
       const uri = document.uri.toString();
       const session = documentSessions.get(uri);
-      if (session?.versions.has(uri))
+      if (session?.versions.has(uri) && !session.client.writeBackpressured)
         session.client.notify("textDocument/didSave", { textDocument: { uri } });
+      else if (session)
+        notifyFileChange(session, uri, 2);
 
       const fileName = fileIdentity(uri);
       for (const dependent of sessions.values()) {
@@ -414,7 +496,7 @@ function activateModelEditor(context) {
           return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
         });
         if (withinRoots)
-          dependent.client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 2 }] });
+          notifyFileChange(dependent, uri, 2);
       }
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
@@ -427,10 +509,11 @@ function activateModelEditor(context) {
         return;
 
       closeSnapshot(session, uri);
+      session.pendingSnapshots.delete(uri);
       session.documents.delete(uri);
       if (session.documents.size === 0) {
         sessions.delete(session.key);
-        session.client.dispose();
+        disposeSession(session);
       }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
@@ -574,13 +657,21 @@ function activateModelEditor(context) {
   };
   const applyCheckedEdit = "pipelang.applyCheckedEdit";
   context.subscriptions.push(
-    vscode.commands.registerCommand(applyCheckedEdit, (result, snapshot) => {
-      for (const change of result.documentChanges) {
-        const { uri, version } = change.textDocument;
-        const document = documents.get(uri);
-        if (!document || document.version !== version || document.getText() !== snapshot)
-          return false;
-      }
+    vscode.commands.registerCommand(applyCheckedEdit, async (result, snapshot, range) => {
+      if (result.documentChanges.length !== 1)
+        return false;
+
+      const { uri, version } = result.documentChanges[0].textDocument;
+      const document = documents.get(uri);
+      const isCurrent = () => document && documents.get(uri) === document &&
+        document.version === version && document.getText() === snapshot;
+      if (!isCurrent())
+        return false;
+
+      const actions = await query("textDocument/codeAction", document, null, undefined, { range });
+      if (!isCurrent() || !actions?.some((item) => JSON.stringify(item.edit) === JSON.stringify(result)))
+        return false;
+
       return vscode.workspace.applyEdit(editorEdit(result));
     }),
     vscode.languages.registerDocumentFormattingEditProvider(selector, {
@@ -600,13 +691,14 @@ function activateModelEditor(context) {
     }),
     vscode.languages.registerCodeActionsProvider(selector, {
       async provideCodeActions(document, requestedRange, _context, token) {
-        const result = await query("textDocument/codeAction", document, null, token, { range: {
+        const range = {
           start: { line: requestedRange.start.line, character: requestedRange.start.character },
           end: { line: requestedRange.end.line, character: requestedRange.end.character }
-        } });
+        };
+        const result = await query("textDocument/codeAction", document, null, token, { range });
         return (result || []).map((item) => {
           const action = new vscode.CodeAction(item.title, vscode.CodeActionKind.RefactorRewrite);
-          action.command = { command: applyCheckedEdit, title: item.title, arguments: [item.edit, document.getText()] };
+          action.command = { command: applyCheckedEdit, title: item.title, arguments: [item.edit, document.getText(), range] };
           return action;
         });
       }

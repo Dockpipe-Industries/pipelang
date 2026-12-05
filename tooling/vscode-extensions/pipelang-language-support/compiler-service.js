@@ -207,7 +207,8 @@ async function compile(document, settings, signal, execute = childProcess.execFi
     .map((item) => ({ ...item, name: indexed.get(item.path).name }));
   const analysis = { protocol: "pipelang.native-model-analysis.v1",
     modules: modules.map(({ fileName, ...item }) => item), entry };
-  if (index.documentation_graph === DOCUMENTATION_PROTOCOL)
+  const documentationSupported = index.documentation_graph === DOCUMENTATION_PROTOCOL;
+  if (documentationSupported)
     analysis.include_documentation = true;
   let response;
   try {
@@ -220,6 +221,10 @@ async function compile(document, settings, signal, execute = childProcess.execFi
     response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
   }
   const result = normalizeAnalysis(response, modules, document);
+  if (documentationSupported) {
+    result.documentationReferencesComplete = response.documentation_graph?.protocol === DOCUMENTATION_PROTOCOL &&
+      !response.documentation_graph.diagnostics.some((item) => item.code === "PLDOC006");
+  }
   result.uncheckedCallerModules = importClosure([...byName.keys()].filter((name) => !closure.has(name)));
   return result;
 }

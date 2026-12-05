@@ -16,3 +16,6 @@ pipelang_add_model(documentation_model
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_executable(documentation_consumer Main.cpp)
 target_link_libraries(documentation_consumer PRIVATE documentation_model PipeLang::JsonReader)
+if(MINGW)
+    target_link_options(documentation_consumer PRIVATE -static)
+endif()

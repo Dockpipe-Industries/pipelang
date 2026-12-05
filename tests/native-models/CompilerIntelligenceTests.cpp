@@ -135,6 +135,8 @@ const Json& typeNamed(const Json& analysis, std::string_view identity) {
 
 void signaturesAndTypes(const Json& analysis) {
     const auto& scale = methodNamed(analysis, "Library.Utility", "Scale");
+    require(scale.at("qualified_name") == "Library.Utility.Scale" && scale.at("kind") == "method",
+        "checked declaration signature lost its qualified name or kind");
     require(scale.at("parameters") == Json::array({{{"name", "left"}, {"type", "int"}},
         {{"name", "right"}, {"type", "int"}}}), "checked signature lost parameter names/types/order");
     require(scale.at("return_type") == "int" && scale.at("static") == true &&
@@ -219,6 +221,15 @@ void exactCallGraph(const Json& analysis) {
             "signature help call extent lost its balanced source parentheses");
         require(call.at("arguments").size() == call.at("signature").at("parameters").size(),
             "signature help argument ranges disagree with the checked call arity");
+        const auto& argumentStarts = call.at("argument_starts");
+        require(argumentStarts.size() == call.at("arguments").size(),
+            "signature help caret boundaries disagree with the checked call arity");
+        for (std::size_t index = 0; index < argumentStarts.size(); ++index) {
+            const auto start = argumentStarts.at(index).get<std::size_t>();
+            require(source.at(start - 1) == (index == 0 ? '(' : ',') &&
+                start <= call.at("arguments").at(index).at("offset").get<std::size_t>(),
+                "active argument does not start immediately after its checked delimiter");
+        }
         for (const auto& argument : call.at("arguments")) {
             const auto start = argument.at("offset").get<std::size_t>();
             const auto end = start + argument.at("length").get<std::size_t>();
@@ -253,8 +264,11 @@ void exactCallGraph(const Json& analysis) {
                 "source-interface call lost selected declaration versus concrete implementation");
             interfaceCall = true;
         }
-        if (call.at("name") == "ExplicitConstructor")
+        if (call.at("name") == "ExplicitConstructor") {
+            require(call.at("signature").at("qualified_name") == "Library.ExplicitConstructor" &&
+                call.at("signature").at("kind") == "constructor", "constructor signature lost its checked kind");
             constructor = true;
+        }
     }
     for (const auto& symbol : analysis.at("symbols")) {
         if (symbol.at("kind") == "method" && symbol.at("declaration") == false) {

@@ -9,6 +9,7 @@ const { spawn } = require("child_process");
 const { MessageReader, writeMessage } = require("./protocol");
 const { LanguageServer, compile, normalizeAnalysis } = require("./language-server");
 const { collectSources, sourcePosition } = require("./source-project");
+const navigation = require("./semantic-navigation");
 
 function request(id, method, params) {
   return { jsonrpc: "2.0", id, method, params };
@@ -112,6 +113,49 @@ async function testSemanticConversion() {
   assert.deepStrictEqual(result.symbols[1].definition.start, { line: 1, character: 4 });
 }
 
+function testDocumentedSignatures(directory) {
+  const file = path.join(directory, "A.pipe");
+  const point = (character) => ({ line: 0, character });
+  const range = { file, start: point(2), end: point(6) };
+  const call = {
+    range, callable: "checked-add", openParen: point(6), closeParen: point(14),
+    argumentStarts: [point(7), point(9)],
+    signature: {
+      kind: "method", name: "Add", qualified_name: "Example.Utility.Add", return_type: "int",
+      parameters: [{ name: "left", type: "int" }, { name: "right", type: "int" }]
+    },
+    documentation: {
+      summary: "Add *two* numbers.",
+      parameters: { right: "Value to add" },
+      returns: "The sum",
+      references: [{ label: "Example.Utility", target: { file, start: point(2) } }]
+    }
+  };
+  const result = { calls: [call], symbols: [] };
+  const href = `${pathToFileURL(file).href}#L1,3`;
+  const hover = navigation.hover(result, file, point(2));
+  assert.deepStrictEqual(hover, {
+    contents: { kind: "markdown", value: [
+      "```pipelang", "(method) int Example.Utility.Add(int left, int right)", "```", "",
+      "Add \\*two\\* numbers\\.", "", "**right** — Value to add", "", "**Returns** — The sum", "",
+      `**See also** — [Example\\.Utility](${href})`
+    ].join("\n") },
+    range: { start: point(2), end: point(6) }
+  });
+  assert.strictEqual(navigation.hover(result, file, point(6)), null);
+  assert.deepStrictEqual(navigation.signatureHelp(result, file, point(9)), {
+    activeSignature: 0, activeParameter: 1, signatures: [{
+      label: "int Example.Utility.Add(int left, int right)",
+      documentation: { kind: "markdown",
+        value: `Add \\*two\\* numbers\\.\n\n**Returns** — The sum\n\n**See also** — [Example\\.Utility](${href})` },
+      parameters: [
+        { label: "int left" },
+        { label: "int right", documentation: { kind: "markdown", value: "Value to add" } }
+      ]
+    }]
+  });
+}
+
 async function testServer() {
   const messages = [];
   const analyses = [];
@@ -169,6 +213,7 @@ async function testStdioServer() {
     await testSources(directory);
     await testCompilerContract(directory);
     await testSemanticConversion();
+    testDocumentedSignatures(directory);
     await testServer();
     await testStdioServer();
     console.log("PipeLang compiler LSP tests passed");

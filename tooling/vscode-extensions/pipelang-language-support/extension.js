@@ -83,6 +83,10 @@ function pipeLangRange(range) {
   return new vscode.Range(pipeLangPosition(range?.start), pipeLangPosition(range?.end));
 }
 
+function editorDocumentation(documentation) {
+  return documentation?.kind === "markdown" ? new vscode.MarkdownString(documentation.value) : documentation?.value;
+}
+
 function pipeLangEditorDiagnostics(document, diagnostics) {
   const documentPath = path.normalize(document.fileName);
   return diagnostics
@@ -251,7 +255,10 @@ function activate(context) {
           return null;
 
         const contents = new vscode.MarkdownString();
-        contents.appendCodeblock(result.contents.value, "pipelang");
+        if (result.contents.kind === "markdown")
+          contents.appendMarkdown(result.contents.value);
+        else
+          contents.appendCodeblock(result.contents.value, "pipelang");
         return new vscode.Hover(contents, editorRange(result.range));
       }
     }),
@@ -433,8 +440,9 @@ function activate(context) {
         help.activeSignature = result.activeSignature;
         help.activeParameter = result.activeParameter;
         help.signatures = result.signatures.map((item) => {
-          const signature = new vscode.SignatureInformation(item.label);
-          signature.parameters = item.parameters.map((parameter) => new vscode.ParameterInformation(parameter.label));
+          const signature = new vscode.SignatureInformation(item.label, editorDocumentation(item.documentation));
+          signature.parameters = item.parameters.map((parameter) =>
+            new vscode.ParameterInformation(parameter.label, editorDocumentation(parameter.documentation)));
           return signature;
         });
         return help;

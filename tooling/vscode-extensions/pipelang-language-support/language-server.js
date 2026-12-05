@@ -401,9 +401,7 @@ class LanguageServer {
       return;
     }
 
-    this.respond(id, symbol ? {
-      contents: { kind: "plaintext", value: [...new Set(matches.map((item) => `${item.type} ${item.name}`))].join("\n") }, range: { start: symbol.range.start, end: symbol.range.end }
-    } : null);
+    this.respond(id, navigation.hover(result, document.fileName, point));
   }
 
   async workspaceSymbols(id, query) {

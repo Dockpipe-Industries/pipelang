@@ -27,6 +27,7 @@
     "extension.js",
     "language-server.js",
     "language-client.js",
+    "api-documentation.js",
     "semantic-navigation.js",
     "semantic-features.js",
     "compiler-service.js",

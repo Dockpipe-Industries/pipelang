@@ -51,6 +51,7 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
   const calls = (result.calls || []).map((item) => ({ ...item, range: locationFor(item),
     definition: item.definition ? { ...item.definition, range: locationFor(item.definition) } : undefined,
     arguments: (item.arguments || []).map((argument) => coordinatesFor(item).range(argument.offset, argument.length)),
+    argumentStarts: item.argument_starts?.map((offset) => coordinatesFor(item).position(offset)),
     openParen: Number.isSafeInteger(item.open_paren) ? coordinatesFor(item).position(item.open_paren) : undefined,
     closeParen: Number.isSafeInteger(item.close_paren) ? coordinatesFor(item).position(item.close_paren) : undefined }));
   return { symbols, diagnostics, methods, types, calls,

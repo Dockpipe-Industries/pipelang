@@ -5,13 +5,33 @@ const fs = require("fs/promises");
 const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
+const { createHash } = require("crypto");
 const { pathToFileURL } = require("url");
 const { MessageReader, writeMessage } = require("./protocol");
 
 async function main() {
   const compiler = process.env.PIPELANG_MODELC;
   assert(compiler && path.isAbsolute(compiler), "PIPELANG_MODELC must select an absolute native compiler");
+  const installedSdk = process.env.PIPELANG_EDITOR_SDK;
+  const sourceRoots = [];
+  if (installedSdk) {
+    assert(path.isAbsolute(installedSdk), "PIPELANG_EDITOR_SDK must select an absolute installed SDK");
+    const testingLibrary = path.join(installedSdk, "share", "pipelang-model", "libraries", "testing");
+    const manifest = await fs.readFile(path.join(testingLibrary, "library.json"));
+    assert.strictEqual(createHash("sha256").update(manifest).digest("hex"),
+      "5d83c869b500156aca990591b4f4193f396e79b2652607ba1a4578b23759d4a9");
+    const library = JSON.parse(manifest);
+    assert.strictEqual(library.version, "0.1.0");
+    const librarySource = path.join(testingLibrary, library.source_root);
+    for (const source of library.sources) {
+      const bytes = await fs.readFile(path.join(librarySource, source.path));
+      assert.strictEqual(createHash("sha256").update(bytes).digest("hex"), source.sha256, source.path);
+    }
+    sourceRoots.push(librarySource);
+  }
+
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pipelang-real-lsp-"));
+  sourceRoots.push(directory);
   const child = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill(), 60000);
   const pending = new Map();
@@ -49,16 +69,41 @@ async function main() {
   };
 
   try {
-    await fs.writeFile(path.join(directory, "Utility.pipe"), `module Shared;
-public Class Utility { public static pure int Read() { var count = 2; return count; } public static pure int Add(int first, int second) => first + second; }`);
+    const libraryFile = path.join(directory, "Utility.pipe");
+    const libraryUri = pathToFileURL(libraryFile).href;
+    const library = `module Shared;
+public Class Utility {
+    public static pure int Read() { var count = 2; return count; }
+    /// <summary>Adds two integers</summary>
+    /// <param name="second">The addend</param>
+    /// <returns>The integer sum</returns>
+    public static pure int Add(int first, int second) => first + second;
+    /// <summary>Combines two strings</summary>
+    public static pure string Add(string first, string second) => first + second;
+}
+public Class Parent {
+    /// <summary>Measures the supplied value</summary>
+    public pure int Measure(int input) => input;
+}
+public Class Child : Parent {}
+`;
+    await fs.writeFile(libraryFile, library);
+    const testingImport = installedSdk ? "import PipeLang.Testing;\n" : "";
+    const testingMethod = installedSdk
+      ? "    public pure Result<void,TestFailure> Verify(Assertions assertions) => assertions.True(true, \"failure\");\n"
+      : "";
     const source = `module Example;
 import Shared;
-public model Class App {
+${testingImport}public model Class App {
+    /// <summary>Returns the original item</summary>
     private pure T Echo<T>(T item) { var local = item; return local; }
-    public int Run(int input) {
+${testingMethod}    public int Run(int input) {
         var unicode = "café 😀"; var count = Echo<int>(Utility.Read() + input);
         var label = Echo<string>("text");
         var arithmetic = Utility.Add(1, input);
+        var text = Shared.Utility.Add("prefix", "suffix");
+        var inherited = new Child();
+        var measured = inherited.Measure(input);
         var instance = new Marker();
         var objectValue = instance.Read();
         var nested = Result<List<int>,string>.Success(List<int>.Empty());
@@ -83,7 +128,7 @@ public Class AsyncApp {
     const uri = pathToFileURL(fileName).toString();
     // Deliberately different disk bytes prove that unsaved text is authoritative.
     await fs.writeFile(fileName, "module Example; public Class DiskOnly {}");
-    const initialized = await call("initialize", { capabilities: {}, initializationOptions: { executablePath: compiler, sourceRoots: [directory] } });
+    const initialized = await call("initialize", { capabilities: {}, initializationOptions: { executablePath: compiler, sourceRoots } });
     assert.strictEqual(initialized.capabilities.textDocumentSync.change, 2);
     send("initialized", {});
     send("textDocument/didOpen", { textDocument: { uri, version: 1, languageId: "pipelang", text: source } });
@@ -131,15 +176,60 @@ public Class AsyncApp {
     assert(parameterHints.every((item) => item.kind === 2));
 
     const sourceMethod = params("Utility.Read()", "Utility.".length);
+    const methodHover = await call("textDocument/hover", sourceMethod);
+    assert.deepStrictEqual(methodHover, {
+      contents: { kind: "plaintext", value: "(method) int Shared.Utility.Read()" },
+      range: { start: sourceMethod.position, end: point(source, "Utility.Read()", "Utility.Read".length) }
+    });
     const staticDefinition = await call("textDocument/definition", sourceMethod);
     assert(staticDefinition?.uri.endsWith("Utility.pipe"), JSON.stringify(staticDefinition));
     const methodReferences = await call("textDocument/references", { ...sourceMethod, context: { includeDeclaration: true } });
     assert.strictEqual(methodReferences.length, 2, JSON.stringify(methodReferences));
     const methodRename = await call("textDocument/rename", { ...sourceMethod, newName: "Fetch" });
     assert.strictEqual(methodRename.documentChanges.length, 2, JSON.stringify(methodRename));
-    const signature = await call("textDocument/signatureHelp", params("Utility.Add(1, input)", "Utility.Add(1, ".length));
-    assert(signature?.signatures[0].label.includes("int first") && signature.signatures[0].label.includes("int second"), JSON.stringify(signature));
-    assert.strictEqual(signature.activeParameter, 1);
+    const signature = await call("textDocument/signatureHelp", params("Utility.Add(1, input)", "Utility.Add(1,".length));
+    assert.deepStrictEqual(signature, { activeSignature: 0, activeParameter: 1, signatures: [{
+      label: "int Shared.Utility.Add(int first, int second)",
+      documentation: { kind: "markdown", value: "Adds two integers\n\n**Returns** — The integer sum" },
+      parameters: [
+        { label: "int first" },
+        { label: "int second", documentation: { kind: "markdown", value: "The addend" } }
+      ]
+    }] });
+    const textCall = 'Shared.Utility.Add("prefix", "suffix")';
+    const textSignature = await call("textDocument/signatureHelp", params(textCall, 'Shared.Utility.Add("prefix",'.length));
+    assert.deepStrictEqual(textSignature, { activeSignature: 0, activeParameter: 1, signatures: [
+      { label: "string Shared.Utility.Add(string first, string second)",
+        documentation: { kind: "markdown", value: "Combines two strings" },
+        parameters: [{ label: "string first" }, { label: "string second" }] }
+    ] });
+    const genericSignature = await call("textDocument/signatureHelp", params("Echo<int>(Utility.Read()", "Echo<int>(".length));
+    assert.deepStrictEqual(genericSignature, { activeSignature: 0, activeParameter: 0, signatures: [
+      { label: "int Example.App.Echo<int>(int item)",
+        documentation: { kind: "markdown", value: "Returns the original item" },
+        parameters: [{ label: "int item" }] }
+    ] });
+    const inheritedCall = params("inherited.Measure(input)", "inherited.".length);
+    const inheritedHover = await call("textDocument/hover", inheritedCall);
+    assert.deepStrictEqual(inheritedHover.contents, { kind: "markdown", value: [
+      "```pipelang", "(method) int Shared.Parent.Measure(int input)", "```", "", "Measures the supplied value"
+    ].join("\n") });
+    const inheritedDefinition = await call("textDocument/definition", inheritedCall);
+    assert.strictEqual(inheritedDefinition.uri, libraryUri);
+    assert.deepStrictEqual(inheritedDefinition.range.start, point(library, "Measure(int"));
+    if (installedSdk) {
+      const installedCall = params("True(true, \"failure\")");
+      const installedHover = await call("textDocument/hover", installedCall);
+      assert.deepStrictEqual(installedHover.contents, { kind: "markdown", value: [
+        "```pipelang", "(method) Result<void,PipeLang.Testing.TestFailure> PipeLang.Testing.Assertions.True(bool actual, string message)", "```",
+        "", "Checks that a condition is true\\.", "", "**actual** — The condition to check\\.",
+        "", "**message** — The message to report if the condition is false\\.",
+        "", "**Returns** — Success for a true condition\\. Otherwise, the assertion failure\\."
+      ].join("\n") });
+      const installedDefinition = await call("textDocument/definition", installedCall);
+      assert.strictEqual(installedDefinition.uri,
+        pathToFileURL(path.join(sourceRoots[0], "Assertions.pipe")).href);
+    }
     const typeDefinition = await call("textDocument/typeDefinition", params("instance ="));
     assert.deepStrictEqual(typeDefinition?.range.start, point(source, "Class Marker", "Class ".length));
     const implementations = await call("textDocument/implementation", params("IValue { pure int Read", "IValue { pure int ".length));
@@ -170,6 +260,21 @@ public Class AsyncApp {
     } });
     assert(rangeFormatting.length > 0 && rangeFormatting.every((edit) => edit.range.start.line === 3), JSON.stringify(rangeFormatting));
     send("textDocument/didClose", { textDocument: { uri: formattingUri } });
+
+    const add = params("Utility.Add(1, input)", "Utility.".length);
+    const beforeEdit = await call("textDocument/hover", add);
+    assert.deepStrictEqual(beforeEdit.contents, { kind: "markdown", value: [
+      "```pipelang", "(method) int Shared.Utility.Add(int first, int second)", "```", "",
+      "Adds two integers", "", "**second** — The addend", "", "**Returns** — The integer sum"
+    ].join("\n") });
+    send("textDocument/didOpen", { textDocument: { uri: libraryUri, version: 1, text: library } });
+    send("textDocument/didChange", { textDocument: { uri: libraryUri, version: 2 },
+      contentChanges: [{ text: library.replace("Adds two integers", "Computes an integer sum") }] });
+    const edited = await call("textDocument/hover", add);
+    assert.deepStrictEqual(edited, {
+      ...beforeEdit,
+      contents: { ...beforeEdit.contents, value: beforeEdit.contents.value.replace("Adds two integers", "Computes an integer sum") }
+    });
 
     const target = "Echo<int>(Utility.Read() + input)";
     send("textDocument/didChange", { textDocument: { uri, version: 2 }, contentChanges: [{

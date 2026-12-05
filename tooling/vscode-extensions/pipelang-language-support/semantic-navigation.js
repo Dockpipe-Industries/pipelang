@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const { pathToFileURL } = require("url");
+const { documentationMarkdown, documentationText } = require("./api-documentation");
 
 function compare(left, right) {
   return left.line - right.line || left.character - right.character;
@@ -7,6 +8,10 @@ function compare(left, right) {
 
 function contains(range, point) {
   return range && compare(range.start, point) <= 0 && compare(point, range.end) <= 0;
+}
+
+function containsToken(range, point) {
+  return range && compare(range.start, point) <= 0 && compare(point, range.end) < 0;
 }
 
 function location(range) {
@@ -41,6 +46,74 @@ function implementation(result, fileName, point) {
   return method ? (method.implementations || []).map((item) => location(item.range)) : [];
 }
 
+function signatureLabel(signature, parameters) {
+  const name = signature.qualified_name || signature.name;
+  const declaration = `${name}(${parameters.map((item) => item.label).join(", ")})`;
+  return signature.kind === "constructor" ? declaration : `${signature.return_type} ${declaration}`;
+}
+
+function signatureParameters(signature) {
+  return signature.parameters.map((parameter) => ({ label: `${parameter.type} ${parameter.name}` }));
+}
+
+function sameCheckedCall(left, right, label) {
+  if (left.callable === right.callable)
+    return true;
+
+  // Object and value projections can share the same authored declaration and signature.
+  const definition = left.definition;
+  return definition && definition.path === right.definition?.path &&
+    definition.offset === right.definition.offset &&
+    label === signatureLabel(right.signature, signatureParameters(right.signature));
+}
+
+function hover(result, fileName, point) {
+  const atPoint = (item) => item.range?.file === fileName && containsToken(item.range, point);
+  const calls = (result.calls || []).filter(atPoint);
+  const methods = (result.methods || []).filter(atPoint);
+  const symbols = result.symbols.filter((item) =>
+    (!item.range?.file || item.range.file === fileName) && containsToken(item.range, point));
+  const type = (result.types || []).find(atPoint);
+  const typeUse = symbols.find((item) => item.kind === "type-use");
+  const callable = calls.length ? calls : methods;
+
+  let range;
+  let facts;
+  let documentation;
+  if (callable.length) {
+    range = callable[0].range;
+    facts = callable.map((item) => {
+      const signature = item.signature || item;
+      return `(${signature.kind || "method"}) ${signatureLabel(signature, signatureParameters(signature))}`;
+    });
+    documentation = callable[0].documentation;
+    if (!callable.every((item) => item.documentation === documentation))
+      documentation = undefined;
+  } else if (type) {
+    range = type.range;
+    const typeParameters = type.type_parameters || [];
+    const suffix = typeParameters.length ? `<${typeParameters.join(", ")}>` : "";
+    facts = [`${type.kind} ${type.id}${suffix}`];
+    documentation = type.documentation;
+  } else if (typeUse?.definition?.kind) {
+    range = typeUse.range;
+    facts = [`${typeUse.definition.kind} ${typeUse.type}`];
+    documentation = typeUse.documentation;
+  } else if (symbols.length) {
+    range = symbols[0].range;
+    facts = symbols.map((item) => `${item.type} ${item.name}`);
+  } else {
+    return null;
+  }
+
+  const text = [...new Set(facts)].join("\n");
+  const body = documentation && documentationMarkdown(documentation, true);
+  const contents = body
+    ? { kind: "markdown", value: `\`\`\`pipelang\n${text}\n\`\`\`\n\n${body}` }
+    : { kind: "plaintext", value: text };
+  return { contents, range: { start: range.start, end: range.end } };
+}
+
 function signatureHelp(result, fileName, point) {
   const calls = (result.calls || []).filter((item) => item.range.file === fileName
     && item.openParen && item.closeParen && compare(item.openParen, point) <= 0 && compare(point, item.closeParen) <= 0);
@@ -49,14 +122,30 @@ function signatureHelp(result, fileName, point) {
   if (!call?.signature)
     return null;
 
-  const parameters = call.signature.parameters.map((item) => ({ label: `${item.type} ${item.name}` }));
+  const parameters = signatureParameters(call.signature);
+  const label = signatureLabel(call.signature, parameters);
+  // Closed generic bodies can project different overloads at one authored position.
+  if (calls.some((item) => compare(item.openParen, call.openParen) === 0 && !sameCheckedCall(call, item, label)))
+    return null;
+
+  const signature = { label, parameters };
+  if (call.documentation) {
+    const body = documentationMarkdown(call.documentation, false);
+    if (body)
+      signature.documentation = { kind: "markdown", value: body };
+    for (const [index, parameter] of call.signature.parameters.entries()) {
+      const description = call.documentation.parameters?.[parameter.name];
+      if (typeof description === "string" && description)
+        parameters[index].documentation = documentationText(description);
+    }
+  }
+  const argumentStarts = call.argumentStarts || (call.arguments || []).map((argument) => argument.start);
   let activeParameter = 0;
-  for (let index = 0; index < (call.arguments || []).length; ++index) {
-    if (compare(call.arguments[index].start, point) <= 0)
+  for (let index = 0; index < argumentStarts.length; ++index) {
+    if (compare(argumentStarts[index], point) <= 0)
       activeParameter = index;
   }
-  return { signatures: [{ label: `${call.signature.return_type} ${call.signature.name}(${parameters.map((item) => item.label).join(", ")})`, parameters }],
-    activeSignature: 0, activeParameter: Math.min(activeParameter, Math.max(0, parameters.length - 1)) };
+  return { signatures: [signature], activeSignature: 0, activeParameter };
 }
 
 function hierarchyItem(method, result) {
@@ -98,4 +187,4 @@ function callHierarchy(result, item, incoming) {
   return [...grouped.values()];
 }
 
-module.exports = { typeDefinition, implementation, signatureHelp, prepareCallHierarchy, callHierarchy, methodAt, methodAliases };
+module.exports = { typeDefinition, implementation, hover, signatureHelp, prepareCallHierarchy, callHierarchy, methodAt, methodAliases };

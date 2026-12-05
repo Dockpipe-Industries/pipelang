@@ -238,8 +238,13 @@ private:
                 if (!inserted)
                     known->second = known->second && safe;
 
+                auto checkedSignature = signature(method, token->literal);
+                const auto& ownerName = declaration.sourceName.empty() ? declaration.name : declaration.sourceName;
+                const auto& methodName = method.sourceName.empty() ? token->literal : method.sourceName;
+                checkedSignature["qualified_name"] = method.constructor ? ownerName : ownerName + '.' + methodName;
+                checkedSignature["kind"] = method.constructor ? "constructor" : "method";
                 methods_.emplace(method.identity, MethodInfo{&declaration, &method, &frame,
-                    location(*source_, *token, method.identity), signature(method, token->literal),
+                    location(*source_, *token, method.identity), std::move(checkedSignature),
                     token->literal, safe});
             }
         }
@@ -439,8 +444,13 @@ private:
                     {"length", tokens_->at(end - 1).end - tokens_->at(begin).start}});
             }
         }
+        auto argumentStarts = nlohmann::json::array();
+        for (std::size_t index = 0; index < arguments.size(); ++index)
+            argumentStarts.push_back(tokens_->at(separators[index]).end);
+
         return {{"open_paren", tokens_->at(open).start}, {"close_paren", tokens_->at(close).start},
-                {"end_offset", tokens_->at(close).end}, {"arguments", std::move(arguments)}};
+                {"end_offset", tokens_->at(close).end}, {"arguments", std::move(arguments)},
+                {"argument_starts", std::move(argumentStarts)}};
     }
 
     void call(const Expr& value) {

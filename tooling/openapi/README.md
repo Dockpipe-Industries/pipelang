@@ -18,8 +18,7 @@ cmake --install "$proof/exporter"
 ```
 
 `--output` replaces the document only after a successful export. Omit it to
-write the validated document to standard output. On POSIX, published files
-are owner-only. On Windows, publication uses the directory's access policy.
+write the validated document to standard output. Published files are owner-only.
 
 Generate the checked artifacts with the installed `pipelang_add_model` project
 entry point or the equivalent pinned `pipelang-sdk-tool model-bindings` command.
@@ -139,6 +138,11 @@ cmake -S "$proof/consumer" -B "$proof/live" \
   -DCMAKE_PREFIX_PATH="$sdk;$pipeserve" -DOPENAPI_WITH_PIPESERVE=ON \
   -DOPENAPI_JSON_INCLUDE_DIRECTORY="$PWD/src/native/third_party/nlohmann"
 cmake --build "$proof/live" --parallel 1
-node tests/openapi/live.mjs "$proof/live/widget-server" "$proof/openapi.json" \
-  "$proof/validator/node_modules/ajv/dist/2020.js"
+(
+  credentials=$(mktemp -d "${TMPDIR:-/tmp}/pipelang-openapi-replay.XXXXXXXX")
+  trap 'rm -rf -- "$credentials"' EXIT
+  TMPDIR="$credentials" node tests/openapi/live.mjs \
+    "$proof/live/widget-server" "$proof/openapi.json" \
+    "$proof/validator/node_modules/ajv/dist/2020.js"
+)
 ```

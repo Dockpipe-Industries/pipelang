@@ -49,3 +49,22 @@ PIPELANG_DEFINE_DEPENDENCY_V1(tls_witness_completed_read)
         request->output[index] = bytes[index];
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 3, 3};
 }
+
+PIPELANG_DEFINE_DEPENDENCY_V1(tls_witness_wait_until)
+{
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::time_point(std::chrono::milliseconds(request->scalar));
+    if (deadline > Clock::now() + 4s) {
+        *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
+        return;
+    }
+    while (Clock::now() < deadline) {
+        if (request->cancelled(request->cancellation_context)) {
+            *reply = {PIPELANG_DEPENDENCY_CANCELLED_V1, 2, 0};
+            return;
+        }
+        std::this_thread::sleep_for(5ms);
+    }
+    *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
+}

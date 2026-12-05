@@ -24,7 +24,7 @@ target_compile_options(pipelang_tls PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(pipelang_tls PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-target_link_libraries(pipelang_tls PUBLIC PipeLang::ModelRuntime PRIVATE OpenSSL::SSL)
+target_link_libraries(pipelang_tls PUBLIC PipeLang::ModelRuntime PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 
 option(PIPELANG_TLS_WITH_BYTE_STREAMS "Install the adapter for the PipeLang ByteStreams SDK" OFF)
 if(PIPELANG_TLS_WITH_BYTE_STREAMS)

@@ -81,7 +81,7 @@ jq -n --arg witness "$(digest "$proof/provider/libwitness.a")" \
         nonblocking_operations: ["tls_abort"],
         archives: [
             {path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply",
-                "tls_witness_publish_reader", "tls_witness_completed_read"]},
+                "tls_witness_publish_reader", "tls_witness_completed_read", "tls_witness_wait_until"]},
             {path: "libpipelang_tls_native.a", sha256: $native,
                 operations: ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]},
             {path: "libpipelang_tls.a", sha256: $tls, operations: []},
@@ -112,7 +112,7 @@ unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
     --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
 unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over
-for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel-reply late-progress cancel exact; do
+for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel-reply late-progress late-close cancel exact; do
     unit "scenario-$scenario" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" "$scenario"
 done
 

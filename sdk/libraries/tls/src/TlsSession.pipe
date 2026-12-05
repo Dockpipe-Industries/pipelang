@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Tls;
+
+public Record TlsSession {
+    public int ticket;
+    public int deadline;
+    public string protocol;
+    public string group;
+    public string verifiedPeerSha256;
+}

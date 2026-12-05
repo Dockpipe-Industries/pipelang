@@ -1,0 +1,139 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NativeDependencyResources.hpp"
+
+#include <atomic>
+#include <limits>
+#include <utility>
+
+namespace pipelang::native_app_v19 {
+namespace {
+
+constexpr std::size_t maximumResources = 128;
+std::atomic<std::int64_t> nextTicket{1};
+
+std::int64_t reserveTicket() noexcept
+{
+    auto current = nextTicket.load(std::memory_order_relaxed);
+    while (current < std::numeric_limits<std::int64_t>::max()) {
+        if (nextTicket.compare_exchange_weak(current, current + 1, std::memory_order_relaxed))
+            return current;
+    }
+    return 0;
+}
+
+}
+
+thread_local NativeDependencyResources::Call* NativeDependencyResources::Call::active_ = nullptr;
+
+NativeDependencyResources::Entry::~Entry()
+{
+    if (resource)
+        dispose(resource);
+}
+
+NativeDependencyResources::Call::Call(NativeDependencyResources& owner,
+                                       const pipelang_dependency_request_v1& request) noexcept
+    : owner_(owner), request_(request), previous_(std::exchange(active_, this))
+{
+}
+
+NativeDependencyResources::Call::~Call()
+{
+    active_ = previous_;
+    std::unique_ptr<Entry> unpublished;
+    std::unique_ptr<Entry> retired;
+    const std::lock_guard lock(owner_.mutex_);
+    if (published_ != 0) {
+        auto found = owner_.entries_.find(published_);
+        if (committed_) {
+            found->second->leased = false;
+        } else {
+            unpublished = std::move(found->second);
+            owner_.entries_.erase(found);
+        }
+    }
+    if (borrowed_ != 0) {
+        auto found = owner_.entries_.find(borrowed_);
+        if (retire_) {
+            retired = std::move(found->second);
+            owner_.entries_.erase(found);
+        } else {
+            found->second->leased = false;
+        }
+    }
+}
+
+void NativeDependencyResources::Call::commit(std::int64_t replyScalar) noexcept
+{
+    committed_ = published_ != 0 && replyScalar == published_;
+}
+
+NativeDependencyResources::Call* NativeDependencyResources::Call::active(
+    const pipelang_dependency_request_v1* request) noexcept
+{
+    return active_ && &active_->request_ == request ? active_ : nullptr;
+}
+
+bool NativeDependencyResources::Call::publish(const void* type, void* resource,
+                                               pipelang_dependency_resource_dispose_v1* dispose,
+                                               std::int64_t* ticket)
+{
+    if (!type || !resource || !dispose || !ticket || published_ != 0)
+        return false;
+    auto entry = std::unique_ptr<Entry>(new Entry{type, nullptr, dispose, true});
+    const std::lock_guard lock(owner_.mutex_);
+    if (owner_.entries_.size() >= maximumResources)
+        return false;
+    const auto identifier = reserveTicket();
+    if (identifier == 0)
+        return false;
+    auto added = owner_.entries_.emplace(identifier, std::move(entry));
+    added.first->second->resource = resource;
+    published_ = identifier;
+    *ticket = identifier;
+    return true;
+}
+
+void* NativeDependencyResources::Call::borrow(const void* type)
+{
+    if (borrowed_ != 0 || retire_)
+        return nullptr;
+    const std::lock_guard lock(owner_.mutex_);
+    const auto found = owner_.entries_.find(request_.scalar);
+    if (found == owner_.entries_.end() || found->second->type != type || found->second->leased)
+        return nullptr;
+    found->second->leased = true;
+    borrowed_ = found->first;
+    return found->second->resource;
+}
+
+}
+
+using ResourceCall = pipelang::native_app_v19::NativeDependencyResources::Call;
+
+extern "C" std::int32_t pipelang_dependency_publish_v1(const pipelang_dependency_request_v1* request,
+    const void* type, void* resource, pipelang_dependency_resource_dispose_v1* dispose, std::int64_t* ticket)
+{
+    try {
+        auto* call = ResourceCall::active(request);
+        return call && call->publish(type, resource, dispose, ticket);
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" void* pipelang_dependency_borrow_v1(const pipelang_dependency_request_v1* request, const void* type)
+{
+    try {
+        auto* call = ResourceCall::active(request);
+        return call ? call->borrow(type) : nullptr;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+extern "C" void pipelang_dependency_retire_v1(const pipelang_dependency_request_v1* request)
+{
+    if (auto* call = ResourceCall::active(request))
+        call->retire();
+}

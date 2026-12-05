@@ -18,7 +18,9 @@
 
 #ifdef __linux__
 #include <cerrno>
+#include <condition_variable>
 #include <fcntl.h>
+#include <mutex>
 #include <poll.h>
 #endif
 
@@ -113,7 +115,8 @@ HostedValue processArguments(int argc, char** argv)
 }
 
 Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mode,
-               std::int64_t* output, SourceTrace* trace, std::optional<int> bodyCancellationFd)
+               std::int64_t* output, SourceTrace* trace, std::optional<int> bodyCancellationFd,
+               std::chrono::milliseconds cancellationDelay)
 {
     const auto& entry = pipelang_native_v19_entry;
     const bool takesInteger = takesIntegerArgument(entry);
@@ -144,12 +147,21 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
         (mode == StartMode::CancelCleanupAfterSecond && !cleanup))
         throw ExecutionFailure("native launcher entry has no corresponding explicit cancellation token");
 
-    if (bodyCancellationFd && !body)
+    if ((bodyCancellationFd || cancellationDelay.count() != 0) && !body)
         throw ExecutionFailure("native launcher entry has no explicit body cancellation token");
 
 #ifdef __linux__
+    std::mutex timerMutex;
+    std::condition_variable_any timerCondition;
     std::jthread cancellationWatcher;
-    if (bodyCancellationFd) {
+    if (cancellationDelay.count() != 0) {
+        cancellationWatcher = std::jthread([&](std::stop_token stop) {
+            std::unique_lock lock(timerMutex);
+            timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
+            if (!stop.stop_requested())
+                body->cancel();
+        });
+    } else if (bodyCancellationFd) {
         cancellationWatcher = std::jthread([fd = *bodyCancellationFd, &body](std::stop_token stop) {
             pollfd trigger{fd, POLLIN, 0};
             while (!stop.stop_requested()) {
@@ -241,6 +253,7 @@ int main(int argc, char** argv)
     const int required = takesInteger ? 2 : 1;
     StartMode mode = StartMode::Normal;
     std::optional<int> bodyCancellationFd;
+    std::chrono::milliseconds cancellationDelay{};
     bool showSourceTrace = takesArguments && hasSourceTrace;
     if (!takesArguments && argc == required + 1) {
         const std::string_view option(argv[required]);
@@ -259,6 +272,18 @@ int main(int argc, char** argv)
         else if (option == "--cancel-cleanup-after-second-suspension")
             mode = StartMode::CancelCleanupAfterSecond;
 #ifdef __linux__
+        else if (option.starts_with("--cancel-body-after-ms=")) {
+            constexpr std::string_view prefix = "--cancel-body-after-ms=";
+            const auto delay = option.substr(prefix.size());
+            std::int64_t milliseconds = 0;
+            const auto parsed = std::from_chars(delay.data(), delay.data() + delay.size(), milliseconds);
+            if (parsed.ec != std::errc{} || parsed.ptr != delay.data() + delay.size() ||
+                milliseconds < 1 || milliseconds > 60000) {
+                std::cerr << "expected a body cancellation delay between 1 and 60000 ms\n";
+                return 64;
+            }
+            cancellationDelay = std::chrono::milliseconds(milliseconds);
+        }
         else if (option.starts_with("--cancel-body-on-readable-fd=")) {
             constexpr std::string_view prefix = "--cancel-body-on-readable-fd=";
             const auto argument = option.substr(prefix.size());
@@ -275,13 +300,14 @@ int main(int argc, char** argv)
         else if (option == "--source-trace")
             showSourceTrace = true;
     }
-    if (!takesArguments && argc != required && mode == StartMode::Normal && !showSourceTrace && !bodyCancellationFd) {
+    if (!takesArguments && argc != required && mode == StartMode::Normal && !showSourceTrace &&
+        !bodyCancellationFd && cancellationDelay.count() == 0) {
         std::cerr << "usage: app" << (takesInteger ? " INTEGER" : "")
                   << " [--cancel|--require-suspension|--require-two-suspensions"
                      "|--cancel-after-suspension|--cancel-after-second-suspension|--cancel-body-after-suspension"
                      "|--cancel-cleanup-after-second-suspension"
 #ifdef __linux__
-                     "|--cancel-body-on-readable-fd=FD"
+                     "|--cancel-body-after-ms=MS|--cancel-body-on-readable-fd=FD"
 #endif
                      "|--source-trace]\n";
         return 64;
@@ -311,7 +337,7 @@ int main(int argc, char** argv)
         std::int64_t value = 0;
         const bool hasValue = entry.resultWords == resultHeaderWords + 1;
         const auto result = run(input, arguments ? &*arguments : nullptr, mode, hasValue ? &value : nullptr,
-                                trace ? &*trace : nullptr, bodyCancellationFd);
+                                trace ? &*trace : nullptr, bodyCancellationFd, cancellationDelay);
         if (result.is_success()) {
             if (hasValue)
                 std::cout << value << '\n';

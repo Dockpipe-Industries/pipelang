@@ -1817,7 +1817,7 @@ private:
         }
         if (value->resolution == "cancellation_none")
             return "pipelang::model::CancellationToken{}";
-        if (value->resolution == "native_dependency_call")
+        if (value->resolution.starts_with("native_dependency_"))
             throw Diagnostic("Native.Call requires the ordinary executable backend", value->offset);
         if (value->resolution.starts_with("workspace_"))
             throw Diagnostic("Workspace operations require the direct native backend", value->offset);
@@ -1825,6 +1825,8 @@ private:
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
         if (value->resolution == "file_write_bytes_atomic")
             throw Diagnostic("File.WriteBytesAtomic requires the direct native backend", value->offset);
+        if (value->resolution == "tcp_call" || value->resolution == "tcp_wait")
+            throw Diagnostic("Tcp requires the direct native backend", value->offset);
         if (value->resolution == "process_run")
             throw Diagnostic("Process.Run requires the direct native backend", value->offset);
         if (value->resolution == "floating_environment_observe")

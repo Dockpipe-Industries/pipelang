@@ -277,6 +277,7 @@ int main(int argc, char** argv)
             tools::require(dependencies.has_value(),
                 "missing installed native operation: " + *operations.begin() + " (no pinned dependency manifest)");
             dependencies->requireOperations(operations);
+            dependencies->requireNonblocking(models::native_ir::nativeOperations(lowered, true));
         }
         const bool debug = profile == "debug";
         const auto llvmIr = models::native_ir::emitLlvmIr(lowered, sources, target, debug, sourceTrace, activeHostFloating);

@@ -103,3 +103,11 @@ PIPELANG_DEFINE_DEPENDENCY_V1(fixture)
 
     reply->outcome = PIPELANG_DEPENDENCY_SUCCESS_V1;
 }
+
+PIPELANG_DEFINE_DEPENDENCY_V1(fixture_async)
+{
+    if (request->size > request->output_capacity)
+        return;
+    binding_fixture::copyPayload(request->bytes, request->size, request->output);
+    *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, request->scalar, request->size};
+}

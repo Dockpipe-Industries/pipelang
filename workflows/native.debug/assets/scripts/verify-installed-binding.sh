@@ -37,6 +37,7 @@ write_manifest() {
 {
   "abi": "$abi",
   "target": "$target",
+  "nonblocking_operations": ["fixture_async"],
   "archives": [{
     "path": "libfixture_support.a",
     "sha256": "$(digest "$support_archive")",
@@ -44,7 +45,7 @@ write_manifest() {
   }, {
     "path": "libfixture.a",
     "sha256": "$(digest "$archive")",
-    "operations": ["$operation"]
+    "operations": ["$operation", "fixture_async"]
   }]
 }
 MANIFEST
@@ -76,15 +77,19 @@ dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$nat
 app="$proof/app"
 
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$app"
-test "$("$app")" = 0
+output=$("$app")
+test "$output" = 0
 cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
 mkfifo "$proof/cancel-ready"
-test "$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")" = 0
+output=$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")
+test "$output" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelAfterSuccess --output "$proof/discard"
-test "$("$proof/discard" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")" = 0
+output=$("$proof/discard" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")
+test "$output" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
-test "$("$proof/async" --require-two-suspensions)" = 0
+output=$("$proof/async" --require-two-suspensions)
+test "$output" = 0
 
 expect_rejection() {
     local name=$1 problem=$2
@@ -110,7 +115,7 @@ expect_rejection missing-support 'undefined reference to' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 grep -Fq 'binding_fixture::copyPayload' "$proof/missing-support.log"
 cp "$proof/reference.json" "$manifest"
-jq '.archives[0].operations = ["fixture"] | .archives[1].operations = []' \
+jq '.archives[0].operations = ["fixture"] | .archives[1].operations = ["fixture_async"]' \
     "$proof/reference.json" > "$manifest"
 expect_rejection wrong-provider 'missing native dependency export in libfixture_support.a: pipelang_dependency_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
@@ -220,6 +225,54 @@ public Class Entry {
 PIPE
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$proof/unreachable"
 test "$("$proof/unreachable")" = 0
+cp "$proof/reference.pipe" "$source"
+# The call site's nonblocking claim must match the pinned manifest.
+jq 'del(.nonblocking_operations)' "$proof/reference.json" > "$manifest"
+if "${base[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async-undeclared" \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")" > "$proof/effects.log" 2>&1; then
+    echo 'Accepted an undeclared nonblocking native operation' >&2
+    exit 1
+fi
+grep -Fq 'native operation is not declared nonblocking: fixture_async' "$proof/effects.log"
+cp "$proof/reference.json" "$manifest"
+
+sed 's/Native.CallNonblocking("fixture_async"/Native.Call("fixture_async"/' "$proof/reference.pipe" > "$source"
+expect_rejection blocking-async 'blocking Native.Call is forbidden in async, lock and finally bodies' "${dependency[@]}"
+
+for scope in lock finally; do
+    {
+        cat <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+public Class Entry {
+    private static int Blocking() {
+        var reply = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!reply.IsSuccess)
+            return 1;
+        return 0;
+    }
+    public static int Run() {
+PIPE
+        if [[ "$scope" == lock ]]; then
+            cat <<'PIPE'
+        var gate = Lock.Create();
+        lock (gate) {
+            return Blocking();
+        }
+PIPE
+        else
+            cat <<'PIPE'
+        try {
+            return 0;
+        } finally {
+            int value = Blocking();
+        }
+PIPE
+        fi
+        printf '    }\n}\n'
+    } > "$source"
+    expect_rejection "blocking-$scope" 'blocking Native.Call is forbidden in async, lock and finally call closures' "${dependency[@]}"
+done
 cp "$proof/reference.pipe" "$source"
 sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
     "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"

@@ -1,0 +1,8 @@
+name: pipelang-tls-static-provider
+description: Build the pinned OpenSSL provider for static direct-native dependents
+docker_preflight: false
+steps:
+  - id: static-provider
+    kind: host
+    cwd: repo
+    run: assets/scripts/static-provider.sh

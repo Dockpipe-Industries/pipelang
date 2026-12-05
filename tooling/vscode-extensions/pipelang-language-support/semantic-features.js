@@ -56,10 +56,14 @@ function prepareRename(result, fileName, point) {
     return { range: { start: binding.range.start, end: binding.range.end }, placeholder: binding.name };
 
   const method = navigation.methodAt(result, fileName, point);
-  if (!method?.rename_safe || !navigation.methodAliases(result, method).every((item) => item.rename_safe))
+  if (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
+    !navigation.methodAliases(result, method).every((item) => item.rename_safe))
     return null;
   const call = result.calls?.find((item) => item.range.file === fileName && contains(item.range, point));
   const range = call?.range || method.range;
+  if (range.file !== fileName || !contains(range, point))
+    return null;
+
   return { range: { start: range.start, end: range.end }, placeholder: method.name };
 }
 
@@ -71,7 +75,8 @@ function rename(result, fileName, point, newName, documents) {
 
   const binding = localBinding(result, fileName, point);
   const method = binding ? null : navigation.methodAt(result, fileName, point);
-  if (!binding && (!method?.rename_safe || !navigation.methodAliases(result, method).every((item) => item.rename_safe)))
+  if (!binding && (!method?.rename_safe || result.uncheckedCallerModules?.has(method.module) ||
+    !navigation.methodAliases(result, method).every((item) => item.rename_safe)))
     return null;
   const originalName = binding?.name || method.name;
 

@@ -1,6 +1,9 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_HEADER_BYTES = 8192;
+
+class FrameTooLargeError extends Error {}
 
 class MessageReader {
   constructor(onMessage, onError, maximumBytes = MAX_FRAME_BYTES) {
@@ -74,7 +77,7 @@ class MessageReader {
 function writeMessage(stream, message) {
   const body = Buffer.from(JSON.stringify(message), "utf8");
   if (body.length > MAX_FRAME_BYTES)
-    throw new Error("LSP output exceeds its byte limit");
+    throw new FrameTooLargeError("LSP output exceeds its byte limit");
 
   if (stream.writableLength > MAX_FRAME_BYTES * 2)
     throw new Error("LSP output queue exceeds its byte limit");
@@ -82,4 +85,4 @@ function writeMessage(stream, message) {
   stream.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
 }
 
-module.exports = { MessageReader, writeMessage, MAX_FRAME_BYTES };
+module.exports = { MessageReader, writeMessage, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES, FrameTooLargeError };

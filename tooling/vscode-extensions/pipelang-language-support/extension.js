@@ -2,6 +2,7 @@
 const vscode = require("vscode");
 const childProcess = require("child_process");
 const path = require("path");
+const { MAX_DOCUMENT_BYTES } = require("./protocol");
 
 const PIPELANG_COMPLETION_KEYWORDS = [
   "public",
@@ -139,12 +140,26 @@ function runPipeLangCheck(document, binary, options, execute = childProcess.exec
   });
 }
 
+function modelSettings(document) {
+  const configuration = vscode.workspace.getConfiguration("pipelang", document.uri);
+  const executablePath = configuration.get("modelCompilerPath", "");
+  const sourceRoots = configuration.get("sourceRoots", []);
+  if (!executablePath && !(Array.isArray(sourceRoots) && sourceRoots.length > 0))
+    return null;
+
+  return {
+    executablePath, sourceRoots,
+    timeoutMs: configuration.get("diagnostics.timeoutMs", 10000),
+    maxOutputBytes: configuration.get("diagnostics.maxOutputBytes", 4194304)
+  };
+}
+
 function activateModelEditor(context) {
   const { LanguageClient } = require("./language-client");
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
-  let client;
-  let generation = 0;
+  const sessions = new Map();
+  const documentSessions = new Map();
   const documents = new Map();
   const selector = { language: "pipelang", scheme: "file" };
   const isSupported = (document) => document?.languageId === "pipelang" && document.uri.scheme === "file";
@@ -175,79 +190,164 @@ function activateModelEditor(context) {
     }));
   }
 
-  async function start() {
-    const currentGeneration = ++generation;
-    client?.dispose();
-    diagnostics.clear();
-    client = undefined;
-    if (!vscode.workspace.isTrusted) return;
-
-    const configuration = vscode.workspace.getConfiguration("pipelang");
-    const next = new LanguageClient({
-      executablePath: configuration.get("modelCompilerPath", ""),
-      sourceRoots: configuration.get("sourceRoots", []),
-      timeoutMs: configuration.get("diagnostics.timeoutMs", 10000),
-      maxOutputBytes: configuration.get("diagnostics.maxOutputBytes", 4194304)
-    }, (method, params) => {
-      if (currentGeneration !== generation) return;
-      if (method === "textDocument/publishDiagnostics") publish(params);
-      if (method === "window/logMessage") output.appendLine(params.message);
-    }, (error) => output.appendLine(error.message));
-    client = next;
-    await next.ready;
-    if (currentGeneration !== generation) return;
-
-    for (const document of documents.values()) open(document);
+  function closeSnapshot(session, uri) {
+    if (session.versions.delete(uri))
+      session.client.notify("textDocument/didClose", { textDocument: { uri } });
   }
 
-  function open(document) {
-    if (!isSupported(document)) return;
+  function synchronize(session, document, changes) {
+    if (!session.started)
+      return;
 
-    documents.set(document.uri.toString(), document);
-    client?.notify("textDocument/didOpen", { textDocument: {
-      uri: document.uri.toString(), languageId: "pipelang", version: document.version, text: document.getText()
-    } });
-  }
+    const uri = document.uri.toString();
+    const previous = session.versions.get(uri);
+    if (previous === document.version)
+      return;
 
-  async function query(method, document, position, token, parameters = {}) {
-    const selected = client;
-    if (!selected || !vscode.workspace.isTrusted) return null;
+    const text = document.getText();
+    if (Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES) {
+      closeSnapshot(session, uri);
+      return;
+    }
 
-    await selected.ready;
-    const version = document.version;
-    const result = await selected.request(method, { textDocument: { uri: document.uri.toString() },
-      position: position ? { line: position.line, character: position.character } : undefined, ...parameters }, token);
-    if (selected !== client || document.version !== version || token?.isCancellationRequested) return null;
-
-    return result;
-  }
-
-  context.subscriptions.push(diagnostics, output,
-    { dispose: () => { ++generation; client?.dispose(); } },
-    vscode.workspace.onDidOpenTextDocument(open),
-    vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
-      if (!isSupported(document)) return;
-
-      diagnostics.delete(document.uri);
-      client?.notify("textDocument/didChange", { textDocument: { uri: document.uri.toString(), version: document.version },
-        contentChanges: contentChanges?.length ? contentChanges.map((change) => ({
+    const textDocument = { uri, version: document.version };
+    if (previous !== undefined) {
+      const contentChanges = changes?.length && document.version === previous + 1
+        ? changes.map((change) => ({
           text: change.text,
           range: { start: { line: change.range.start.line, character: change.range.start.character },
             end: { line: change.range.end.line, character: change.range.end.character } }
-        })) : [{ text: document.getText() }] });
+        })) : [{ text }];
+      if (session.client.notify("textDocument/didChange", { textDocument, contentChanges })) {
+        session.versions.set(uri, document.version);
+        return;
+      }
+      closeSnapshot(session, uri);
+    }
+
+    if (session.client.notify("textDocument/didOpen", { textDocument: { ...textDocument, languageId: "pipelang", text } }))
+      session.versions.set(uri, document.version);
+  }
+
+  function startSession(key, settings) {
+    const session = { key, versions: new Map(), documents: new Set(), started: false };
+    session.client = new LanguageClient(settings, (method, params) => {
+      if (sessions.get(key) !== session)
+        return;
+
+      if (method === "textDocument/publishDiagnostics" && documentSessions.get(params.uri) === session)
+        publish(params);
+      if (method === "window/logMessage")
+        output.appendLine(params.message);
+    }, (error) => output.appendLine(error.message));
+    sessions.set(key, session);
+    session.client.ready.then(() => {
+      if (sessions.get(key) !== session)
+        return;
+
+      session.started = true;
+      for (const uri of session.documents)
+        synchronize(session, documents.get(uri));
+    }).catch((error) => {
+      if (sessions.get(key) === session) {
+        output.appendLine(error.message);
+        session.client.dispose();
+      }
+    });
+    return session;
+  }
+
+  function open(document) {
+    if (!isSupported(document) || !vscode.workspace.isTrusted)
+      return;
+
+    const settings = modelSettings(document);
+    if (!settings)
+      return;
+
+    const uri = document.uri.toString();
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const key = JSON.stringify([folder?.uri.toString(), settings]);
+    const session = sessions.get(key) || startSession(key, settings);
+    documents.set(uri, document);
+    documentSessions.set(uri, session);
+    session.documents.add(uri);
+    synchronize(session, document);
+  }
+
+  function disposeSessions() {
+    for (const session of sessions.values())
+      session.client.dispose();
+    sessions.clear();
+    documentSessions.clear();
+    documents.clear();
+  }
+
+  function restart() {
+    disposeSessions();
+    diagnostics.clear();
+    vscode.workspace.textDocuments.forEach(open);
+  }
+
+  async function query(method, document, position, token, parameters = {}) {
+    const uri = document.uri.toString();
+    const session = documentSessions.get(uri);
+    if (!session)
+      return null;
+
+    const version = document.version;
+    try {
+      await session.client.ready;
+    } catch {
+      return null;
+    }
+    const isCurrent = () => documentSessions.get(uri) === session && session.versions.get(uri) === version &&
+      document.version === version && !token?.isCancellationRequested;
+    if (!isCurrent())
+      return null;
+
+    const result = await session.client.request(method, { textDocument: { uri },
+      position: position ? { line: position.line, character: position.character } : undefined, ...parameters }, token);
+    return isCurrent() ? result : null;
+  }
+
+  context.subscriptions.push(diagnostics, output, { dispose: disposeSessions },
+    vscode.workspace.onDidOpenTextDocument(open),
+    vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+      const session = documentSessions.get(document.uri.toString());
+      if (!session)
+        return;
+
+      diagnostics.delete(document.uri);
+      synchronize(session, document, contentChanges);
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
-      if (isSupported(document)) client?.notify("textDocument/didSave", { textDocument: { uri: document.uri.toString() } });
+      const uri = document.uri.toString();
+      const session = documentSessions.get(uri);
+      if (session?.versions.has(uri))
+        session.client.notify("textDocument/didSave", { textDocument: { uri } });
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
-      documents.delete(document.uri.toString());
+      const uri = document.uri.toString();
+      const session = documentSessions.get(uri);
+      documents.delete(uri);
       diagnostics.delete(document.uri);
-      client?.notify("textDocument/didClose", { textDocument: { uri: document.uri.toString() } });
+      documentSessions.delete(uri);
+      if (!session)
+        return;
+
+      closeSnapshot(session, uri);
+      session.documents.delete(uri);
+      if (session.documents.size === 0) {
+        sessions.delete(session.key);
+        session.client.dispose();
+      }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration("pipelang")) void start().catch((error) => output.appendLine(error.message));
+      if (event.affectsConfiguration("pipelang"))
+        restart();
     }),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => { void start().catch((error) => output.appendLine(error.message)); }),
+    vscode.workspace.onDidGrantWorkspaceTrust(restart),
     vscode.languages.registerHoverProvider(selector, {
       async provideHover(document, position, token) {
         const result = await query("textDocument/hover", document, position, token);
@@ -300,8 +400,17 @@ function activateModelEditor(context) {
         return { range: editorRange(result.range), placeholder: result.placeholder };
       },
       async provideRenameEdits(document, position, newName, token) {
+        const openVersions = new Map(vscode.workspace.textDocuments.map((item) => [item.uri.toString(), item.version]));
         const result = await query("textDocument/rename", document, position, token, { newName });
         if (!result) return null;
+
+        const currentVersions = new Map(vscode.workspace.textDocuments.map((item) => [item.uri.toString(), item.version]));
+        for (const { textDocument } of result.documentChanges) {
+          const current = currentVersions.get(textDocument.uri);
+          if (current !== openVersions.get(textDocument.uri) ||
+            (textDocument.version !== null && textDocument.version !== current))
+            return null;
+        }
 
         const edit = new vscode.WorkspaceEdit();
         for (const change of result.documentChanges)
@@ -319,14 +428,17 @@ function activateModelEditor(context) {
     }),
     vscode.languages.registerWorkspaceSymbolProvider({
       async provideWorkspaceSymbols(search, token) {
-        const selected = client;
-        if (!selected) return [];
+        const requests = [...sessions.values()].map(async (session) => {
+          await session.client.ready;
+          const result = await session.client.request("workspace/symbol", { query: search }, token);
+          return sessions.get(session.key) === session ? result || [] : [];
+        });
+        const completed = await Promise.allSettled(requests);
+        if (token?.isCancellationRequested)
+          return [];
 
-        await selected.ready;
-        const result = await selected.request("workspace/symbol", { query: search }, token);
-        if (selected !== client || token.isCancellationRequested) return [];
-
-        return (result || []).map((item) => new vscode.SymbolInformation(item.name,
+        const symbols = completed.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+        return symbols.map((item) => new vscode.SymbolInformation(item.name,
           editorSymbolKind(item.kind), "",
           new vscode.Location(vscode.Uri.parse(item.location.uri), editorRange(item.location.range))));
       }
@@ -408,14 +520,15 @@ function activateModelEditor(context) {
     return value;
   }
   async function hierarchyQuery(method, item, token) {
-    const selected = client;
     const metadata = hierarchyMetadata.get(hierarchyKey(item));
-    if (!selected || !metadata)
+    const uri = metadata?.data?.analysisUri;
+    const session = documentSessions.get(uri);
+    if (!session)
       return [];
 
-    await selected.ready;
-    const result = await selected.request(method, { item: metadata }, token);
-    return selected === client && !token.isCancellationRequested ? result || [] : [];
+    await session.client.ready;
+    const result = await session.client.request(method, { item: metadata }, token);
+    return documentSessions.get(uri) === session && !token?.isCancellationRequested ? result || [] : [];
   }
   context.subscriptions.push(
     vscode.languages.registerTypeDefinitionProvider(selector, {
@@ -464,14 +577,11 @@ function activateModelEditor(context) {
     })
   );
 
-  for (const document of vscode.workspace.textDocuments) {
-    if (isSupported(document)) documents.set(document.uri.toString(), document);
-  }
-  void start().catch((error) => output.appendLine(error.message));
+  vscode.workspace.textDocuments.forEach(open);
 }
 
 function activateStandaloneDiagnostics(context) {
-  const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
+  const diagnostics = vscode.languages.createDiagnosticCollection("pipelang-standalone");
   const timers = new Map();
   const requests = new Map();
   const keyFor = (document) => document.uri.toString();
@@ -502,7 +612,8 @@ function activateStandaloneDiagnostics(context) {
     else diagnostics.delete(document.uri);
   };
   const schedule = (document) => {
-    if (!vscode.workspace.isTrusted || !document || document.languageId !== "pipelang" || document.uri.scheme !== "file") return;
+    if (!vscode.workspace.isTrusted || !document || document.languageId !== "pipelang" ||
+      document.uri.scheme !== "file" || modelSettings(document)) return;
     const key = keyFor(document);
     cancel(key);
     timers.set(key, setTimeout(() => { void refresh(document); }, 150));
@@ -513,46 +624,23 @@ function activateStandaloneDiagnostics(context) {
     vscode.workspace.onDidChangeTextDocument((event) => schedule(event.document)),
     vscode.workspace.onDidSaveTextDocument(schedule),
     vscode.workspace.onDidCloseTextDocument((document) => { cancel(keyFor(document)); diagnostics.delete(document.uri); }),
-    { dispose: () => { for (const key of new Set([...timers.keys(), ...requests.keys()])) cancel(key); } },
-    vscode.languages.registerCompletionItemProvider({ language: "pipelang", scheme: "file" }, {
-      provideCompletionItems() {
-        return PIPELANG_COMPLETION_KEYWORDS.map((keyword) => new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword));
-      }
-    })
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (!event.affectsConfiguration("pipelang"))
+        return;
+
+      for (const key of new Set([...timers.keys(), ...requests.keys()]))
+        cancel(key);
+      diagnostics.clear();
+      vscode.workspace.textDocuments.forEach(schedule);
+    }),
+    { dispose: () => { for (const key of new Set([...timers.keys(), ...requests.keys()])) cancel(key); } }
   );
   for (const document of vscode.workspace.textDocuments) schedule(document);
 }
 
 function activate(context) {
-  let subscriptions = [];
-  let useModelEditor;
-  const dispose = () => {
-    for (const subscription of subscriptions)
-      subscription.dispose();
-    subscriptions = [];
-  };
-  const refresh = () => {
-    const configuration = vscode.workspace.getConfiguration("pipelang");
-    const sourceRoots = configuration.get("sourceRoots", []);
-    const selected = Boolean(configuration.get("modelCompilerPath")) ||
-      (Array.isArray(sourceRoots) && sourceRoots.length > 0);
-    if (selected === useModelEditor)
-      return;
-
-    dispose();
-    useModelEditor = selected;
-    const mode = { subscriptions };
-    if (selected)
-      activateModelEditor(mode);
-    else
-      activateStandaloneDiagnostics(mode);
-  };
-
-  context.subscriptions.push({ dispose }, vscode.workspace.onDidChangeConfiguration((event) => {
-    if (event.affectsConfiguration("pipelang"))
-      refresh();
-  }));
-  refresh();
+  activateStandaloneDiagnostics(context);
+  activateModelEditor(context);
 }
 
 function deactivate() {}

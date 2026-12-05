@@ -1,7 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const childProcess = require("child_process");
 const path = require("path");
-const { MessageReader, writeMessage } = require("./protocol");
+const { MessageReader, FrameTooLargeError, writeMessage } = require("./protocol");
 
 class LanguageClient {
   constructor(settings, onNotification, onError, spawn = childProcess.spawn) {
@@ -37,19 +37,25 @@ class LanguageClient {
         this.fail(new Error("PipeLang language server exited"));
     });
     this.process.stdin.on("error", (error) => this.fail(error));
-    this.ready = this.request("initialize", { processId: process.pid, capabilities: {}, initializationOptions: settings }).then(() => {
+    this.ready = this.request("initialize", { processId: process.pid, capabilities: {}, initializationOptions: settings }).then((result) => {
+      if (!result?.capabilities)
+        throw new Error("PipeLang language server did not acknowledge initialization");
+
       this.notify("initialized", {});
     });
   }
 
   notify(method, params) {
     if (this.disposed)
-      return;
+      return false;
 
     try {
       writeMessage(this.process.stdin, { jsonrpc: "2.0", method, params });
+      return true;
     } catch (error) {
-      this.fail(error);
+      if (!(error instanceof FrameTooLargeError))
+        this.fail(error);
+      return false;
     }
   }
 

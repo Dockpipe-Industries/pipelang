@@ -6,7 +6,7 @@ const path = require("path");
 const { PassThrough } = require("stream");
 const { pathToFileURL } = require("url");
 const { spawn } = require("child_process");
-const { MessageReader, writeMessage } = require("./protocol");
+const { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } = require("./protocol");
 const { LanguageServer, compile, normalizeAnalysis } = require("./language-server");
 const { collectSources, sourcePosition } = require("./source-project");
 const navigation = require("./semantic-navigation");
@@ -95,9 +95,16 @@ async function testSources(directory) {
   assert(sources.find((item) => item.path === document.fileName).source.includes("Unsaved"));
   assert(sources.some((item) => item.path.endsWith("Unused.pipe")));
   assert.strictEqual((await collectSources(document, [])).length, 1);
+  const nested = path.join(root, "nested");
+  await fs.mkdir(nested);
+  await fs.writeFile(path.join(nested, "Large.pipe"), "x".repeat(4 * 1024 * 1024));
+  await fs.writeFile(path.join(root, "Padding.pipe"), " ".repeat(2 * 1024 * 1024));
+  const overlay = [{ fileName: path.join(nested, "Large.pipe"), text: " ".repeat(768 * 1024) }];
+  const overlapping = await collectSources(document, [root, nested], overlay);
+  assert.strictEqual(overlapping.find((item) => item.path === overlay[0].fileName).source, overlay[0].text);
   if (process.platform !== "win32") {
     await fs.symlink(root, path.join(root, "link"));
-    await assert.rejects(collectSources(document, [root]), /symbolic links/);
+    await assert.rejects(collectSources(document, [root], overlay), /symbolic links/);
     await fs.unlink(path.join(root, "link"));
   }
 }
@@ -162,7 +169,7 @@ async function testServer() {
   const messages = [];
   const analyses = [];
   const server = new LanguageServer((message) => messages.push(message), (_document, _settings, signal) => new Promise((resolve) => analyses.push({ resolve, signal })));
-  server.handle(request(1, "initialize", {}));
+  server.handle(request(1, "initialize", { initializationOptions: null }));
   assert.strictEqual(messages[0].result.capabilities.positionEncoding, "utf-16");
   const uri = pathToFileURL(path.join(os.tmpdir(), "Example.pipe")).toString();
   notify(server, "textDocument/didOpen", { textDocument: { uri, version: 1, text: "var value = 2;" } });
@@ -191,6 +198,64 @@ async function testServer() {
   server.dispose();
 }
 
+async function testDiagnosticsAndRecovery(directory) {
+  const messages = [];
+  const analyses = [];
+  const server = new LanguageServer((message) => messages.push(message), async (document) => {
+    analyses.push(document);
+    if (document.version === 3 && analyses.filter((item) => item === document).length === 1)
+      throw new Error("Compiler timed out");
+    return { symbols: [], diagnostics: [{ file: document.fileName, code: "fixture", message: "Checked" }] };
+  });
+  const first = pathToFileURL(path.join(directory, "First.pipe")).href;
+  const second = pathToFileURL(path.join(directory, "Second.pipe")).href;
+  const awaitAnalysis = (predicate) => new Promise((resolve, reject) => {
+    const deadline = Date.now() + 3000;
+    const check = () => {
+      if (messages.some((message) => predicate(message.params)))
+        resolve();
+      else if (Date.now() >= deadline)
+        reject(new Error("Expected compiler diagnostics were not published"));
+      else
+        setTimeout(check, 10);
+    };
+    check();
+  });
+  const checked = (uri, version) => (params) =>
+    params?.uri === uri && params.version === version && params.diagnostics?.some((item) => item.code === "fixture");
+  try {
+    server.handle(request(1, "initialize", {}));
+    for (const uri of [first, second])
+      notify(server, "textDocument/didOpen", { textDocument: { uri, version: 1, text: "initial" } });
+    await Promise.all([awaitAnalysis(checked(first, 1)), awaitAnalysis(checked(second, 1))]);
+    messages.length = 0;
+    notify(server, "textDocument/didChange", { textDocument: { uri: first, version: 2 },
+      contentChanges: [{ text: "x".repeat(MAX_DOCUMENT_BYTES + 1) }] });
+    assert.strictEqual(server.documents.has(first), false);
+    await awaitAnalysis(checked(second, 1));
+
+    notify(server, "textDocument/didChange", { textDocument: { uri: first, version: 3 },
+      contentChanges: [{ text: "restored" }] });
+    assert.strictEqual(server.documents.get(first).text, "restored");
+    assert.strictEqual(await server.analysis(server.documents.get(first)), null);
+    assert((await server.analysis(server.documents.get(first))).diagnostics.length > 0);
+
+    const working = new AbortController();
+    let release;
+    const active = server.scheduleAnalysis({ uri: first }, working.signal,
+      () => new Promise((resolve) => { release = resolve; }));
+    const waiting = new AbortController();
+    const queued = server.scheduleAnalysis({ uri: second }, waiting.signal, () => assert.fail("Cancelled work ran"));
+    waiting.abort();
+    assert.strictEqual(await queued, null);
+    assert.strictEqual(server.queued.size, 0);
+    release();
+    await active;
+  } finally {
+    server.dispose();
+  }
+}
+
 async function testStdioServer() {
   const child = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
   const messages = [];
@@ -217,6 +282,7 @@ async function testStdioServer() {
     await testSemanticConversion();
     testDocumentedSignatures(directory);
     await testServer();
+    await testDiagnosticsAndRecovery(directory);
     await testStdioServer();
     console.log("PipeLang compiler LSP tests passed");
   } finally {

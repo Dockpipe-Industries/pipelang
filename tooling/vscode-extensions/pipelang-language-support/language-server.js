@@ -2,13 +2,12 @@
 // Standard LSP over stdio. All semantic information comes from the compiler.
 const path = require("path");
 const { fileURLToPath, pathToFileURL } = require("url");
-const { MessageReader, writeMessage } = require("./protocol");
+const { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } = require("./protocol");
 const { compile, normalizeAnalysis, formatDocument } = require("./compiler-service");
 
 const features = require("./semantic-features");
 const navigation = require("./semantic-navigation");
 
-const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_OPEN_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENTS = 64;
 const MAX_PENDING_REQUESTS = 64;
@@ -23,6 +22,7 @@ function contains(value, point) {
 
 
 function settingsFrom(value = {}) {
+  value = value ?? {};
   return {
     executablePath: typeof value.executablePath === "string" && value.executablePath && !value.executablePath.includes("\0")
       ? value.executablePath : (process.platform === "win32" ? "pipelang-modelc.exe" : "pipelang-modelc"),
@@ -38,6 +38,7 @@ class LanguageServer {
     this.send = send;
     this.analyze = analyze;
     this.documents = new Map();
+    this.desynchronized = new Map();
     this.pending = new Map();
     this.settings = settingsFrom();
     this.initialized = false;
@@ -61,7 +62,19 @@ class LanguageServer {
 
   scheduleAnalysis(document, signal, operation) {
     return new Promise((resolve, reject) => {
-      this.queued.set(document.uri, { document, signal, operation, resolve, reject });
+      if (signal.aborted) {
+        resolve(null);
+        return;
+      }
+
+      const work = { document, signal, operation, resolve, reject, cancel: () => {
+        if (this.queued.get(document.uri) === work) {
+          this.queued.delete(document.uri);
+          resolve(null);
+        }
+      } };
+      signal.addEventListener("abort", work.cancel, { once: true });
+      this.queued.set(document.uri, work);
       this.runNext();
     });
   }
@@ -72,6 +85,7 @@ class LanguageServer {
 
     const [uri, work] = this.queued.entries().next().value;
     this.queued.delete(uri);
+    work.signal.removeEventListener("abort", work.cancel);
     if (work.signal.aborted) {
       work.resolve(null);
       this.runNext();
@@ -93,6 +107,7 @@ class LanguageServer {
     const queued = this.queued.get(document.uri);
     if (queued) {
       this.queued.delete(document.uri);
+      queued.signal.removeEventListener("abort", queued.cancel);
       queued.resolve(null);
     }
     for (const [id, request] of this.pending) {
@@ -106,7 +121,8 @@ class LanguageServer {
 
   update(item, text) {
     const previous = this.documents.get(item.uri);
-    if (!Number.isSafeInteger(item.version) || (previous && item.version <= previous.version))
+    const knownVersion = previous?.version ?? this.desynchronized.get(item.uri);
+    if (!Number.isSafeInteger(item.version) || (knownVersion !== undefined && item.version <= knownVersion))
       return;
 
     ++this.revision;
@@ -116,11 +132,14 @@ class LanguageServer {
       delete open.analysis;
       delete open.result;
       this.notify("textDocument/publishDiagnostics", { uri: open.uri, version: open.version, diagnostics: [] });
-      // Dependent documents refresh lazily on the next semantic request or save.
+      if (open !== previous)
+        this.scheduleDiagnostics(open);
     }
 
     this.documents.delete(item.uri);
     if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES || this.documents.size >= MAX_DOCUMENTS || [...this.documents.values()].reduce((sum, item) => sum + Buffer.byteLength(item.text, "utf8"), 0) + Buffer.byteLength(text || "", "utf8") > MAX_OPEN_BYTES) {
+      if ((previous && this.desynchronized.size < MAX_DOCUMENTS) || this.desynchronized.has(item.uri))
+        this.desynchronized.set(item.uri, item.version);
       this.notify("textDocument/publishDiagnostics", { uri: item.uri, version: item.version, diagnostics: [] });
       this.notify("window/logMessage", { type: 1, message: "PipeLang document exceeds the compiler/editor resource limit (1 MiB per document, 16 MiB total, 64 open documents)." });
       return;
@@ -134,7 +153,12 @@ class LanguageServer {
     }
 
     const document = { uri: item.uri, fileName, text, version: item.version };
+    this.desynchronized.delete(item.uri);
     this.documents.set(item.uri, document);
+    this.scheduleDiagnostics(document);
+  }
+
+  scheduleDiagnostics(document) {
     document.timer = setTimeout(() => { void this.analysis(document); }, 150);
   }
 
@@ -146,7 +170,7 @@ class LanguageServer {
     document.controller = new AbortController();
     const controller = document.controller;
     document.overlays = [...this.documents.values()].map(({ fileName, text }) => ({ fileName, text }));
-    document.analysis = this.scheduleAnalysis(document, controller.signal).then((result) => {
+    const attempt = this.scheduleAnalysis(document, controller.signal).then((result) => {
       if (!result || this.documents.get(document.uri) !== document || controller.signal.aborted)
         return null;
 
@@ -158,11 +182,14 @@ class LanguageServer {
       if (this.documents.get(document.uri) !== document || controller.signal.aborted)
         return null;
 
+      if (document.analysis === attempt)
+        delete document.analysis;
       this.notify("textDocument/publishDiagnostics", { uri: document.uri, version: document.version, diagnostics: [] });
       this.notify("window/logMessage", { type: 1, message: `PipeLang analysis unavailable: ${error.message}` });
       return null;
     });
-    return document.analysis;
+    document.analysis = attempt;
+    return attempt;
   }
 
   async format(message) {
@@ -199,9 +226,9 @@ class LanguageServer {
 
   async query(message) {
     const { id, method, params } = message;
-    let uri = params?.textDocument?.uri || params?.item?.uri;
+    let uri = params?.textDocument?.uri || params?.item?.data?.analysisUri || params?.item?.uri;
     let document = this.documents.get(uri);
-    if (!document && params?.item?.data?.id) {
+    if (!document && !params?.item?.data?.analysisUri && params?.item?.data?.id) {
       document = [...this.documents.values()].find((item) => item.result?.methods?.some((method) => method.id === params.item.data.id));
       if (document)
         uri = document.uri;
@@ -229,7 +256,7 @@ class LanguageServer {
     }
 
     if (method === "callHierarchy/incomingCalls" || method === "callHierarchy/outgoingCalls") {
-      this.respond(id, navigation.callHierarchy(result, params.item, method === "callHierarchy/incomingCalls"));
+      this.respond(id, navigation.callHierarchy(result, params.item, method === "callHierarchy/incomingCalls", uri));
       return;
     }
 
@@ -321,7 +348,7 @@ class LanguageServer {
       return;
     }
     if (method === "textDocument/prepareCallHierarchy") {
-      this.respond(id, navigation.prepareCallHierarchy(result, document.fileName, point));
+      this.respond(id, navigation.prepareCallHierarchy(result, document.fileName, point, uri));
       return;
     }
 
@@ -449,8 +476,8 @@ class LanguageServer {
         return;
       }
 
-      this.initialized = true;
       this.settings = settingsFrom(params?.initializationOptions);
+      this.initialized = true;
       this.respond(id, { capabilities: { positionEncoding: "utf-16", textDocumentSync: { openClose: true, change: 2, save: { includeText: false } },
         hoverProvider: true, definitionProvider: true, declarationProvider: true, typeDefinitionProvider: true, implementationProvider: true,
         signatureHelpProvider: { triggerCharacters: ["(", ","] }, callHierarchyProvider: true,
@@ -479,7 +506,7 @@ class LanguageServer {
           delete document.analysis;
           delete document.result;
           this.notify("textDocument/publishDiagnostics", { uri: document.uri, version: document.version, diagnostics: [] });
-          document.timer = setTimeout(() => { void this.analysis(document); }, 150);
+          this.scheduleDiagnostics(document);
         }
         break;
       }
@@ -502,11 +529,16 @@ class LanguageServer {
         break;
       case "textDocument/didChange": {
         const document = this.documents.get(params.textDocument.uri);
-        if (!document)
+        const changes = params.contentChanges || [];
+        if (!document) {
+          if (this.desynchronized.has(params.textDocument.uri) && changes.length === 1 &&
+            !changes[0].range && typeof changes[0].text === "string")
+            this.update(params.textDocument, changes[0].text);
           break;
+        }
 
         try {
-          this.update(params.textDocument, features.applyChanges(document.text, params.contentChanges || []));
+          this.update(params.textDocument, features.applyChanges(document.text, changes));
         } catch (error) {
           this.retire(document);
           this.documents.delete(document.uri);
@@ -521,7 +553,7 @@ class LanguageServer {
         for (const document of this.documents.values()) {
           this.retire(document);
           delete document.analysis;
-          document.timer = setTimeout(() => { void this.analysis(document); }, 150);
+          this.scheduleDiagnostics(document);
         }
         break;
       case "textDocument/didClose": {
@@ -530,10 +562,11 @@ class LanguageServer {
         if (document)
           this.retire(document);
         this.documents.delete(params.textDocument.uri);
+        this.desynchronized.delete(params.textDocument.uri);
         for (const open of this.documents.values()) {
           this.retire(open);
           delete open.analysis;
-          open.timer = setTimeout(() => { void this.analysis(open); }, 150);
+          this.scheduleDiagnostics(open);
         }
         this.notify("textDocument/publishDiagnostics", { uri: params.textDocument.uri, diagnostics: [] });
         break;
@@ -576,6 +609,7 @@ class LanguageServer {
     for (const document of this.documents.values())
       this.retire(document);
     this.documents.clear();
+    this.desynchronized.clear();
   }
 }
 

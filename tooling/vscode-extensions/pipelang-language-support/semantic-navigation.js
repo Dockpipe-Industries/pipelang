@@ -171,19 +171,20 @@ function signatureHelp(result, fileName, point) {
   return { signatures: [signature], activeSignature: 0, activeParameter };
 }
 
-function hierarchyItem(method, result) {
+function hierarchyItem(method, result, analysisUri) {
   return { name: method.name, kind: method.constructor ? 9 : 6, detail: method.owner,
     uri: pathToFileURL(method.range.file).toString(),
     range: { start: method.extent?.start || method.range.start, end: method.extent?.end || method.range.end },
-    selectionRange: { start: method.range.start, end: method.range.end }, data: { id: method.id, ids: methodAliases(result, method).map((item) => item.id) } };
+    selectionRange: { start: method.range.start, end: method.range.end },
+    data: { id: method.id, ids: methodAliases(result, method).map((item) => item.id), analysisUri } };
 }
 
-function prepareCallHierarchy(result, fileName, point) {
+function prepareCallHierarchy(result, fileName, point, analysisUri) {
   const method = methodAt(result, fileName, point);
-  return method ? [hierarchyItem(method, result)] : [];
+  return method ? [hierarchyItem(method, result, analysisUri)] : [];
 }
 
-function callHierarchy(result, item, incoming) {
+function callHierarchy(result, item, incoming, analysisUri) {
   const identities = item?.data?.ids || (item?.data?.id ? [item.data.id] : []);
   if (identities.length === 0)
     return [];
@@ -200,7 +201,7 @@ function callHierarchy(result, item, incoming) {
         continue;
 
       const key = method.source_id || method.id;
-      const group = grouped.get(key) || { [incoming ? "from" : "to"]: hierarchyItem(method, result), fromRanges: [] };
+      const group = grouped.get(key) || { [incoming ? "from" : "to"]: hierarchyItem(method, result, analysisUri), fromRanges: [] };
       const range = { start: call.range.start, end: call.range.end };
       if (!group.fromRanges.some((current) => JSON.stringify(current) === JSON.stringify(range)))
         group.fromRanges.push(range);

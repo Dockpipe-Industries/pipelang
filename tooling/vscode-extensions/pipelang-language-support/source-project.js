@@ -56,13 +56,21 @@ async function collectSources(document, roots, overlays = [], signal) {
       if (entry.isDirectory()) {
         await visit(fileName, depth + 1);
       } else if (entry.isFile() && path.extname(entry.name) === ".pipe") {
+        if (sources.has(fileName))
+          continue;
+
         const metadata = await fs.lstat(fileName);
         if (!metadata.isFile() || metadata.isSymbolicLink())
           throw new Error("PipeLang source must be a regular file");
-        if (metadata.size > MAX_SOURCE_BYTES - bytes)
-          throw new Error("PipeLang editor source byte limit exceeded");
 
-        await admit(fileName, live.has(fileName) ? live.get(fileName) : await readSource(fileName));
+        if (live.has(fileName)) {
+          await admit(fileName, live.get(fileName));
+        } else {
+          if (metadata.size > MAX_SOURCE_BYTES - bytes)
+            throw new Error("PipeLang editor source byte limit exceeded");
+
+          await admit(fileName, await readSource(fileName));
+        }
       }
     }
   }

@@ -45,7 +45,7 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
     if (item.type_definition)
       symbol.typeDefinition = locationFor(item.type_definition);
     if (item.definition)
-      symbol.definition = locationFor(item.definition);
+      symbol.definition = { ...locationFor(item.definition), kind: item.definition.kind };
     if (item.kind === "type-use")
       symbol.documentation = aliases.get(item.definition?.id);
     return symbol;
@@ -133,19 +133,24 @@ async function compile(document, settings, signal, execute = childProcess.execFi
   }
 
   // This graph contains only compiler-supplied module/import identities.
-  const closure = new Set([entry]);
-  const queue = [...closure];
-  for (let cursor = 0; cursor < queue.length; ++cursor) {
-    for (const fragment of byName.get(queue[cursor]) || []) {
-      for (const imported of fragment.imports) {
-        if (closure.has(imported))
-          continue;
-        closure.add(imported);
-        queue.push(imported);
+  function importClosure(roots) {
+    const closure = new Set(roots);
+    const queue = [...closure];
+    for (let cursor = 0; cursor < queue.length; ++cursor) {
+      for (const fragment of byName.get(queue[cursor]) || []) {
+        for (const imported of fragment.imports) {
+          if (closure.has(imported))
+            continue;
+
+          closure.add(imported);
+          queue.push(imported);
+        }
       }
     }
+    return closure;
   }
 
+  const closure = importClosure([entry]);
   const modules = allModules.filter((item) => closure.has(indexed.get(item.path)?.name))
     .map((item) => ({ ...item, name: indexed.get(item.path).name }));
   const analysis = { protocol: "pipelang.native-model-analysis.v1",
@@ -153,7 +158,9 @@ async function compile(document, settings, signal, execute = childProcess.execFi
   if (index.documentation_graph === DOCUMENTATION_PROTOCOL)
     analysis.include_documentation = true;
   const response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
-  return normalizeAnalysis(response, modules, document);
+  const result = normalizeAnalysis(response, modules, document);
+  result.uncheckedCallerModules = importClosure([...byName.keys()].filter((name) => !closure.has(name)));
+  return result;
 }
 
 module.exports = { compile, compilerRequest, normalizeAnalysis };

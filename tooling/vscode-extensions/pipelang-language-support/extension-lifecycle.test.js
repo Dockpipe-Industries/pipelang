@@ -5,7 +5,12 @@ const callbacks = new Map();
 const providers = new Map();
 const clients = [];
 const disposable = () => ({ dispose() {} });
-const event = (name) => (callback) => { callbacks.set(name, callback); return disposable(); };
+const event = (name) => (callback) => {
+  const existing = callbacks.get(name) || [];
+  callbacks.set(name, [...existing, callback]);
+  return disposable();
+};
+const emit = (name, ...arguments_) => callbacks.get(name).forEach((callback) => callback(...arguments_));
 class Value {
   constructor(...arguments_) { this.arguments = arguments_; }
 }
@@ -17,16 +22,19 @@ class MarkdownString {
 class FakeClient {
   constructor(settings) {
     this.settings = settings;
-    this.ready = Promise.resolve();
+    this.ready = (settings.sourceRoots[0] === "/tmp/second")
+      ? new Promise((resolve) => { this.finishStartup = resolve; }) : Promise.resolve();
     this.notifications = [];
     clients.push(this);
   }
-  notify(method, params) { this.notifications.push({ method, params }); }
+  notify(method, params) { this.notifications.push({ method, params }); return true; }
   async request() { return null; }
   dispose() { this.disposed = true; }
 }
 const uri = { scheme: "file", toString: () => "file:///tmp/Unsaved.pipe" };
 const document = { languageId: "pipelang", uri, fileName: "/tmp/Unsaved.pipe", version: 1, getText: () => "var value = 2;" };
+const otherUri = { scheme: "file", toString: () => "file:///tmp/second/Other.pipe" };
+const otherDocument = { ...document, uri: otherUri, fileName: "/tmp/second/Other.pipe" };
 const vscode = {
   Position: Value, Range: Value, Hover: Value, Location: Value, Diagnostic: Value, DiagnosticRelatedInformation: Value,
   CodeAction: Value, CodeActionKind: { RefactorRewrite: "refactor.rewrite" },
@@ -40,7 +48,9 @@ const vscode = {
   workspace: {
     isTrusted: false,
     textDocuments: [document],
-    getConfiguration: () => ({ get: (key, fallback) => key === "modelCompilerPath" ? "selected-modelc" : fallback }),
+    getConfiguration: (_section, resource) => ({ get: (key, fallback) =>
+      key === "sourceRoots" && resource ? [resource === otherUri ? "/tmp/second" : "/tmp/first"] : fallback }),
+    getWorkspaceFolder: (resource) => ({ uri: { toString: () => resource === otherUri ? "file:///tmp/second" : "file:///tmp/first" } }),
     onDidOpenTextDocument: event("open"), onDidChangeTextDocument: event("change"),
     onDidCloseTextDocument: event("close"), onDidSaveTextDocument: event("save"),
     onDidChangeConfiguration: event("configuration"), onDidGrantWorkspaceTrust: event("trust")
@@ -77,10 +87,11 @@ Module._load = originalLoad;
   await new Promise(setImmediate);
   assert.strictEqual(clients.length, 0, "Untrusted workspace spawned a compiler client");
   vscode.workspace.isTrusted = true;
-  callbacks.get("trust")();
+  emit("trust");
   await new Promise(setImmediate);
   assert.strictEqual(clients.length, 1);
   const client = clients[0];
+  assert.deepStrictEqual(client.settings.sourceRoots, ["/tmp/first"]);
   assert(client.notifications.some((item) => item.method === "textDocument/didOpen" && item.params.textDocument.text === document.getText()));
   const provider = providers.get("registerHoverProvider");
   let finish;
@@ -89,7 +100,7 @@ Module._load = originalLoad;
   await new Promise(setImmediate);
   ++document.version;
   const change = { range: { start: { line: 0, character: 12 }, end: { line: 0, character: 13 } }, text: "3" };
-  callbacks.get("change")({ document, contentChanges: [change] });
+  emit("change", { document, contentChanges: [change] });
   finish({ contents: { value: "int var" }, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } });
   assert.strictEqual(await hover, null, "Client published a stale version hover");
   const transmitted = client.notifications.find((item) => item.method === "textDocument/didChange");
@@ -122,6 +133,40 @@ Module._load = originalLoad;
   assert.strictEqual(signature.activeParameter, 1);
   assert.strictEqual(signature.signatures[0].arguments[1].value, "Adds two values");
   assert.strictEqual(signature.signatures[0].parameters[1].arguments[1].value, "The addend");
+  ++document.version;
+  document.getText = () => "x".repeat(1024 * 1024 + 1);
+  emit("change", { document, contentChanges: [] });
+  assert.strictEqual(client.notifications.at(-1).method, "textDocument/didClose");
+  assert.strictEqual(await provider.provideHover(document, { line: 0, character: 1 }), null);
+  ++document.version;
+  document.getText = () => "var value = 3;";
+  emit("change", { document, contentChanges: [] });
+  assert.strictEqual(client.notifications.at(-1).method, "textDocument/didOpen");
+  assert.strictEqual(client.notifications.at(-1).params.textDocument.text, document.getText());
+
+  vscode.workspace.textDocuments.push(otherDocument);
+  emit("open", otherDocument);
+  const otherClient = clients[1];
+  assert.deepStrictEqual(otherClient.settings.sourceRoots, ["/tmp/second"]);
+  otherClient.request = () => assert.fail("A stale position was sent after initialization");
+  const startupHover = provider.provideHover(otherDocument, { line: 0, character: 1 });
+  ++otherDocument.version;
+  emit("change", { document: otherDocument, contentChanges: [] });
+  otherClient.finishStartup();
+  assert.strictEqual(await startupHover, null);
+  assert.strictEqual(otherClient.notifications.at(-1).params.textDocument.version, otherDocument.version);
+
+  const peerUri = { scheme: "file", toString: () => "file:///tmp/first/Peer.pipe" };
+  const peer = { ...document, uri: peerUri, version: 1 };
+  vscode.workspace.textDocuments.push(peer);
+  emit("open", peer);
+  client.request = () => new Promise((resolve) => { finish = resolve; });
+  const renameProvider = providers.get("registerRenameProvider");
+  const staleRename = renameProvider.provideRenameEdits(document, { line: 0, character: 4 }, "renamed");
+  await new Promise(setImmediate);
+  ++peer.version;
+  finish({ documentChanges: [{ textDocument: { uri: peerUri.toString(), version: 1 }, edits: [] }] });
+  assert.strictEqual(await staleRename, null);
   for (const subscription of context.subscriptions) subscription.dispose();
   assert(client.disposed);
   console.log("PipeLang extension trust, lifecycle, incremental forwarding, stale hover and literal type presentation passed");

@@ -82,6 +82,7 @@ public Class Utility {
     /// <summary>Combines two strings</summary>
     public static pure string Add(string first, string second) => first + second;
 }
+/// <summary>Base for measurements</summary>
 public Class Parent {
     /// <summary>Measures the supplied value</summary>
     public pure int Measure(int input) => input;
@@ -98,6 +99,7 @@ import Shared;
 ${testingImport}public model Class App {
     /// <summary>Returns the original item</summary>
     private pure T Echo<T>(T item) { var local = item; return local; }
+    public pure int ReadParent(Parent receiver) => receiver.Measure(1);
 ${testingMethod}    public int Run(int input) {
         var unicode = "café 😀"; var count = Echo<int>(Utility.Read() + input);
         var label = Echo<string>("text");
@@ -188,6 +190,11 @@ public Class AsyncApp {
     assert.strictEqual(methodReferences.length, 2, JSON.stringify(methodReferences));
     const methodRename = await call("textDocument/rename", { ...sourceMethod, newName: "Fetch" });
     assert.strictEqual(methodRename.documentChanges.length, 2, JSON.stringify(methodRename));
+    assert.strictEqual(await call("textDocument/prepareRename", params("Utility.Read()", "Utility.Read".length)), null);
+    const baseType = await call("textDocument/hover", params("Parent receiver"));
+    assert.deepStrictEqual(baseType.contents, { kind: "markdown", value: [
+      "```pipelang", "Class Shared.Parent", "```", "", "Base for measurements"
+    ].join("\n") });
     const referenceTarget = point(library, "Class Parent", "Class ".length);
     const referenceLink = `**See also** — [Parent](${libraryUri}#L${referenceTarget.line + 1},${referenceTarget.character + 1})`;
     const signature = await call("textDocument/signatureHelp", params("Utility.Add(1, input)", "Utility.Add(1,".length));
@@ -273,6 +280,10 @@ public Class AsyncApp {
       "", "**Returns** — The integer sum", "", referenceLink
     ].join("\n") });
     send("textDocument/didOpen", { textDocument: { uri: libraryUri, version: 1, text: library } });
+    const callerWhenTargetIsOpen = await call("callHierarchy/incomingCalls", { item: hierarchy[0] });
+    assert(callerWhenTargetIsOpen.some((item) => item.from.name === "Run"));
+    const libraryRead = { textDocument: { uri: libraryUri }, position: point(library, "Read()") };
+    assert.strictEqual(await call("textDocument/rename", { ...libraryRead, newName: "Fetch" }), null);
     const declaration = await call("textDocument/hover", {
       textDocument: { uri: libraryUri }, position: point(library, "Add(int")
     });

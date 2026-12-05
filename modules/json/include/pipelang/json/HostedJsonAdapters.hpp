@@ -100,6 +100,21 @@ private:
             reader_.close(integer(0));
             return Response::Success(HostedValue{});
         }
+        if (signature == "RenderValue(PipeLang.Json.JsonNode,PipeLang.Json.JsonRenderOptions,CancellationToken)") {
+            const auto& options = value(1);
+            const auto maximum = options.field("maximumBytes").integer();
+            const auto depth = options.field("initialDepth").integer();
+            if (maximum <= 0 || maximum > static_cast<std::int64_t>(Reader::maximumFragmentBytes) ||
+                depth < 0 || depth > static_cast<std::int64_t>(Reader::maximumRenderInitialDepth))
+                throw ReadFailure("json.render.options");
+            const auto layout = options.field("layout").ordinal();
+            const auto& token = std::get<CancellationToken>(arguments[2]);
+            const auto bytes = reader_.renderOwned(handle(), {
+                static_cast<std::size_t>(maximum), static_cast<RenderLayout>(layout),
+                options.field("ascii").boolean(), static_cast<std::size_t>(depth)
+            }, [&] { return token.is_cancelled(); });
+            return Response::Success(HostedValue::fromBytes(bytes));
+        }
         if (signature == "InputLength(int)")
             return Response::Success(reader_.inputLength(integer(0)));
         if (signature == "InputSlice(int,int,int)")

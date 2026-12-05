@@ -8,6 +8,7 @@
 #include "NativeConcurrentDictionaries.hpp"
 #include "NativeConcurrentSequences.hpp"
 #include "NativeHostedConstruction.hpp"
+#include "NativeJsonServices.hpp"
 #include "NativeTextPool.hpp"
 #include "native_host_projection.hpp"
 
@@ -551,16 +552,23 @@ PendingHostCall decodeHostCall(BoundServices services, const NativeLists& lists,
     const auto bindings = services.current();
     const auto slot = static_cast<std::uint32_t>(service);
     const auto generation = static_cast<std::uint32_t>(service >> 32);
-    if (slot == 0 || slot > bindings.size() || arguments.size() > maximumArguments)
-        throw ExecutionFailure("native host call has an invalid service handle or argument count");
-    const auto& binding = bindings[slot - 1];
-    if (binding.generation != generation || !binding.service)
+    if (arguments.size() > maximumArguments)
+        throw ExecutionFailure("native host call has an invalid argument count");
+
+    const HostServiceBinding* binding = nullptr;
+    if (NativeJsonServices::ownsHandle(service)) {
+        if (services.json)
+            binding = std::as_const(*services.json).find(service);
+    } else if (slot != 0 && slot <= bindings.size()) {
+        binding = &bindings[slot - 1];
+    }
+    if (!binding || binding->generation != generation || !binding->service)
         throw ExecutionFailure("native hosted port has closed");
-    auto bound = binding.service;
+    auto bound = binding->service;
     if (bound->interfaceName() != interfaceName)
         throw ExecutionFailure("native host call service type does not match the checked interface");
 
-    PendingHostCall call{std::move(bound), binding.use, signature, {}, expected};
+    PendingHostCall call{std::move(bound), binding->use, signature, {}, expected};
     call.arguments.reserve(arguments.size());
     HostedProjection projection(lists);
     for (const auto& argument : arguments) {
@@ -739,6 +747,8 @@ model::Coroutine<model::Result<void>> runNative(
     CleanupStack cleanup(scope, budget, cancellation);
     NativeLists lists;
     NativeReceivers receivers;
+    NativeJsonServices jsonServices;
+    services.json = &jsonServices;
     auto* graph = receiverStorage ? receiverStorage->graphReceivers() : nullptr;
     const auto preparePublication = [&] {
         if (graph)
@@ -3344,6 +3354,29 @@ extern "C" std::int32_t pipelang_native_v19_hosted_validate_fixed_array(void* op
 {
     return withHostedConstructionValues(opaque, [&](const NativeLists& lists) {
         lists.validateFixedArray(*shape, value);
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_json_service(void* opaque, std::int32_t operation,
+    std::uint64_t handle, std::int64_t maximumBytes, std::uint64_t* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto& services = *frame.services.json;
+        switch (static_cast<JsonServiceOperation>(operation)) {
+        case JsonServiceOperation::CreateReader:
+            *output = services.createReader();
+            return;
+        case JsonServiceOperation::CreateValueOutput:
+            *output = services.createValueOutput(handle, maximumBytes);
+            return;
+        case JsonServiceOperation::ReleaseReader:
+            services.release(handle, true);
+            return;
+        case JsonServiceOperation::ReleaseValueOutput:
+            services.release(handle, false);
+            return;
+        }
+        throw ExecutionFailure("invalid native JSON service operation");
     });
 }
 

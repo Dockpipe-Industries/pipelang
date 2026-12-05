@@ -186,6 +186,13 @@ struct NativeDependencyCall {
     bool nonblocking;
 };
 
+struct JsonServiceCall {
+    native_app_v19::JsonServiceOperation operation;
+    std::optional<Register> result;
+    Operand handle;
+    Operand maximumBytes;
+};
+
 struct FileReadCall {
     Register result;
     NativeType resultType;
@@ -574,7 +581,7 @@ struct Instruction {
                  ConstructResult, ReadResult, EraseResult, ValidateConstructedValue, CollectionCall, ArrayCall, ArrayLiteral,
                  CheckedInteger, UInt32Compute,
                  FloatingCompute, FloatingCall, ByteLength, ByteCall, NativeDependencyCall,
-                 FileReadCall, FileWriteCall, WorkspaceCall, ProcessCall, TcpCall, BudgetStep,
+                 JsonServiceCall, FileReadCall, FileWriteCall, WorkspaceCall, ProcessCall, TcpCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
                  BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,

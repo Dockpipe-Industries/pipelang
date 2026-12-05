@@ -700,6 +700,17 @@ std::size_t Reader::render(NodeHandle source, RenderOptions options, const JsonB
     return renderer.finish();
 }
 
+std::vector<std::uint8_t> Reader::renderOwned(NodeHandle source, RenderOptions options,
+    const std::function<bool()>& cancelled) const {
+    if (options.maximumBytes > maximumFragmentBytes)
+        refuse("json.render.options");
+    std::vector<std::uint8_t> rendered;
+    render(source, options, [&](std::span<const std::uint8_t> part) {
+        rendered.insert(rendered.end(), part.begin(), part.end());
+    }, cancelled);
+    return rendered;
+}
+
 Kind Reader::kind(NodeHandle node) const {
     return state_->node(node).kind;
 }

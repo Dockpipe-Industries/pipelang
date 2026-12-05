@@ -5,7 +5,12 @@ if(NOT json_header_sha256 STREQUAL "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa
     message(FATAL_ERROR "Pinned nlohmann/json.hpp checksum mismatch")
 endif()
 
-add_library(pipelang_json_reader STATIC src/Reader.cpp src/DocumentWriter.cpp)
+add_library(pipelang_json_objects OBJECT src/Reader.cpp src/DocumentWriter.cpp)
+set_target_properties(pipelang_json_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(pipelang_json_objects PRIVATE cxx_std_20)
+target_include_directories(pipelang_json_objects PRIVATE include "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party")
+
+add_library(pipelang_json_reader STATIC $<TARGET_OBJECTS:pipelang_json_objects>)
 add_library(PipeLang::JsonReader ALIAS pipelang_json_reader)
 set_target_properties(pipelang_json_reader PROPERTIES
     EXPORT_NAME JsonReader
@@ -13,8 +18,7 @@ set_target_properties(pipelang_json_reader PROPERTIES
 target_compile_features(pipelang_json_reader PUBLIC cxx_std_20)
 target_include_directories(pipelang_json_reader
     PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-           "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-    PRIVATE "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/third_party")
+           "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 install(TARGETS pipelang_json_reader EXPORT PipeLangModelTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

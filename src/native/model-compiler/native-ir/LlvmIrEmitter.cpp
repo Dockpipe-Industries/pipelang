@@ -2465,6 +2465,21 @@ private:
         output_ << '\n';
     }
 
+    void emitInstruction(const JsonServiceCall& call, std::size_t offset)
+    {
+        const auto status = runtimeCalls_++;
+        output_ << "  %status" << status << " = call i32 @pipelang_native_v19_json_service(ptr %runtime, i32 "
+                << static_cast<std::int32_t>(call.operation) << ", i64 " << operandName(call.handle)
+                << ", i64 " << operandName(call.maximumBytes)
+                << (call.result ? ", ptr %runtimeInteger)" : ", ptr null)");
+        checkRuntimeStatus(status, offset);
+        if (call.result) {
+            output_ << "  " << registerName(*call.result) << " = load i64, ptr %runtimeInteger";
+            location(offset);
+            output_ << '\n';
+        }
+    }
+
     void emitInstruction(const FileReadCall& call, std::size_t offset)
     {
         const auto status = runtimeCalls_++;
@@ -3602,6 +3617,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_validate_constructed_value(ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_validate_hosted_value(ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_require_result_interface(ptr, i64)\n"
+               << "declare i32 @pipelang_native_v19_json_service(ptr, i32, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_require_result_interface(ptr, i64)\n"
                << "declare i32 @pipelang_native_v19_host_call(ptr, i64, ptr, ptr, ptr, i64, ptr, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_host_call_with_reusable_bytes(ptr, i64, ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n"

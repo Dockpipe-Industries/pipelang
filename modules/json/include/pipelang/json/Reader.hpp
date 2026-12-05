@@ -101,6 +101,9 @@ public:
     std::size_t render(NodeHandle source, RenderOptions options, const JsonByteSink& sink,
                        const std::function<bool()>& cancelled = {}) const;
 
+    std::vector<std::uint8_t> renderOwned(NodeHandle source, RenderOptions options,
+        const std::function<bool()>& cancelled = {}) const;
+
     Kind kind(NodeHandle node) const;
     std::int64_t count(NodeHandle node) const;
     NodeHandle at(NodeHandle node, std::int64_t index) const;

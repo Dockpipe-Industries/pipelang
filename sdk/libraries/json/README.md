@@ -38,7 +38,10 @@ try {
 }
 ```
 
-Each runtime invocation owns at most 32 reader and output services in total.
+Each runtime invocation owns at most 32 live reader and output services in
+total. It can allocate up to 1,048,575 service handles over its lifetime.
+Exhausting that limit leaves other invocations able to allocate their own
+services. Released handles stay invalid when a slot is reused.
 Use a fresh output for every encode. It is a single-use staging writer with
 an inclusive limit of 1 MiB. `Finish` returns owned bytes after a successful
 write. Release the output to discard any staging state after success, failure

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <limits>
 #include <utility>
 
 namespace pipelang::native_app_v19 {
@@ -14,17 +13,26 @@ namespace {
 using json::hosted::HostedDocumentValueOutput;
 using json::hosted::HostedJsonReader;
 
-constexpr std::uint32_t jsonSlot = std::uint32_t{1} << 31;
-std::atomic<std::uint32_t> nextGeneration{1};
+// Bit 31 separates JSON handles from hosted ports. The remaining bits
+// carry a five-bit slot and a 58-bit identity.
+constexpr std::uint64_t jsonSlot = std::uint64_t{1} << 31;
+constexpr unsigned slotBits = 5;
+constexpr unsigned lowIdentityBits = 31 - slotBits;
+constexpr unsigned generationBits = 20;
+constexpr auto slotMask = (std::uint64_t{1} << slotBits) - 1;
+constexpr auto lowIdentityMask = (std::uint64_t{1} << lowIdentityBits) - 1;
+constexpr auto maximumGeneration = (std::uint32_t{1} << generationBits) - 1;
+constexpr auto maximumInvocation = (std::uint64_t{1} << (32 + lowIdentityBits - generationBits)) - 1;
+std::atomic<std::uint64_t> nextInvocation{1};
 
-std::uint32_t allocateGeneration()
+std::uint64_t allocateInvocation()
 {
-    auto generation = nextGeneration.load(std::memory_order_relaxed);
-    while (generation != std::numeric_limits<std::uint32_t>::max()) {
-        if (nextGeneration.compare_exchange_weak(generation, generation + 1, std::memory_order_relaxed))
-            return generation;
+    auto invocation = nextInvocation.load(std::memory_order_relaxed);
+    while (invocation <= maximumInvocation) {
+        if (nextInvocation.compare_exchange_weak(invocation, invocation + 1, std::memory_order_relaxed))
+            return invocation;
     }
-    throw model::ExecutionFailure("json.service.generation_limit");
+    throw model::ExecutionFailure("json.service.invocation_limit");
 }
 
 }
@@ -39,14 +47,11 @@ const HostServiceBinding* NativeJsonServices::find(std::uint64_t handle) const n
     if (!ownsHandle(handle))
         return nullptr;
 
-    const auto slot = static_cast<std::uint32_t>(handle) & ~jsonSlot;
-    if (slot == 0 || slot > slots_.size())
+    const auto slot = handle & slotMask;
+    const auto& entry = slots_[slot];
+    if (!entry.binding.service || entry.handle != handle)
         return nullptr;
-
-    const auto& binding = slots_[slot - 1];
-    if (!binding.service || binding.generation != static_cast<std::uint32_t>(handle >> 32))
-        return nullptr;
-    return &binding;
+    return &entry.binding;
 }
 
 HostServiceBinding* NativeJsonServices::find(std::uint64_t handle) noexcept
@@ -56,14 +61,23 @@ HostServiceBinding* NativeJsonServices::find(std::uint64_t handle) noexcept
 
 std::uint64_t NativeJsonServices::retain(std::shared_ptr<HostedService> service)
 {
-    const auto available = std::ranges::find_if(slots_, [](const auto& slot) { return !slot.service; });
+    const auto available = std::ranges::find_if(slots_, [](const Slot& slot) { return !slot.binding.service; });
     if (available == slots_.end())
         throw model::ExecutionFailure("json.service.limit");
 
-    const auto generation = allocateGeneration();
-    const auto slot = static_cast<std::uint32_t>(available - slots_.begin()) + 1;
-    *available = {std::move(service), generation, {}};
-    return (std::uint64_t{generation} << 32) | jsonSlot | slot;
+    if (generation_ == maximumGeneration)
+        throw model::ExecutionFailure("json.service.generation_limit");
+    if (invocation_ == 0)
+        invocation_ = allocateInvocation();
+
+    ++generation_;
+    const auto identity = (invocation_ << generationBits) | generation_;
+    const auto high = identity >> lowIdentityBits;
+    const auto low = (identity & lowIdentityMask) << slotBits;
+    const auto slot = static_cast<std::uint64_t>(available - slots_.begin());
+    const auto handle = (high << 32) | jsonSlot | low | slot;
+    *available = {{std::move(service), static_cast<std::uint32_t>(high), {}}, handle};
+    return handle;
 }
 
 std::uint64_t NativeJsonServices::createReader()

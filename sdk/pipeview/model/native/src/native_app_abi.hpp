@@ -57,6 +57,8 @@ struct ByteView {
 };
 static_assert(sizeof(void*) == 8 && sizeof(ByteView) == 24);
 
+enum class WorkspaceOperation : std::int32_t { Create, CreateDirectory, Dispose };
+
 enum class ByteOperation : std::int32_t { FromUtf8, At, Slice, IndexOf, DecodeUtf8, Append, Add };
 
 struct HostArgument {

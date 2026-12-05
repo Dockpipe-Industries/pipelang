@@ -471,6 +471,11 @@ private:
             output_ << "  %filePath = alloca %pipe.text\n"
                        "  %fileResult = alloca [" << scratch.fileResultWords << " x i64], align 8\n";
         }
+        if (scratch.workspaceResultWords != 0) {
+            output_ << "  %workspacePath = alloca %pipe.text\n"
+                       "  %workspaceChild = alloca %pipe.text\n"
+                       "  %workspaceResult = alloca [" << scratch.workspaceResultWords << " x i64], align 8\n";
+        }
         if (scratch.processResultWords != 0) {
             output_ << "  %processExecutable = alloca %pipe.text\n"
                        "  %processDirectory = alloca %pipe.text\n"
@@ -2459,6 +2464,33 @@ private:
         output_ << '\n';
     }
 
+    void emitInstruction(const WorkspaceCall& call, std::size_t offset)
+    {
+        using native_app_v19::WorkspaceOperation;
+        const auto& arguments = call.arguments;
+        const auto status = runtimeCalls_++;
+        output_ << "  store %pipe.text " << operandName(arguments[0]) << ", ptr %workspacePath\n";
+
+        std::string_view child = "null";
+        std::string cancellation = "null";
+        if (call.operation == WorkspaceOperation::CreateDirectory) {
+            child = "%workspaceChild";
+            output_ << "  store %pipe.text " << operandName(arguments[1]) << ", ptr " << child << '\n';
+            cancellation = operandName(arguments[2]);
+        } else if (call.operation == WorkspaceOperation::Create) {
+            cancellation = operandName(arguments[1]);
+        }
+
+        output_ << "  %status" << status << " = call i32 @pipelang_native_v19_workspace(ptr %runtime, i32 "
+                << static_cast<std::int32_t>(call.operation) << ", ptr %workspacePath, ptr " << child
+                << ", ptr " << cancellation << ", ptr %workspaceResult)";
+        checkRuntimeStatus(status, offset);
+        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+                << ", ptr %workspaceResult";
+        location(offset);
+        output_ << '\n';
+    }
+
     void emitInstruction(const ProcessCall& call, std::size_t offset)
     {
         const auto& arguments = call.arguments;
@@ -3526,6 +3558,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_hosted_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_write_atomic(ptr, ptr, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_workspace(ptr, i32, ptr, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_run(ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_initialization_bytes(ptr, i32, ptr, ptr, i64, i64, ptr)\n"

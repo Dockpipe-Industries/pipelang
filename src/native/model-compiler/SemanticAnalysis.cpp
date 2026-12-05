@@ -58,6 +58,8 @@ public:
             }
 
             for (const auto& method : declaration.methods) {
+                if (!method.sourceInterfaceOwner.empty() && method.sourceInterfaceOwner != declaration.name)
+                    continue;
                 const auto info = methods_.find(method.identity);
                 if (info == methods_.end())
                     continue;
@@ -197,7 +199,9 @@ private:
     }
 
     void indexDeclarations(const Program& program) {
+        std::map<std::string, const Declaration*> declarations;
         for (const auto& declaration : program.declarations) {
+            declarations.emplace(declaration.name, &declaration);
             if (!declaration.generatedJsonImports.empty())
                 continue;
             const auto anchor = typeAnchors_.find(
@@ -211,10 +215,14 @@ private:
             if (!selectSource(declaration))
                 continue;
 
-            const auto& frame = sourceTokens_.at({declaration.module, declaration.originPath});
             for (const auto& method : declaration.methods) {
                 if (method.endOffset == 0)
                     continue;
+                const auto& authored = method.sourceInterfaceOwner.empty()
+                    ? declaration : *declarations.at(method.sourceInterfaceOwner);
+                if (!selectSource(authored))
+                    continue;
+                const auto& frame = sourceTokens_.at({authored.module, authored.originPath});
 
                 const auto* token = tokenAt(method.nameOffset);
                 if (!token || token->kind != "identifier")

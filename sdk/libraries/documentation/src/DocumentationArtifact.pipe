@@ -10,11 +10,22 @@ public Class DocumentationArtifact {
     }
 
     public Result<DocumentationSnapshot,string> Read(ByteBuffer artifact, CancellationToken token) {
+        List<ByteBuffer> chunks = List<ByteBuffer>.Empty();
+        chunks.Add(artifact);
+        return ReadChunks(chunks, new JsonReadLimits {}, token);
+    }
+
+    public Result<DocumentationSnapshot,string> ReadChunks(List<ByteBuffer> chunks, JsonReadLimits limits,
+                                                           CancellationToken token) {
         if (token.IsCancellationRequested)
             return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
-        int document = try reader.BeginDocument(new JsonReadLimits {});
+        int document = try reader.BeginDocument(limits);
         try {
-            try reader.AppendDocument(document, artifact);
+            foreach (ByteBuffer chunk in chunks) {
+                if (token.IsCancellationRequested)
+                    return Result<DocumentationSnapshot,string>.Cancelled("documentation.cancelled");
+                try reader.AppendDocument(document, chunk);
+            }
             JsonNode root = try reader.CompleteDocument(document, token);
             if (try Text(root, "protocol") != "pipelang.documentation-graph.v1")
                 return Result<DocumentationSnapshot,string>.Failure("documentation.incompatible_version");
@@ -97,6 +108,8 @@ public Class DocumentationArtifact {
         if (try reader.Kind(value) != JsonKind.String)
             return Result<string,string>.Failure("documentation.expected_string:" + name);
         int size = try reader.ScalarLength(value);
+        if (size > 1048576)
+            return Result<string,string>.Failure("documentation.string_limit");
         ByteBuffer bytes = try reader.ScalarSlice(value, 0, size);
         return Result<string,string>.Success(bytes.DecodeUtf8());
     }

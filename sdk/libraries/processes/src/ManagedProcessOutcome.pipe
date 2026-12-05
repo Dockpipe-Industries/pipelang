@@ -3,5 +3,5 @@ module PipeLang.Processes;
 
 public Enum ManagedProcessOutcome {
     Started, Ready, Stopped, Exited, Signalled, TimedOut, OutputLimit, Cancelled,
-    InvalidRequest, LaunchFailed, Failed, Unsupported
+    InvalidRequest, LaunchFailed, Failed, Unsupported, ReapDeferred
 }

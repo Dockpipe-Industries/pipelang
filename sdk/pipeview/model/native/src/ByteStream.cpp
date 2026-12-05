@@ -45,7 +45,7 @@ void waitToRetry(const ByteStreamContext& context)
 
 ByteStreamError ByteStreamContext::interruption() const noexcept
 {
-    if (cancellation.is_cancelled())
+    if (cancellation.is_cancelled() || (cancellationProbe && cancellationProbe(cancellationContext)))
         return ByteStreamError::Cancelled;
     if (Clock::now() >= deadline)
         return ByteStreamError::TimedOut;

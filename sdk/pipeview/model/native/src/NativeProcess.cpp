@@ -204,6 +204,11 @@ class Child {
 public:
     enum class SignalFailure { WaitOnly, Retain, RetryInBackground };
 
+    struct FinishResult {
+        int error = 0;
+        bool reapDeferred = false;
+    };
+
     Child(NativeProcessReaper& reaper, NativeProcessReaper::Owner owner)
         : reaper_(reaper), slot_(reaper_.claim(owner)) {}
     Child(const Child&) = delete;
@@ -247,18 +252,19 @@ public:
 
     // Keep the leader waitable until after signalling so its numeric PID
     // cannot be reused for an unrelated process group.
-    int finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr,
+    FinishResult finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr,
                SignalFailure onSignalFailure = SignalFailure::WaitOnly) noexcept
     {
         if (pid_ < 0)
-            return 0;
+            return {};
 
         const auto signalErrors = killOwnedProcess(pid_);
         const int signalError = signalErrors.first();
         if (signalError && onSignalFailure != SignalFailure::WaitOnly) {
-            if (onSignalFailure == SignalFailure::RetryInBackground)
+            const bool handoff = onSignalFailure == SignalFailure::RetryInBackground;
+            if (handoff)
                 defer(true);
-            return signalError;
+            return {signalError, handoff};
         }
 
         const auto deadline = Clock::now() + limit;
@@ -267,7 +273,7 @@ public:
             const auto wait = tryReapProcess(pid_, status);
             if (wait.finished) {
                 pid_ = -1;
-                return signalError ? signalError : wait.error;
+                return {signalError ? signalError : wait.error};
             }
             waitError = wait.error;
             if (signalErrors.child || waitError || Clock::now() >= deadline)
@@ -277,9 +283,8 @@ public:
 
         defer(false);
 
-        if (signalError)
-            return signalError;
-        return waitError ? waitError : ETIMEDOUT;
+        const int error = waitError ? waitError : ETIMEDOUT;
+        return {signalError ? signalError : error, true};
     }
 
 private:
@@ -378,7 +383,7 @@ ProcessResult monitor(Child& child, CapturePipe& output, CapturePipe& diagnostic
         }
     }
 
-    result.cleanupError = child.finish();
+    result.cleanupError = child.finish().error;
     const int stdoutError = output.drainQueued(result.standardOutput, stdoutLimit);
     const int stderrError = diagnostic.drainQueued(result.standardError, stderrLimit);
     if (result.cleanupError == 0)
@@ -775,12 +780,12 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
         }
     }
     int status = 0;
-    const int finishError = process.child.finish(std::chrono::milliseconds(reapMilliseconds), &status,
-                                                 Child::SignalFailure::Retain);
+    const auto finished = process.child.finish(std::chrono::milliseconds(reapMilliseconds), &status,
+                                               Child::SignalFailure::Retain);
     if (process.child.ownsPid()) {
         // Retain the unreaped leader and its group identity for a subsequent Stop.
         result.outcome = ManagedOutcome::Failed;
-        result.cleanupError = finishError;
+        result.cleanupError = finished.error;
         const int drainError = process.diagnostic.collectQueued(process.stderrCapture, process.stderrLimit);
         if (process.drainError == 0)
             process.drainError = drainError;
@@ -794,11 +799,13 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
     }
 
     if (result.cleanupError == 0)
-        result.cleanupError = finishError;
-    if (finishError == 0 && observed.si_pid != 0) {
+        result.cleanupError = finished.error;
+    if (finished.reapDeferred) {
+        result.outcome = ManagedOutcome::ReapDeferred;
+    } else if (finished.error == 0 && observed.si_pid != 0) {
         result.exitCode = observed.si_code == CLD_EXITED ? observed.si_status : 0;
         result.signal = observed.si_code == CLD_EXITED ? 0 : observed.si_status;
-    } else if (finishError == 0) {
+    } else if (finished.error == 0) {
         result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
         result.signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
     }

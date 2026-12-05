@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "ManagedProcessOutcome.pipe",
-      "sha256": "3d052511a666a12a9296a46bc2c7bf48fd77a7c8d7d74c899101caac54a32295"
+      "sha256": "5319cee8a5ae55c8e6f144c44bbdda65e9da16619c73c054f7c3770615bdb50a"
     },
     {
       "path": "ManagedProcessResult.pipe",

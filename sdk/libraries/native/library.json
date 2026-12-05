@@ -1,0 +1,16 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Native",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "NativeError.pipe",
+      "sha256": "060b9697149da7d48c2bfd517023f8fadd88f190b532b67b22089e5c58e1f678"
+    },
+    {
+      "path": "NativePacket.pipe",
+      "sha256": "21de3a3712da30634d6bd22e3e7bda5757377ed2452d774b2038d9544ba9ce36"
+    }
+  ]
+}

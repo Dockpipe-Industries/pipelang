@@ -25,15 +25,29 @@ namespace {
 std::atomic<bool> denyProcessSignals = false;
 std::atomic<unsigned> deniedKillAttempts = 0;
 bool delayTermination = false;
+bool denyGracefulTermination = false;
+std::atomic<pid_t> holdChildWait = 0;
 std::chrono::steady_clock::time_point terminationSent;
 }
 
 extern "C" int __real_kill(pid_t pid, int signal);
+extern "C" pid_t __real_waitpid(pid_t pid, int* status, int options);
+
+extern "C" pid_t __wrap_waitpid(pid_t pid, int* status, int options)
+{
+    if ((options & WNOHANG) && pid == holdChildWait)
+        return 0;
+    return __real_waitpid(pid, status, options);
+}
 
 extern "C" int __wrap_kill(pid_t pid, int signal)
 {
     if (signal == SIGKILL && denyProcessSignals) {
         ++deniedKillAttempts;
+        errno = EPERM;
+        return -1;
+    }
+    if (signal == SIGTERM && denyGracefulTermination) {
         errno = EPERM;
         return -1;
     }
@@ -330,6 +344,44 @@ void checkManagedOwnership(std::string_view executable, const std::string& cwd)
     waitForManagedReaper(abandonedPid);
 }
 
+void checkDeferredManagedCleanup(std::string_view executable, const std::string& cwd)
+{
+    const std::array<std::string_view, 1> arguments{"managed-signal-denied"};
+    ManagedProcesses owner;
+    const auto launched = owner.start(executable, arguments, cwd, {}, 32, {});
+    const auto readiness = owner.readReady(launched.handle, 4096, 2000, {});
+    check(readiness.outcome == ManagedProcessOutcome::Ready, "deferred reap fixture did not report its PID");
+    const auto pid = static_cast<pid_t>(std::stoi(readiness.line));
+    holdChildWait = pid;
+    denyGracefulTermination = true;
+    const auto result = owner.stop(launched.handle, 10, 10);
+    denyGracefulTermination = false;
+    check(result.outcome == ManagedProcessOutcome::ReapDeferred && result.cleanupError == EPERM,
+          "an earlier signal failure obscured the deferred reap");
+    check(owner.stop(launched.handle, 0, 500).outcome == ManagedProcessOutcome::InvalidRequest,
+          "a handle remained callable after its wait was handed off");
+    holdChildWait = 0;
+    waitForManagedReaper(pid);
+
+    pid_t naturallyExitingPid = 0;
+    {
+        ManagedProcesses abandoned;
+        const auto child = abandoned.start(executable, arguments, cwd, {}, 32, {});
+        const auto ready = abandoned.readReady(child.handle, 4096, 2000, {});
+        check(ready.outcome == ManagedProcessOutcome::Ready, "refused teardown fixture did not report its PID");
+        naturallyExitingPid = static_cast<pid_t>(std::stoi(ready.line));
+        denyProcessSignals = true;
+    }
+
+    const auto release = fs::path(cwd) / "release-child";
+    const int descriptor = ::open(release.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC | O_EXCL, 0600);
+    check(descriptor >= 0, "could not release the child while signals were still denied");
+    ::close(descriptor);
+    waitForManagedReaper(naturallyExitingPid);
+    denyProcessSignals = false;
+    fs::remove(release);
+}
+
 void checkManagedQuota(std::string_view executable, const std::string& cwd)
 {
     const std::array<std::string_view, 1> arguments{"descriptors"};
@@ -367,6 +419,7 @@ void verify(std::string_view executable)
     checkPartialLaunch(executable, cwd);
     checkDeniedSignal(executable, cwd);
     checkManagedOwnership(executable, cwd);
+    checkDeferredManagedCleanup(executable, cwd);
     checkManagedQuota(executable, cwd);
     checkQueuedReadinessAfterExit(executable, cwd);
     const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});

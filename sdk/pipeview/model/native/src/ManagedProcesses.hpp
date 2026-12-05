@@ -9,7 +9,7 @@ namespace pipelang::native_app_v19 {
 
 enum class ManagedProcessOutcome : std::int64_t {
     Started, Ready, Stopped, Exited, Signalled, TimedOut, OutputLimit, Cancelled,
-    InvalidRequest, LaunchFailed, Failed, Unsupported
+    InvalidRequest, LaunchFailed, Failed, Unsupported, ReapDeferred
 };
 
 struct ManagedProcessResult {

@@ -119,20 +119,22 @@ return ReportResults(ready, stopped);
   or pipe error separately from the readiness result. If SIGKILL is refused,
   `Stop` returns `Failed` with the signal error in `cleanupError`. The frame
   retains the handle and can retry `Stop`. Frame teardown also attempts
-  termination again. When reaping must be deferred, the runtime retains wait
-  ownership and reports the error.
+  termination again. `ReapDeferred` means the reaper owns the unfinished wait
+  and the handle has been consumed. The first cleanup error is still reported,
+  and exit status is available only after a completed wait.
 
 Every started handle belongs to the native frame that launched it. Synchronous
 helpers in that frame can use it. A different invocation rejects the handle.
-A `Stopped` outcome invalidates it. Call `Stop` in `finally` and keep its
+A `Stopped` or `ReapDeferred` outcome invalidates it. Call `Stop` in `finally` and keep its
 result alongside the primary outcome. A frame that unwinds with outstanding handles
 closes their streams and attempts SIGKILL. If signaling is refused during
-teardown, the shared reaper keeps the managed slot and retries SIGKILL before
-reaping the leader. If the OS continues to refuse signaling, the slot remains
-occupied so the reaper can retain ownership of the process group. Descendants
-that leave the process group may outlive the managed child, as with
-`Process.Run`. Other direct native platforms report `Unsupported` for the
-managed operations.
+teardown, the shared reaper retries SIGKILL for up to one second. After that
+window, it gives up group signaling permanently and waits only for the direct
+child to exit. An exited child is then reaped and releases the slot even if
+signaling was refused. The reaper issues no further group signals after giving
+up the leader's PID. Descendants may outlive the managed child if the OS
+continues to refuse termination or if they leave the process group. Other
+direct native platforms report `Unsupported` for the managed operations.
 
 The independent Linux proof uses two fixture services and a small native HTTP
 request fixture. The DockPipe MCP acceptance migration depends on the

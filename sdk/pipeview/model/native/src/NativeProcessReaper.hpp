@@ -89,16 +89,22 @@ public:
     {
         {
             const std::lock_guard lock(mutex_);
-            children_[slot] = {pid, terminationRefused && slot >= blockingSlots};
+            auto& child = children_[slot];
+            child.pid = pid;
+            if (terminationRefused && slot >= blockingSlots)
+                child.terminationDeadline = Clock::now() + terminationRetryWindow;
         }
         ready_.notify_one();
     }
 
 private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto terminationRetryWindow = std::chrono::seconds(1);
+
     struct WaitSlot {
         // Zero means free, negative means held by an invocation, positive means deferred.
         pid_t pid = 0;
-        bool retryTermination = false;
+        std::optional<Clock::time_point> terminationDeadline;
     };
 
     NativeProcessReaper() : worker_([this](std::stop_token stop) { reap(stop); }) {}
@@ -115,7 +121,7 @@ private:
             for (auto& child : children_) {
                 if (child.pid <= 0)
                     continue;
-                if (child.retryTermination) {
+                if (child.terminationDeadline && Clock::now() < *child.terminationDeadline) {
                     // Preserve the leader's PID and the group identity until signalling succeeds.
                     siginfo_t status{};
                     if (::waitid(P_PID, static_cast<id_t>(child.pid), &status, WEXITED | WNOHANG | WNOWAIT) < 0) {
@@ -125,8 +131,11 @@ private:
                     }
                     if (killOwnedProcess(child.pid).first())
                         continue;
-                    child.retryTermination = false;
                 }
+
+                // Once the retry window ends, irrevocably retire group signalling
+                // before releasing the leader's PID. This slot only waits now.
+                child.terminationDeadline.reset();
                 const auto wait = tryReapProcess(child.pid);
                 if (wait.finished)
                     child = {};

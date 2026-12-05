@@ -1,0 +1,16 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Networking",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "TcpOutcome.pipe",
+      "sha256": "6fd01da4fba47b653afef9751a608acebcf11d15761965fbdf0a0f115ec22479"
+    },
+    {
+      "path": "TcpResult.pipe",
+      "sha256": "4ba08dfd51229be1a92cd4cf913d4a701a9c267071a133b74f3fc79a1c14e56b"
+    }
+  ]
+}

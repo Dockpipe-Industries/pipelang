@@ -9,9 +9,10 @@ SHA-256, negotiated protocol and group, and inherited monotonic deadline.
 
 An accepted handoff invalidates the original TCP ticket and the invocation
 owns the new session. On failure or cancellation, `TlsUpgradeError.tcpTicketConsumed`
-reports the ownership outcome. A true value means the original ticket was
-invalidated and TLS released the transport. A false value means this upgrade
-left the original ticket with its caller. Use the same session for bounded partial `Read` and
+reports whether the upgrade took ownership. A true value means the original
+ticket was invalidated and TLS is responsible for cleanup. A false value
+means this upgrade did not take the ticket. The caller can keep or close
+a ticket it still owns. Use the same session for bounded partial `Read` and
 `Write` calls. An empty successful read reports authenticated EOF. `Close`
 sends the TLS shutdown marker and releases ownership. `Abort` releases
 ownership immediately. Invocation exit disposes outstanding native resources.

@@ -123,6 +123,25 @@ public Class Entry {
         ExpectConsumed(accepted);
     }
 
+    private static void VerifyCancelledReply(TcpResult connected, TlsCredentials credentials, int deadline, CancellationToken token) {
+        var localListener = Tcp.Listen(2130706433, 0, deadline, token);
+        if (localListener.outcome != TcpOutcome.Success)
+            throw Error("failed to create the retained-ticket fixture");
+
+        var late = Native.Call("tls_witness_cancelled_reply", NativePacket(connected.handle, ByteBuffer.Empty()), 0, token);
+        if (!late.IsCancelled || late.Error.code != -3)
+            throw Error("runtime lost TCP ticket ownership when cancellation suppressed a successful reply");
+        ExpectConsumed(connected);
+
+        var early = Tls.Connect(localListener.handle, "127.0.0.1", credentials,
+                                TlsKeyExchange.RequireX25519MLKEM768, token);
+        if (!early.IsCancelled || early.Error.tcpTicketConsumed)
+            throw Error("pre-dispatch cancellation reported a consumed TCP ticket");
+        var retained = Tcp.Close(localListener.handle);
+        if (retained.outcome != TcpOutcome.Success)
+            throw Error("pre-dispatch cancellation invalidated the retained TCP ticket");
+    }
+
     private static void Stall(TcpResult transport, int deadline, CancellationToken token) {
         try {
             var input = Tcp.Read(transport.handle, 4096, deadline, token);
@@ -150,6 +169,7 @@ public Class Entry {
         bool stall = scenario == "stall";
         bool ownership = scenario == "ownership";
         bool cancelUpgrade = scenario == "cancel-upgrade";
+        bool cancelReply = scenario == "cancel-reply";
         var trust = try File.ReadBytes("trusted.pem", 262144, token);
 
         if (port != 0) {
@@ -182,6 +202,10 @@ public Class Entry {
             var credentials = TlsCredentials(trust, certificate, key);
             if (ownership) {
                 VerifyConnectOwnership(connected, credentials, token);
+                return Result<int,string>.Success(0);
+            }
+            if (cancelReply) {
+                VerifyCancelledReply(connected, credentials, deadline, token);
                 return Result<int,string>.Success(0);
             }
 
@@ -230,7 +254,7 @@ public Class Entry {
                     throw Error("TCP accept failed");
                 if (ownership) {
                     VerifyAcceptOwnership(accepted, token);
-                } else if (stall || cancelUpgrade) {
+                } else if (stall || cancelUpgrade || cancelReply) {
                     Stall(accepted, deadline, token);
                 } else {
                     var opening = Tls.Accept(accepted.handle, TlsCredentials(trust, certificate, key),

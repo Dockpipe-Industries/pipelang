@@ -56,8 +56,10 @@ unit build /usr/bin/cmake --build "$proof/tls-build" --parallel 1
 unit install /usr/bin/cmake --install "$proof/tls-build"
 unit witness /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
     "-I$sdk/include" "-I$proof/tls-sdk/include" -c "$assets/handoff/ListenerReady.cpp" -o "$proof/witness.o"
+unit witness-cancel /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
+    "-I$sdk/include" -c "$assets/handoff/CancelledUpgradeReply.cpp" -o "$proof/cancel-witness.o"
 mkdir -p "$proof/provider" "$proof/project/src"
-unit archive /usr/bin/ar rcs "$proof/provider/libwitness.a" "$proof/witness.o"
+unit archive /usr/bin/ar rcs "$proof/provider/libwitness.a" "$proof/witness.o" "$proof/cancel-witness.o"
 unit stage-tls /usr/bin/cp "$proof/tls-sdk/lib/libpipelang_tls.a" "$proof/tls-sdk/lib/libpipelang_tls_native.a" \
     "$proof/tls-sdk/lib/libpipelang_tls_byte_streams.a" "$proof/provider/"
 unit stage-shared-stream /usr/bin/cp "$sdk/share/pipelang-model/native/byte-streams/libpipelang_byte_streams.a" "$proof/provider/"
@@ -75,7 +77,7 @@ jq -n --arg witness "$(digest "$proof/provider/libwitness.a")" \
         abi: "pipelang.native-dependency.v1",
         target: "linux-x64",
         archives: [
-            {path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening"]},
+            {path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply"]},
             {path: "libpipelang_tls_native.a", sha256: $native,
                 operations: ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]},
             {path: "libpipelang_tls.a", sha256: $tls, operations: []},
@@ -106,7 +108,7 @@ unit compile /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
     --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" --output "$proof/peers"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
 unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over
-for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel exact; do
+for scenario in wrong-ip untrusted-server missing-client untrusted-client ownership stall cancel-upgrade cancel-reply cancel exact; do
     unit "scenario-$scenario" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" "$scenario"
 done
 

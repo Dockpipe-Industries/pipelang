@@ -788,6 +788,10 @@ cooperative between OS operations, so a supervising process can still impose an
 independent timeout. Use the read from ordinary effectful code outside
 constructors and parallel workers.
 
+For larger assets, the [bounded native SDK stream](byte-streams.md) owns one
+reusable chunk and reports the accepted byte count separately from the
+transfer result.
+
 ## Bounded atomic file output
 
 A direct-native application can call `File.WriteBytesAtomic(path, bytes, maximumBytes, token)`.

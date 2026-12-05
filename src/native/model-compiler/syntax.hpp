@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <vector>
 
 namespace pipelang::models {
@@ -203,8 +204,10 @@ CompiledProject generateCompiledProject(const Program& program, const std::strin
 
 std::string generateProjectTypes(const Program& program, const std::string& nameSpace);
 std::string generateNumericHeader(const Program& program, const std::string& nameSpace);
+std::string cppTextValue(std::string_view text, std::string_view cppType = "std::string");
 Expr foldConstant(const Expr& expression);
 std::string constantLiteral(const Expr& expression);
+std::string constantCppName(const std::string& nameSpace, const Declaration& owner, const Field& constant);
 std::string constantsHeader(const Program& program, const std::string& nameSpace);
 nlohmann::json constantsManifest(const Program& program, const std::string& nameSpace);
 nlohmann::json manifest(const Program& program, const std::string& nameSpace);

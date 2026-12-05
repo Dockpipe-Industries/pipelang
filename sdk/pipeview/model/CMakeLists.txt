@@ -57,7 +57,8 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         native/src/native_host.cpp native/src/native_host_value.cpp native/src/native_composition.cpp
         native/src/NativeAtomics.cpp native/src/NativeBytes.cpp native/src/NativeConcurrentDictionaries.cpp
         native/src/NativeConcurrentSequences.cpp native/src/NativeDictionaries.cpp
-        native/src/NativeFileInput.cpp native/src/NativeFloating.cpp native/src/NativeParallel.cpp native/src/NativeProcess.cpp native/src/NativeReceiverStorage.cpp
+        native/src/NativeFileInput.cpp native/src/NativeFileOutput.cpp
+        native/src/NativeFloating.cpp native/src/NativeParallel.cpp native/src/NativeProcess.cpp native/src/NativeReceiverStorage.cpp
         native/src/NativeSequences.cpp native/src/NativeWorkspace.cpp)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
@@ -73,6 +74,17 @@ endif()
 target_include_directories(pipelang_model_runtime INTERFACE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/native/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+add_library(pipelang_byte_streams STATIC
+    native/src/ByteStream.cpp native/src/RegularFileByteSource.cpp)
+add_library(PipeLang::ByteStreams ALIAS pipelang_byte_streams)
+set_target_properties(pipelang_byte_streams PROPERTIES EXPORT_NAME ByteStreams CXX_EXTENSIONS OFF)
+target_link_libraries(pipelang_byte_streams PUBLIC PipeLang::ModelRuntime)
+target_compile_options(pipelang_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# Keep the stream archive under the existing manifested SDK data root.
+install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native/byte-streams")
 
 install(TARGETS pipelang_model_runtime EXPORT PipeLangModelTargets)
 install(TARGETS pipelang-modelc pipelang-model-viewc pipelang-sdk-tool pipelang-contained pipelang-native pipelang

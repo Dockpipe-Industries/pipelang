@@ -4,18 +4,15 @@ set -euo pipefail
 
 directory=$1
 role=$2
-package=$3
-neighbour=$4
-mode=$5
+neighbour=$3
+mode=$4
 package_digest=c23abcfbaa392e555e9de03cdc63056026147db9b886b838ba88f7a60b1ea236
 
 test "$PWD" = "$directory"
 test "$(stat -c '%a' .)" = 700
 test "$(stat -c '%a' ..)" = 700
-test ! -e state
-printf '%s' "$role" > state
+test "$(cat state)" = "$role"
 if [[ "$role" == runtime ]]; then
-    cp "$package" fixture-package.tar.gz
     printf '%s  %s\n' "$package_digest" fixture-package.tar.gz | sha256sum --check --status
 else
     test "$(cat ../runtime/state)" = runtime

@@ -788,6 +788,60 @@ cooperative between OS operations, so a supervising process can still impose an
 independent timeout. Use the read from ordinary effectful code outside
 constructors and parallel workers.
 
+For larger assets, the [bounded native SDK stream](byte-streams.md) owns one
+reusable chunk and reports the accepted byte count separately from the
+transfer result.
+
+## Bounded atomic file output
+
+A direct-native application can call `File.WriteBytesAtomic(path, bytes, maximumBytes, token)`.
+It returns `Result<void,string>`. The operation borrows the input `ByteBuffer`
+for the duration of the synchronous call. The caller keeps ownership, and
+the runtime neither mutates nor retains it. The inclusive byte limit ranges
+from zero through the 1 MiB SDK ceiling. POSIX implements publication, and
+Windows reports `file.unsupported` for a valid request.
+
+Relative paths resolve from the process working directory. The caller must
+select an existing parent directory and control who can modify its entries.
+Typical filesystem permissions and parent symlink resolution apply. The path
+must have a final name. Empty paths, NUL bytes, trailing slashes, final dot
+components, and names beginning with the reserved `.pipelang-output-` prefix
+are invalid.
+
+The runtime creates an exclusive staging file in the destination directory
+with mode 0600 subject to umask, writes all bytes, and closes it. A same-directory
+rename is the commit point. It creates the selected entry or replaces an
+existing non-directory entry with a new file and its metadata. If the final
+entry is a symbolic link, publication replaces the link itself. Concurrent
+publications to the same path leave the last committed file. Atomic visibility
+depends on the filesystem's rename semantics. The call provides no crash
+durability guarantee.
+
+The explicit token and the active task's cancellation are checked at admission
+and between filesystem operations, including immediately before rename.
+Cancellation observed before publication returns `Cancelled("file.cancelled")`.
+A successful rename returns `Success()` even if cancellation arrives during
+the rename. A pre-commit failure or cancellation preserves the previous
+destination and removes this call's staging file unless cleanup itself fails.
+
+| Failure | Meaning |
+| --- | --- |
+| `file.invalid_path` | The supplied path is invalid |
+| `file.invalid_limit` | The declared bound falls outside zero through 1 MiB |
+| `file.output_limit` | The input buffer exceeds the declared bound |
+| `file.open_failed` | The destination directory could not be opened |
+| `file.stage_failed` | An exclusive staging file could not be created |
+| `file.write_failed` | The complete buffer could not be written |
+| `file.close_failed` | Closing the completed staging file failed before publication |
+| `file.publish_failed` | The rename failed, for example when the destination is a directory |
+| `file.cleanup_failed (primary_code)` | Closing or removing unpublished staging data failed. The original failure or cancellation code is retained in parentheses |
+
+Use this operation from ordinary effectful code outside constructors and
+parallel workers. [The installed renderer fixture](../../workflows/docs-render-smoke/README.md)
+uses it to publish HTML derived from a bounded file read. Disposable test
+workspaces can use the same operation after creating their own private
+directories. [PipeLang #156](https://github.com/Dockpipe-Industries/pipelang/issues/156)
+
 ## Private temporary workspaces
 
 Ordinary direct-native effect code can call these operations outside constructors
@@ -816,9 +870,8 @@ a literal working directory to a child process. The runtime keeps directory
 descriptors and validates ownership when creating children and disposing, so
 an arbitrary path, another invocation's path, or a replacement directory is
 outside the disposal contract. Wait for and reap every child, and finish other
-filesystem writes, before disposal. Use ordinary file APIs for workspace files,
-including bounded publication once [#87](https://github.com/Dockpipe-Industries/pipelang/issues/87)
-delivers it.
+filesystem writes, before disposal. Use `File.WriteBytesAtomic` for bounded
+publication of workspace files.
 
 Call `Dispose` in a `finally` entered after successful acquisition. Dispose
 takes no cancellation token. Preserve the primary result or assertion failure
@@ -836,12 +889,11 @@ The caller must quiesce the directory tree before teardown. Filesystem calls
 are synchronous, so an outer fixture deadline also bounds wall-clock time.
 
 The focused Linux fixture uses two independent working directories and stages
-an opaque, checksum-pinned package archive. A fixture helper supplies the
-disposable files and the existing blocking `Process.Run` reaps each child before
-workspace cleanup. The full consumer uses [#87](https://github.com/Dockpipe-Industries/pipelang/issues/87)
-for publication and [#152](https://github.com/Dockpipe-Industries/pipelang/issues/152)
-for independent live children and explicit environments. DockPipe owns package
-interpretation.
+an opaque, checksum-pinned package archive. PipeLang publishes the disposable
+files with `File.WriteBytesAtomic`. The existing blocking `Process.Run` reaps
+each child before workspace cleanup. [#152](https://github.com/Dockpipe-Industries/pipelang/issues/152)
+tracks independent live children and explicit environments for the full
+consumer. DockPipe owns package interpretation.
 
 ## Native executables in CMake
 

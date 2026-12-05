@@ -6,7 +6,13 @@ public Class App {
     private static Result<string,string> Prepare(string workspace, string directory, string helper,
                                                  string packageInput, string neighbour, string mode, CancellationToken token) {
         string child = try Workspace.CreateDirectory(workspace, directory, token);
-        Array<string> arguments = [helper, child, directory, packageInput, neighbour, mode];
+        try File.WriteBytesAtomic(child + "/state", ByteBuffer.FromUtf8(directory), 16, token);
+        if (directory == "runtime") {
+            var archive = try File.ReadBytes(packageInput, 16384, token);
+            try File.WriteBytesAtomic(child + "/fixture-package.tar.gz", archive, 16384, token);
+        }
+
+        Array<string> arguments = [helper, child, directory, neighbour, mode];
         var process = Process.Run("/bin/bash", arguments, child, 3000, 256, 256, token);
         if (process.outcome == ProcessOutcome.Cancelled)
             return Result<string,string>.Cancelled("fixture child cancelled");

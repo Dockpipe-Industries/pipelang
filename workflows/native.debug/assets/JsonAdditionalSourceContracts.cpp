@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "HostedJsonReader.hpp"
+#include "NativeJsonServices.hpp"
 #include <pipelang/json/DocumentWriter.hpp>
 
 #include <array>
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 
 using namespace native_json;
 using pipelang::json::DocumentWriter;
@@ -387,6 +389,37 @@ void hostedOutputLifetimeAndLimits()
     require(lifetime.expired(), "hosted value output did not release its reader");
 }
 
+void standaloneServiceGenerationsStayLocal()
+{
+    using pipelang::model::ExecutionFailure;
+    using pipelang::native_app_v19::NativeJsonServices;
+
+    NativeJsonServices exhausted;
+    const auto released = exhausted.createReader();
+    exhausted.release(released, true);
+    constexpr std::uint32_t maximumAllocations = 1'048'575;
+    for (std::uint32_t allocation = 1; allocation < maximumAllocations; ++allocation) {
+        const auto handle = exhausted.createReader();
+        require(std::as_const(exhausted).find(released) == nullptr, "service slot reuse admitted a stale handle");
+        exhausted.release(handle, true);
+    }
+
+    bool refused = false;
+    try {
+        (void)exhausted.createReader();
+    } catch (const ExecutionFailure& failure) {
+        refused = std::string_view(failure.what()) == "json.service.generation_limit";
+    }
+    require(refused, "exhausted invocation admitted another allocation");
+
+    NativeJsonServices fresh;
+    const auto reader = fresh.createReader();
+    require(std::as_const(fresh).find(reader) != nullptr, "an exhausted invocation blocked another invocation");
+    require(std::as_const(fresh).find(released) == nullptr && std::as_const(exhausted).find(reader) == nullptr,
+            "another invocation could resolve a JSON service handle");
+    fresh.release(reader, true);
+}
+
 void hostedSlicesOwnTheirBytes(HostedJsonReader& hostedReader)
 {
     constexpr std::string_view input = R"({"key":"value"})";
@@ -432,6 +465,7 @@ int main(int argc, char** argv)
         documentWriter(reader, argv[1]);
         wireInput(reader);
         hostedOutputLifetimeAndLimits();
+        standaloneServiceGenerationsStayLocal();
         hostedSlicesOwnTheirBytes(*reader);
         typedCodec(reader);
         nestedTypedCodecs(reader, argv[2]);

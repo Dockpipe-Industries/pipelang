@@ -1581,6 +1581,43 @@ private:
                     expression->resolution == "native_dependency_nonblocking"}});
             return {type, result};
         }
+        if (expression->resolution.starts_with("json_service_")) {
+            if (!function_.usesRuntime() || function_.construction())
+                throw Diagnostic("Json service management requires a native application invocation", expression->offset);
+            if (expression->resolution == "json_service_render") {
+                const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+                requireHostValue(arguments.at(1).type, expression->offset);
+                requireHostValue(arguments.at(2).type, expression->offset);
+                const Register result{registers_++};
+                const auto type = layouts_.type(expression->type, expression->offset);
+                function_.blocks[block].instructions.push_back({expression->offset,
+                    HostCall{result, arguments.front(), "PipeLang.Json.JsonReader",
+                        "RenderValue(PipeLang.Json.JsonNode,PipeLang.Json.JsonRenderOptions,CancellationToken)",
+                        {arguments.begin() + 1, arguments.end()}, type, ScalarType::ByteBuffer, true}});
+                return {type, result};
+            }
+            using Operation = native_app_v19::JsonServiceOperation;
+            const auto& resolution = expression->resolution;
+            auto operation = Operation::CreateReader;
+            if (resolution == "json_service_create_output")
+                operation = Operation::CreateValueOutput;
+            else if (resolution == "json_service_release_reader")
+                operation = Operation::ReleaseReader;
+            else if (resolution == "json_service_release_output")
+                operation = Operation::ReleaseValueOutput;
+
+            const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            const Operand zero{ScalarType::Integer, std::int64_t{0}};
+            std::optional<Register> result;
+            if (operation == Operation::CreateReader || operation == Operation::CreateValueOutput)
+                result = Register{registers_++};
+            function_.blocks[block].instructions.push_back({expression->offset,
+                JsonServiceCall{operation, result, arguments.empty() ? zero : arguments.front(),
+                                arguments.size() == 2 ? arguments.back() : zero}});
+            if (result)
+                return {ScalarType::Service, *result};
+            return zero;
+        }
         if (expression->resolution == "file_read_bytes") {
             if (!function_.usesRuntime() || function_.construction())
                 throw Diagnostic("File.ReadBytes requires a native application invocation", expression->offset);
@@ -3615,7 +3652,8 @@ private:
                 function_.blocks[block].instructions.push_back(
                     {expression->offset, SynchronizationOperation{ContextOwnerCall{owner, operation}}});
             } else if ((function_.usesRuntime() || function_.construction()) && statement.kind == "expression" &&
-                       statement.expression->resolution == "sync_release") {
+                       (statement.expression->resolution == "sync_release" ||
+                        statement.expression->resolution.starts_with("json_service_release_"))) {
                 value(statement.expression, bindings, block);
             } else if ((function_.usesRuntime() || function_.construction()) && statement.kind == "expression" &&
                        statement.expression->resolution == "sync_wait") {

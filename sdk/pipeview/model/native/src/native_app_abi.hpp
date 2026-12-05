@@ -57,6 +57,8 @@ struct ByteView {
 };
 static_assert(sizeof(void*) == 8 && sizeof(ByteView) == 24);
 
+enum class JsonServiceOperation : std::int32_t { CreateReader, CreateValueOutput, ReleaseReader, ReleaseValueOutput };
+
 enum class WorkspaceOperation : std::int32_t { Create, CreateDirectory, Dispose };
 
 enum class ByteOperation : std::int32_t { FromUtf8, At, Slice, IndexOf, DecodeUtf8, Append, Add };
@@ -587,6 +589,8 @@ std::int32_t pipelang_native_v19_hosted_initialization_equal(void* construction,
 std::int32_t pipelang_native_v19_hosted_initialization_text(void* construction,
     pipelang::native_app_v19::TextOperation operation, const pipelang::native_app_v19::TextView* first,
     const pipelang::native_app_v19::TextView* second, std::int64_t index, std::int64_t extra, void* output) noexcept;
+std::int32_t pipelang_native_v19_json_service(void* frame, std::int32_t operation,
+    std::uint64_t handle, std::int64_t maximumBytes, std::uint64_t* output) noexcept;
 std::int32_t pipelang_native_v19_host_call(void* frame, std::uint64_t service, const char* interfaceName,
     const char* signature, const pipelang::native_app_v19::HostArgument* arguments, std::uint64_t count,
     const pipelang::native_app_v19::OwnedShape* expected, std::uint64_t fallible, void* output) noexcept;

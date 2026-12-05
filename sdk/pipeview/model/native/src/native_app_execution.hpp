@@ -10,6 +10,7 @@
 namespace pipelang::native_app_v19 {
 
 class NativeLists;
+class NativeJsonServices;
 struct NativeReceiverStorage;
 class HostedService;
 class HostedValue;
@@ -32,6 +33,8 @@ public:
     BoundServices() = default;
     BoundServices(const HostServiceBindings& bindings) : bindings_(&bindings) {}
     BoundServices(std::span<const HostServiceBinding> bindings) : fixed_(bindings) {}
+
+    NativeJsonServices* json = nullptr;
 
     std::span<const HostServiceBinding> current() const
     {

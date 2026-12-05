@@ -28,7 +28,7 @@ printf '%s  %s\n' 71dd91feeeb7cbd53c6c4f90df1f20ec17cad032b43c50256b466d5b8c392a
 }' > "$proof/references.json"
 
 compile=(-std=c++20 -O2 -fPIE -pthread -Wall -Wextra -Wpedantic -Werror -I "$sdk_include"
-    -I "$PWD/modules/json/include" -I "$project")
+    -I "$PWD/modules/json/include" -I "$PWD/sdk/pipeview/model/native/src" -I "$project")
 "$cxx" "${compile[@]}" -c "$assets/JsonParserSourceContracts.cpp" -o "$proof/parser-driver.o"
 "$cxx" "${compile[@]}" -c "$assets/JsonAdditionalSourceContracts.cpp" -o "$proof/additional-driver.o"
 

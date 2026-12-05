@@ -1,0 +1,67 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module DocsSmoke.Rendering;
+
+public Class Markdown {
+    public static Result<string,string> Render(string source) {
+        int length = string.Utf8Length(source);
+        if (length == 0 || length > 4096)
+            return Result<string,string>.Failure("expected 1 to 4096 Markdown bytes");
+
+        string html = "";
+        bool inFence = false;
+        int start = 0;
+        while (start < length) {
+            int newline = string.Utf8IndexOf(source, "\n", start);
+            if (newline < 0)
+                return Result<string,string>.Failure("expected a final LF");
+
+            string line = string.Utf8Slice(source, start, newline - start);
+            if (line == "```") {
+                if (inFence)
+                    html = html + "</code></pre>\n";
+                else
+                    html = html + "<pre><code>";
+                inFence = !inFence;
+            } else if (inFence) {
+                html = html + Markdown.Escape(line) + "\n";
+            } else if (string.StartsWith(line, "# ")) {
+                string heading = string.Utf8Slice(line, 2, string.Utf8Length(line) - 2);
+                html = html + "<h1>" + Markdown.Escape(heading) + "</h1>\n";
+            } else if (line != "") {
+                html = html + "<p>" + Markdown.Escape(line) + "</p>\n";
+            }
+
+            start = newline + 1;
+        }
+
+        if (inFence)
+            return Result<string,string>.Failure("unclosed Markdown code fence");
+        return Result<string,string>.Success(html);
+    }
+
+    private static string Escape(string text) {
+        string escaped = "";
+        int length = string.Utf8Length(text);
+        int copied = 0;
+        for (int index = 0; index < length; index = index + 1) {
+            int byte = string.ByteAtOr(text, index, -1);
+            string replacement = "";
+            if (byte == 38)
+                replacement = "&amp;";
+            else if (byte == 60)
+                replacement = "&lt;";
+            else if (byte == 62)
+                replacement = "&gt;";
+            else if (byte == 34)
+                replacement = "&quot;";
+            else if (byte == 39)
+                replacement = "&#39;";
+
+            if (replacement != "") {
+                escaped = escaped + string.Utf8Slice(text, copied, index - copied) + replacement;
+                copied = index + 1;
+            }
+        }
+        return escaped + string.Utf8Slice(text, copied, length - copied);
+    }
+}

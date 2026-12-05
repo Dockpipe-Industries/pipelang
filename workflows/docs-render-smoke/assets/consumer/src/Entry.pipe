@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module DocsSmoke;
+import DocsSmoke.Rendering;
+
+public Class App {
+    public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count != 2)
+            return Result<void,string>.Failure("expected input and output paths");
+
+        var markdown = try File.ReadBytes(arguments.At(0), 4096, token);
+        string html = try Markdown.Render(markdown.DecodeUtf8());
+        return File.WriteBytesAtomic(arguments.At(1), ByteBuffer.FromUtf8(html), 32768, token);
+    }
+}

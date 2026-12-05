@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "DocumentationTests.hpp"
 #include "../../src/native/support/support.hpp"
+#include "../../src/native/sdk-tools/DocumentationOutput.hpp"
 
 #include <algorithm>
 #include <map>
@@ -79,15 +80,19 @@ void pinDependency(const fs::path& root, const fs::path& reference, const std::s
 }
 
 ProcessResult emit(const fs::path& sdk, const fs::path& root, const fs::path& reference,
-                   const fs::path& output)
+                   const fs::path& output, const std::vector<std::string>& selection =
+                       {"Fixture.Api", "Contract.Tools", "External.Box"})
 {
     const auto manifest = sdk / "share/pipelang-model/sdk-manifest.json";
-    return process({nativeExecutable(sdk / "bin/pipelang-sdk-tool").string(), "project-docs",
+    std::vector<std::string> command{nativeExecutable(sdk / "bin/pipelang-sdk-tool").string(), "project-docs",
         "--sdk-prefix", sdk.string(), "--sdk-manifest", manifest.string(),
         "--sdk-manifest-sha256", fileHash(manifest), "--project-root", root.string(), "--entry", "Entry.pipe",
-        "--source-libraries", reference.string(), "--output", output.string(),
-        "--select", "Fixture.Api", "--select", "Contract.Tools", "--select", "External.Box"},
-        {}, 45s, 1U << 20);
+        "--output", output.string()};
+    if (!reference.empty())
+        command.insert(command.end(), {"--source-libraries", reference.string()});
+    for (const auto& type : selection)
+        command.insert(command.end(), {"--select", type});
+    return process(command, {}, 45s, 1U << 20);
 }
 
 std::string emitted(const fs::path& sdk, const fs::path& root, const fs::path& reference, const fs::path& output)
@@ -177,6 +182,88 @@ public Class Base {
             !failedGraph.at("diagnostics").empty(), "source failure fabricated documentation facts");
 }
 
+void inheritedInterfaceContracts(const fs::path& sdk)
+{
+    const auto compiler = nativeExecutable(sdk / "bin/pipelang-modelc");
+    std::string base = "module Interfaces;\npublic source Interface IBase {\n    pure int Read();\n}\n";
+    std::string child = R"pipe(module Interfaces;
+/// <summary>See <see cref="IChild.Read()"/>.</summary>
+public source Interface IChild : IBase {
+    pure int Write();
+}
+)pipe";
+    const auto childOffset = child.find("Write");
+    const auto baseOffset = base.find("Read");
+    require(childOffset > baseOffset, "interface fixture requires aligned source names");
+    base.insert(baseOffset, childOffset - baseOffset, ' ');
+    auto request = Json{{"protocol", "pipelang.documentation-project.v1"},
+        {"entry", "Interfaces"}, {"modules", Json::array({
+            {{"name", "Interfaces"}, {"path", "Base.pipe"}, {"source", base}},
+            {{"name", "Interfaces"}, {"path", "Child.pipe"}, {"source", child}}})}};
+    const auto result = process({compiler.string()}, request.dump(), 45s, 4U << 20);
+    require(result.exit == 0, "documentation interface transport failed");
+    const auto graph = parseJson(result.output);
+    require(graph.at("complete") == true &&
+            symbol(graph, "Interfaces.IChild").at("references").at(0).at("target") == "Interfaces.IBase.Read()",
+            "inherited interface member failed to resolve: " + result.output);
+
+    request["protocol"] = "pipelang.native-model-analysis.v1";
+    const auto semantic = process({compiler.string()}, request.dump(), 45s, 4U << 20);
+    require(semantic.exit == 0, "semantic interface transport failed");
+    const auto analysis = parseJson(semantic.output);
+    require(analysis.at("ok") == true, "semantic interface fixture did not check");
+    const auto& methods = analysis.at("methods");
+    const auto inherited = std::find_if(methods.begin(), methods.end(), [](const auto& method) {
+        return method.at("owner") == "Interfaces.IChild" && method.at("name") == "Read";
+    });
+    require(inherited != methods.end() && inherited->at("path") == "Base.pipe" &&
+            inherited->at("offset") == childOffset, "inherited checker method lost its authored location");
+    const auto readAliases = symbol(graph, "Interfaces.IBase.Read()").at("checked_identities");
+    const auto writeAliases = symbol(graph, "Interfaces.IChild.Write()").at("checked_identities");
+    require(std::find(readAliases.begin(), readAliases.end(), inherited->at("id")) != readAliases.end() &&
+            std::find(writeAliases.begin(), writeAliases.end(), inherited->at("id")) == writeAliases.end(),
+            "inherited checker method aliased a different declaration at the same offset");
+}
+
+void largeArtifactContract(const fs::path& sdk, const fs::path& proof)
+{
+    const auto project = proof / "large-project";
+    std::string source = "module Large;\npublic Class Catalog {\n";
+    const std::string documentation(6000, '"');
+    for (int method = 0; method < 100; ++method) {
+        source += "    /// <summary>" + documentation + "</summary>\n";
+        source += "    public pure int Member" + std::to_string(method) + "() => 0;\n";
+    }
+    source += "}\n";
+    atomicWrite(project / "src/Entry.pipe", source);
+    const auto output = proof / "large.json";
+    const auto result = emit(sdk, project, {}, output, {"Large.Catalog"});
+    require(result.exit == 0 && fs::file_size(output) > (1U << 20),
+            "fixture did not publish a graph larger than one byte buffer: " + result.output + result.diagnostic);
+    fs::remove_all(project);
+}
+
+#ifndef _WIN32
+void outputDirectoryContract(const fs::path& proof)
+{
+    const auto directory = proof / "selected";
+    const auto replacement = proof / "protected";
+    const DocumentationOutput output(fs::weakly_canonical(directory) / "graph.json");
+    atomicWrite(replacement / "graph.json", "preserve");
+    fs::rename(directory, proof / "moved");
+    fs::create_directory_symlink(replacement, directory);
+    bool refused = false;
+    try {
+        output.write("replacement");
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    require(refused && readFile(replacement / "graph.json", 32) == "preserve",
+            "publication followed a directory substituted after validation");
+    fs::remove(directory);
+}
+#endif
+
 }
 
 void documentationContracts(const std::filesystem::path& sdk, const std::filesystem::path& proof)
@@ -240,6 +327,11 @@ void documentationContracts(const std::filesystem::path& sdk, const std::filesys
             readFile(output, 4U << 20) == incremental, "strict publication accepted a broken link");
 
     diagnosticContracts(sdk, proof);
+    inheritedInterfaceContracts(sdk);
+    largeArtifactContract(sdk, proof);
+#ifndef _WIN32
+    outputDirectoryContract(proof);
+#endif
     atomicWrite(proof / "incompatible.json", R"({"protocol":"pipelang.documentation-graph.v2"})");
     fs::remove_all(project);
     fs::remove_all(clean);

@@ -2,6 +2,7 @@
 #include "Model.hpp"
 #include <pipelang/json/ReaderAdapter.hpp>
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -20,6 +21,21 @@ pipelang::model::ByteBuffer artifact(const std::filesystem::path& path)
         throw std::runtime_error("cannot read documentation artifact " + path.string());
     const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     return pipelang::model::ByteBuffer::FromUtf8(bytes);
+}
+
+pipelang::model::List<pipelang::model::ByteBuffer> chunks(const std::filesystem::path& path)
+{
+    using Buffer = pipelang::model::ByteBuffer;
+    pipelang::model::List<Buffer> result;
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("cannot read chunked documentation artifact " + path.string());
+    std::array<std::uint8_t, 65536> buffer{};
+    while (file.read(reinterpret_cast<char*>(buffer.data()), buffer.size()) || file.gcount() != 0)
+        result.add(Buffer(std::vector<std::uint8_t>(buffer.begin(), buffer.begin() + file.gcount())));
+    if (!file.eof())
+        throw std::runtime_error("cannot finish chunked documentation artifact " + path.string());
+    return result;
 }
 }
 
@@ -40,6 +56,9 @@ int main(int count, char** arguments)
                                          artifact(root / "incompatible.json"), {});
         if (!result.is_success())
             throw std::runtime_error(result.error());
+        const auto large = consumer.RunLarge(chunks(root / "large.json"), {});
+        if (!large.is_success())
+            throw std::runtime_error(large.error());
         if (reader->nativeReader().liveDocuments() != 0)
             throw std::runtime_error("query retained a JSON document");
         std::cout << "Installed PipeLang queried selected documentation with authored sources absent\n";

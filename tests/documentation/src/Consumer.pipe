@@ -59,4 +59,16 @@ public model Class Probe {
             return Result<void,string>.Failure("future artifact version did not fail explicitly");
         return Result<void,string>.Success();
     }
+
+    public Result<void,string> RunLarge(List<ByteBuffer> chunks, CancellationToken token) {
+        DocumentationArtifact loader = new DocumentationArtifact(reader);
+        DocumentationSnapshot graph = try loader.ReadChunks(chunks, new JsonReadLimits {}, token);
+        List<DocumentationSymbol> members = DocumentationQuery.DocumentedMembers(graph, "Large.Catalog");
+        if (!graph.Complete || members.Count != 100)
+            return Result<void,string>.Failure("chunked artifact lost documented members");
+        string? summary = DocumentationQuery.Summary(members.At(0));
+        if (!summary.HasValue || !string.ByteLengthIs(summary.Value, 6000))
+            return Result<void,string>.Failure("chunked artifact changed decoded text");
+        return Result<void,string>.Success();
+    }
 }

@@ -1386,8 +1386,12 @@ private:
             }
             std::vector<Method> methods;
             methods.reserve(effective.size());
-            for (const auto* method : effective)
-                methods.push_back(cloneMethod(*method));
+            for (const auto* method : effective) {
+                auto flattened = cloneMethod(*method);
+                if (flattened.sourceInterfaceOwner.empty())
+                    flattened.sourceInterfaceOwner = owner.name;
+                methods.push_back(std::move(flattened));
+            }
             owner.methods = std::move(methods);
             owner.interfaces = std::move(closure);
             depths[owner.name] = depth;

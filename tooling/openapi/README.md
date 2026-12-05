@@ -54,9 +54,10 @@ authentication scheme name and reads no certificates, grants, or configuration
 from the service environment. Only the selected operations and schemas
 reachable from their contracts are exported.
 
-The checked documentation graph provides service and method summaries,
-remarks, parameter text, return descriptions, and available record and field
-summaries. An optional method `<example>` contains a JSON object with a
+The exporter looks up each handler by its checked method identity. The
+documentation graph provides service and method summaries, remarks,
+parameter text, return descriptions, and available record and field summaries.
+An optional method `<example>` contains a JSON object with a
 `request` payload and `responses` keyed by declared HTTP status. The exporter
 checks these public examples against the documented JSON payload shapes.
 Use body examples from public fixture data.

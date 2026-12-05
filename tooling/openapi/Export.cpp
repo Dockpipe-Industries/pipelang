@@ -226,7 +226,7 @@ Json exportDocument(const Json& contract, const Json& model, const Documentation
         require(unique, location + "/handler: operation already selected at " + previous->second);
 
         const auto& method = handler(checked, name, location + "/handler");
-        const auto& methodDocs = docs.method(symbol, name, location + "/handler");
+        const auto& methodDocs = docs.method(symbol, checked, method, location + "/handler");
         std::map<std::string, std::string> types;
         for (const auto& parameter : method.at("parameters"))
             types.emplace(parameter.at("name").get<std::string>(), parameter.at("type").get<std::string>());

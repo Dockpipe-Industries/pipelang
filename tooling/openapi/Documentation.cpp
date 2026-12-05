@@ -48,6 +48,12 @@ Documentation::Documentation(const Json& graph, const Json& bindings) {
     for (const auto& row : rows) {
         const auto id = tools::text(row.at("id"), "documentation symbol identity", 4096);
         require(symbols_.emplace(id, &row).second, "duplicate documentation symbol " + id);
+        if (row.at("kind") == "method") {
+            for (const auto& alias : row.at("checked_identities")) {
+                const auto identity = tools::text(alias, "checked method identity", 4096);
+                require(methods_.emplace(identity, &row).second, "ambiguous checked method identity " + identity);
+            }
+        }
     }
 }
 
@@ -58,16 +64,19 @@ const Json* Documentation::find(const std::string& identity) const {
     return entry->second;
 }
 
-const Json& Documentation::method(const std::string& owner, const std::string& name, const std::string& location) const {
-    const auto prefix = owner + "." + name + "(";
-    const auto entry = symbols_.lower_bound(prefix);
-    require(entry != symbols_.end() && entry->first.starts_with(prefix) &&
-                entry->second->at("kind") == "method" && entry->second->at("owner") == owner,
+const Json& Documentation::method(const std::string& owner, const Json& checkedOwner, const Json& checkedMethod,
+                                  const std::string& location) const {
+    auto identity = checkedOwner.at("name").get<std::string>() + "." + checkedMethod.at("name").get<std::string>() + "(";
+    const auto& parameters = checkedMethod.at("parameters");
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+        if (index != 0)
+            identity += ',';
+        identity += parameters[index].at("type").get<std::string>();
+    }
+    identity += ')';
+    const auto entry = methods_.find(identity);
+    require(entry != methods_.end() && entry->second->at("owner") == owner,
             location + ": selected handler is missing from the checked documentation graph");
-    auto next = entry;
-    ++next;
-    require(next == symbols_.end() || !next->first.starts_with(prefix),
-            location + ": overloaded route documentation is unsupported");
     return *entry->second;
 }
 

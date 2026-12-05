@@ -87,6 +87,13 @@ try {
     assert.match(mismatched.stderr, /different source bytes/);
     const method = graph.symbols.find(symbol => symbol.owner === contract.service.symbol
         && symbol.id.startsWith(contract.service.symbol + '.UpdateWidget('));
+    const identities = method.checked_identities;
+    method.checked_identities = [];
+    writeFileSync(incorrectDocs, JSON.stringify(graph));
+    const unlinked = run(contractPath, bindings, incorrectDocs);
+    assert.equal(unlinked.status, 1);
+    assert.match(unlinked.stderr, /selected handler is missing from the checked documentation graph/);
+    method.checked_identities = identities;
     method.documentation.find(section => section.kind === 'example').text = '{"request":{"notAField":"private"}}';
     writeFileSync(incorrectDocs, JSON.stringify(graph));
     const badExample = run(contractPath, bindings, incorrectDocs);

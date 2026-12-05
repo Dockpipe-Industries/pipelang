@@ -4,6 +4,65 @@ module NativeProof.Tcp;
 import PipeLang.Networking;
 
 public Class Entry {
+    private static void CheckSiblingCancellation(TcpResult listener) {
+        var connectionDeadline = Tcp.DeadlineAfter(1500);
+        var client = Tcp.Connect(listener.address, listener.port, connectionDeadline.deadline, CancellationToken.None);
+        if (client.outcome != TcpOutcome.Success)
+            throw Error("could not connect the sibling cancellation fixture");
+
+        try {
+            var server = Tcp.Accept(listener.handle, connectionDeadline.deadline, CancellationToken.None);
+            if (server.outcome != TcpOutcome.Success)
+                throw Error("could not accept the sibling cancellation fixture");
+
+            try {
+                var ready = SemaphoreSlim.Create(0, 1);
+                var cleanup = Atomic<int>.Create(0);
+                var joinLimit = Tcp.DeadlineAfter(750);
+                var readDeadline = Tcp.DeadlineAfter(3000);
+                Array<int> workers = [0, 1];
+                try {
+                    parallel foreach (int worker in workers) {
+                        if (worker == 0) {
+                            try {
+                                ready.Release();
+                                var read = Tcp.Read(server.handle, 1, readDeadline.deadline, CancellationToken.None);
+                                if (read.outcome != TcpOutcome.Success)
+                                    throw Error("sibling TCP wait returned instead of unwinding");
+                            } finally {
+                                cleanup.Increment();
+                            }
+                        } else {
+                            if (!ready.Wait(1000, CancellationToken.None))
+                                throw Error("sibling reader never started");
+                            // Hold this worker in a bounded wait while the reader has a silent peer.
+                            var grace = Tcp.DeadlineAfter(150);
+                            var paused = Tcp.Accept(listener.handle, grace.deadline, CancellationToken.None);
+                            if (paused.outcome != TcpOutcome.TimedOut)
+                                throw Error("sibling failure fixture received an unexpected peer");
+                            throw Error("primary parallel item failed");
+                        }
+                    }
+                    throw Error("parallel operation lost its primary failure");
+                } catch (Error error) {
+                    if (error.Message != "primary parallel item failed")
+                        throw Error(error.Message);
+                }
+
+                if (cleanup.Load() != 1 || Tcp.DeadlineAfter(1).deadline > joinLimit.deadline)
+                    throw Error("sibling TCP cleanup did not finish within 750 ms");
+            } finally {
+                var closed = Tcp.Close(server.handle);
+                if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                    throw Error("sibling cancellation server cleanup failed");
+            }
+        } finally {
+            var closed = Tcp.Close(client.handle);
+            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                throw Error("sibling cancellation client cleanup failed");
+        }
+    }
+
     public static int Run() {
         int loopback = 2130706434;
         var before = Tcp.OpenCount();
@@ -144,9 +203,15 @@ public Class Entry {
         var rebound = Tcp.Listen(loopback, listener.port, reboundDeadline.deadline, CancellationToken.None);
         if (rebound.outcome != TcpOutcome.Success || rebound.port != listener.port)
             throw Error("explicit port binding failed after closing the ephemeral listener");
-        var released = Tcp.Close(rebound.handle);
-        if (released.outcome != TcpOutcome.Success || released.cleanupError != 0)
-            throw Error("explicit port listener cleanup failed");
+        try {
+            CheckSiblingCancellation(rebound);
+            if (Tcp.OpenCount().count != before.count + 1)
+                throw Error("sibling cancellation leaked a socket");
+        } finally {
+            var released = Tcp.Close(rebound.handle);
+            if (released.outcome != TcpOutcome.Success || released.cleanupError != 0)
+                throw Error("explicit port listener cleanup failed");
+        }
 
         if (Tcp.OpenCount().count != before.count)
             throw Error("fixture leaked a listening descriptor");

@@ -1,7 +1,12 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeTcp.hpp"
+#include "NativeBytes.hpp"
 #include "NativeTcpDependency.hpp"
 
+#include <pipelang/model/byte_buffer.hpp>
+#include <pipelang/model/collection.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -28,6 +33,8 @@ namespace {
 constexpr std::int64_t loopback = 2130706433;
 
 thread_local bool refuseClose = false;
+thread_local unsigned socketCalls = 0;
+thread_local unsigned acceptCalls = 0;
 thread_local std::binary_semaphore* pendingPoll = nullptr;
 
 void require(bool condition, const char* message)
@@ -47,7 +54,12 @@ std::ptrdiff_t descriptors()
 TcpResult call(NativeTcp& tcp, TcpOperation operation, std::int64_t subject = 0,
                std::int64_t amount = 0, std::int64_t deadline = 0)
 {
-    return tcp.invoke({operation, subject, amount, 0, deadline, {}}, {});
+    std::vector<std::uint8_t> buffer;
+    return tcp.invoke({operation, subject, amount, 0, deadline, {},
+                       [&](std::size_t size) {
+                           buffer.resize(size);
+                           return std::span(buffer);
+                       }}, {});
 }
 
 std::int64_t deadline(NativeTcp& tcp, int milliseconds)
@@ -109,7 +121,9 @@ void backpressureAndCancellation(NativeTcp& tcp, const TcpResult& listener)
     std::jthread reader([&] {
         const auto readEnd = deadline(tcp, 2500);
         pendingPoll = &waiting;
-        read = tcp.invoke({TcpOperation::Read, client.handle, 1, 0, readEnd, {}}, source.token());
+        std::array<std::uint8_t, 1> buffer{};
+        read = tcp.invoke({TcpOperation::Read, client.handle, 1, 0, readEnd, {},
+                          [&](std::size_t size) { return std::span(buffer).first(size); }}, source.token());
     });
     require(waiting.try_acquire_for(1s), "read did not reach the registered TCP wait");
     pipelang_dependency_request_v1 request{};
@@ -182,36 +196,107 @@ void consumingHandoff(NativeTcp& tcp, const TcpResult& listener)
     constexpr std::uint8_t payload = 0xFF;
     require(::send(descriptor, &payload, 1, MSG_NOSIGNAL) == 1, "the transferred descriptor was not usable");
     require(::close(descriptor) == 0, "the new owner could not release its descriptor");
-    const auto data = call(tcp, TcpOperation::Read, server.handle, 1, end);
+    std::array<std::uint8_t, 1> received{};
+    const auto data = tcp.invoke({TcpOperation::Read, server.handle, 1, 0, end, {},
+                                 [&](std::size_t size) { return std::span(received).first(size); }}, {});
     const auto eof = call(tcp, TcpOperation::Read, server.handle, 1, end);
-    require(data.outcome == TcpOutcome::Success && data.bytes == std::vector<std::uint8_t>{payload} &&
+    require(data.outcome == TcpOutcome::Success && data.count == 1 && received[0] == payload &&
             eof.outcome == TcpOutcome::EndOfStream, "the peer did not observe the handed-off bytes and closure");
     close(tcp, server.handle);
 }
 
-void cleanupAfterPrimaryFailure(NativeTcp& tcp)
+void reserveBeforeSocketEffects(NativeTcp& tcp)
 {
     const auto original = descriptors();
     const auto end = deadline(tcp, 2000);
-    std::array<std::int64_t, 128> handles{};
-    for (auto& handle : handles) {
-        const auto listener = call(tcp, TcpOperation::Listen, loopback, 0, end);
+    std::array<TcpResult, 128> listeners{};
+    for (auto& listener : listeners) {
+        listener = call(tcp, TcpOperation::Listen, loopback, 0, end);
         require(listener.outcome == TcpOutcome::Success, "listener capacity is below its contract");
-        handle = listener.handle;
     }
+    const auto first = listeners.front();
+    const auto socketsBefore = socketCalls;
+    const auto acceptsBefore = acceptCalls;
+    const auto listen = call(tcp, TcpOperation::Listen, loopback, 0, end);
+    const auto connect = call(tcp, TcpOperation::Connect, loopback, first.port, end);
+    const auto accept = call(tcp, TcpOperation::Accept, first.handle, 0, end);
+    for (const auto& rejected : {listen, connect, accept}) {
+        require(rejected.outcome == TcpOutcome::Failed && rejected.systemError == EMFILE &&
+                rejected.cleanupError == 0, "capacity refusal did not report a zero-effect failure");
+    }
+    require(socketCalls == socketsBefore && acceptCalls == acceptsBefore,
+            "TCP capacity refusal made a socket or accept syscall");
+    require(descriptors() == original + static_cast<std::ptrdiff_t>(listeners.size()),
+            "capacity refusal leaked a descriptor");
+
+    close(tcp, listeners.back().handle);
     refuseClose = true;
-    const auto excess = call(tcp, TcpOperation::Listen, loopback, 0, end);
+    const auto duplicate = call(tcp, TcpOperation::Listen, loopback, first.port, end);
     refuseClose = false;
-    require(excess.outcome == TcpOutcome::Failed && excess.systemError == EMFILE && excess.cleanupError == EIO,
-            "cleanup error replaced the primary capacity failure");
-    require(descriptors() == original + static_cast<std::ptrdiff_t>(handles.size()), "failed admission leaked a descriptor");
-    for (const auto handle : handles)
-        close(tcp, handle);
+    require(duplicate.outcome == TcpOutcome::Failed && duplicate.systemError == EADDRINUSE &&
+            duplicate.cleanupError == EIO, "cleanup error replaced the primary bind failure");
+    const auto recovered = call(tcp, TcpOperation::Listen, loopback, 0, end);
+    require(recovered.outcome == TcpOutcome::Success, "failed bind kept its reserved capacity");
+    close(tcp, recovered.handle);
+
+    for (std::size_t index = 0; index < listeners.size() - 1; ++index)
+        close(tcp, listeners[index].handle);
     require(descriptors() == original, "capacity test leaked descriptors");
 }
 
+void readAdmissionPreservesBytes(NativeTcp& tcp, const TcpResult& listener)
+{
+    const auto end = deadline(tcp, 2000);
+    const auto client = call(tcp, TcpOperation::Connect, loopback, listener.port, end);
+    const auto server = call(tcp, TcpOperation::Accept, listener.handle, 0, end);
+    require(client.outcome == TcpOutcome::Success && server.outcome == TcpOutcome::Success,
+            "could not connect read admission fixture");
+
+    const std::array<std::uint8_t, 3> payload{0, 128, 255};
+    const auto sent = tcp.invoke({TcpOperation::Write, client.handle, payload.size(), 0, end, payload}, {});
+    require(sent.outcome == TcpOutcome::Success && sent.count == static_cast<std::int64_t>(payload.size()),
+            "could not send read admission payload");
+
+    NativeBytes storage;
+    const auto read = [&](NativeBytes::Input& input) {
+        return tcp.invoke({TcpOperation::Read, server.handle, 65'536, 0, end, {},
+                           [&](std::size_t size) { return input.prepare(size); }}, {});
+    };
+    const auto expectExhausted = [&](std::size_t blocks, std::size_t size, std::string_view error) {
+        for (std::size_t index = 0; index < blocks; ++index) {
+            NativeBytes::Input fill(storage);
+            fill.prepare(size);
+            fill.commit(size);
+        }
+        const auto checkpoint = storage.checkpoint();
+        bool refused = false;
+        try {
+            NativeBytes::Input input(storage);
+            static_cast<void>(read(input));
+        } catch (const pipelang::model::EvaluationLimitFailure& failure) {
+            refused = std::string_view(failure.what()).find(error) != std::string_view::npos;
+        }
+        require(refused && storage.checkpoint() == checkpoint, "read admission did not preserve byte storage");
+        storage.restore(0);
+    };
+    expectExhausted(32, pipelang::model::maximumByteBufferBytes, "storage limit");
+    expectExhausted(pipelang::model::maximumListElements, 1, "block limit");
+
+    NativeBytes::Input input(storage);
+    const auto recovered = read(input);
+    require(recovered.outcome == TcpOutcome::Success && recovered.count == static_cast<std::int64_t>(payload.size()),
+            "admission failure consumed pending bytes");
+    const auto bytes = storage.view(input.commit(static_cast<std::size_t>(recovered.count)));
+    require(std::ranges::equal(payload, bytes), "admission retry changed the queued bytes");
+
+    close(tcp, client.handle);
+    close(tcp, server.handle);
 }
 
+}
+
+extern "C" int __real_socket(int domain, int type, int protocol);
+extern "C" int __real_accept4(int fd, sockaddr* address, socklen_t* length, int flags);
 void signalPendingPoll()
 {
     if (auto* waiting = std::exchange(pendingPoll, nullptr))
@@ -237,6 +322,18 @@ extern "C" int __wrap___poll_chk(pollfd* descriptors, nfds_t count, int timeout,
 #endif
 
 extern "C" int __real_close(int fd);
+
+extern "C" int __wrap_socket(int domain, int type, int protocol)
+{
+    ++socketCalls;
+    return __real_socket(domain, type, protocol);
+}
+
+extern "C" int __wrap_accept4(int fd, sockaddr* address, socklen_t* length, int flags)
+{
+    ++acceptCalls;
+    return __real_accept4(fd, address, length, flags);
+}
 
 extern "C" int __wrap_close(int fd)
 {
@@ -270,12 +367,13 @@ int main()
         require(descriptors() == original + 1, "reset pair leaked descriptors");
         backpressureAndCancellation(tcp, listener);
         require(descriptors() == original + 1, "cancelled or backpressured pair leaked descriptors");
+        readAdmissionPreservesBytes(tcp, listener);
         consumingHandoff(tcp, listener);
         require(descriptors() == original + 1, "TCP handoff leaked a descriptor");
         close(tcp, listener.handle);
         require(descriptors() == original, "closed listener leaked its descriptor");
 
-        cleanupAfterPrimaryFailure(tcp);
+        reserveBeforeSocketEffects(tcp);
         const auto fallback = call(tcp, TcpOperation::Listen, loopback, 0, deadline(tcp, 1000));
         require(fallback.outcome == TcpOutcome::Success && descriptors() == original + 1,
                 "could not verify invocation fallback cleanup");

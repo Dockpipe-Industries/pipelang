@@ -203,6 +203,7 @@ struct RuntimeFrame {
     std::size_t sourceDepth;
     ReceiverTransactions segment;
     std::optional<PendingHostCall> pendingHost;
+    const CancellationToken* parallelWaitCancellation = nullptr;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
 
@@ -1868,7 +1869,7 @@ static void executeParallelOwned(
     const auto* binding = frame.textStorage.receiverStorage();
     const auto parallel = binding ? binding->parallelOptions() : ParallelOptions{};
     runNativeParallel(input, frame.budget, cancellation, parallel,
-        [&](const HostedValue& element, EvaluationBudget& budget) {
+        [&](const HostedValue& element, EvaluationBudget& budget, const CancellationToken& failedSibling) {
             CleanupStack cleanup(budget, cancellation);
             InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp());
             NativeLists lists;
@@ -1928,6 +1929,7 @@ static void executeParallelOwned(
 
             RuntimeFrame workerFrame(budget, cleanup, textStorage, lists, receivers, semaphores,
                                      atomics, locks, concurrent, {}, frame.sourceDepth);
+            workerFrame.parallelWaitCancellation = &failedSibling;
             const auto status = worker(&workerFrame, arguments.data());
             if (workerFrame.failure)
                 std::rethrow_exception(workerFrame.failure);
@@ -2584,13 +2586,26 @@ extern "C" std::int32_t pipelang_native_v19_tcp(void* opaque, TcpOperation opera
 
         auto& bytes = frame.lists.bytes();
         const auto inputBytes = input ? bytes.view(*input) : std::span<const std::uint8_t>{};
+        const auto* failedSibling = tcpWaits(operation) ? frame.parallelWaitCancellation : nullptr;
+        if (failedSibling)
+            cancellation = CancellationToken::combine(std::move(cancellation), *failedSibling);
+
+        NativeBytes::Input received(bytes);
         const auto result = frame.textStorage.tcp().invoke(
-            {operation, subject, amount, offset, deadline, inputBytes}, cancellation);
+            {operation, subject, amount, offset, deadline, inputBytes,
+             [&](std::size_t size) { return received.prepare(size); }},
+            cancellation);
+
+        if (result.outcome == TcpOutcome::Cancelled && failedSibling && failedSibling->is_cancelled())
+            throw OperationCancelled("TCP wait cancelled after a parallel item failed");
+
+        ByteView receivedBytes{};
+        if (operation == TcpOperation::Read && result.count > 0)
+            receivedBytes = received.commit(static_cast<std::size_t>(result.count));
         const ResultFields fields{
             static_cast<std::int64_t>(result.outcome), result.handle, result.address, result.port,
             result.count, result.deadline, result.systemError, result.cleanupError,
-            bytes.append({}, NativeBytes::borrowed(NativeBytes::asText(result.bytes)),
-                         frame.segment.protectedByteBlocks()),
+            receivedBytes,
         };
         std::memcpy(output, &fields, sizeof(fields));
     });

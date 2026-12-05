@@ -99,9 +99,28 @@ for profile in debug release; do
     traced_unit "peers-$profile" 10 "$proof/peers-$profile"
 done
 
-flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close -Wl,--wrap=poll -Wl,--wrap=__poll_chk
+mkdir -p "$proof/stack/src"
+cp "$assets/StackBudget.pipe" "$proof/stack/src/StackBudget.pipe"
+stack_compiler=("$relocated/share/pipelang-model/native-application/pipelang-objectc"
+    --runtime --target linux-x64 --profile release --llc "$llc"
+    --project-root "$proof/stack" --project-entry StackBudget.pipe --source-libraries "$proof/references.json"
+    --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest" --sdk-manifest-sha256 "$PIPELANG_TCP_SDK_SHA256")
+traced_unit stack-accept 30 "${stack_compiler[@]}" \
+    --entry NativeProof.TcpStackBudget.App.Admit --output "$proof/stack-accepted.o"
+traced_unit stack-reject 30 /bin/bash -c '
+    diagnostic=$1
+    object=$2
+    shift 2
+    status=0
+    "$@" --output "$object" > "$diagnostic" 2>&1 || status=$?
+    test "$status" -eq 1 && test ! -e "$object" &&
+        grep -F "native recursive call chain exceeds the stack storage limit" "$diagnostic"
+' tcp-stack-reject "$proof/stack-rejected.log" "$proof/stack-rejected.o" "${stack_compiler[@]}" \
+    --entry NativeProof.TcpStackBudget.App.Reject
+
+flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -Wl,--wrap=close,--wrap=socket,--wrap=accept4 -Wl,--wrap=poll -Wl,--wrap=__poll_chk
        -I "$sdk/include" -I "$runtime_source/src")
-sources=("$runtime_source/src/NativeTcp.cpp" "$runtime_source/src/NativeTcpDependency.cpp" "$assets/DescriptorContracts.cpp")
+sources=("$runtime_source/src/NativeTcp.cpp" "$runtime_source/src/NativeTcpDependency.cpp" "$runtime_source/src/NativeBytes.cpp" "$assets/DescriptorContracts.cpp")
 traced_unit descriptor-build 45 "$compiler" "${flags[@]}" -O2 "${sources[@]}" -o "$proof/descriptors"
 traced_unit descriptors 5 "$proof/descriptors"
 traced_unit descriptor-sanitizer-build 60 "$compiler" "${flags[@]}" -O1 -g1 -fno-omit-frame-pointer \

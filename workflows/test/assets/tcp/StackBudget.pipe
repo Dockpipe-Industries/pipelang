@@ -1,0 +1,30 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TcpStackBudget;
+
+import PipeLang.Networking;
+
+public Class App {
+    private static int WithinBudget(int remaining) {
+        FixedArray<int,490> slots = FixedArray<int,490>.Create(1);
+        var observed = Tcp.OpenCount();
+        if (remaining == 0)
+            return slots.At(0) + observed.count;
+        return WithinBudget(remaining - 1) + slots.At(remaining % 490);
+    }
+
+    private static int ExceedsBudget(int remaining) {
+        FixedArray<int,500> slots = FixedArray<int,500>.Create(1);
+        var observed = Tcp.OpenCount();
+        if (remaining == 0)
+            return slots.At(0) + observed.count;
+        return ExceedsBudget(remaining - 1) + slots.At(remaining % 500);
+    }
+
+    public static int Admit() {
+        return WithinBudget(1);
+    }
+
+    public static int Reject() {
+        return ExceedsBudget(1);
+    }
+}

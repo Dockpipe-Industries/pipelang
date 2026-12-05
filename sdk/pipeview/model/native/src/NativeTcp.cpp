@@ -11,10 +11,12 @@
 #include <chrono>
 #include <limits>
 #include <netinet/in.h>
+#include <optional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 #endif
 
 namespace pipelang::native_app_v19 {
@@ -149,29 +151,62 @@ public:
     std::int64_t deadline = 0;
     std::atomic<Activity> activity = Activity::Idle;
 };
+
+// A reserved table entry stays invisible until publication. Keep the slot
+// reserved until its descriptor has closed on every failure path.
+class NativeTcp::PendingSocket {
+public:
+    PendingSocket(NativeTcp& owner, bool listener) : owner_(owner)
+    {
+        std::lock_guard lock(owner_.mutex_);
+        if (owner_.sockets_.size() >= maximumSockets)
+            return;
+        const auto handle = allocateHandle();
+        if (handle == 0)
+            return;
+
+        auto socket = std::make_unique<Socket>(-1, listener);
+        slot_ = &owner_.sockets_.emplace(handle, nullptr).first->second;
+        socket_ = std::move(socket);
+        handle_ = handle;
+    }
+
+    PendingSocket(const PendingSocket&) = delete;
+    PendingSocket& operator=(const PendingSocket&) = delete;
+
+    ~PendingSocket()
+    {
+        if (!socket_)
+            return;
+        socket_.reset();
+        std::lock_guard lock(owner_.mutex_);
+        owner_.sockets_.erase(handle_);
+    }
+
+    explicit operator bool() const { return socket_ != nullptr; }
+    Socket& socket() { return *socket_; }
+
+    TcpResult publish(TcpResult result, std::int64_t deadline)
+    {
+        std::lock_guard lock(owner_.mutex_);
+        socket_->deadline = deadline;
+        *slot_ = std::move(socket_);
+        result.handle = handle_;
+        return result;
+    }
+
+private:
+    NativeTcp& owner_;
+    std::int64_t handle_ = 0;
+    std::unique_ptr<Socket>* slot_ = nullptr;
+    std::unique_ptr<Socket> socket_;
+};
 #else
 class NativeTcp::Socket {};
 #endif
 
 NativeTcp::NativeTcp() = default;
 NativeTcp::~NativeTcp() = default;
-
-#if defined(__linux__)
-TcpResult NativeTcp::publish(std::unique_ptr<Socket> socket, TcpResult result, std::int64_t deadline)
-{
-    std::lock_guard lock(mutex_);
-    if (sockets_.size() < maximumSockets)
-        result.handle = allocateHandle();
-    if (result.handle == 0) {
-        result = resultFor(TcpOutcome::Failed, EMFILE);
-        result.cleanupError = socket->close();
-        return result;
-    }
-    socket->deadline = deadline;
-    sockets_.emplace(result.handle, std::move(socket));
-    return result;
-}
-#endif
 
 TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, std::int64_t& deadline)
 {
@@ -180,7 +215,7 @@ TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, 
 #if defined(__linux__)
     std::lock_guard lock(mutex_);
     const auto found = sockets_.find(handle);
-    if (found == sockets_.end() || found->second->listener)
+    if (found == sockets_.end() || !found->second || found->second->listener)
         return TcpOutcome::InvalidHandle;
     if (found->second->activity.load() != Activity::Idle)
         return TcpOutcome::Busy;
@@ -216,7 +251,7 @@ TcpResult NativeTcp::invoke(const TcpRequest& request, const model::Cancellation
     if (operation == TcpOperation::OpenCount) {
         std::lock_guard lock(mutex_);
         TcpResult result;
-        result.count = static_cast<std::int64_t>(sockets_.size());
+        result.count = std::ranges::count_if(sockets_, [](const auto& entry) { return entry.second != nullptr; });
         return result;
     }
 
@@ -241,26 +276,23 @@ TcpResult NativeTcp::invoke(const TcpRequest& request, const model::Cancellation
 #if defined(__linux__)
 TcpResult NativeTcp::closeOrCancel(const TcpRequest& request)
 {
-    std::unique_ptr<Socket> closing;
-    {
-        std::lock_guard lock(mutex_);
-        const auto found = sockets_.find(request.subject);
-        if (found == sockets_.end())
-            return resultFor(TcpOutcome::InvalidHandle);
-        auto& activity = found->second->activity;
-        if (request.operation == TcpOperation::CancelPending) {
-            auto waiting = Activity::Waiting;
-            if (activity.compare_exchange_strong(waiting, Activity::Cancelled) || waiting == Activity::Cancelled)
-                return {};
-            return resultFor(TcpOutcome::Idle);
-        }
-        if (activity.load() != Activity::Idle)
-            return resultFor(TcpOutcome::Busy);
-        closing = std::move(found->second);
-        sockets_.erase(found);
+    std::lock_guard lock(mutex_);
+    const auto found = sockets_.find(request.subject);
+    if (found == sockets_.end() || !found->second)
+        return resultFor(TcpOutcome::InvalidHandle);
+    auto& activity = found->second->activity;
+    if (request.operation == TcpOperation::CancelPending) {
+        auto waiting = Activity::Waiting;
+        if (activity.compare_exchange_strong(waiting, Activity::Cancelled) || waiting == Activity::Cancelled)
+            return {};
+        return resultFor(TcpOutcome::Idle);
     }
+    if (activity.load() != Activity::Idle)
+        return resultFor(TcpOutcome::Busy);
+
     TcpResult result;
-    result.cleanupError = closing->close();
+    result.cleanupError = found->second->close();
+    sockets_.erase(found);
     return result;
 }
 
@@ -271,7 +303,10 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     if (request.subject < 0 || request.subject > std::numeric_limits<std::uint32_t>::max() ||
         request.amount < (listener ? 0 : 1) || request.amount > std::numeric_limits<std::uint16_t>::max())
         return resultFor(TcpOutcome::InvalidRequest);
-    auto socket = std::make_unique<Socket>(-1, listener);
+    PendingSocket pending(*this, listener);
+    if (!pending)
+        return socketError(EMFILE);
+    auto* socket = &pending.socket();
     socket->fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP);
     if (socket->fd < 0)
         return socketError(errno);
@@ -310,7 +345,7 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     TcpResult result;
     result.address = ntohl(address.sin_addr.s_addr);
     result.port = ntohs(address.sin_port);
-    return publish(std::move(socket), std::move(result), deadline);
+    return pending.publish(result, deadline);
 }
 
 TcpResult NativeTcp::transfer(const TcpRequest& request, const model::CancellationToken& cancellation)
@@ -327,11 +362,14 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
          std::cmp_greater(request.amount, request.bytes.size() - static_cast<std::size_t>(request.offset))))
         return resultFor(TcpOutcome::InvalidRequest);
 
+    if (operation == TcpOperation::Read && !request.prepareReadBuffer)
+        return resultFor(TcpOutcome::InvalidRequest);
+
     Socket* socket;
     {
         std::lock_guard lock(mutex_);
         const auto found = sockets_.find(request.subject);
-        if (found == sockets_.end() || found->second->listener != (operation == TcpOperation::Accept))
+        if (found == sockets_.end() || !found->second || found->second->listener != (operation == TcpOperation::Accept))
             return resultFor(TcpOutcome::InvalidHandle);
         socket = found->second.get();
         auto idle = Activity::Idle;
@@ -345,11 +383,16 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
 
     TcpResult result;
     const auto chunk = static_cast<std::size_t>(std::min(request.amount, maximumChunk));
-    std::unique_ptr<Socket> peer;
-    if (operation == TcpOperation::Accept)
-        peer = std::make_unique<Socket>(-1, false);
-    else if (operation == TcpOperation::Read)
-        result.bytes.resize(chunk);
+    std::optional<PendingSocket> peer;
+    std::vector<std::uint8_t> preview;
+    std::span<std::uint8_t> readBuffer;
+    if (operation == TcpOperation::Accept) {
+        peer.emplace(*this, false);
+        if (!*peer)
+            return socketError(EMFILE);
+    } else if (operation == TcpOperation::Read) {
+        preview.resize(chunk);
+    }
 
     for (;;) {
         const auto outcome = interrupted(deadline, cancellation);
@@ -359,27 +402,42 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
         if (operation == TcpOperation::Accept) {
             sockaddr_in address{};
             socklen_t length = sizeof(address);
-            peer->fd = ::accept4(socket->fd, reinterpret_cast<sockaddr*>(&address), &length,
+            peer->socket().fd = ::accept4(socket->fd, reinterpret_cast<sockaddr*>(&address), &length,
                                  SOCK_NONBLOCK | SOCK_CLOEXEC);
-            if (peer->fd >= 0) {
+            if (peer->socket().fd >= 0) {
                 result.address = ntohl(address.sin_addr.s_addr);
                 result.port = ntohs(address.sin_port);
-                return publish(std::move(peer), std::move(result), deadline);
+                return peer->publish(result, deadline);
+            }
+        } else if (operation == TcpOperation::Read) {
+            if (readBuffer.empty()) {
+                // Size the admitted block to the available bytes. The sole
+                // reader leaves them queued until the destination is ready.
+                const auto available = ::recv(socket->fd, preview.data(), preview.size(), MSG_PEEK);
+                if (available == 0)
+                    return resultFor(TcpOutcome::EndOfStream);
+                if (available > 0) {
+                    const auto size = static_cast<std::size_t>(available);
+                    readBuffer = request.prepareReadBuffer(size);
+                    if (readBuffer.size() != size)
+                        return socketError(ENOBUFS);
+                    continue;
+                }
+            } else {
+                const auto transferred = ::recv(socket->fd, readBuffer.data(), readBuffer.size(), 0);
+                if (transferred == 0)
+                    return resultFor(TcpOutcome::EndOfStream);
+                if (transferred > 0) {
+                    result.count = transferred;
+                    return result;
+                }
             }
         } else {
-            const auto transferred = operation == TcpOperation::Read
-                ? ::recv(socket->fd, result.bytes.data(), chunk, 0)
-                : ::send(socket->fd, request.bytes.data() + request.offset, chunk, MSG_NOSIGNAL);
-            if (transferred >= 0) {
-                if (operation == TcpOperation::Write && transferred == 0)
-                    return socketError(EIO);
-
+            const auto transferred = ::send(socket->fd, request.bytes.data() + request.offset, chunk, MSG_NOSIGNAL);
+            if (transferred == 0)
+                return socketError(EIO);
+            if (transferred > 0) {
                 result.count = transferred;
-                if (operation == TcpOperation::Read) {
-                    result.bytes.resize(static_cast<std::size_t>(transferred));
-                    if (transferred == 0)
-                        result.outcome = TcpOutcome::EndOfStream;
-                }
                 return result;
             }
         }

@@ -11,6 +11,23 @@ namespace pipelang::native_app_v19 {
 
 class NativeBytes {
 public:
+    class Input {
+    public:
+        explicit Input(NativeBytes& owner) : owner_(owner), checkpoint_(owner.checkpoint()) {}
+        Input(const Input&) = delete;
+        Input& operator=(const Input&) = delete;
+        ~Input();
+
+        std::span<std::uint8_t> prepare(std::size_t size);
+        ByteView commit(std::size_t size) noexcept;
+
+    private:
+        NativeBytes& owner_;
+        std::size_t checkpoint_;
+        ByteView view_{};
+        bool committed_ = false;
+    };
+
     static ByteView borrowed(std::string_view bytes);
     static std::string_view asText(std::span<const std::uint8_t> bytes);
 
@@ -29,6 +46,7 @@ public:
 private:
     using Block = std::vector<std::uint8_t>;
 
+    Block& allocateBlock(std::size_t size);
     void admit(std::size_t bytes) const;
     void reserve(Block& block, std::size_t size);
     ByteView extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,

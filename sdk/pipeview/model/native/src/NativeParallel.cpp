@@ -34,7 +34,22 @@ private:
 void runNativeParallel(const HostedValue& input, model::EvaluationBudget& budget,
                        const model::CancellationToken& cancellation, model::ParallelOptions options, ParallelBody body)
 {
-    model::parallelForEach(ParallelSnapshot(input), budget, cancellation, options, std::move(body));
+    model::CancellationSource failedSibling;
+    const auto interruptedWait = failedSibling.token();
+    // The scheduler continues ordinary work to preserve source-order error
+    // selection. Blocking native waits can still unwind on an actual fault.
+    model::parallelForEach(ParallelSnapshot(input), budget, cancellation, options,
+        [body = std::move(body), &failedSibling, &interruptedWait](
+            const HostedValue& element, model::EvaluationBudget& workerBudget) {
+            try {
+                body(element, workerBudget, interruptedWait);
+            } catch (const model::OperationCancelled&) {
+                throw;
+            } catch (...) {
+                failedSibling.cancel();
+                throw;
+            }
+        });
 }
 
 }

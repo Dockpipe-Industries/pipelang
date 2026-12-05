@@ -46,4 +46,13 @@ inline const TcpCallSpec* findTcpCall(std::string_view name)
     return nullptr;
 }
 
+inline bool tcpWaits(TcpOperation operation)
+{
+    for (const auto& call : tcpCalls) {
+        if (call.operation == operation)
+            return call.waits;
+    }
+    return false;
+}
+
 }

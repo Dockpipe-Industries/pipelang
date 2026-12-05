@@ -4,6 +4,7 @@
 #include <pipelang/model/byte_buffer.hpp>
 
 #include <algorithm>
+#include <cassert>
 
 namespace pipelang::native_app_v19 {
 
@@ -11,6 +12,32 @@ namespace {
 
 constexpr auto maximumBytes = 32 * model::maximumByteBufferBytes;
 
+}
+
+NativeBytes::Input::~Input()
+{
+    if (!committed_ && view_.block != 0)
+        owner_.restore(checkpoint_);
+}
+
+std::span<std::uint8_t> NativeBytes::Input::prepare(std::size_t size)
+{
+    if (view_.block != 0)
+        throw model::ExecutionFailure("native byte input buffer was already prepared");
+    model::byte_buffer::admitAppend(0, size);
+    auto& block = owner_.allocateBlock(size);
+    block.resize(size);
+    view_ = {owner_.blocks_.size(), 0, size};
+    return block;
+}
+
+ByteView NativeBytes::Input::commit(std::size_t size) noexcept
+{
+    assert(view_.block != 0 && size <= view_.size);
+    owner_.blocks_[view_.block - 1].resize(size);
+    view_.size = size;
+    committed_ = true;
+    return view_;
 }
 
 ByteView NativeBytes::borrowed(std::string_view bytes)
@@ -132,18 +159,24 @@ ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> su
         return {receiver.block, 0, size};
     }
 
+    auto& block = allocateBlock(size);
+    block.insert(block.end(), prefix.begin(), prefix.end());
+    block.insert(block.end(), suffix.begin(), suffix.end());
+    return {blocks_.size(), 0, size};
+}
+
+NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
+{
     if (blocks_.size() >= model::maximumListElements)
         throw model::EvaluationLimitFailure("native invocation byte buffer block limit exceeded");
     admit(size);
     Block block;
     block.reserve(size);
-    admit(block.capacity());
-    block.insert(block.end(), prefix.begin(), prefix.end());
-    block.insert(block.end(), suffix.begin(), suffix.end());
     const auto capacity = block.capacity();
+    admit(capacity);
     blocks_.push_back(std::move(block));
     bytes_ += capacity;
-    return {blocks_.size(), 0, size};
+    return blocks_.back();
 }
 
 }

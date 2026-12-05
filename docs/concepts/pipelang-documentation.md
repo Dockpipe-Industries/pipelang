@@ -85,12 +85,18 @@ Add the installed `PipeLang.Documentation` and `PipeLang.Json` source
 libraries to the project's SDK-pinned references. Give a
 `DocumentationArtifact` a `JsonReader` and call
 `Read(ByteBuffer artifact, CancellationToken token)`. The owned snapshot is usable
-after the reader closes the JSON document. For an artifact larger than one
-1 MiB buffer, use `ReadChunks(List<ByteBuffer> chunks, JsonReadLimits limits,
-CancellationToken token)` with the chunks in file order.
-The standard JSON reader bounds the total input to 4 MiB and the read
-operations propagate cancellation. A file host can supply the bytes without
-a source tree.
+after the reader closes the JSON document. Use this path for graphs up to
+256 KiB.
+
+For larger graphs, begin a document with the same `JsonReader` and append
+bounded `ByteBuffer` chunks in file order. Use `OpenDocument(document, token)`
+to check the protocol and obtain a borrowed typed query view. Enumerate
+`SymbolCount` through `SymbolAt`, look up an identity with `Find`, and traverse
+links with `Follow`. Inspect each returned symbol's owner and sections to
+enumerate documented members without materializing the whole graph. Close the
+JSON document when querying finishes. A file host can supply the bytes without
+a source tree. The reader bounds the input to 4 MiB, and the compiler bounds
+individual symbol rows to 128 KiB for owned-value queries.
 
 `DocumentationQuery.Find` returns an optional typed symbol by identity.
 `DocumentedMembers` returns documented members of a selected type, in graph

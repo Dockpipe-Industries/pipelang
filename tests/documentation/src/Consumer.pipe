@@ -60,13 +60,18 @@ public model Class Probe {
         return Result<void,string>.Success();
     }
 
-    public Result<void,string> RunLarge(List<ByteBuffer> chunks, CancellationToken token) {
+    public Result<void,string> RunLarge(int document, CancellationToken token) {
         DocumentationArtifact loader = new DocumentationArtifact(reader);
-        DocumentationSnapshot graph = try loader.ReadChunks(chunks, new JsonReadLimits {}, token);
-        List<DocumentationSymbol> members = DocumentationQuery.DocumentedMembers(graph, "Large.Catalog");
-        if (!graph.Complete || members.Count != 100)
+        DocumentationDocument graph = try loader.OpenDocument(document, token);
+        if (!graph.Complete || graph.SymbolCount != 101)
             return Result<void,string>.Failure("chunked artifact lost documented members");
-        string? summary = DocumentationQuery.Summary(members.At(0));
+        DocumentationSymbol first = try loader.SymbolAt(graph, 1, token);
+        if (first.Owner != "Large.Catalog" || first.Sections.Count != 1)
+            return Result<void,string>.Failure("chunked artifact lost authored member order");
+        DocumentationSymbol? last = try loader.Find(graph, "Large.Catalog.Member99()", token);
+        if (!last.HasValue)
+            return Result<void,string>.Failure("chunked artifact lost a symbol lookup");
+        string? summary = DocumentationQuery.Summary(last.Value);
         if (!summary.HasValue || !string.ByteLengthIs(summary.Value, 6000))
             return Result<void,string>.Failure("chunked artifact changed decoded text");
         return Result<void,string>.Success();

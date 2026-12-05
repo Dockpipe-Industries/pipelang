@@ -863,6 +863,7 @@ is exclusive and requests owner-only permissions, subject to the process umask.
 Child names are single filesystem components of at most 255 bytes. Existing
 names return `workspace.child_exists`. Acquisition and child creation check
 the caller token and active task cancellation before filesystem creation.
+The runtime reserves storage for the returned path before creating the directory.
 Once creation commits, the operation returns success and the caller owns cleanup.
 
 A workspace belongs to the invocation that created it. Copy its path to pass

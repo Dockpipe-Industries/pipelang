@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeWorkspace.hpp"
+#include "NativeTextPool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,7 @@
 namespace pipelang::native_app_v19 {
 namespace {
 
-using WorkspaceResult = model::Result<std::string>;
+using WorkspaceResult = model::Result<TextView>;
 
 #ifdef __linux__
 constexpr std::size_t maximumWorkspaces = 8;
@@ -220,7 +221,8 @@ struct NativeWorkspace::Registry {
 NativeWorkspace::NativeWorkspace() = default;
 NativeWorkspace::~NativeWorkspace() = default;
 
-WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::CancellationToken& cancellation)
+WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::CancellationToken& cancellation,
+                                          NativeTextPool& paths)
 {
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
@@ -249,7 +251,7 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
         if (name.empty())
             return WorkspaceResult::Failure("workspace.random_failed");
         auto path = scratchPath + "/" + name;
-        auto result = WorkspaceResult::Success(path);
+        auto retainedPath = paths.reserve(path);
         if (cancellation.is_cancelled())
             return WorkspaceResult::Cancelled("workspace.cancelled");
         if (::mkdirat(parent.get(), name.c_str(), 0700) != 0) {
@@ -265,17 +267,18 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
         }
 
         registry_->directories.push_back({std::move(name), std::move(path), std::move(parent), std::move(root)});
-        return result;
+        return WorkspaceResult::Success(retainedPath.commit());
     }
     return WorkspaceResult::Failure("workspace.name_collision");
 #else
     (void)scratch;
+    (void)paths;
     return WorkspaceResult::Failure("workspace.unsupported");
 #endif
 }
 
 WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std::string_view name,
-                                                  const model::CancellationToken& cancellation)
+                                                  const model::CancellationToken& cancellation, NativeTextPool& paths)
 {
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
@@ -292,7 +295,7 @@ WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std
         return WorkspaceResult::Failure("workspace.ownership_lost");
 
     const std::string child(name);
-    auto result = WorkspaceResult::Success(directory->path + "/" + child);
+    auto retainedPath = paths.reserve(directory->path + "/" + child);
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
     if (::mkdirat(directory->root.get(), child.c_str(), 0700) != 0) {
@@ -300,10 +303,11 @@ WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std
             return WorkspaceResult::Failure("workspace.child_exists");
         return WorkspaceResult::Failure("workspace.child_create_failed");
     }
-    return result;
+    return WorkspaceResult::Success(retainedPath.commit());
 #else
     (void)workspace;
     (void)name;
+    (void)paths;
     return WorkspaceResult::Failure("workspace.unsupported");
 #endif
 }

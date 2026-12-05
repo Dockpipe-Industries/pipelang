@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeWorkspace.hpp"
+#include "NativeTextPool.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -10,8 +11,10 @@
 namespace {
 
 namespace fs = std::filesystem;
+using pipelang::native_app_v19::NativeTextPool;
 using pipelang::native_app_v19::NativeWorkspace;
-using WorkspaceResult = pipelang::model::Result<std::string>;
+using pipelang::native_app_v19::TextView;
+using WorkspaceResult = pipelang::model::Result<TextView>;
 
 void require(bool condition, const char* message)
 {
@@ -23,7 +26,8 @@ std::string ownedPath(const WorkspaceResult& result)
 {
     if (!result.is_success())
         throw std::runtime_error(result.error());
-    return result.value();
+    const auto path = result.value();
+    return std::string(path.bytes, path.size);
 }
 
 std::size_t descriptorCount()
@@ -34,6 +38,8 @@ std::size_t descriptorCount()
 
 void verifyOwnership(const fs::path& scratch)
 {
+    NativeTextPool firstPaths(8192, "test path storage exhausted");
+    NativeTextPool secondPaths(8192, "test path storage exhausted");
     NativeWorkspace first;
     NativeWorkspace second;
     const auto callerDirectory = scratch / "caller-owned";
@@ -43,34 +49,34 @@ void verifyOwnership(const fs::path& scratch)
 
     const auto scratchLink = scratch / "linked-scratch";
     fs::create_directory_symlink(scratch, scratchLink);
-    const auto redirected = first.create(scratchLink.string(), {});
+    const auto redirected = first.create(scratchLink.string(), {}, firstPaths);
     require(redirected.is_failure() && redirected.error() == "workspace.scratch_open_failed",
             "acquisition followed a scratch symlink");
-    const auto missing = first.create((scratch / "missing").string(), {});
+    const auto missing = first.create((scratch / "missing").string(), {}, firstPaths);
     require(missing.is_failure() && missing.error() == "workspace.scratch_open_failed",
             "missing scratch root was created");
     const auto unsafeScratch = scratch / "shared-write";
     fs::create_directory(unsafeScratch);
     fs::permissions(unsafeScratch, fs::perms::group_write, fs::perm_options::add);
-    const auto unsafe = first.create(unsafeScratch.string(), {});
+    const auto unsafe = first.create(unsafeScratch.string(), {}, firstPaths);
     require(unsafe.is_failure() && unsafe.error() == "workspace.unsafe_scratch",
             "acquisition accepted a shared writable scratch directory without the sticky bit");
     const auto preexisting = first.dispose(callerDirectory.string());
     require(preexisting.is_failure() && preexisting.error() == "workspace.not_owned",
             "pre-existing path was admitted for disposal");
 
-    const fs::path workspace = ownedPath(first.create(scratch.string(), {}));
-    const fs::path other = ownedPath(second.create(scratch.string(), {}));
+    const fs::path workspace = ownedPath(first.create(scratch.string(), {}, firstPaths));
+    const fs::path other = ownedPath(second.create(scratch.string(), {}, secondPaths));
     require(workspace != other, "independent acquisitions shared a path");
     require(fs::status(workspace).permissions() == fs::perms::owner_all, "workspace was not private");
     const auto foreign = second.dispose(workspace.string());
     require(foreign.is_failure() && foreign.error() == "workspace.not_owned",
             "a different invocation disposed an owned path");
 
-    const auto traversal = first.createDirectory(workspace.string(), "../escaped", {});
+    const auto traversal = first.createDirectory(workspace.string(), "../escaped", {}, firstPaths);
     require(traversal.is_failure() && traversal.error() == "workspace.invalid_name",
             "child creation accepted traversal");
-    const auto child = ownedPath(first.createDirectory(workspace.string(), "role with spaces", {}));
+    const auto child = ownedPath(first.createDirectory(workspace.string(), "role with spaces", {}, firstPaths));
     fs::create_directory_symlink(callerDirectory, fs::path(child) / "outside");
 
     const auto moved = scratch / "moved";
@@ -98,10 +104,47 @@ void verifyOwnership(const fs::path& scratch)
     require(contents == "previous caller data", "cleanup followed a child symlink");
 }
 
+void verifyPathStorage(const fs::path& scratch)
+{
+    NativeTextPool exhausted(1, "test path storage exhausted");
+    NativeTextPool paths(1024, "test path storage exhausted");
+    NativeWorkspace owner;
+    const auto selected = scratch / "path-storage";
+    fs::create_directory(selected);
+    fs::permissions(selected, fs::perms::owner_all);
+
+    try {
+        owner.create(selected.string(), {}, exhausted);
+        throw std::runtime_error("workspace creation accepted an exhausted text pool");
+    } catch (const pipelang::model::EvaluationLimitFailure&) {
+        require(fs::is_empty(selected), "workspace creation mutated the filesystem without path storage");
+    }
+
+    const fs::path workspace = ownedPath(owner.create(selected.string(), {}, paths));
+    try {
+        owner.createDirectory(workspace.string(), "rejected", {}, exhausted);
+        throw std::runtime_error("child creation accepted an exhausted text pool");
+    } catch (const pipelang::model::EvaluationLimitFailure&) {
+        require(fs::is_empty(workspace), "child creation mutated the filesystem without path storage");
+    }
+
+    for (int index = 0; index < 32; ++index) {
+        const auto name = "existing-" + std::to_string(index);
+        fs::create_directory(workspace / name);
+        const auto duplicate = owner.createDirectory(workspace.string(), name, {}, paths);
+        require(duplicate.is_failure() && duplicate.error() == "workspace.child_exists",
+                "child creation replaced a pre-existing directory");
+    }
+    const auto child = ownedPath(owner.createDirectory(workspace.string(), "new-child", {}, paths));
+    require(fs::is_directory(child), "failed child creations exhausted path storage");
+    require(owner.dispose(workspace.string()).is_success(), "workspace with published paths did not retire");
+}
+
 void verifyLimits(const fs::path& scratch)
 {
+    NativeTextPool paths(8192, "test path storage exhausted");
     NativeWorkspace owner;
-    const fs::path workspace = ownedPath(owner.create(scratch.string(), {}));
+    const fs::path workspace = ownedPath(owner.create(scratch.string(), {}, paths));
     auto leaf = workspace;
     for (int index = 0; index < 25; ++index) {
         leaf /= "depth";
@@ -113,7 +156,7 @@ void verifyLimits(const fs::path& scratch)
     fs::remove(leaf);
     require(owner.dispose(workspace.string()).is_success(), "cleanup could not resume after the depth limit");
 
-    const fs::path wide = ownedPath(owner.create(scratch.string(), {}));
+    const fs::path wide = ownedPath(owner.create(scratch.string(), {}, paths));
     for (int index = 0; index < 4097; ++index)
         std::ofstream(wide / std::to_string(index));
     const auto many = owner.dispose(wide.string());
@@ -132,6 +175,7 @@ int main(int argc, char** argv)
         const auto descriptors = descriptorCount();
         verifyOwnership(argv[1]);
         verifyLimits(argv[1]);
+        verifyPathStorage(argv[1]);
         require(descriptorCount() == descriptors, "workspace operations leaked directory descriptors");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

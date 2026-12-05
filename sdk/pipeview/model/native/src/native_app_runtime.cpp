@@ -237,6 +237,8 @@ public:
         return strings_.retain(std::move(value));
     }
 
+    NativeTextPool& textPool() { return strings_; }
+
     HostedInput& hostValues() { return hostValues_; }
     SourceTrace* trace() const { return trace_; }
     NativeReceiverStorage* receiverStorage() const { return receiverStorage_; }
@@ -2378,7 +2380,7 @@ extern "C" std::int32_t pipelang_native_v19_workspace(void* opaque, WorkspaceOpe
 
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
         auto& workspaces = frame.cleanup.workspaces();
-        const auto perform = [&]() -> Result<std::string> {
+        const auto perform = [&]() -> Result<TextView> {
             if (operation == WorkspaceOperation::Dispose)
                 return workspaces.dispose(borrowText(path));
 
@@ -2386,16 +2388,16 @@ extern "C" std::int32_t pipelang_native_v19_workspace(void* opaque, WorkspaceOpe
             if (token)
                 cancellation = CancellationToken::combine(std::move(cancellation), *token);
             if (operation == WorkspaceOperation::Create)
-                return workspaces.create(borrowText(path), cancellation);
+                return workspaces.create(borrowText(path), cancellation, frame.textStorage.textPool());
             if (operation == WorkspaceOperation::CreateDirectory)
-                return workspaces.createDirectory(borrowText(path), borrowText(child), cancellation);
+                return workspaces.createDirectory(borrowText(path), borrowText(child), cancellation, frame.textStorage.textPool());
             throw ExecutionFailure("invalid native workspace operation");
         };
 
         const auto result = perform();
         ResultFields fields{{ResultTag::Success, {}}, {}};
         if (result.is_success()) {
-            fields.path = frame.textStorage.retainText(result.value());
+            fields.path = result.value();
         } else {
             fields.header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
             fields.header.error = frame.textStorage.retainError(result.error());

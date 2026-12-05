@@ -41,7 +41,7 @@ bool componentCharacter(unsigned char character) {
 
 }
 
-Schemas::Schemas(const Json& model) {
+Schemas::Schemas(const Json& model, const Documentation& docs) : docs_(docs) {
     for (const auto& record : model.at("records")) {
         if (!record.contains("sourceName"))
             continue;
@@ -81,12 +81,18 @@ Json Schemas::json(const std::string& type, const std::string& location, std::si
             const auto name = field.at("name").get<std::string>();
             const auto fieldType = field.at("type").get<std::string>();
             properties[name] = json(fieldType, location + " (" + type + "." + name + ")", depth + 1);
+            const auto description = Documentation::section(docs_.find(type + "." + name), "summary");
+            if (!description.empty())
+                properties[name]["description"] = description;
         }
         for (auto field = properties.begin(); field != properties.end(); ++field)
             required.push_back(field.key());
         Json schema{{"type", "object"}, {"properties", std::move(properties)}, {"additionalProperties", false}};
         if (!required.empty())
             schema["required"] = std::move(required);
+        const auto description = Documentation::section(docs_.find(type), "summary");
+        if (!description.empty())
+            schema["description"] = description;
         components_[type] = std::move(schema);
     }
     return {{"$ref", "#/components/schemas/" + type}};

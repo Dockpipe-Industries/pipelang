@@ -30,10 +30,20 @@ run("${CMAKE_COMMAND}" -S "${consumer}" -B "${consumer_build}" "-DCMAKE_PREFIX_P
 run("${CMAKE_COMMAND}" --build "${consumer_build}" --config Release --target widget-model_generate --parallel 1)
 
 set(exporter "${install}/bin/pipelang-openapi")
+set(sdk_tool "${SDK}/bin/pipelang-sdk-tool")
 if(WIN32)
     string(APPEND exporter ".exe")
+    string(APPEND sdk_tool ".exe")
 endif()
-set(arguments --contract "${consumer}/routes.json" --bindings "${consumer_build}/checked")
+set(manifest "${SDK}/share/pipelang-model/sdk-manifest.json")
+set(docs "${PROOF}/documentation.json")
+file(SHA256 "${manifest}" manifest_hash)
+run("${sdk_tool}" project-docs --sdk-prefix "${SDK}" --sdk-manifest "${manifest}"
+    --sdk-manifest-sha256 "${manifest_hash}" --project-root "${consumer}" --entry WidgetApi.pipe
+    --select Fixture.Widgets.WidgetApi --select Fixture.Widgets.Widget --select Fixture.Widgets.WidgetDetails
+    --select Fixture.Widgets.WidgetError --output "${docs}")
+
+set(arguments --contract "${consumer}/routes.json" --bindings "${consumer_build}/checked" --docs "${docs}")
 execute_process(COMMAND "${exporter}" ${arguments} OUTPUT_VARIABLE document COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${exporter}" ${arguments} OUTPUT_VARIABLE repeated COMMAND_ERROR_IS_FATAL ANY)
 if(NOT document STREQUAL repeated)
@@ -44,8 +54,12 @@ string(JSON operation GET "${document}" paths "/widgets/{id}" put operationId)
 string(JSON security GET "${document}" components securitySchemes mutualTLS type)
 string(JSON nullable GET "${document}" components schemas "Fixture.Widgets.WidgetDetails" properties note anyOf 1 type)
 string(JSON path_count LENGTH "${document}" paths)
+string(JSON summary GET "${document}" paths "/widgets/{id}" put summary)
+string(JSON example GET "${document}" paths "/widgets/{id}" put requestBody content application/json example title)
 if(NOT version STREQUAL "3.1.1" OR NOT operation STREQUAL "UpdateWidget" OR NOT security STREQUAL "mutualTLS"
-   OR NOT nullable STREQUAL "null" OR NOT path_count EQUAL 1)
+   OR NOT nullable STREQUAL "null" OR NOT path_count EQUAL 1
+   OR NOT summary STREQUAL "Replace the editable details of an existing widget."
+   OR NOT example STREQUAL "Replacement widget")
     message(FATAL_ERROR "The generated API differs from the installed consumer contract")
 endif()
 file(WRITE "${PROOF}/openapi.json" "${document}")

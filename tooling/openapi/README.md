@@ -13,14 +13,18 @@ cmake --install "$proof/exporter"
 
 "$proof/plugin/bin/pipelang-openapi" --version
 "$proof/plugin/bin/pipelang-openapi" \
-  --contract path/to/routes.json --bindings path/to/checked > openapi.json
+  --contract path/to/routes.json --bindings path/to/checked \
+  --docs path/to/documentation.json > openapi.json
 ```
 
 Generate the checked artifacts with the installed `pipelang_add_model` project
 entry point or the equivalent pinned `pipelang-sdk-tool model-bindings` command.
-Pass the output directory containing `bindings.json` and `model.json`.
-The exporter checks the receipt protocol and the manifest digest. The SDK
-owns project selection and type checking.
+Pass the output directory containing `bindings.json` and `model.json`, and
+emit the [checked public documentation graph](../../docs/concepts/pipelang-documentation.md)
+from the same SDK, entry and pinned libraries. Select the service and any
+public records whose documentation should appear. The exporter checks the
+graph version and rejects a mismatch in SDK, source closure, or library
+provenance. The SDK owns project selection and type checking.
 
 ## Route contract
 
@@ -50,11 +54,15 @@ authentication scheme name and reads no certificates, grants, or configuration
 from the service environment. Only the selected operations and schemas
 reachable from their contracts are exported.
 
-Documentation comments in the fixture are intended for the checked
-documentation graph in [PipeLang #170](https://github.com/Dockpipe-Industries/pipelang/issues/170).
-This checkpoint uses HTTP status labels for response descriptions while the
-graph integration is pending. JSON property mapping follows the explicit
-fixture wire policy pending the broader typed JSON contract in
+The checked documentation graph provides service and method summaries,
+remarks, parameter text, return descriptions, and available record and field
+summaries. An optional method `<example>` contains a JSON object with a
+`request` payload and `responses` keyed by declared HTTP status. The exporter
+checks these public examples against the documented JSON payload shapes.
+Use body examples from public fixture data.
+
+JSON property mapping follows the explicit identity and nullable wire policy.
+Codec policy integration is tracked with the broader typed JSON contract in
 [PipeLang #40](https://github.com/Dockpipe-Industries/pipelang/issues/40).
 The example keeps its checked source and pinned replay with the exporter for
 reference publication in [PipeLang #70](https://github.com/Dockpipe-Industries/pipelang/issues/70).
@@ -66,14 +74,11 @@ a deterministic offline smoke against the installed SDK. Its tooling stays
 independent of the SDK payload.
 
 
-The first proof used exporter 0.1.0, the PipeLang 0.1.0 SDK built from
-`78a0466`, and the exact [PipeServe source pin](https://github.com/Dockpipe-Industries/pipeserve/commit/2cd0de087bd585ad0cdd62b09f3cb4f0c0ecdd06).
-The SDK manifest SHA-256 was
-`16a7d01334afcad6781137d2acac099c61d8bfed061bb9b559bf6138026cb86b` and the
-model compiler SHA-256 was
-`93eef0f6b2692b9c00bd25eab09cf759fdde88879bdc598a9700e25d2b4acbd9`.
-`f99d30a`, the checkpoint base, changes a hosted workflow relative to that SDK's
-source.
+The replay uses exporter 0.1.0, OpenAPI 3.1.1, the PipeLang 0.1.0 model SDK
+with `project-docs`, and the exact
+[PipeServe source pin](https://github.com/Dockpipe-Industries/pipeserve/commit/2cd0de087bd585ad0cdd62b09f3cb4f0c0ecdd06).
+Record the SDK manifest and model compiler SHA-256 alongside generated
+artifacts.
 
 Set `proof` to an absolute temporary directory, `sdk` to the admitted installed
 SDK, and run the tool installation above. Copy the consumer out of the checkout
@@ -83,8 +88,18 @@ for the offline check.
 cp -R tests/openapi/consumer "$proof/consumer"
 cmake -S "$proof/consumer" -B "$proof/offline" -DCMAKE_PREFIX_PATH="$sdk"
 cmake --build "$proof/offline" --target widget-model_generate --parallel 1
+manifest="$sdk/share/pipelang-model/sdk-manifest.json"
+manifest_hash=$(cmake -E sha256sum "$manifest" | cut -d ' ' -f 1)
+"$sdk/bin/pipelang-sdk-tool" project-docs \
+  --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$manifest_hash" \
+  --project-root "$proof/consumer" --entry WidgetApi.pipe \
+  --select Fixture.Widgets.WidgetApi --select Fixture.Widgets.Widget \
+  --select Fixture.Widgets.WidgetDetails --select Fixture.Widgets.WidgetError \
+  --output "$proof/documentation.json"
 node tests/openapi/verify.mjs "$proof/plugin/bin/pipelang-openapi" \
-  "$proof/offline/checked" "$proof/consumer/routes.json" "$proof/openapi.json"
+  "$proof/offline/checked" "$proof/documentation.json" \
+  "$proof/consumer/routes.json" "$proof/openapi.json"
+cmake -E sha256sum "$manifest" "$sdk/bin/pipelang-modelc" "$proof/plugin/bin/pipelang-openapi"
 
 npm install --prefix "$proof/validator" --save-exact @redocly/cli@2.11.1 ajv@8.17.1
 "$proof/validator/node_modules/.bin/redocly" lint --extends spec "$proof/openapi.json"
@@ -92,15 +107,25 @@ npm install --prefix "$proof/validator" --save-exact @redocly/cli@2.11.1 ajv@8.1
   --output "$proof/reference.html"
 ```
 
-The live Linux fixture uses PipeServe's installed OpenSSL build. Configure and
-install the pinned checkout with the same `sdk`, explicit OpenSSL header and
-library paths, and `-DPIPE_SERVE_BUILD_TESTS=OFF`, using the PipeServe build
-instructions. Set `pipeserve` to that install prefix and run the following
-from the PipeLang checkout. The client validates request and response shapes
-against the generated document with Ajv and compares the actual outcomes.
-It uses temporary certificates and an ephemeral loopback port.
+The live Linux fixture uses the PipeServe OpenSSL backend. The local proof
+used OpenSSL 3.0.2 and Node.js 24.11.1. Set `ssl_include`, `ssl_arch_include`,
+`ssl_library`, and `crypto_library` to absolute paths for the installed OpenSSL
+headers and libraries. The client validates request and response shapes against
+the generated document with Ajv. It uses temporary certificates and an
+ephemeral loopback port.
 
 ```sh
+pipeserve="$proof/pipeserve-install"
+git clone https://github.com/Dockpipe-Industries/pipeserve.git "$proof/pipeserve-source"
+git -C "$proof/pipeserve-source" switch --detach 2cd0de087bd585ad0cdd62b09f3cb4f0c0ecdd06
+cmake -S "$proof/pipeserve-source" -B "$proof/pipeserve-build" \
+  -DCMAKE_PREFIX_PATH="$sdk" -DCMAKE_INSTALL_PREFIX="$pipeserve" \
+  -DPIPE_SERVE_TLS_BACKEND=OpenSSL -DPIPE_SERVE_BUILD_TESTS=OFF \
+  -DPIPE_SERVE_OPENSSL_INCLUDE="$ssl_include" -DPIPE_SERVE_OPENSSL_ARCH_INCLUDE="$ssl_arch_include" \
+  -DPIPE_SERVE_OPENSSL_SSL_LIBRARY="$ssl_library" -DPIPE_SERVE_OPENSSL_CRYPTO_LIBRARY="$crypto_library"
+cmake --build "$proof/pipeserve-build" --parallel 1
+cmake --install "$proof/pipeserve-build"
+
 cmake -S "$proof/consumer" -B "$proof/live" \
   -DCMAKE_PREFIX_PATH="$sdk;$pipeserve" -DOPENAPI_WITH_PIPESERVE=ON \
   -DOPENAPI_JSON_INCLUDE_DIRECTORY="$PWD/src/native/third_party/nlohmann"

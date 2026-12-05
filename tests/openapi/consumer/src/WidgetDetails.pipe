@@ -4,5 +4,6 @@ module Fixture.Widgets;
 /// <summary>Editable information about a widget.</summary>
 public Record WidgetDetails {
     public string title;
+    /// <summary>An optional note saved with the widget.</summary>
     public string? note = null;
 }

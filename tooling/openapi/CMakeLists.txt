@@ -5,7 +5,7 @@ include("../../sdk/pipeview/model/cmake/NativeCompilerProfile.cmake")
 
 set(support "${CMAKE_CURRENT_SOURCE_DIR}/../../src/native/support")
 add_subdirectory("${support}/hash" hash)
-add_executable(pipelang-openapi main.cpp Export.cpp Schemas.cpp
+add_executable(pipelang-openapi main.cpp Export.cpp Schemas.cpp Documentation.cpp Examples.cpp
     "${support}/files.cpp" "${support}/json.cpp" "${support}/sha256.cpp")
 target_include_directories(pipelang-openapi PRIVATE "${support}")
 target_link_libraries(pipelang-openapi PRIVATE pipelang_toolchain_sha256)

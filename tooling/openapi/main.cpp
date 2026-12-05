@@ -21,6 +21,7 @@ Json readJson(const fs::path& path, std::size_t maximum) {
 void generate(Arguments& options) {
     const fs::path contractPath = options.take("--contract");
     const fs::path artifact = options.take("--bindings");
+    const fs::path documentationPath = options.take("--docs");
     options.finish();
 
     const auto receipt = readJson(artifact / "bindings.json", maximumArtifactBytes);
@@ -33,15 +34,23 @@ void generate(Arguments& options) {
     require(sha256(modelBytes) == receipt.at("generated").at("model.json"),
             "model.json: checksum differs from bindings.json");
     const auto model = parseJson(modelBytes, maximumArtifactBytes);
-    auto contract = readJson(contractPath, maximumContractBytes);
+    const auto contract = readJson(contractPath, maximumContractBytes);
+    const auto graph = readJson(documentationPath, maximumArtifactBytes);
+    const auto documentation = [&] {
+        try {
+            return pipelang::openapi::Documentation(graph, receipt);
+        } catch (const std::exception& error) {
+            throw std::runtime_error(documentationPath.string() + ": " + error.what());
+        }
+    }();
     std::string output;
     try {
-        output = canonical(pipelang::openapi::exportDocument(contract, model));
+        output = canonical(pipelang::openapi::exportDocument(contract, model, documentation));
         require(output.size() <= maximumArtifactBytes, "OpenAPI output exceeds its byte limit");
     } catch (const std::exception& error) {
         throw std::runtime_error(contractPath.string() + ": " + error.what());
     }
-    std::cout << output;
+    std::cout << output << std::flush;
     require(std::cout.good(), "could not write OpenAPI document");
 }
 

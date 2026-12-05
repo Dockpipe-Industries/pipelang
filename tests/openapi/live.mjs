@@ -18,6 +18,7 @@ const ajv = new Ajv({ strict: false, validateFormats: false });
 const artifact = 'https://fixture.invalid/openapi.json';
 ajv.addSchema(document, artifact);
 const operation = '#/paths/~1widgets~1{id}/put';
+const route = document.paths['/widgets/{id}'].put;
 
 function validates(value, pointer) {
     const validate = ajv.compile({ $ref: artifact + operation + pointer });
@@ -85,7 +86,7 @@ async function verify(port, identity, id, expand, details, status, expected) {
     validates(details, '/requestBody/content/application~1json/schema');
     const actual = await send(port, identity, path, details);
     assert.equal(actual.status, status);
-    assert.ok(document.paths['/widgets/{id}'].put.responses[status]);
+    assert.ok(route.responses[status]);
     if (expected === undefined) {
         assert.equal(actual.content, '');
         return;
@@ -117,16 +118,18 @@ try {
     ]);
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
 
-    const details = { title: 'Replacement widget', note: null };
-    await verify(port, 'allowed', 7, true, details, 200, { id: 7, expanded: true, details });
+    const details = route.requestBody.content['application/json'].example;
+    const updated = route.responses['200'].content['application/json'].example;
+    await verify(port, 'allowed', 7, true, details, 200, updated);
     const withNote = { ...details, note: 'Fixture note' };
     await verify(port, 'allowed', 7, undefined, withNote, 200, { id: 7, expanded: false, details: withNote });
-    await verify(port, 'allowed', 8, false, details, 404, { message: 'Widget does not exist.' });
+    const missing = route.responses['404'].content['application/json'].example;
+    await verify(port, 'allowed', 8, false, details, 404, missing);
     await verify(port, 'denied', 7, true, details, 403);
     const malformed = await send(port, 'allowed', '/widgets/7', { title: 'Missing required note' });
     assert.equal(malformed.status, 400);
     assert.equal(malformed.content, '');
-    assert.ok(document.paths['/widgets/{id}'].put.responses['400']);
+    assert.ok(route.responses['400']);
     assert.deepEqual(await exit, [0, null]);
     console.log('Documented requests, response schemas, statuses, and mTLS identity policy match live PipeServe');
 } finally {

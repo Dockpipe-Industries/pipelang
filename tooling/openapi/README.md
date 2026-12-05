@@ -37,11 +37,12 @@ Each response declares its HTTP status and, if it carries a body, its media type
 and checked type. The designated success status must match the checked method
 return type. Use `void` for a bodyless success. Statuses with no HTTP payload
 use an empty metadata object. The profile supports application/json bodies,
-scalars, public record fields, nullable values, lists, and arrays. Record wire
-keys match their source field names and are required, including nullable keys.
-A nullable value uses JSON null. Nested nullable layers would lose information
-on this wire format and are rejected. Unknown and unsupported entries identify
-their location in the contract.
+scalars, public record fields, nullable values, lists, and arrays. The required
+`json` policy selects identity names, explicit nulls and rejection of unknown
+properties. Every selected record field is required on the wire, including
+nullable fields. Nested nullable layers would lose information on this wire
+format and are rejected. Unknown and unsupported entries identify their
+location in the contract.
 
 The supported authentication declarations are `anonymous` and `mutualTLS`.
 The input schema has no credential fields. The emitter uses the declared
@@ -55,8 +56,15 @@ This checkpoint uses HTTP status labels for response descriptions while the
 graph integration is pending. JSON property mapping follows the explicit
 fixture wire policy pending the broader typed JSON contract in
 [PipeLang #40](https://github.com/Dockpipe-Industries/pipelang/issues/40).
+The example keeps its checked source and pinned replay with the exporter for
+reference publication in [PipeLang #70](https://github.com/Dockpipe-Industries/pipelang/issues/70).
 
 ## Installed consumer and live replay
+
+The hosted Projects shard builds and installs the standalone exporter and runs
+a deterministic offline smoke against the installed SDK. Its tooling stays
+independent of the SDK payload.
+
 
 The first proof used exporter 0.1.0, the PipeLang 0.1.0 SDK built from
 `78a0466`, and the exact [PipeServe source pin](https://github.com/Dockpipe-Industries/pipeserve/commit/2cd0de087bd585ad0cdd62b09f3cb4f0c0ecdd06).

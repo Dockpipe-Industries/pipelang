@@ -184,3 +184,9 @@ case " $fixture_selection " in
         done
         ;;
 esac
+case " $fixture_selection " in
+    *" all "*|*" project "*)
+        unit openapi-installed-consumer "$PIPELANG_CMAKE" "-DSOURCE=$PWD" "-DPROOF=$proof/openapi" \
+            "-DSDK=$sdk" "-DHOST_CXX=$PIPELANG_CXX" -P "$platform_directory/openapi-smoke.cmake"
+        ;;
+esac

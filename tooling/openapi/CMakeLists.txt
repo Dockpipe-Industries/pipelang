@@ -1,6 +1,7 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangOpenApi VERSION 0.1.0 LANGUAGES C CXX)
+include("../../sdk/pipeview/model/cmake/NativeCompilerProfile.cmake")
 
 set(support "${CMAKE_CURRENT_SOURCE_DIR}/../../src/native/support")
 add_subdirectory("${support}/hash" hash)
@@ -26,3 +27,5 @@ install(FILES ../../LICENSE ../../src/native/third_party/nlohmann/LICENSE.MIT
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-openapi/licenses")
 install(FILES ../../src/native/third_party/tf-psa-crypto/LICENSE
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-openapi/licenses" RENAME TF-PSA-Crypto.txt)
+
+pipelang_native_finalize("${CMAKE_CURRENT_SOURCE_DIR}")

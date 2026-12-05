@@ -62,6 +62,7 @@ try {
     refuse(route => { route.responses['404'].type = 'ByteBuffer'; }, /\/type: unsupported checked JSON type ByteBuffer/);
     refuse(route => { route.security = 'basic'; }, /\/security: unsupported authentication/);
     refuse(route => { route.credentials = 'example-value'; }, /unexpected field credentials/);
+    refuse((_, candidate) => { candidate.json.optionalValues = 'omit'; }, /\/json\/optionalValues: unsupported/);
 
     writeFileSync(join(temporary, 'bindings.json'), readFileSync(join(bindings, 'bindings.json')));
     writeFileSync(join(temporary, 'model.json'), 'modified manifest\n');

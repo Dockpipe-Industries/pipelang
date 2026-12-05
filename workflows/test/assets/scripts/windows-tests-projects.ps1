@@ -64,3 +64,8 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
         Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @() -Timeout 3
     }
 }
+if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'project') {
+    Invoke-Unit 'openapi-installed-consumer' $tools.cmake @(
+        "-DSOURCE=$((Get-Location).Path)", "-DPROOF=$(Join-Path $proof 'openapi')",
+        "-DSDK=$sdk", "-DHOST_CXX=$($tools.cxx)", '-P', (Join-Path $PSScriptRoot 'openapi-smoke.cmake'))
+}

@@ -5,6 +5,11 @@
     "title": "Widget API",
     "version": "1.0.0"
   },
+  "json": {
+    "propertyNames": "identity",
+    "optionalValues": "null",
+    "unknownProperties": "reject"
+  },
   "routes": [
     {
       "handler": "UpdateWidget",

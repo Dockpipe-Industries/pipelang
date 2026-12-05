@@ -91,10 +91,11 @@ std::string takeArgument(std::map<std::string, std::string>& types, const std::s
     return value.mapped();
 }
 
-Json content(const Json& entry, const std::string& type, Schemas& schemas, const std::string& location) {
+Json content(const Json& entry, const std::string& type, Schemas& schemas,
+             const std::string& location, const char* typeMember) {
     require(member(entry, "mediaType", location) == "application/json",
             location + "/mediaType: only application/json is supported for typed entities");
-    return {{"application/json", {{"schema", schemas.json(type, location)}}}};
+    return {{"application/json", {{"schema", schemas.json(type, location + "/" + typeMember)}}}};
 }
 
 void addParameters(Json& operation, const Json& route, std::map<std::string, std::string>& types,
@@ -121,8 +122,10 @@ void addParameters(Json& operation, const Json& route, std::map<std::string, std
                     pointer + ": an omittable query parameter needs an Optional argument");
             type = type.substr(9, type.size() - 10);
         }
-        selected[{placement, name}] = {{"name", name}, {"in", placement}, {"required", required},
-                                          {"schema", Schemas::parameter(type, pointer)}};
+        selected[{placement, name}] = {
+            {"name", name}, {"in", placement}, {"required", required},
+            {"schema", Schemas::parameter(type, pointer + "/argument")},
+        };
     }
     require(pathVariables.empty(), location + ": missing parameter for path template");
     for (auto& [_, parameter] : selected)
@@ -154,7 +157,7 @@ Json responses(const Json& route, const std::string& returnType, const std::stri
                     at + ": this response cannot carry a body");
             const auto type = member(value, "type", at);
             require(status != success || type == returnType, at + ": success schema differs from the checked return type");
-            response["content"] = content(value, type, schemas, at + "/type");
+            response["content"] = content(value, type, schemas, at, "type");
         } else {
             require(status != success || returnType == "void", at + ": checked return type requires a success body");
         }
@@ -167,8 +170,13 @@ Json responses(const Json& route, const std::string& returnType, const std::stri
 
 Json exportDocument(const Json& contract, const Json& model) {
     require(model.at("protocol") == "pipelang.native-model-manifest.v2", ": unsupported checked model manifest");
-    tools::exactObject(contract, {"protocol", "service", "routes"}, {}, "/");
+    tools::exactObject(contract, {"protocol", "service", "json", "routes"}, {}, "/");
     require(contract.at("protocol") == "pipelang.openapi-contract.v1", "/protocol: unsupported route contract");
+    const auto& json = contract.at("json");
+    tools::exactObject(json, {"propertyNames", "optionalValues", "unknownProperties"}, {}, "/json");
+    require(json.at("propertyNames") == "identity", "/json/propertyNames: unsupported JSON naming policy");
+    require(json.at("optionalValues") == "null", "/json/optionalValues: unsupported optional JSON encoding");
+    require(json.at("unknownProperties") == "reject", "/json/unknownProperties: unsupported JSON property admission");
     const auto& service = contract.at("service");
     tools::exactObject(service, {"symbol", "title", "version"}, {}, "/service");
     const auto& checked = owner(model, member(service, "symbol", "/service"));
@@ -178,6 +186,7 @@ Json exportDocument(const Json& contract, const Json& model) {
     Schemas schemas(model);
     Json paths = Json::object();
     std::map<std::string, std::pair<std::string, std::string>> shapes;
+    std::map<std::pair<std::string, std::string>, std::string> endpoints;
     std::map<std::string, std::string> operations;
     bool mutualTls = false;
     for (std::size_t index = 0; index < routes.size(); ++index) {
@@ -195,9 +204,9 @@ Json exportDocument(const Json& contract, const Json& model) {
         require(security == "anonymous" || security == "mutualTLS", location + "/security: unsupported authentication policy");
         const auto [prior, inserted] = shapes.try_emplace(pattern.shape, path, location);
         require(inserted || prior->second.first == path, location + "/path: equivalent template at " + prior->second.second);
+        const auto [endpoint, available] = endpoints.try_emplace(std::pair{path, verb}, location);
+        require(available, location + ": conflicting route " + verb + " " + path + " at " + endpoint->second);
         const auto [previous, unique] = operations.try_emplace(name, location);
-        require(!paths.contains(path) || !paths.at(path).contains(verb),
-                location + ": conflicting route " + verb + " " + path);
         require(unique, location + "/handler: operation already selected at " + previous->second);
 
         const auto& method = handler(checked, name, location + "/handler");
@@ -216,7 +225,7 @@ Json exportDocument(const Json& contract, const Json& model) {
             const auto& body = route.at("body");
             tools::exactObject(body, {"argument", "mediaType"}, {}, pointer);
             const auto type = takeArgument(types, member(body, "argument", pointer), pointer + "/argument");
-            operation["requestBody"] = {{"required", true}, {"content", content(body, type, schemas, pointer)}};
+            operation["requestBody"] = {{"required", true}, {"content", content(body, type, schemas, pointer, "argument")}};
         }
         require(types.empty(), location + ": checked handler has unmapped parameters");
         operation["responses"] = responses(route, method.at("returnType").get<std::string>(), verb, schemas, location);

@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture.Widgets;
+
+/// <summary>A widget with its identity and current details.</summary>
+public Record Widget {
+    public int id;
+    public WidgetDetails details;
+    public bool expanded;
+}

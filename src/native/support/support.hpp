@@ -53,6 +53,7 @@ ProcessResult process(const std::vector<std::string>& arguments, std::string_vie
 
 #ifdef _WIN32
 void atomicWriteWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes);
+void atomicWriteWindowsOwnerOnly(const fs::path& output, std::string_view bytes);
 bool windowsReparsePoint(const fs::path& path);
 bool windowsPrivateFile(const fs::path& path);
 void appendWindows(const fs::path& path, std::string_view bytes, std::uint64_t maximum);

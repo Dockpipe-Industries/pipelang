@@ -76,6 +76,8 @@ struct Field {
     std::string declaringClass = {};
     Expr constantValue = {};
     std::optional<std::string> jsonWireName = {};
+    std::size_t nameOffset = 0;
+    std::size_t endOffset = 0;
 };
 
 struct Statement {
@@ -131,6 +133,8 @@ struct Method {
     // an authored call expression (for example a composition factory binding).
     std::vector<std::string> dispatchTargets = {};
     bool staticMethod = false;
+    // Flattened interface methods retain the native name of their authored owner.
+    std::string sourceInterfaceOwner = {};
     std::size_t nameOffset = 0;
     std::size_t endOffset = 0;
 };
@@ -169,6 +173,10 @@ struct Declaration {
     std::vector<Field> constants = {};
     std::string jsonNaming = {};
     std::vector<std::string> generatedJsonImports = {};
+    std::size_t startOffset = 0;
+    std::size_t nameOffset = 0;
+    std::size_t endOffset = 0;
+    std::vector<std::size_t> enumValueOffsets = {};
 };
 
 struct Program {
@@ -189,7 +197,8 @@ struct Program {
 Program parse(const std::string& source, bool objectSyntax = false, std::size_t parameterLimit = 32, bool projectSyntax = false);
 Program parseGeneratedJsonCodec(const std::string& source);
 // Inspect only the module/import prefix using the owning lexer and parser.
-Program parseModuleHeader(const std::string& source);
+Program parseModuleHeader(const std::string& source,
+                          native::LexicalExtent extent = native::LexicalExtent::EntireSource);
 // Project convention uses one ordinary source identifier as its implicit module.
 std::string moduleIdentityFromStem(const std::string& stem);
 // A normalizer-owned resolver admits concrete closed generic member applications.

@@ -135,6 +135,8 @@ const Json& typeNamed(const Json& analysis, std::string_view identity) {
 
 void signaturesAndTypes(const Json& analysis) {
     const auto& scale = methodNamed(analysis, "Library.Utility", "Scale");
+    require(scale.at("qualified_name") == "Library.Utility.Scale" && scale.at("kind") == "method",
+        "checked declaration signature lost its qualified name or kind");
     require(scale.at("parameters") == Json::array({{{"name", "left"}, {"type", "int"}},
         {{"name", "right"}, {"type", "int"}}}), "checked signature lost parameter names/types/order");
     require(scale.at("return_type") == "int" && scale.at("static") == true &&
@@ -219,6 +221,15 @@ void exactCallGraph(const Json& analysis) {
             "signature help call extent lost its balanced source parentheses");
         require(call.at("arguments").size() == call.at("signature").at("parameters").size(),
             "signature help argument ranges disagree with the checked call arity");
+        const auto& argumentStarts = call.at("argument_starts");
+        require(argumentStarts.size() == call.at("arguments").size(),
+            "signature help caret boundaries disagree with the checked call arity");
+        for (std::size_t index = 0; index < argumentStarts.size(); ++index) {
+            const auto start = argumentStarts.at(index).get<std::size_t>();
+            require(source.at(start - 1) == (index == 0 ? '(' : ',') &&
+                start <= call.at("arguments").at(index).at("offset").get<std::size_t>(),
+                "active argument does not start immediately after its checked delimiter");
+        }
         for (const auto& argument : call.at("arguments")) {
             const auto start = argument.at("offset").get<std::size_t>();
             const auto end = start + argument.at("length").get<std::size_t>();
@@ -253,8 +264,11 @@ void exactCallGraph(const Json& analysis) {
                 "source-interface call lost selected declaration versus concrete implementation");
             interfaceCall = true;
         }
-        if (call.at("name") == "ExplicitConstructor")
+        if (call.at("name") == "ExplicitConstructor") {
+            require(call.at("signature").at("qualified_name") == "Library.ExplicitConstructor" &&
+                call.at("signature").at("kind") == "constructor", "constructor signature lost its checked kind");
             constructor = true;
+        }
     }
     for (const auto& symbol : analysis.at("symbols")) {
         if (symbol.at("kind") == "method" && symbol.at("declaration") == false) {
@@ -399,6 +413,61 @@ void outputBudget() {
     }
     require(refused, "enriched semantic metadata bypassed the configured output bound");
 }
+
+void checkedDocumentation() {
+    auto sources = modules();
+    auto& librarySource = sources.front().source;
+    const std::string reference = R"(<see cref="Payload"/>)";
+    const auto declaration = librarySource.find("    public static pure int Scale");
+    librarySource.insert(declaration, "    /// <summary>Scales values. " + reference + "</summary>\n");
+
+    const auto semantic = analyzeProjectModules(sources, "Consumer");
+    const auto withDocumentation = analyzeProjectModules(sources, "Consumer", true);
+    const auto& graph = withDocumentation.at("documentation_graph");
+    require(graph == documentProjectModules(sources, "Consumer", {}),
+        "editor and standalone documentation used different checked graphs");
+    require(graph.at("complete") == true, "valid editor documentation was rejected");
+
+    const auto& rows = graph.at("symbols");
+    const auto scale = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+        return row.at("id") == "Library.Utility.Scale(int,int)";
+    });
+    require(scale != rows.end(), "editor graph omitted the checked overload");
+    const auto& checked = methodNamed(withDocumentation, "Library.Utility", "Scale");
+    const auto& aliases = scale->at("checked_identities");
+    require(std::find(aliases.begin(), aliases.end(), checked.at("id")) != aliases.end(),
+        "documentation alias does not join to semantic analysis");
+    const auto& edge = scale->at("references").at(0);
+    require(edge.at("target") == "Library.Payload" && edge.at("status") == "resolved" &&
+        edge.at("length") == reference.size() && edge.at("offset") == librarySource.find(reference),
+        "checked documentation reference lost its navigable source span");
+
+    {
+        auto limited = resourceBudget();
+        limited.outputBytes = semantic.dump().size() + 1;
+        ScopedResourceBudget scope(limited);
+        require(analyzeProjectModules(sources, "Consumer", true) == semantic,
+            "optional documentation prevented a bounded semantic response");
+    }
+
+    const auto remarksOffset = librarySource.find("    public static pure int Scale");
+    librarySource.insert(remarksOffset, "    /// <remarks>" + std::string(128U << 10, 'x') + "</remarks>\n");
+    auto retained = resourceBudget();
+    retained.outputBytes = withDocumentation.dump().size() + 1024;
+    ScopedResourceBudget retainedScope(retained);
+    const auto oversized = analyzeProjectModules(sources, "Consumer", true);
+    const auto& incomplete = oversized.at("documentation_graph");
+    require(oversized.at("ok") == true && incomplete.at("complete") == false &&
+        incomplete.at("diagnostics").at(0).at("code") == "PLDOC006",
+        "oversized documentation disabled checked semantic intelligence");
+    const auto& incompleteRows = incomplete.at("symbols");
+    const auto omitted = std::find_if(incompleteRows.begin(), incompleteRows.end(), [](const auto& row) {
+        return row.at("id") == "Library.Utility.Scale(int,int)";
+    });
+    require(omitted != incompleteRows.end() && omitted->at("documentation").empty() &&
+        omitted->at("references").empty(),
+        "oversized documentation leaked text or removed the checked declaration");
+}
 }
 
 int main() {
@@ -411,6 +480,7 @@ int main() {
         exactCallGraph(analysis);
         refusesUnknownMembers();
         outputBudget();
+        checkedDocumentation();
         jsonCodecMemberBudget();
         std::cout << assertions << " compiler intelligence assertions passed\n";
         return 0;

@@ -82,9 +82,9 @@ void ordinary(HANDLE file) {
         !(attributes.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)),
         "Windows output must be an ordinary nonsymbolic file");
 }
-}
-void atomicWriteWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes) {
-    File file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+void writeWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes,
+                  SECURITY_ATTRIBUTES* attributes) {
+    File file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, attributes, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     ordinary(file.get());
     std::size_t written = 0;
@@ -99,6 +99,21 @@ void atomicWriteWindows(const fs::path& temporary, const fs::path& output, std::
     file.close();
     require(MoveFileExW(temporary.c_str(), output.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
         "cannot publish staged Windows output");
+}
+}
+void atomicWriteWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes) {
+    writeWindows(temporary, output, bytes, nullptr);
+}
+void atomicWriteWindowsOwnerOnly(const fs::path& output, std::string_view bytes) {
+    const auto temporary = output.parent_path() / (".pipelang-docs-" + uniqueName());
+    PrivateAccess access;
+    try {
+        writeWindows(temporary, output, bytes, access.attributes());
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove(temporary, ignored);
+        throw;
+    }
 }
 bool windowsReparsePoint(const fs::path& path) {
     const auto attributes = GetFileAttributesW(path.c_str());

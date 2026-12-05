@@ -1,11 +1,14 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ProjectDocumentation.hpp"
+#include "DocumentationOutput.hpp"
 
 #include <algorithm>
 #include <set>
 
 namespace pipelang::tools {
 namespace {
+
+constexpr std::size_t sdkArtifactByteLimit = 4U << 20;
 
 bool within(const fs::path& path, const fs::path& directory)
 {
@@ -32,6 +35,7 @@ void publishProjectDocumentation(const SourceLibrarySdk& sdk, const fs::path& pr
         text(type, "documentation type selection", 1024);
     require(output.is_absolute() && output.extension() == ".json" && !symbolicPath(output),
             "project documentation output must be an absolute .json path");
+    portablePath(output.filename().generic_string());
     const auto parent = fs::weakly_canonical(output.parent_path());
     const auto destination = parent / output.filename();
     require(!within(destination, fs::weakly_canonical(sdk.prefix)),
@@ -52,6 +56,7 @@ void publishProjectDocumentation(const SourceLibrarySdk& sdk, const fs::path& pr
         require(destination != fs::weakly_canonical(dependency),
                 "project documentation output cannot replace a project input");
 
+    const DocumentationOutput publication(destination);
     Json graph;
     try {
         graph = models::documentProjectModules(project.modules(), project.entryModule(), selection);
@@ -100,7 +105,8 @@ void publishProjectDocumentation(const SourceLibrarySdk& sdk, const fs::path& pr
     require(bytes.size() <= models::resourceBudget().outputBytes, "documentation output_bytes resource budget exceeded");
     project.verifyUnchanged();
     verifyManifest(sdk.prefix, sdk.manifest, sdk.manifestHash);
-    atomicWrite(destination, bytes);
+    require(bytes.size() <= sdkArtifactByteLimit, "documentation exceeds the 4 MiB SDK artifact input limit");
+    publication.write(bytes);
 }
 
 }

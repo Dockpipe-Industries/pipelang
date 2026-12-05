@@ -47,7 +47,7 @@ authored declaration. A constructor uses its source class name, for example
 The checker reports a relative fragment path and a zero-based UTF-8 byte
 offset for malformed markup (`PLDOC001`), duplicate or invalid sections
 (`PLDOC002`), unresolved references (`PLDOC003`), ambiguous references
-(`PLDOC004`), and malformed reference syntax (`PLDOC005`). An unattached
+(`PLDOC004`), malformed reference syntax (`PLDOC005`), and sections beyond the SDK string limit (`PLDOC006`). An unattached
 block never contributes content or diagnostics. Normal code generation
 continues to treat comments as trivia. Request the documentation pass to check
 and emit documentation.
@@ -74,7 +74,7 @@ empty `target`. Select a dependency type explicitly to publish its documentation
 and make its links traversable. Dependency comments are read from the
 checksum-admitted source library, which may be part of the installed SDK.
 Documentation emission rechecks the current closure on every invocation. The
-output records the SDK and producer SHA-256, the closure fingerprint, relative
+artifact is bounded to 4 MiB. It records the SDK and producer SHA-256, the closure fingerprint, relative
 paths and hashes for published fragments, and the dependency pins fingerprint
 when present. Publication is atomic, and a failed refresh leaves the previous
 artifact with its original provenance.
@@ -85,9 +85,12 @@ Add the installed `PipeLang.Documentation` and `PipeLang.Json` source
 libraries to the project's SDK-pinned references. Give a
 `DocumentationArtifact` a `JsonReader` and call
 `Read(ByteBuffer artifact, CancellationToken token)`. The owned snapshot is usable
-after the reader closes the JSON document. A file host can supply the bytes
-without a source tree. The standard JSON reader bounds the input and the read
-operation propagates cancellation.
+after the reader closes the JSON document. For an artifact larger than one
+1 MiB buffer, use `ReadChunks(List<ByteBuffer> chunks, JsonReadLimits limits,
+CancellationToken token)` with the chunks in file order.
+The standard JSON reader bounds the total input to 4 MiB and the read
+operations propagate cancellation. A file host can supply the bytes without
+a source tree.
 
 `DocumentationQuery.Find` returns an optional typed symbol by identity.
 `DocumentedMembers` returns documented members of a selected type, in graph

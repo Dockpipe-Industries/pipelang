@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <pipelang/model/result.hpp>
 #include <string_view>
 #include <tuple>
 
@@ -195,26 +196,34 @@ public:
 
     void attachCheckedIdentities(const Program& checked)
     {
-        std::map<std::string, std::string> authoredNames;
+        std::map<std::string, const Declaration*> declarations;
         for (const auto& declaration : checked.declarations)
-            authoredNames.emplace(declaration.name, declaration.sourceName);
+            declarations.emplace(declaration.name, &declaration);
 
         for (const auto& declaration : checked.declarations) {
             if (!declaration.ancestors.empty() && entries_.contains(declaration.sourceName)) {
                 auto& parents = ancestors_[declaration.sourceName];
                 if (parents.empty()) {
                     for (const auto& parent : declaration.ancestors)
-                        parents.push_back(authoredNames.at(parent));
+                        parents.push_back(declarations.at(parent)->sourceName);
                 }
             }
             for (const auto& method : declaration.methods) {
                 if (method.endOffset == 0 || method.identity.empty() ||
                     !declaration.generatedJsonImports.empty())
                     continue;
-                const Anchor anchor{declaration.module, declaration.originPath, method.nameOffset};
+                const auto& authored = method.sourceInterfaceOwner.empty()
+                    ? declaration : *declarations.at(method.sourceInterfaceOwner);
+                const Anchor anchor{authored.module, authored.originPath, method.nameOffset};
                 const auto found = anchors_.find(anchor);
-                if (found != anchors_.end())
-                    entries_.at(found->second).symbol.checkedIdentities.insert(method.identity);
+                if (found == anchors_.end())
+                    continue;
+
+                entries_.at(found->second).symbol.checkedIdentities.insert(method.identity);
+                if (declaration.sourceInterface) {
+                    const auto name = declaration.sourceName + '.' + method.name;
+                    interfaceMembers_[name].push_back(found->second);
+                }
             }
         }
     }
@@ -356,6 +365,10 @@ private:
     std::vector<std::string> members(const std::string& owner, const std::string& name,
                                     const std::string& caller) const
     {
+        const auto interface = interfaceMembers_.find(owner + '.' + name);
+        if (interface != interfaceMembers_.end())
+            return interface->second;
+
         std::vector<std::string> candidates;
         std::set<std::string> slots;
         const auto callerAncestors = ancestors_.find(caller);
@@ -498,6 +511,11 @@ private:
                     entry.origin, section.offset);
                 continue;
             }
+            if (section.text.size() > model::maximumStringBytes) {
+                appendDiagnostic("PLDOC006", "documentation section exceeds the string byte limit",
+                                 entry.origin, section.offset);
+                continue;
+            }
             const auto index = row["documentation"].size();
             Json content{{"kind", section.kind}, {"name", section.name}, {"text", section.text}};
             charge(content);
@@ -512,6 +530,7 @@ private:
     std::map<std::string, Entry> entries_;
     std::map<std::string, std::vector<std::string>> names_;
     std::map<std::string, std::vector<std::string>> ancestors_;
+    std::map<std::string, std::vector<std::string>> interfaceMembers_;
     std::map<Anchor, std::string> anchors_;
     std::set<std::string> selection_;
     Json diagnostics_ = Json::array();

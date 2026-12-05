@@ -133,6 +133,8 @@ struct Method {
     // an authored call expression (for example a composition factory binding).
     std::vector<std::string> dispatchTargets = {};
     bool staticMethod = false;
+    // Flattened interface methods retain the native name of their authored owner.
+    std::string sourceInterfaceOwner = {};
     std::size_t nameOffset = 0;
     std::size_t endOffset = 0;
 };

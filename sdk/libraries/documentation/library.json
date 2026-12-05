@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "DocumentationArtifact.pipe",
-      "sha256": "f296a25227922d454f6aa7e25e7a7aacac961938baaf973e40aad710e6a303a3"
+      "sha256": "f37fb3da6f6594510d60d463db43e717b6ed944f0db2034492f058290063e0f3"
     },
     {
       "path": "DocumentationQuery.pipe",

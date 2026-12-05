@@ -145,6 +145,13 @@ jobs:
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+      - name: Verify editor requests against the installed SDK
+        if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler'
+        env:
+          PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
+        run: |
+          export PIPELANG_EDITOR_NODE="$(command -v node)"
+          "$DOCKPIPE_BIN" --workflow-file workflows/editor/config.yml
       - name: Report native test timings
         if: always()
         run: |

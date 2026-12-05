@@ -139,7 +139,7 @@ function runPipeLangCheck(document, binary, options, execute = childProcess.exec
   });
 }
 
-function activate(context) {
+function activateModelEditor(context) {
   const { LanguageClient } = require("./language-client");
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
@@ -468,6 +468,91 @@ function activate(context) {
     if (isSupported(document)) documents.set(document.uri.toString(), document);
   }
   void start().catch((error) => output.appendLine(error.message));
+}
+
+function activateStandaloneDiagnostics(context) {
+  const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
+  const timers = new Map();
+  const requests = new Map();
+  const keyFor = (document) => document.uri.toString();
+  const cancel = (key) => {
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+    const request = requests.get(key);
+    if (request) request.abort();
+    requests.delete(key);
+  };
+  const refresh = async (document) => {
+    const key = keyFor(document);
+    timers.delete(key);
+    const configuration = vscode.workspace.getConfiguration("pipelang", document.uri);
+    const binary = configuration.get("executablePath") || (process.platform === "win32" ? "pipelang.exe" : "pipelang");
+    const request = new AbortController();
+    requests.set(key, request);
+    const version = document.version;
+    const result = await runPipeLangCheck(document, binary, {
+      timeoutMs: configuration.get("diagnostics.timeoutMs", 10000),
+      maxOutputBytes: configuration.get("diagnostics.maxOutputBytes", 4194304),
+      signal: request.signal
+    });
+    if (requests.get(key) !== request) return;
+    requests.delete(key);
+    if (request.signal.aborted || document.version !== version) return;
+    if (result) diagnostics.set(document.uri, pipeLangEditorDiagnostics(document, result));
+    else diagnostics.delete(document.uri);
+  };
+  const schedule = (document) => {
+    if (!vscode.workspace.isTrusted || !document || document.languageId !== "pipelang" || document.uri.scheme !== "file") return;
+    const key = keyFor(document);
+    cancel(key);
+    timers.set(key, setTimeout(() => { void refresh(document); }, 150));
+  };
+  context.subscriptions.push(diagnostics,
+    vscode.workspace.onDidOpenTextDocument(schedule),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => vscode.workspace.textDocuments.forEach(schedule)),
+    vscode.workspace.onDidChangeTextDocument((event) => schedule(event.document)),
+    vscode.workspace.onDidSaveTextDocument(schedule),
+    vscode.workspace.onDidCloseTextDocument((document) => { cancel(keyFor(document)); diagnostics.delete(document.uri); }),
+    { dispose: () => { for (const key of new Set([...timers.keys(), ...requests.keys()])) cancel(key); } },
+    vscode.languages.registerCompletionItemProvider({ language: "pipelang", scheme: "file" }, {
+      provideCompletionItems() {
+        return PIPELANG_COMPLETION_KEYWORDS.map((keyword) => new vscode.CompletionItem(keyword, vscode.CompletionItemKind.Keyword));
+      }
+    })
+  );
+  for (const document of vscode.workspace.textDocuments) schedule(document);
+}
+
+function activate(context) {
+  let subscriptions = [];
+  let useModelEditor;
+  const dispose = () => {
+    for (const subscription of subscriptions)
+      subscription.dispose();
+    subscriptions = [];
+  };
+  const refresh = () => {
+    const configuration = vscode.workspace.getConfiguration("pipelang");
+    const sourceRoots = configuration.get("sourceRoots", []);
+    const selected = Boolean(configuration.get("modelCompilerPath")) ||
+      (Array.isArray(sourceRoots) && sourceRoots.length > 0);
+    if (selected === useModelEditor)
+      return;
+
+    dispose();
+    useModelEditor = selected;
+    const mode = { subscriptions };
+    if (selected)
+      activateModelEditor(mode);
+    else
+      activateStandaloneDiagnostics(mode);
+  };
+
+  context.subscriptions.push({ dispose }, vscode.workspace.onDidChangeConfiguration((event) => {
+    if (event.affectsConfiguration("pipelang"))
+      refresh();
+  }));
+  refresh();
 }
 
 function deactivate() {}

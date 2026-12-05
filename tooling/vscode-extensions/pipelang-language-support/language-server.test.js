@@ -154,6 +154,8 @@ function testDocumentedSignatures(directory) {
       ]
     }]
   });
+  const other = { ...call, callable: "another-checked-overload", definition: { path: "A.pipe", offset: 8 } };
+  assert.strictEqual(navigation.signatureHelp({ ...result, calls: [call, other] }, file, point(9)), null);
 }
 
 async function testServer() {

@@ -81,7 +81,7 @@
         "pipelang.executablePath": {
           "type": "string",
           "default": "",
-          "description": "Legacy configuration-compiler path; ordinary-model LSP uses pipelang.modelCompilerPath."
+          "description": "Standalone PipeLang diagnostics executable. Defaults to pipelang on PATH."
         },
         "pipelang.diagnostics.timeoutMs": {
           "type": "integer",
@@ -100,7 +100,7 @@
         "pipelang.modelCompilerPath": {
           "type": "string",
           "default": "",
-          "description": "Explicit installed pipelang-modelc executable for the language server. Defaults to pipelang-modelc on PATH.",
+          "description": "Select an installed pipelang-modelc executable and enable the ordinary-model language server.",
           "scope": "machine-overridable"
         },
         "pipelang.sourceRoots": {
@@ -117,8 +117,7 @@
   },
   "scripts": {
     "test": "node extension.test.js && node extension-lifecycle.test.js && node language-server.test.js && node language-client.test.js",
-    "test:compiler": "node language-server.real.test.js",
-    "benchmark": "node language-server.bench.js"
+    "test:compiler": "node language-server.real.test.js"
   },
   "capabilities": {
     "untrustedWorkspaces": {

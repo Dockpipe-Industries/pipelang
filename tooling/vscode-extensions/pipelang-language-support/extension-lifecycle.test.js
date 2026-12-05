@@ -10,7 +10,9 @@ class Value {
   constructor(...arguments_) { this.arguments = arguments_; }
 }
 class MarkdownString {
+  constructor(value = "") { this.value = value; }
   appendCodeblock(value, language) { this.value = value; this.language = language; }
+  appendMarkdown(value) { this.value += value; }
 }
 class FakeClient {
   constructor(settings) {
@@ -30,6 +32,7 @@ const vscode = {
   CodeAction: Value, CodeActionKind: { RefactorRewrite: "refactor.rewrite" },
   SemanticTokensLegend: Value, SemanticTokens: Value, InlayHint: Value, FoldingRange: Value, DocumentSymbol: Value,
   SymbolInformation: Value, CompletionItem: Value, TextEdit: Value,
+  SignatureHelp: Value, SignatureInformation: Value, ParameterInformation: Value,
   MarkdownString, CompletionItemKind: { Variable: 6, Keyword: 14 }, InlayHintKind: { Type: 1 },
   SymbolKind: { Method: 6, Field: 8, Variable: 13 }, DiagnosticSeverity: { Error: 0, Warning: 1 },
   Uri: { parse: (value) => value, file: (value) => value },
@@ -37,7 +40,7 @@ const vscode = {
   workspace: {
     isTrusted: false,
     textDocuments: [document],
-    getConfiguration: () => ({ get: (_key, fallback) => fallback }),
+    getConfiguration: () => ({ get: (key, fallback) => key === "modelCompilerPath" ? "selected-modelc" : fallback }),
     onDidOpenTextDocument: event("open"), onDidChangeTextDocument: event("change"),
     onDidCloseTextDocument: event("close"), onDidSaveTextDocument: event("save"),
     onDidChangeConfiguration: event("configuration"), onDidGrantWorkspaceTrust: event("trust")
@@ -96,6 +99,29 @@ Module._load = originalLoad;
   const typedHover = await provider.provideHover(document, { line: 0, character: 1 }, { isCancellationRequested: false });
   assert.strictEqual(typedHover.arguments[0].value, "Result<List<int>,string> var");
   assert.strictEqual(typedHover.arguments[0].language, "pipelang");
+  client.request = async () => ({
+    contents: { kind: "markdown", value: "**Returns** — A result" },
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }
+  });
+  const documentedHover = await provider.provideHover(document, { line: 0, character: 1 });
+  assert.strictEqual(documentedHover.arguments[0].value, "**Returns** — A result");
+  assert.strictEqual(documentedHover.arguments[0].isTrusted, undefined);
+
+  client.request = async () => ({
+    activeSignature: 0, activeParameter: 1, signatures: [{
+      label: "int Utility.Add(int left, int right)",
+      documentation: { kind: "markdown", value: "Adds two values" },
+      parameters: [
+        { label: "int left" },
+        { label: "int right", documentation: { kind: "markdown", value: "The addend" } }
+      ]
+    }]
+  });
+  const signatureProvider = providers.get("registerSignatureHelpProvider");
+  const signature = await signatureProvider.provideSignatureHelp(document, { line: 0, character: 1 });
+  assert.strictEqual(signature.activeParameter, 1);
+  assert.strictEqual(signature.signatures[0].arguments[1].value, "Adds two values");
+  assert.strictEqual(signature.signatures[0].parameters[1].arguments[1].value, "The addend");
   for (const subscription of context.subscriptions) subscription.dispose();
   assert(client.disposed);
   console.log("PipeLang extension trust, lifecycle, incremental forwarding, stale hover and literal type presentation passed");

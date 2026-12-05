@@ -1,0 +1,10 @@
+name: pipelang-editor-check
+description: Verify editor requests against the installed native PipeLang SDK.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: editor
+    kind: host
+    cwd: repo
+    cmd: /bin/sh workflows/editor/assets/scripts/test.sh

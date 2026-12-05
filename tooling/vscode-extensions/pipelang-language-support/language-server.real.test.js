@@ -62,9 +62,9 @@ async function main() {
   };
   const call = (method, params) => request(method, params).result;
   const point = (text, marker, delta = 0) => {
-    const offset = text.indexOf(marker) + delta;
+    const offset = text.indexOf(marker);
     assert(offset >= 0, `Missing fixture marker ${marker}`);
-    const lines = text.slice(0, offset).split("\n");
+    const lines = text.slice(0, offset + delta).split("\n");
     return { line: lines.length - 1, character: lines[lines.length - 1].length };
   };
 
@@ -268,6 +268,10 @@ public Class AsyncApp {
       "Adds two integers", "", "**second** — The addend", "", "**Returns** — The integer sum"
     ].join("\n") });
     send("textDocument/didOpen", { textDocument: { uri: libraryUri, version: 1, text: library } });
+    const declaration = await call("textDocument/hover", {
+      textDocument: { uri: libraryUri }, position: point(library, "Add(int")
+    });
+    assert.deepStrictEqual(declaration.contents, beforeEdit.contents);
     send("textDocument/didChange", { textDocument: { uri: libraryUri, version: 2 },
       contentChanges: [{ text: library.replace("Adds two integers", "Computes an integer sum") }] });
     const edited = await call("textDocument/hover", add);

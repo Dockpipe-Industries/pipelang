@@ -157,6 +157,54 @@ cp "$source" "$proof/reference.pipe"
 sed -i 's/Native.Call("fixture", NativePacket(42, binary)/Native.Call("fixture", 42/' "$source"
 expect_rejection source-signature 'got int' "${dependency[@]}"
 cp "$proof/reference.pipe" "$source"
+# The call site's nonblocking claim must match the pinned manifest.
+jq 'del(.nonblocking_operations)' "$proof/reference.json" > "$manifest"
+if "${base[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async-undeclared" \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")" > "$proof/effects.log" 2>&1; then
+    echo 'Accepted an undeclared nonblocking native operation' >&2
+    exit 1
+fi
+grep -Fq 'native operation is not declared nonblocking: fixture_async' "$proof/effects.log"
+cp "$proof/reference.json" "$manifest"
+
+sed 's/Native.CallNonblocking("fixture_async"/Native.Call("fixture_async"/' "$proof/reference.pipe" > "$source"
+expect_rejection blocking-async 'blocking Native.Call is forbidden in async, lock and finally bodies' "${dependency[@]}"
+
+for scope in lock finally; do
+    {
+        cat <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+public Class Entry {
+    private static int Blocking() {
+        var reply = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!reply.IsSuccess)
+            return 1;
+        return 0;
+    }
+    public static int Run() {
+PIPE
+        if [[ "$scope" == lock ]]; then
+            cat <<'PIPE'
+        var gate = Lock.Create();
+        lock (gate) {
+            return Blocking();
+        }
+PIPE
+        else
+            cat <<'PIPE'
+        try {
+            return 0;
+        } finally {
+            int value = Blocking();
+        }
+PIPE
+        fi
+        printf '    }\n}\n'
+    } > "$source"
+    expect_rejection "blocking-$scope" 'blocking Native.Call is forbidden in async, lock and finally call closures' "${dependency[@]}"
+done
+cp "$proof/reference.pipe" "$source"
 sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
     "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"
 printf '%s\n' 'Installed native binding checks passed, including in-flight cancellation and cleanup.'

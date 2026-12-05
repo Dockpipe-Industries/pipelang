@@ -142,6 +142,21 @@ public Class Entry {
             throw Error("pre-dispatch cancellation invalidated the retained TCP ticket");
     }
 
+    private static void VerifyCompletedProgress(TlsSession session, CancellationToken token) {
+        var published = Native.Call("tls_witness_publish_reader", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (!published.IsSuccess)
+            throw Error("failed to publish the completed-read witness");
+
+        var read = Native.Call("tls_witness_completed_read", NativePacket(published.Value.scalar, ByteBuffer.Empty()), 3, token);
+        if (!read.IsSuccess || read.Value.scalar != 3 || read.Value.bytes.Length != 3 ||
+            read.Value.bytes.At(0) != 0u || read.Value.bytes.At(1) != 255u || read.Value.bytes.At(2) != 128u)
+            throw Error("late cancellation discarded completed byte progress");
+
+        var close = Tls.Close(session, token);
+        if (!close.IsCancelled || close.Error.sessionRetired)
+            throw Error("cancellation before close dispatch reported retirement");
+    }
+
     private static void Stall(TcpResult transport, int deadline, CancellationToken token) {
         try {
             var input = Tcp.Read(transport.handle, 4096, deadline, token);
@@ -170,6 +185,7 @@ public Class Entry {
         bool ownership = scenario == "ownership";
         bool cancelUpgrade = scenario == "cancel-upgrade";
         bool cancelReply = scenario == "cancel-reply";
+        bool lateProgress = scenario == "late-progress";
         var trust = try File.ReadBytes("trusted.pem", 262144, token);
 
         if (port != 0) {
@@ -232,7 +248,10 @@ public Class Entry {
                 if (!opening.IsSuccess)
                     throw Error("TLS connect failed " + opening.Error.code);
                 Verify(opening.Value, connected, deadline, fingerprint.DecodeUtf8());
-                try Receive(opening.Value, limit, excess, cancel, token);
+                if (lateProgress)
+                    VerifyCompletedProgress(opening.Value, token);
+                else
+                    try Receive(opening.Value, limit, excess, cancel, token);
             }
             if (Tcp.OpenCount().count != 0)
                 throw Error("transferred client stream stayed in the TCP table");
@@ -271,9 +290,9 @@ public Class Entry {
                         int offered = limit;
                         if (excess)
                             offered = offered + 1;
-                        if (cancel)
+                        if (cancel || lateProgress)
                             offered = 32768;
-                        Send(opening.Value, offered, excess, cancel, token);
+                        Send(opening.Value, offered, excess, cancel || lateProgress, token);
                     }
                 }
                 if (Tcp.OpenCount().count != 1)

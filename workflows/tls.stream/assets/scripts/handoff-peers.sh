@@ -28,7 +28,7 @@ until [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; do
     sleep 0.02
 done
 test "$port" -le 65535
-if [[ "${3:-exact}" == cancel || "${3:-exact}" == cancel-upgrade || "${3:-exact}" == cancel-reply ]]; then
+if [[ "${3:-exact}" == cancel || "${3:-exact}" == cancel-upgrade || "${3:-exact}" == cancel-reply || "${3:-exact}" == late-progress ]]; then
     output=$("$application" "$port" --cancel-body-after-ms=1500)
 else
     output=$("$application" "$port")

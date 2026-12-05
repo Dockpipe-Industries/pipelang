@@ -105,12 +105,13 @@ Run `workflows/test/tcp.config.yml` with the repository's pinned
 
 The workflow verifies and relocates the installed SDK, stages a pinned link
 SDK, and builds the standalone peer fixture twice, in debug and release mode.
-Both peers and their assertions are PipeLang source. The native companion A separate compiler
+Both peers and their assertions are PipeLang source. A separate compiler
 check rejects a recursive call chain that would exceed the stack limit with
 TCP scratch included.
-checks actual Linux descriptor counts, peer reset, backpressure, an explicit
-in-flight caller token, invocation teardown, socket capacity before network
-syscalls, and preservation of queued bytes at both byte-storage limits. It
+
+The native companion checks actual Linux descriptor counts, peer reset,
+backpressure, an explicit in-flight caller token, invocation teardown,
+socket capacity before network syscalls, and preservation of queued bytes at
+both byte-storage limits. It
 also verifies that an injected close failure preserves the primary bind
 failure. The companion runs in normal and ASan/UBSan modes.
-modes.

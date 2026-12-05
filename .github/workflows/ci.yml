@@ -171,7 +171,7 @@ jobs:
   macos-arm64:
     needs: change-scope
     if: *run-native
-    uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@bdf9d6ed4ca0b8e1bfbb5314f6f5fd6d891c771a
+    uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@78a046634b3c1f25b9b7ab407e922cc9a90788a6
     with:
       runner: macos-26
       architecture: arm64

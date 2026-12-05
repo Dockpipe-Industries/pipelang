@@ -408,7 +408,32 @@ public Class App {
         oracle.refused("constant-" + name, sourceRequest(constantPrefix + body + " }", "constant_refusal"), false, expected);
     };
     refuseConstant("missing-initializer", "public const int Value;", "expected '='");
-    refuseConstant("owned-type", "public const string Value = \"text\";", "const requires bool, int, uint32, float or float32");
+    refuseConstant("collection-type", "public const List<int> Value = List<int>.Empty();",
+        "const requires bool, int, uint32, float, float32 or string");
+    refuseConstant("string-missing-initializer", "private const string Name;", "expected '='");
+    refuseConstant("string-wrong-type", "private const string Name = 1u;", "expected string");
+    refuseConstant("string-state-reference", "private string value = \"text\"; private const string Name = value;",
+        "cannot reference model state");
+    refuseConstant("string-call", "public pure string Read() => \"text\"; private const string Name = Read();",
+        "closed scalar values");
+    refuseConstant("string-mutation", "private const string Name = \"text\"; public void Change() { Name = \"other\"; }",
+        "cannot assign to const member");
+    refuseConstant("string-duplicate", "private const string Name = \"text\"; private const string Name = \"other\";",
+        "duplicate member");
+    oracle.refused("constant-string-private-access", sourceRequest(
+        "public Class Values { private const string Hidden = \"text\"; } public Class App { public pure string Read() => Values.Hidden; }",
+        "constant_string_private"), false, "constant is private");
+    const auto strings = oracle.admitted("StringConstants", sourceRequest(
+        R"(public Class App {
+            private const string WireKey = "\"arguments\"";
+            public const string Label = WireKey == "\"arguments\"" ? WireKey + " café" : "";
+            public const string Empty = "";
+            public pure string Read() => WireKey;
+        })", "constant_strings", true));
+    const auto& stringExports = strings.at("manifest").at("constants");
+    require(stringExports.size() == 2 && stringExports[0].at("encoding") == "utf8" &&
+        stringExports[0].at("value") == "\"arguments\" café" && stringExports[1].at("value") == "",
+        "string constants must preserve the encoded value, including empty text, and export only public names");
     refuseConstant("state-reference", "public int value = 1; public const int Value = value;", "cannot reference model state");
     refuseConstant("arbitrary-call", "public pure int Compute() => 3; public const int Value = Compute();", "closed scalar values");
     refuseConstant("cycle", "public const int First = Second; public const int Second = First;", "constant dependency cycle");

@@ -1819,6 +1819,8 @@ private:
             return "pipelang::model::CancellationToken{}";
         if (value->resolution == "native_dependency_call")
             throw Diagnostic("Native.Call requires the ordinary executable backend", value->offset);
+        if (value->resolution.starts_with("workspace_"))
+            throw Diagnostic("Workspace operations require the direct native backend", value->offset);
         if (value->resolution == "file_read_bytes")
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
         if (value->resolution == "file_write_bytes_atomic")

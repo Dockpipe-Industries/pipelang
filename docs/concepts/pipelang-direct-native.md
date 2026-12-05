@@ -842,6 +842,60 @@ uses it to publish HTML derived from a bounded file read. Disposable test
 workspaces can use the same operation after creating their own private
 directories. [PipeLang #156](https://github.com/Dockpipe-Industries/pipelang/issues/156)
 
+## Private temporary workspaces
+
+Ordinary direct-native effect code can call these operations outside constructors
+and parallel workers.
+
+| Operation | Result |
+| --- | --- |
+| `Workspace.Create(scratchRoot, cancellation)` | `Result<string,string>` with a fresh absolute workspace path |
+| `Workspace.CreateDirectory(workspace, name, cancellation)` | `Result<string,string>` with the new absolute child path |
+| `Workspace.Dispose(workspace)` | `Result<void,string>` with the outcome of cleanup |
+
+This implementation uses Linux `openat2` (Linux 5.6 or later). Other hosts
+return `workspace.unsupported`. Select an existing absolute scratch directory
+with no symbolic links or empty, dot or parent components. The scratch path
+can occupy up to 3072 bytes. The directory must belong to the current user
+or root, with a sticky bit if group or other users can write there. Keep the
+scratch path and its ancestors stable while using the returned path. Creation
+is exclusive and requests owner-only permissions, subject to the process umask.
+Child names are single filesystem components of at most 255 bytes. Existing
+names return `workspace.child_exists`. Acquisition and child creation check
+the caller token and active task cancellation before filesystem creation.
+The runtime reserves storage for the returned path before creating the directory.
+Once creation commits, the operation returns success and the caller owns cleanup.
+
+A workspace belongs to the invocation that created it. Copy its path to pass
+a literal working directory to a child process. The runtime keeps directory
+descriptors and validates ownership when creating children and disposing, so
+an arbitrary path, another invocation's path, or a replacement directory is
+outside the disposal contract. Wait for and reap every child, and finish other
+filesystem writes, before disposal. Use `File.WriteBytesAtomic` for bounded
+publication of workspace files.
+
+Call `Dispose` in a `finally` entered after successful acquisition. Dispose
+takes no cancellation token. Preserve the primary result or assertion failure
+and capture the cleanup result separately. The invocation attempts bounded
+best-effort cleanup of outstanding roots as it ends. Explicit disposal is the
+observable path for reporting cleanup failure. [#91](https://github.com/Dockpipe-Industries/pipelang/issues/91)
+tracks checked lexical resource scopes and exactly-once disposal.
+
+Each invocation can own eight roots. Each cleanup attempt visits at most 4096
+entries and descends at most 24 directory levels below the root. It removes
+symbolic links as entries and refuses to descend across mount points. Limits
+or filesystem errors return a `workspace.cleanup_*` failure. Cleanup can have
+made partial progress, and the owner can retry while the invocation is active.
+The caller must quiesce the directory tree before teardown. Filesystem calls
+are synchronous, so an outer fixture deadline also bounds wall-clock time.
+
+The focused Linux fixture uses two independent working directories and stages
+an opaque, checksum-pinned package archive. PipeLang publishes the disposable
+files with `File.WriteBytesAtomic`. The existing blocking `Process.Run` reaps
+each child before workspace cleanup. [#152](https://github.com/Dockpipe-Industries/pipelang/issues/152)
+tracks independent live children and explicit environments for the full
+consumer. DockPipe owns package interpretation.
+
 ## Native executables in CMake
 
 Ordinary Linux x64 executables built through the CLI can also call

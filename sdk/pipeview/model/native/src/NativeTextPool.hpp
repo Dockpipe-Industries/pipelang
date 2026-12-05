@@ -13,6 +13,8 @@
 namespace pipelang::native_app_v19 {
 
 class NativeTextPool {
+    using Values = std::pmr::set<std::string>;
+
     class StorageBudget final : public std::pmr::memory_resource {
     public:
         StorageBudget(std::size_t limit, const char* diagnostic) : limit_(limit), diagnostic_(diagnostic) {}
@@ -54,6 +56,37 @@ class NativeTextPool {
         std::size_t bytes_ = 0;
     };
 
+    // A new entry is released unless the caller publishes its view.
+    class Reservation {
+    public:
+        Reservation(const Reservation&) = delete;
+        Reservation& operator=(const Reservation&) = delete;
+
+        ~Reservation()
+        {
+            if (storage_ != 0) {
+                pool_.values_.erase(value_);
+                pool_.budget_.release(storage_);
+            }
+        }
+
+        TextView commit() noexcept
+        {
+            storage_ = 0;
+            return {value_->data(), value_->size()};
+        }
+
+    private:
+        friend class NativeTextPool;
+
+        Reservation(NativeTextPool& pool, Values::const_iterator value, std::size_t storage)
+            : pool_(pool), value_(value), storage_(storage) {}
+
+        NativeTextPool& pool_;
+        Values::const_iterator value_;
+        std::size_t storage_;
+    };
+
 public:
     NativeTextPool(std::size_t limit, const char* diagnostic) : budget_(limit, diagnostic), values_(&budget_) {}
 
@@ -62,9 +95,17 @@ public:
 
     TextView retain(std::string value)
     {
+        return reserve(std::move(value)).commit();
+    }
+
+private:
+    friend class NativeWorkspace;
+
+    Reservation reserve(std::string value)
+    {
         const auto existing = values_.find(value);
         if (existing != values_.end())
-            return {existing->data(), existing->size()};
+            return Reservation(*this, existing, 0);
 
         // Account for retained string capacity in addition to the exact node
         // allocation. Counting inline capacity keeps the bound conservative.
@@ -72,16 +113,15 @@ public:
         budget_.charge(storage);
         try {
             const auto stored = values_.insert(std::move(value)).first;
-            return {stored->data(), stored->size()};
+            return Reservation(*this, stored, storage);
         } catch (...) {
             budget_.release(storage);
             throw;
         }
     }
 
-private:
     StorageBudget budget_;
-    std::pmr::set<std::string> values_;
+    Values values_;
 };
 
 }

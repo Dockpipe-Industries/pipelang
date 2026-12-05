@@ -1,6 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ManagedChildCleanup.hpp"
+#include "CheckedInteger.hpp"
 
+#include <pipelang/model/detail/managed_process_limits.hpp>
+
+#include <array>
 #include <charconv>
 #include <compare>
 #include <cstdint>
@@ -10,6 +14,9 @@
 
 namespace pipelang::models {
 namespace {
+
+using cleanup::Fault;
+using cleanup::IntegerRange;
 
 enum class Flow { Next, Return, Throw, Break, Continue };
 enum class ValueKind { Unknown, Boolean, Outcome, Started, Rejected, Handle, StopResult };
@@ -24,7 +31,8 @@ struct Value {
     std::optional<Invocation> invocation;
     std::string_view text;
     std::set<Invocation> inspectedStops = {};
-    std::optional<std::int64_t> integer = {};
+    std::optional<IntegerRange> integer = {};
+    bool integerConstant = false;
     auto operator<=>(const Value&) const = default;
 };
 
@@ -46,6 +54,11 @@ struct State {
 struct Evaluation {
     State state;
     Value value;
+};
+
+struct CallArguments {
+    State state;
+    std::array<Value, 3> values = {};
 };
 
 using Paths = std::vector<State>;
@@ -167,16 +180,126 @@ void normalizeLoopHeader(State& state)
 Value integerLiteral(const Expression& node)
 {
     Value value;
+    value.integerConstant = true;
     if (node.resolution == "minimum_int") {
-        value.integer = std::numeric_limits<std::int64_t>::min();
+        value.integer = IntegerRange::exact(std::numeric_limits<std::int64_t>::min());
         return value;
     }
     const auto& text = node.kind == "uint32" ? node.resolution : node.text;
     std::int64_t number;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), number);
     if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size())
-        value.integer = number;
+        value.integer = IntegerRange::exact(number);
     return value;
+}
+
+bool integerType(const Expression& node)
+{
+    return node.type.name == "int" || node.type.name == "uint32";
+}
+
+bool checkedOperator(std::string_view operation)
+{
+    return operation == "+" || operation == "-" || operation == "*" || operation == "/" ||
+        operation == "%" || operation == "<<" || operation == ">>";
+}
+
+IntegerRange integerRange(const Value& value, const Expression& node)
+{
+    return value.integer.value_or(IntegerRange::full(node.type.name == "uint32"));
+}
+
+std::optional<std::int64_t> knownInteger(const Expr& expression, const State& state)
+{
+    const auto& node = *expression;
+    if (node.resolution == "local") {
+        if (const auto found = state.locals.find(node.text); found != state.locals.end() && found->second.integer)
+            return found->second.integer->exactValue();
+        return std::nullopt;
+    }
+    if (node.resolution == "constant" && node.constantValue)
+        return knownInteger(node.constantValue, state);
+    if (node.kind == "integer" || node.kind == "uint32" || node.resolution == "minimum_int") {
+        const auto literal = integerLiteral(node);
+        if (literal.integer)
+            return literal.integer->exactValue();
+    }
+    if (node.kind == "unary" && node.text == "-") {
+        const auto operand = knownInteger(node.children.front(), state);
+        if (operand && *operand != std::numeric_limits<std::int64_t>::min())
+            return -*operand;
+    }
+    return std::nullopt;
+}
+
+bool refineCondition(State& state, const Expr& expression, bool truth)
+{
+    if (!expression)
+        return true;
+    const auto& node = *expression;
+    if (node.resolution == "local" && node.type.name == "bool") {
+        auto& value = state.locals[node.text];
+        if (!possible(value, truth))
+            return false;
+        auto inspected = std::move(value.inspectedStops);
+        value = boolean(truth);
+        value.inspectedStops = std::move(inspected);
+        return true;
+    }
+    if (node.kind == "unary" && node.text == "!")
+        return refineCondition(state, node.children.front(), !truth);
+    if (node.kind != "binary")
+        return true;
+    if (node.text == "&&" || node.text == "||") {
+        if (truth == (node.text == "&&")) {
+            return refineCondition(state, node.children[0], truth) &&
+                refineCondition(state, node.children[1], truth);
+        }
+        return true;
+    }
+
+    struct Comparison {
+        std::string_view direct;
+        std::string_view negated;
+        std::string_view reversed;
+        std::string_view reversedNegated;
+    };
+    constexpr std::array comparisons{
+        Comparison{"==", "!=", "==", "!="}, Comparison{"!=", "==", "!=", "=="},
+        Comparison{"<", ">=", ">", "<="}, Comparison{"<=", ">", ">=", "<"},
+        Comparison{">", "<=", "<", ">="}, Comparison{">=", "<", "<=", ">"},
+    };
+    const auto operation = std::find_if(comparisons.begin(), comparisons.end(), [&](const auto& comparison) {
+        return comparison.direct == node.text;
+    });
+    if (operation == comparisons.end())
+        return true;
+    for (std::size_t index = 0; index < 2; ++index) {
+        const auto& local = *node.children[index];
+        const auto& other = node.children[1 - index];
+        if (local.resolution != "local")
+            continue;
+        if (local.type.name == "bool" && other->kind == "boolean" && (node.text == "==" || node.text == "!=")) {
+            const bool equal = truth == (node.text == "==");
+            return refineCondition(state, node.children[index], (other->text == "true") == equal);
+        }
+        if (!integerType(local))
+            continue;
+        const auto limit = knownInteger(other, state);
+        if (!limit)
+            continue;
+        auto& value = state.locals[local.text];
+        // Handles remain opaque identity values even though their source type is int.
+        if (value.kind != ValueKind::Unknown)
+            continue;
+        auto selected = truth ? operation->direct : operation->negated;
+        if (index != 0)
+            selected = truth ? operation->reversed : operation->reversedNegated;
+        value.integer = cleanup::restrictRange(integerRange(value, local), selected, *limit);
+        if (!value.integer)
+            return false;
+    }
+    return true;
 }
 
 bool isOutcomePredicate(const Expr& expression)
@@ -301,9 +424,10 @@ private:
             }
             if (kind == "if") {
                 observe(next, evaluated.value);
-                if (possible(evaluated.value, true))
-                    append(result, block(statement.body, {next}));
-                if (possible(evaluated.value, false))
+                auto taken = next;
+                if (possible(evaluated.value, true) && refineCondition(taken, statement.expression, true))
+                    append(result, block(statement.body, {std::move(taken)}));
+                if (possible(evaluated.value, false) && refineCondition(next, statement.expression, false))
                     append(result, block(statement.alternative, {std::move(next)}));
                 bound(result.size(), statement.offset);
                 continue;
@@ -401,11 +525,16 @@ private:
             auto conditions = statement.kind == "foreach" ? Evaluations{{std::move(header), {}}} :
                 evaluate(statement.expression, std::move(header));
             for (auto& condition : conditions) {
-                if (condition.state.flow == Flow::Next)
-                    observe(condition.state, condition.value);
-                if (condition.state.flow != Flow::Next || possible(condition.value, false))
-                    exits.push_back(condition.state);
-                if (condition.state.flow != Flow::Next || !possible(condition.value, true))
+                if (condition.state.flow != Flow::Next) {
+                    exits.push_back(std::move(condition.state));
+                    continue;
+                }
+                const auto test = statement.kind == "foreach" ? Expr{} : statement.expression;
+                observe(condition.state, condition.value);
+                auto finished = condition.state;
+                if (possible(condition.value, false) && refineCondition(finished, test, false))
+                    exits.push_back(std::move(finished));
+                if (!possible(condition.value, true) || !refineCondition(condition.state, test, true))
                     continue;
                 for (auto& body : block(statement.body, {std::move(condition.state)})) {
                     if (body.flow == Flow::Break) {
@@ -434,7 +563,8 @@ private:
         charge(node.offset);
         if (node.resolution == "local") {
             const auto found = state.locals.find(node.text);
-            const auto value = found != state.locals.end() ? found->second : Value{};
+            auto value = found != state.locals.end() ? found->second : Value{};
+            value.integerConstant = false;
             return {{std::move(state), value}};
         }
         if (node.kind == "boolean")
@@ -458,8 +588,20 @@ private:
                     if (node.kind == "binary" && index == 1 && right.state.flow == Flow::Next) {
                         if (node.text == "==" || node.text == "!=") {
                             right.value = compare(node, left.value, right.value);
-                        } else if (node.text == "/" && (node.type.name == "int" || node.type.name == "uint32")) {
-                            append(next, checkedDivision(node, left.value, std::move(right)));
+                        } else if (integerType(node) && checkedOperator(node.text)) {
+                            const bool unsignedType = node.type.name == "uint32";
+                            const auto lhs = integerRange(left.value, *node.children[0]);
+                            const auto rhs = integerRange(right.value, *node.children[1]);
+                            const auto fault = cleanup::binaryFault(node.text, unsignedType, lhs, rhs);
+                            Value result;
+                            // Fold source constants while keeping computed loop counters abstract.
+                            if (fault == Fault::Never && left.value.integerConstant && right.value.integerConstant &&
+                                lhs.exactValue() && rhs.exactValue()) {
+                                result.integer = IntegerRange::exact(cleanup::constantBinary(
+                                    node.text, unsignedType, *lhs.exactValue(), *rhs.exactValue()));
+                                result.integerConstant = true;
+                            }
+                            append(next, checkedResult(node, std::move(right.state), std::move(result), fault));
                             continue;
                         }
                     }
@@ -469,15 +611,34 @@ private:
             bound(next.size(), node.offset);
             current = std::move(next);
         }
+        if (node.kind == "binary" && integerType(node) && checkedOperator(node.text))
+            return current;
+        if (node.kind == "unary" && node.type.name == "int" && node.text == "-") {
+            Evaluations result;
+            const auto minimum = std::numeric_limits<std::int64_t>::min();
+            for (auto& operand : current) {
+                if (operand.state.flow != Flow::Next) {
+                    result.push_back(std::move(operand));
+                    continue;
+                }
+                const auto input = integerRange(operand.value, *node.children.front());
+                const auto fault = cleanup::outsideRange(input, minimum + 1, std::numeric_limits<std::int64_t>::max());
+                Value value;
+                if (fault == Fault::Never && input.exactValue()) {
+                    value.integer = IntegerRange::exact(-*input.exactValue());
+                    value.integerConstant = operand.value.integerConstant;
+                }
+                append(result, checkedResult(node, std::move(operand.state), std::move(value), fault));
+            }
+            bound(result.size(), node.offset);
+            return result;
+        }
         for (auto& value : current) {
             if (node.kind == "member") {
                 value.value = member(node, value.value);
             } else if (node.kind == "unary" && node.text == "!") {
                 if (value.value.kind == ValueKind::Boolean)
                     value.value.text = value.value.text == "true" ? "false" : "true";
-            } else if (node.kind == "unary" && node.text == "-" && value.value.integer &&
-                       *value.value.integer != std::numeric_limits<std::int64_t>::min()) {
-                value.value.integer = -*value.value.integer;
             } else if (node.kind != "binary" || (node.text != "==" && node.text != "!=")) {
                 value.value = {};
             }
@@ -489,27 +650,17 @@ private:
         return current;
     }
 
-    Evaluations checkedDivision(const Expression& node, const Value& left, Evaluation right)
+    Evaluations checkedResult(const Expression& node, State state, Value value, Fault fault)
     {
-        const auto divisor = right.value.integer;
-        const auto dividend = left.integer;
-        const auto minimum = std::numeric_limits<std::int64_t>::min();
-        const bool signedDivision = node.type.name == "int";
-        const bool mayDivideByZero = !divisor || *divisor == 0;
-        const bool mayOverflow = signedDivision && (!dividend || *dividend == minimum) &&
-            (!divisor || *divisor == -1);
-        const bool alwaysFails = divisor == 0 || (signedDivision && dividend == minimum && divisor == -1);
-
-        right.value = {};
         Evaluations paths;
-        if (mayDivideByZero || mayOverflow) {
-            auto fault = right.state;
-            fault.flow = Flow::Throw;
-            fault.exit = node.offset;
-            paths.push_back({std::move(fault), {}});
+        if (fault != Fault::Never) {
+            auto failed = state;
+            failed.flow = Flow::Throw;
+            failed.exit = node.offset;
+            paths.push_back({std::move(failed), {}});
         }
-        if (!alwaysFails)
-            paths.push_back(std::move(right));
+        if (fault != Fault::Certain)
+            paths.push_back({std::move(state), std::move(value)});
         return paths;
     }
 
@@ -559,18 +710,20 @@ private:
             }
             if (node.kind == "conditional") {
                 observe(condition.state, condition.value);
-                if (possible(condition.value, true))
-                    append(result, evaluate(node.children[1], condition.state));
-                if (possible(condition.value, false))
+                auto taken = condition.state;
+                if (possible(condition.value, true) && refineCondition(taken, node.children[0], true))
+                    append(result, evaluate(node.children[1], std::move(taken)));
+                if (possible(condition.value, false) && refineCondition(condition.state, node.children[0], false))
                     append(result, evaluate(node.children[2], std::move(condition.state)));
             } else {
                 const bool andOperator = node.text == "&&";
-                if (possible(condition.value, !andOperator)) {
+                auto skipped = condition.state;
+                if (possible(condition.value, !andOperator) && refineCondition(skipped, node.children[0], !andOperator)) {
                     auto value = boolean(!andOperator);
                     value.inspectedStops = condition.value.inspectedStops;
-                    result.push_back({condition.state, std::move(value)});
+                    result.push_back({std::move(skipped), std::move(value)});
                 }
-                if (possible(condition.value, andOperator)) {
+                if (possible(condition.value, andOperator) && refineCondition(condition.state, node.children[0], andOperator)) {
                     for (auto& right : evaluate(node.children[1], std::move(condition.state))) {
                         right.value.inspectedStops.insert(condition.value.inspectedStops.begin(),
                                                           condition.value.inspectedStops.end());
@@ -600,14 +753,16 @@ private:
 
     Evaluations call(const Expression& node, State state)
     {
-        Evaluations arguments{{std::move(state), {}}};
+        const std::size_t captured = node.resolution == "process_stop" ? 3 : 1;
+        std::vector<CallArguments> arguments{{std::move(state)}};
         for (std::size_t index = 0; index < node.children.size(); ++index) {
-            Evaluations next;
+            std::vector<CallArguments> next;
             for (auto& prior : arguments) {
                 for (auto& argument : evaluate(node.children[index], std::move(prior.state))) {
-                    if (index != 1)
-                        argument.value = prior.value;
-                    next.push_back(std::move(argument));
+                    auto values = prior.values;
+                    if (index != 0 && index <= captured)
+                        values[index - 1] = std::move(argument.value);
+                    next.push_back({std::move(argument.state), std::move(values)});
                 }
             }
             bound(next.size(), node.offset);
@@ -622,13 +777,13 @@ private:
                 Evaluations result;
                 for (auto& argument : arguments) {
                     if (argument.state.flow != Flow::Next) {
-                        result.push_back(std::move(argument));
+                        result.push_back({std::move(argument.state), {}});
                         continue;
                     }
                     State state = std::move(argument.state);
                     auto callerLocals = std::move(state.locals);
                     state.locals.clear();
-                    state.locals.emplace(method.parameters.front().name, argument.value);
+                    state.locals.emplace(method.parameters.front().name, argument.values.front());
                     for (auto& resultPath : evaluate(method.body.front().expression, std::move(state))) {
                         resultPath.state.locals = callerLocals;
                         if (resultPath.state.flow != Flow::Next)
@@ -641,37 +796,25 @@ private:
             }
         }
 
-        if (node.resolution == "process_start")
-            addExit(arguments, Flow::Throw, node.offset);
         Evaluations result;
         for (auto& argument : arguments) {
             auto& next = argument.state;
             if (next.flow != Flow::Next) {
-                result.push_back(std::move(argument));
+                result.push_back({std::move(next), {}});
                 continue;
             }
             if (node.resolution == "process_start") {
+                auto fault = next;
+                fault.flow = Flow::Throw;
+                fault.exit = node.offset;
+                result.push_back({std::move(fault), {}});
                 result.push_back({next, {ValueKind::Rejected, std::nullopt, {}}});
                 const Invocation launch{next.nextIdentity++, node.offset};
                 next.needsStop.insert(launch);
                 next.live.insert(launch);
                 result.push_back({std::move(next), {ValueKind::Started, launch, {}}});
             } else if (node.resolution == "process_stop") {
-                const auto launch = argument.value.kind == ValueKind::Handle ? argument.value.invocation : std::nullopt;
-                const Invocation stop{next.nextIdentity++, node.offset};
-                next.needsOutcome.emplace(stop, launch ? std::optional(launch->offset) : std::nullopt);
-                if (launch && next.live.contains(*launch)) {
-                    next.needsStop.erase(*launch);
-                    result.push_back({next, {ValueKind::StopResult, stop, "Failed"}});
-                    result.push_back({next, {ValueKind::StopResult, stop, "InvalidRequest"}});
-                    next.live.erase(*launch);
-                    result.push_back({next, {ValueKind::StopResult, stop, "Stopped"}});
-                    result.push_back({std::move(next), {ValueKind::StopResult, stop, "ReapDeferred"}});
-                } else if (launch) {
-                    result.push_back({std::move(next), {ValueKind::StopResult, stop, "InvalidRequest"}});
-                } else {
-                    result.push_back({std::move(next), {ValueKind::StopResult, stop, {}}});
-                }
+                append(result, stopChild(node, std::move(argument)));
             } else {
                 result.push_back({std::move(next), {}});
             }
@@ -682,6 +825,35 @@ private:
              node.resolution == "host_sync_value" || node.resolution == "process_read_ready" ||
              node.resolution == "process_run" || node.resolution.starts_with("file_")))
             addExit(result, Flow::Throw, node.offset);
+        return result;
+    }
+
+    Evaluations stopChild(const Expression& node, CallArguments argument)
+    {
+        const auto& [handle, grace, reap] = argument.values;
+        auto& state = argument.state;
+        const auto launch = handle.kind == ValueKind::Handle ? handle.invocation : std::nullopt;
+        const Invocation stop{state.nextIdentity++, node.offset};
+        state.needsOutcome.emplace(stop, launch ? std::optional(launch->offset) : std::nullopt);
+
+        const auto graceFault = cleanup::outsideRange(integerRange(grace, *node.children[2]),
+            model::detail::minimumStopGraceMilliseconds, model::detail::maximumProcessTimeoutMilliseconds);
+        const auto reapFault = cleanup::outsideRange(integerRange(reap, *node.children[3]),
+            model::detail::minimumStopReapMilliseconds, model::detail::maximumProcessTimeoutMilliseconds);
+        const Value invalid{ValueKind::StopResult, stop, "InvalidRequest"};
+        if (graceFault == Fault::Certain || reapFault == Fault::Certain || (launch && !state.live.contains(*launch)))
+            return {{std::move(state), invalid}};
+        if (!launch)
+            return {{std::move(state), {ValueKind::StopResult, stop, {}}}};
+
+        Evaluations result;
+        if (graceFault == Fault::Possible || reapFault == Fault::Possible)
+            result.push_back({state, invalid});
+        state.needsStop.erase(*launch);
+        result.push_back({state, {ValueKind::StopResult, stop, "Failed"}});
+        state.live.erase(*launch);
+        result.push_back({state, {ValueKind::StopResult, stop, "Stopped"}});
+        result.push_back({std::move(state), {ValueKind::StopResult, stop, "ReapDeferred"}});
         return result;
     }
 

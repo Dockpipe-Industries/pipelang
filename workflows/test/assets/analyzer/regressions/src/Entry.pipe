@@ -2,6 +2,7 @@
 module NativeProof.AnalyzerRegressions;
 import PipeLang.Processes;
 import NativeProof.AnalyzerPredicates;
+import NativeProof.AnalyzerFollowup;
 
 public Class Regression {
     public static bool CheckedDivision(string tool, string directory, int divisor) {

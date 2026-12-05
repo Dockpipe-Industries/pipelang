@@ -13,7 +13,7 @@ target_link_libraries(pipelang_sdk_tools PUBLIC pipelang_tool_support pipelang_m
 add_executable(pipelang-sdk-tool main.cpp inventory.cpp ProjectAnalysis.cpp
     ../model-compiler/analysis/ManagedChildCleanup.cpp)
 target_include_directories(pipelang-sdk-tool PRIVATE ../support)
-target_link_libraries(pipelang-sdk-tool PRIVATE pipelang_sdk_tools)
+target_link_libraries(pipelang-sdk-tool PRIVATE pipelang_sdk_tools PipeLang::ModelRuntime)
 option(PIPELANG_BUILD_NATIVE_OBJECT_PROOF "Include the PipeLang native object compiler" ON)
 if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
     add_executable(pipelang-objectc

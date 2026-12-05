@@ -58,11 +58,13 @@ cmp "$proof/expected" "$proof/actual"
 "$tool" analyze --project-root "$fixture/regressions" --project-entry Entry.pipe --repository-root "$PWD" \
     --source-libraries "$proof/references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
     --sdk-manifest-sha256 "$pin" --output "$proof/regressions.sarif"
-regression_uri=workflows/test/assets/analyzer/regressions/src/Entry.pipe
-awk -v uri="$regression_uri" '
-    /\/\/ expect missing/ { print uri ":" NR ":missing" }
-    /\/\/ expect unchecked/ { print uri ":" NR ":unchecked" }
-' "$fixture/regressions/src/Entry.pipe" | LC_ALL=C sort > "$proof/regressions-expected"
+regression_prefix=workflows/test/assets/analyzer/regressions/src
+for file in "$fixture"/regressions/src/*.pipe; do
+    awk -v uri="$regression_prefix/${file##*/}" '
+        /\/\/ expect missing/ { print uri ":" NR ":missing" }
+        /\/\/ expect unchecked/ { print uri ":" NR ":unchecked" }
+    ' "$file"
+done | LC_ALL=C sort > "$proof/regressions-expected"
 jq -er '
     .runs[0].results[] |
     (if (.message.text | contains("without an attempt")) then "missing" else "unchecked" end) as $problem |
@@ -72,7 +74,7 @@ cmp "$proof/regressions-expected" "$proof/regressions-actual"
 
 launch_line=$(awk '/\/\/ expect missing cross-file/ { print NR }' "$fixture/regressions/src/Entry.pipe")
 related_line=$(awk '/\/\/ expect related/ { print NR }' "$fixture/regressions/src/Entry.pipe")
-jq -e --arg uri "$regression_uri" --argjson launch "$launch_line" --argjson related "$related_line" '
+jq -e --arg uri "$regression_prefix/Entry.pipe" --argjson launch "$launch_line" --argjson related "$related_line" '
     any(.runs[0].results[];
         .locations[0].physicalLocation.artifactLocation.uri == $uri and
         .locations[0].physicalLocation.region.startLine == $launch and

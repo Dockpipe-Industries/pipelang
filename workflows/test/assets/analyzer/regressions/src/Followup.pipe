@@ -1,0 +1,157 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerFollowup;
+import PipeLang.Processes;
+
+public Class Followup {
+    public static bool UnchangedGuard(string tool, string directory, bool enabled) {
+        if (enabled) {
+            var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+            if (child.outcome != ManagedProcessOutcome.Started)
+                return false;
+            if (enabled == true) {
+                var stopped = Process.Stop(child.handle, 0, 500);
+                return stopped.outcome == ManagedProcessOutcome.Stopped;
+            }
+        }
+        return false;
+    }
+
+    public static bool ReassignedGuard(string tool, string directory, bool replacement) {
+        bool enabled = true;
+        if (enabled) {
+            var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+            if (child.outcome != ManagedProcessOutcome.Started)
+                return false;
+            enabled = replacement;
+            if (enabled) {
+                var stopped = Process.Stop(child.handle, 0, 500);
+                return stopped.outcome == ManagedProcessOutcome.Stopped;
+            }
+        }
+        return false;
+    }
+
+    public static bool GuardedDivision(string tool, string directory, int divisor) {
+        if (divisor == 0)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        int quotient = 10 / divisor;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && quotient == 0;
+    }
+
+    public static bool ReassignedDivisor(string tool, string directory, int divisor, int replacement) {
+        int denominator = divisor;
+        if (denominator == 0)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        denominator = replacement;
+        int quotient = 10 / denominator;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && quotient == 0;
+    }
+
+    public static bool RemainderBeforeStop(string tool, string directory, int divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        int remainder = 10 % divisor;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && remainder == 0;
+    }
+
+    public static bool OverflowBeforeStop(string tool, string directory, int value) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        int sum = value + 1;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && sum == 0;
+    }
+
+    public static bool CoveredArithmetic(string tool, string directory, int value, int divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        try {
+            int difference = value - 1;
+            return difference * 2 % divisor == 0;
+        } finally {
+            var stopped = Process.Stop(child.handle, 0, 500);
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                throw Error("cleanup incomplete");
+        }
+    }
+
+    public static bool SafeArithmetic(string tool, string directory, int value) {
+        if (value == 9223372036854775807)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        int remainder = -9223372036854775808 % -1;
+        int sum = value + 1;
+        var stopped = Process.Stop(child.handle, 0, 250 + 250);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && remainder == sum;
+    }
+
+    public static bool StopWithZeroReap(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 0);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool StopWithInvalidGrace(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, -1, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool StopWithExcessiveReap(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 86400001);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool StopWithUnvalidatedReap(string tool, string directory, int reap) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, reap);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool StopWithValidatedTimeouts(string tool, string directory, int grace, int reap) {
+        if (grace < 0 || grace > 86400000 || reap < 1 || reap > 86400000)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        var stopped = Process.Stop(child.handle, grace, reap);
+        if (stopped.outcome == ManagedProcessOutcome.Failed)
+            return false;
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool StopAfterInvalidRequest(string tool, string directory, int reap) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        var stopped = Process.Stop(child.handle, 0, reap);
+        if (stopped.outcome == ManagedProcessOutcome.InvalidRequest)
+            stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+}

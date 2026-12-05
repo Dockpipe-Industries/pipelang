@@ -2326,6 +2326,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
     struct ResultFields {
         ResultTag tag;
         std::int64_t error;
+        std::uint64_t enteredProvider;
         std::int64_t scalar;
         ByteView bytes;
     };
@@ -2335,12 +2336,12 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
         mutable std::atomic<bool> wrongThread{false};
     };
 
-    static_assert(sizeof(ResultFields) == 6 * sizeof(std::uint64_t));
+    static_assert(sizeof(ResultFields) == 7 * sizeof(std::uint64_t));
     static_assert(sizeof(pipelang_dependency_request_v1) == 72);
     static_assert(sizeof(pipelang_dependency_reply_v1) == 24);
 
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
-        ResultFields fields{ResultTag::Failure, -1, 0, {}};
+        ResultFields fields{ResultTag::Failure, -1, 0, 0, {}};
         auto cancellation = CancellationToken::combine(frame.cleanup.cancellation(), currentPermit().cancellation());
         if (token)
             cancellation = CancellationToken::combine(std::move(cancellation), *token);
@@ -2367,6 +2368,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                 },
             };
             pipelang_dependency_reply_v1 reply{};
+            fields.enteredProvider = 1;
             operation(&request, &reply);
 
             if (context.wrongThread.load(std::memory_order_relaxed)) {
@@ -2380,6 +2382,7 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
                 } else {
                     fields.tag = ResultTag::Success;
                     fields.error = 0;
+                    fields.enteredProvider = 0;
                     fields.scalar = reply.scalar;
                     const auto value = NativeBytes::asText(std::span(buffer).first(reply.size));
                     fields.bytes = arena.append({}, NativeBytes::borrowed(value), frame.segment.protectedByteBlocks());

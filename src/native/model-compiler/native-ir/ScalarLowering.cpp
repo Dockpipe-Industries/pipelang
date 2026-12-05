@@ -1561,7 +1561,9 @@ private:
             const std::array packetFields{
                 ValueField{"scalar", ScalarType::Integer}, ValueField{"bytes", ScalarType::ByteBuffer},
             };
-            const std::array errorFields{ValueField{"code", ScalarType::Integer}};
+            const std::array errorFields{
+                ValueField{"code", ScalarType::Integer}, ValueField{"enteredProvider", ScalarType::Boolean},
+            };
             const auto matchesField = [](const auto& actual, const auto& expected) {
                 return actual.name == expected.name && actual.type.kind == expected.type.kind;
             };
@@ -4653,6 +4655,8 @@ private:
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
             2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
         if (function.usesRuntime()) {
+            if (scratch.dependencyResultWords != 0)
+                stackWords += scratch.dependencyResultWords + sizeof(native_app_v19::ByteView) / sizeof(std::uint64_t);
             if (scratch.fileResultWords != 0)
                 stackWords += scratch.fileResultWords + sizeof(native_app_v19::TextView) / sizeof(std::uint64_t);
             if (scratch.fileWrites)

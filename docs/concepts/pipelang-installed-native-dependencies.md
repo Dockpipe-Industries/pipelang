@@ -19,7 +19,10 @@ On failure or cancellation the provider reports a nonnegative error code and
 zero output bytes. A `NativeError.code` of `-1` means a rejected boundary value, such as an
 invalid capacity, result tag, or output length, or a wrong-thread poll.
 A cancellation code of `-2` means the runtime observed cancellation before invoking the
-provider or before publishing a successful result.
+provider or before publishing a successful result. On either failure or
+cancellation, `NativeError.enteredProvider` reports whether the call reached
+the provider. When it is true, the provider may have made external changes.
+Retry requires reconciliation or an idempotency guarantee from that provider.
 
 The provider uses the installed `pipelang/native/dependency_v1.h` header and
 `PIPELANG_DEFINE_DEPENDENCY_V1(operation)` to define each operation. That macro
@@ -78,7 +81,8 @@ The admitted archive index must place each declared C entry and its versioned
 signature symbol in the same member of the named archive. Archives may not
 export undeclared operations or ABI signature symbols. The
 linker consumes private snapshots of the verified archive bytes, and the
-compiler re-verifies the install before publishing an executable. Static
+compiler checks that every linked ABI marker is a one-byte object with the
+expected value. It re-verifies the install before publishing an executable. Static
 archives contribute executable code to the application. These checks establish
 identity and ABI selection at a trusted provider boundary. The provider owns
 the safety of its machine code and its handling of borrowed memory.

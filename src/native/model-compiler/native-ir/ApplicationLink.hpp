@@ -20,7 +20,8 @@ public:
                     const tools::fs::path& linker, const tools::fs::path& output, const tools::fs::path& symbols,
                     MacApplicationTools mac);
     void publish(std::string_view object, const std::function<void()>& verifySources,
-                 const NativeDependencySet* dependencies) const;
+                 const NativeDependencySet* dependencies,
+                 const std::set<std::string>& operations) const;
 
 private:
     bool verifySdk() const;

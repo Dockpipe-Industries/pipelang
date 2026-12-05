@@ -19,20 +19,24 @@ public Class Entry {
             return 3;
         Result<NativePacket, NativeError> failure =
             Native.Call("fixture", NativePacket(-1, binary), 64, CancellationToken.None);
-        if (!failure.IsFailure || failure.Error.code != 73)
+        if (!failure.IsFailure || !failure.Error.enteredProvider || failure.Error.code != 73)
             return 4;
         Result<NativePacket, NativeError> invalid =
             Native.Call("fixture", NativePacket(-2, binary), 64, CancellationToken.None);
-        if (!invalid.IsFailure || invalid.Error.code != -1)
+        if (!invalid.IsFailure || !invalid.Error.enteredProvider || invalid.Error.code != -1)
             return 5;
         var wrongThread = Native.Call("fixture", NativePacket(-6, binary), 64,
             CancellationToken.None);
-        if (!wrongThread.IsFailure || wrongThread.Error.code != -1)
+        if (!wrongThread.IsFailure || !wrongThread.Error.enteredProvider || wrongThread.Error.code != -1)
             return 6;
         var badTag = Native.Call("fixture", NativePacket(-7, binary), 64,
             CancellationToken.None);
-        if (!badTag.IsFailure || badTag.Error.code != -1)
+        if (!badTag.IsFailure || !badTag.Error.enteredProvider || badTag.Error.code != -1)
             return 7;
+
+        var rejected = Native.Call("fixture", NativePacket(0, binary), -1, CancellationToken.None);
+        if (!rejected.IsFailure || rejected.Error.enteredProvider || rejected.Error.code != -1)
+            return 9;
 
         ByteBuffer replacement = ByteBuffer.FromUtf8("abc");
         var next = Native.Call("fixture", NativePacket(8, replacement), 3,
@@ -63,8 +67,12 @@ public Class Entry {
     public static int CancelRun(CancellationToken token) {
         ByteBuffer empty = ByteBuffer.Empty();
         var stopped = Native.Call("fixture", NativePacket(-3, empty), 0, token);
-        if (!stopped.IsCancelled || stopped.Error.code != 74)
+        if (!stopped.IsCancelled || !stopped.Error.enteredProvider || stopped.Error.code != 74)
             return 10;
+
+        var skipped = Native.Call("fixture", NativePacket(-3, empty), 0, token);
+        if (!skipped.IsCancelled || skipped.Error.enteredProvider || skipped.Error.code != -2)
+            return 13;
 
         var cleaned = Native.Call("fixture", NativePacket(-5, empty), 0, CancellationToken.None);
         if (!cleaned.IsSuccess || cleaned.Value.scalar != 1)
@@ -73,6 +81,13 @@ public Class Entry {
         var next = Native.Call("fixture", NativePacket(12, empty), 0, CancellationToken.None);
         if (!next.IsSuccess || next.Value.scalar != 12)
             return 12;
+        return 0;
+    }
+
+    public static int CancelAfterSuccess(CancellationToken token) {
+        var discarded = Native.Call("fixture", NativePacket(-8, ByteBuffer.Empty()), 0, token);
+        if (!discarded.IsCancelled || !discarded.Error.enteredProvider || discarded.Error.code != -2)
+            return 14;
         return 0;
     }
 }

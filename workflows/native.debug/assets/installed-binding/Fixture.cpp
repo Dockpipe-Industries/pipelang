@@ -47,7 +47,8 @@ PIPELANG_DEFINE_DEPENDENCY_V1(fixture)
     case -2:
         reply->size = request->output_capacity + 1;
         break;
-    case -3: {
+    case -3:
+    case -8: {
         const ActiveOperation operation;
         constexpr int readyFd = 9;
         const char entered = 'e';
@@ -64,7 +65,8 @@ PIPELANG_DEFINE_DEPENDENCY_V1(fixture)
         const auto deadline = std::chrono::steady_clock::now() + 2s;
         while (std::chrono::steady_clock::now() < deadline) {
             if (request->cancelled(request->cancellation_context)) {
-                reply->outcome = PIPELANG_DEPENDENCY_CANCELLED_V1;
+                reply->outcome = request->scalar == -3 ? PIPELANG_DEPENDENCY_CANCELLED_V1
+                                                       : PIPELANG_DEPENDENCY_SUCCESS_V1;
                 reply->scalar = 74;
                 return;
             }

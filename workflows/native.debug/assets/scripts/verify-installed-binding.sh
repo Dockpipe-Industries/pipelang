@@ -76,6 +76,8 @@ cp "$app" "$proof/last-good"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
 mkfifo "$proof/cancel-ready"
 test "$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")" = 0
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelAfterSuccess --output "$proof/discard"
+test "$("$proof/discard" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")" = 0
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.AsyncRun --output "$proof/async"
 test "$("$proof/async" --require-two-suspensions)" = 0
 
@@ -148,11 +150,68 @@ write_manifest "$abi" linux-x64 fixture
 expect_rejection missing-signature 'pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 
+# Keep the right exported symbols but deliberately link an invalid marker byte.
+bad_include="$proof/wrong-marker-include"
+mkdir -p "$bad_include/pipelang/native"
+sed 's/v1_##operation = 1/v1_##operation = 2/' "$installed_sdk/include/pipelang/native/dependency_v1.h" \
+    > "$bad_include/pipelang/native/dependency_v1.h"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -I"$bad_include" \
+    -c "$assets/Fixture.cpp" -o "$proof/wrong-marker.o"
+rm "$archive"
+/usr/bin/ar rcs "$archive" "$proof/wrong-marker.o"
+write_manifest "$abi" linux-x64 fixture
+expect_rejection wrong-marker 'invalid linked native dependency ABI marker: pipelang_dependency_signature_v1_fixture' \
+    --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
+
 cp "$proof/reference.a" "$archive"
 cp "$proof/reference.json" "$manifest"
 cp "$source" "$proof/reference.pipe"
 sed -i 's/Native.Call("fixture", NativePacket(42, binary)/Native.Call("fixture", 42/' "$source"
 expect_rejection source-signature 'got int' "${dependency[@]}"
+cat > "$source" <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    private static int Read(int remaining, CancellationToken token) {
+        var slots = FixedArray<int,502>.Create(1);
+        if (remaining == 0) {
+            var available = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, token).IsSuccess;
+            if (available)
+                return slots.At(0);
+            return 0;
+        }
+        return Read(remaining - 1, token) + slots.At(0);
+    }
+
+    public static int Run() {
+        return Read(1, CancellationToken.None);
+    }
+}
+PIPE
+cp "$source" "$proof/recursive-dependency.pipe"
+expect_rejection recursive-dependency 'native recursive call chain exceeds the stack storage limit' "${dependency[@]}"
+sed -i 's/Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, token).IsSuccess/token.IsCancellationRequested/' "$source"
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$proof/recursive-control"
+
+# The optimized call has no linked provider and needs no linked marker.
+cat > "$source" <<'PIPE'
+module BindingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    public static int Run() {
+        if (false) {
+            var unreachable = Native.Call("fixture", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+            if (!unreachable.IsSuccess)
+                return 1;
+        }
+        return 0;
+    }
+}
+PIPE
+"${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.Run --output "$proof/unreachable"
+test "$("$proof/unreachable")" = 0
 cp "$proof/reference.pipe" "$source"
 sha256sum "$installed_sdk/bin/pipelang" "$link_sdk/pipelang-objectc" \
     "$link_sdk/link-sdk.json" "$source_lib/library.json" "$manifest" "$archive" "$support_archive" "$source" > "$proof/inputs.sha256"

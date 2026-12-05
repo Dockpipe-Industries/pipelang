@@ -37,6 +37,7 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <new>
 #include <optional>
 #include <span>
 #include <variant>
@@ -203,6 +204,7 @@ struct RuntimeFrame {
     std::size_t sourceDepth;
     ReceiverTransactions segment;
     std::optional<PendingHostCall> pendingHost;
+    const CancellationToken* parallelWaitCancellation = nullptr;
     ManagedProcesses processes;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
@@ -1869,7 +1871,7 @@ static void executeParallelOwned(
     const auto* binding = frame.textStorage.receiverStorage();
     const auto parallel = binding ? binding->parallelOptions() : ParallelOptions{};
     runNativeParallel(input, frame.budget, cancellation, parallel,
-        [&](const HostedValue& element, EvaluationBudget& budget) {
+        [&](const HostedValue& element, EvaluationBudget& budget, const CancellationToken& failedSibling) {
             CleanupStack cleanup(budget, cancellation);
             InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp());
             NativeLists lists;
@@ -1929,6 +1931,7 @@ static void executeParallelOwned(
 
             RuntimeFrame workerFrame(budget, cleanup, textStorage, lists, receivers, semaphores,
                                      atomics, locks, concurrent, {}, frame.sourceDepth);
+            workerFrame.parallelWaitCancellation = &failedSibling;
             const auto status = worker(&workerFrame, arguments.data());
             if (workerFrame.failure)
                 std::rethrow_exception(workerFrame.failure);
@@ -2563,7 +2566,10 @@ extern "C" std::int32_t pipelang_native_v19_process_run(void* opaque, const Text
 
 namespace {
 
-void storeManagedProcess(RuntimeFrame& frame, const ManagedProcessResult& result, void* output)
+enum class ManagedProcessPublication { Full, Cleanup };
+
+void storeManagedProcess(RuntimeFrame& frame, const ManagedProcessResult& result, void* output,
+                         ManagedProcessPublication publication = ManagedProcessPublication::Full)
 {
     struct ResultFields {
         std::int64_t outcome;
@@ -2580,12 +2586,24 @@ void storeManagedProcess(RuntimeFrame& frame, const ManagedProcessResult& result
 
     auto& bytes = frame.lists.bytes();
     const auto protectedBlocks = frame.segment.protectedByteBlocks();
-    const ResultFields fields{
+    ResultFields fields{
         static_cast<std::int64_t>(result.outcome), result.handle, result.exitCode, result.signal,
-        result.systemError, result.cleanupError, result.standardError.truncated,
-        bytes.append({}, NativeBytes::borrowed(result.line), protectedBlocks),
-        bytes.append({}, NativeBytes::borrowed(result.standardError.bytes), protectedBlocks),
+        result.systemError, result.cleanupError, result.standardError.truncated, {}, {},
     };
+    const auto stderrBytes = NativeBytes::borrowed(result.standardError.bytes);
+    if (publication == ManagedProcessPublication::Cleanup) {
+        // The wait or ownership handoff is already committed. Diagnostics are optional.
+        try {
+            fields.stderrBytes = bytes.append({}, stderrBytes, protectedBlocks);
+        } catch (const EvaluationLimitFailure&) {
+            fields.stderrTruncated = true;
+        } catch (const std::bad_alloc&) {
+            fields.stderrTruncated = true;
+        }
+    } else {
+        fields.line = bytes.append({}, NativeBytes::borrowed(result.line), protectedBlocks);
+        fields.stderrBytes = bytes.append({}, stderrBytes, protectedBlocks);
+    }
     std::memcpy(output, &fields, sizeof(fields));
 }
 
@@ -2645,7 +2663,8 @@ extern "C" std::int32_t pipelang_native_v19_process_stop(void* opaque, std::int6
     std::int64_t grace, std::int64_t reap, void* output) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
-        storeManagedProcess(frame, frame.processes.stop(handle, grace, reap), output);
+        const auto result = frame.processes.stop(handle, grace, reap);
+        storeManagedProcess(frame, result, output, ManagedProcessPublication::Cleanup);
     });
 }
 
@@ -2673,13 +2692,26 @@ extern "C" std::int32_t pipelang_native_v19_tcp(void* opaque, TcpOperation opera
 
         auto& bytes = frame.lists.bytes();
         const auto inputBytes = input ? bytes.view(*input) : std::span<const std::uint8_t>{};
+        const auto* failedSibling = tcpWaits(operation) ? frame.parallelWaitCancellation : nullptr;
+        if (failedSibling)
+            cancellation = CancellationToken::combine(std::move(cancellation), *failedSibling);
+
+        NativeBytes::Input received(bytes);
         const auto result = frame.textStorage.tcp().invoke(
-            {operation, subject, amount, offset, deadline, inputBytes}, cancellation);
+            {operation, subject, amount, offset, deadline, inputBytes,
+             [&](std::size_t size) { return received.prepare(size); }},
+            cancellation);
+
+        if (result.outcome == TcpOutcome::Cancelled && failedSibling && failedSibling->is_cancelled())
+            throw OperationCancelled("TCP wait cancelled after a parallel item failed");
+
+        ByteView receivedBytes{};
+        if (operation == TcpOperation::Read && result.count > 0)
+            receivedBytes = received.commit(static_cast<std::size_t>(result.count));
         const ResultFields fields{
             static_cast<std::int64_t>(result.outcome), result.handle, result.address, result.port,
             result.count, result.deadline, result.systemError, result.cleanupError,
-            bytes.append({}, NativeBytes::borrowed(NativeBytes::asText(result.bytes)),
-                         frame.segment.protectedByteBlocks()),
+            receivedBytes,
         };
         std::memcpy(output, &fields, sizeof(fields));
     });

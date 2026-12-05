@@ -121,7 +121,9 @@ return ReportResults(ready, stopped);
   retains the handle and can retry `Stop`. Frame teardown also attempts
   termination again. `ReapDeferred` means the reaper owns the unfinished wait
   and the handle has been consumed. The first cleanup error is still reported,
-  and exit status is available only after a completed wait.
+  and exit status is available only after a completed wait. If diagnostic
+  storage is unavailable, `Stop` still returns its cleanup outcome and
+  errors, with empty stderr and `stderrTruncated` set.
 
 Every started handle belongs to the native frame that launched it. Synchronous
 helpers in that frame can use it. A different invocation rejects the handle.

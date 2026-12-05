@@ -172,6 +172,17 @@ cp "$assets/ManagedProcesses.pipe" "$managed_project/src/Entry.pipe"
 env -i PIPELANG_PARENT_ONLY=synthetic "$proof/managed-runner" "$proof/managed-listener" "$proof/managed work"
 printf '%s\n' 'Installed managed process proof passed two live loopback requests and teardown.'
 
+"$object_compiler" --executable --target linux-x64 --profile release \
+    --entry NativeProof.ManagedProcesses.Probe.VerifyStopDiagnostics \
+    --project-root "$managed_project" --project-entry Entry.pipe --source-libraries "$proof/installed-references.json" \
+    --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest_relative" --sdk-manifest-sha256 "$installed_digest" \
+    --llc "$llc" --linker /usr/bin/ld --link-sdk "$sdk" --link-sdk-sha256 "$link_digest" --output "$proof/stop-diagnostics"
+truncate -s 1048576 "$proof/full-block"
+for mode in available full; do
+    "$proof/stop-diagnostics" "$proof/managed-listener" "$proof/managed work" "$proof/full-block" "$mode"
+done
+printf '%s\n' 'Installed Process.Stop preserved cleanup status at the diagnostic storage limit.'
+
 "$object_compiler" --target linux-x64 --profile debug --entry NativeProof.ManagedProcesses.CancellationProbe.Run \
     --project-root "$managed_project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
     --host-symbol proof_process_cancellation --llc "$llc" --output "$proof/managed-cancellation.o"

@@ -150,6 +150,13 @@ int serve(std::string_view role, const char* cwd)
     return 0;
 }
 
+void reportStopDiagnostic(int)
+{
+    constexpr char diagnostic[] = "stopped diagnostic";
+    const auto written = ::write(STDERR_FILENO, diagnostic, sizeof(diagnostic) - 1);
+    ::_exit(written == sizeof(diagnostic) - 1 ? 0 : 2);
+}
+
 }
 
 int main(int argc, char** argv)
@@ -172,6 +179,15 @@ int main(int argc, char** argv)
         }
         if (mode == "oversize")
             writeAll(STDOUT_FILENO, std::string(4096, 'x') + "\n");
+        if (mode == "diagnostic-on-stop") {
+            struct sigaction action{};
+            action.sa_handler = reportStopDiagnostic;
+            ::sigemptyset(&action.sa_mask);
+            require(::sigaction(SIGTERM, &action, nullptr) == 0, "could not install cleanup diagnostic handler");
+            writeAll(STDOUT_FILENO, "\n");
+            std::this_thread::sleep_for(20s);
+            return 3;
+        }
         if (mode == "stubborn") {
             ::signal(SIGTERM, SIG_IGN);
             writeAll(STDOUT_FILENO, "stubborn\n");

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <map>
+#include <new>
 #include <limits>
 #include <set>
 #include <cerrno>
@@ -789,11 +790,17 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
         const int drainError = process.diagnostic.collectQueued(process.stderrCapture, process.stderrLimit);
         if (process.drainError == 0)
             process.drainError = drainError;
-        result.standardError = process.stderrCapture;
+        try {
+            result.standardError = process.stderrCapture;
+        } catch (const std::bad_alloc&) {
+            result.standardError.truncated = true;
+        }
         try {
             process.startDraining();
         } catch (const std::system_error& failure) {
             process.drainError = failure.code().value();
+        } catch (const std::bad_alloc&) {
+            process.drainError = ENOMEM;
         }
         return result;
     }

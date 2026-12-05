@@ -80,6 +80,45 @@ public Class Probe {
         return observed && cleaned;
     }
 
+    public static Result<void,string> VerifyStopDiagnostics(Array<string> inputs, CancellationToken token) {
+        string executable = inputs.At(0);
+        string directory = inputs.At(1);
+        string fillPath = inputs.At(2);
+        bool fill = inputs.At(3) == "full";
+        var launched = Process.Start(executable, ["diagnostic-on-stop"], directory, [], 64, token);
+        if (launched.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("cleanup diagnostic fixture did not start");
+
+        var stopped = launched;
+        try {
+            var ready = Process.ReadReady(launched.handle, 64, 2000, token);
+            if (ready.outcome != ManagedProcessOutcome.Ready || ready.line.Length != 0 || ready.stderr.Length != 0)
+                throw Error("cleanup diagnostic fixture did not return empty readiness");
+            if (fill) {
+                for (int block = 0; block < 32; block = block + 1) {
+                    var bytes = try File.ReadBytes(fillPath, 1048576, token);
+                    if (bytes.Length != 1048576)
+                        throw Error("arena fixture did not allocate a full block");
+                }
+            }
+        } finally {
+            stopped = Process.Stop(launched.handle, 150, 5000);
+        }
+
+        if (!Clean(stopped) || stopped.exitCode != 0 || stopped.signal != 0)
+            return Result<void,string>.Failure("Stop lost the successful cleanup outcome");
+        if (fill) {
+            if (!stopped.stderrTruncated || stopped.stderr.Length != 0)
+                return Result<void,string>.Failure("Stop did not report omitted stderr at the arena limit");
+        } else if (stopped.stderrTruncated || stopped.stderr.DecodeUtf8() != "stopped diagnostic") {
+            return Result<void,string>.Failure("Stop did not return the admitted cleanup diagnostic");
+        }
+        if (Process.Stop(launched.handle, 0, 5000).outcome != ManagedProcessOutcome.InvalidRequest)
+            return Result<void,string>.Failure("completed Stop left the handle callable");
+
+        return Result<void,string>.Success();
+    }
+
     public static Result<void,string> Run(Array<string> inputs, CancellationToken token) {
         string executable = inputs.At(0);
         string directory = inputs.At(1);

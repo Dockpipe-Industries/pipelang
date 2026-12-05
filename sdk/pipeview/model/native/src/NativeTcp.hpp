@@ -6,14 +6,13 @@
 #include <pipelang/model/cancellation.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <unordered_map>
-#include <vector>
 
 namespace pipelang::native_app_v19 {
-
 
 enum class TcpOutcome : std::int64_t {
     Success, EndOfStream, TimedOut, Cancelled, PeerReset, ConnectionRefused,
@@ -29,7 +28,6 @@ struct TcpResult {
     std::int64_t deadline = 0;
     std::int64_t systemError = 0;
     std::int64_t cleanupError = 0;
-    std::vector<std::uint8_t> bytes;
 };
 
 struct TcpRequest {
@@ -39,6 +37,7 @@ struct TcpRequest {
     std::int64_t offset;
     std::int64_t deadline;
     std::span<const std::uint8_t> bytes;
+    std::function<std::span<std::uint8_t>(std::size_t)> prepareReadBuffer = {};
 };
 
 class NativeTcp {
@@ -50,7 +49,7 @@ public:
 
 private:
     class Socket;
-    TcpResult publish(std::unique_ptr<Socket> socket, TcpResult result);
+    class PendingSocket;
     TcpResult open(const TcpRequest& request, const model::CancellationToken& cancellation);
     TcpResult transfer(const TcpRequest& request, const model::CancellationToken& cancellation);
     TcpResult closeOrCancel(const TcpRequest& request);

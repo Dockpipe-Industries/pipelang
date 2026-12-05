@@ -4665,6 +4665,8 @@ private:
             // A process invocation stages two text views and one array view.
             if (scratch.processResultWords != 0)
                 stackWords += scratch.processResultWords + 6;
+            if (scratch.tcpResultWords != 0)
+                stackWords += scratch.tcpResultWords + sizeof(native_app_v19::ByteView) / sizeof(std::uint64_t);
             stackWords += function.childResultWords + scratch.listElementWords + scratch.recordFieldWords +
                 scratch.arrayElementWords + (scratch.arrayElementWords ? 2 : 0) +
                 scratch.sequenceValueWords + (scratch.sequenceValueWords ? 3 : 0) +

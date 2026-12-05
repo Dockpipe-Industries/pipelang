@@ -2443,13 +2443,19 @@ extern "C" std::int32_t pipelang_native_v19_tcp(void* opaque, TcpOperation opera
 
         auto& bytes = frame.lists.bytes();
         const auto inputBytes = input ? bytes.view(*input) : std::span<const std::uint8_t>{};
+        NativeBytes::Input received(bytes);
         const auto result = frame.textStorage.tcp().invoke(
-            {operation, subject, amount, offset, deadline, inputBytes}, cancellation);
+            {operation, subject, amount, offset, deadline, inputBytes,
+             [&](std::size_t size) { return received.prepare(size); }},
+            cancellation);
+
+        ByteView receivedBytes{};
+        if (operation == TcpOperation::Read && result.count > 0)
+            receivedBytes = received.commit(static_cast<std::size_t>(result.count));
         const ResultFields fields{
             static_cast<std::int64_t>(result.outcome), result.handle, result.address, result.port,
             result.count, result.deadline, result.systemError, result.cleanupError,
-            bytes.append({}, NativeBytes::borrowed(NativeBytes::asText(result.bytes)),
-                         frame.segment.protectedByteBlocks()),
+            receivedBytes,
         };
         std::memcpy(output, &fields, sizeof(fields));
     });

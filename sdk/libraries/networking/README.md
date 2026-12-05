@@ -34,6 +34,8 @@ adjustments.
 
 - `Read(connection, maximumBytes, deadline, token)` returns the available
   bytes and the actual count. It may return fewer bytes than requested.
+  The runtime admits result storage before consuming available bytes. An
+  invocation byte-storage failure leaves those bytes queued.
   An orderly peer shutdown returns `EndOfStream` with zero bytes after
   any queued bytes have been read.
 - `Write(connection, bytes, offset, count, deadline, token)` returns the
@@ -48,7 +50,9 @@ adjustments.
 
 ## Ownership and cancellation
 
-The invocation owns up to 128 open handles. A handle is an opaque ticket,
+The invocation reserves a slot before opening or accepting a socket. The 128
+slots cover both open handles and pending acquisitions. A full table returns
+`Failed` with `EMFILE` before the network operation. A handle is an opaque ticket,
 valid for the lifetime of its open socket in the creating invocation. Workers
 in a `parallel foreach` share that invocation's socket table and join before
 the parent proceeds. Use one operation per handle at a time. A competing
@@ -101,8 +105,12 @@ Run `workflows/test/tcp.config.yml` with the repository's pinned
 
 The workflow verifies and relocates the installed SDK, stages a pinned link
 SDK, and builds the standalone peer fixture twice, in debug and release mode.
-Both peers and their assertions are PipeLang source. The native companion
+Both peers and their assertions are PipeLang source. The native companion A separate compiler
+check rejects a recursive call chain that would exceed the stack limit with
+TCP scratch included.
 checks actual Linux descriptor counts, peer reset, backpressure, an explicit
-in-flight caller token, invocation teardown, and preservation of the primary
-failure when close also reports an error. It runs in normal and ASan/UBSan
+in-flight caller token, invocation teardown, socket capacity before network
+syscalls, and preservation of queued bytes at both byte-storage limits. It
+also verifies that an injected close failure preserves the primary bind
+failure. The companion runs in normal and ASan/UBSan modes.
 modes.

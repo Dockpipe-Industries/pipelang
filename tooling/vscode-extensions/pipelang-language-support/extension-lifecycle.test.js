@@ -20,8 +20,9 @@ class MarkdownString {
   appendMarkdown(value) { this.value += value; }
 }
 class FakeClient {
-  constructor(settings) {
+  constructor(settings, _notification, reportError) {
     this.settings = settings;
+    this.reportError = reportError;
     this.ready = (settings.sourceRoots[0] === "/tmp/second")
       ? new Promise((resolve) => { this.finishStartup = resolve; }) : Promise.resolve();
     this.notifications = [];
@@ -156,7 +157,7 @@ Module._load = originalLoad;
   assert.strictEqual(await startupHover, null);
   assert.strictEqual(otherClient.notifications.at(-1).params.textDocument.version, otherDocument.version);
 
-  const peerUri = { scheme: "file", toString: () => "file:///tmp/first/Peer.pipe" };
+  const peerUri = { scheme: "file", toString: () => "file:///tmp/first/A%2BB.pipe" };
   const peer = { ...document, uri: peerUri, version: 1 };
   vscode.workspace.textDocuments.push(peer);
   emit("open", peer);
@@ -165,8 +166,22 @@ Module._load = originalLoad;
   const staleRename = renameProvider.provideRenameEdits(document, { line: 0, character: 4 }, "renamed");
   await new Promise(setImmediate);
   ++peer.version;
-  finish({ documentChanges: [{ textDocument: { uri: peerUri.toString(), version: 1 }, edits: [] }] });
+  const target = { uri: "file:///tmp/first/A+B.pipe", version: 1 };
+  finish({ documentChanges: [{ textDocument: target, edits: [] }] });
   assert.strictEqual(await staleRename, null);
+  client.request = async () => ({ documentChanges: [{ textDocument: { ...target, version: null }, edits: [] }] });
+  assert.strictEqual(await renameProvider.provideRenameEdits(document, { line: 0, character: 4 }, "renamed"), null);
+
+  client.reportError(new Error("Language server exited"), true);
+  assert(client.disposed);
+  emit("change", { document, contentChanges: [] });
+  assert.strictEqual(clients.length, 2);
+  await new Promise((resolve) => setTimeout(resolve, 1050));
+  await provider.provideHover(document, { line: 0, character: 1 });
+  assert.strictEqual(clients.length, 3);
+  const reconnected = clients[2].notifications.filter((item) => item.method === "textDocument/didOpen");
+  assert.deepStrictEqual(reconnected.map((item) => item.params.textDocument.uri),
+    [document.uri.toString(), peerUri.toString()]);
   for (const subscription of context.subscriptions) subscription.dispose();
   assert(client.disposed);
   console.log("PipeLang extension trust, lifecycle, incremental forwarding, stale hover and literal type presentation passed");

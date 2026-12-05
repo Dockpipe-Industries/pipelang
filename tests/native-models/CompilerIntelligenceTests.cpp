@@ -442,11 +442,28 @@ void checkedDocumentation() {
         edge.at("length") == reference.size() && edge.at("offset") == librarySource.find(reference),
         "checked documentation reference lost its navigable source span");
 
-    auto limited = resourceBudget();
-    limited.outputBytes = semantic.dump().size() + 1;
-    ScopedResourceBudget scope(limited);
-    require(analyzeProjectModules(sources, "Consumer", true) == semantic,
-        "optional documentation prevented a bounded semantic response");
+    {
+        auto limited = resourceBudget();
+        limited.outputBytes = semantic.dump().size() + 1;
+        ScopedResourceBudget scope(limited);
+        require(analyzeProjectModules(sources, "Consumer", true) == semantic,
+            "optional documentation prevented a bounded semantic response");
+    }
+
+    const auto remarksOffset = librarySource.find("    public static pure int Scale");
+    librarySource.insert(remarksOffset, "    /// <remarks>" + std::string(128U << 10, 'x') + "</remarks>\n");
+    const auto oversized = analyzeProjectModules(sources, "Consumer", true);
+    const auto& incomplete = oversized.at("documentation_graph");
+    require(oversized.at("ok") == true && incomplete.at("complete") == false &&
+        incomplete.at("diagnostics").at(0).at("code") == "PLDOC006",
+        "oversized documentation disabled checked semantic intelligence");
+    const auto& incompleteRows = incomplete.at("symbols");
+    const auto omitted = std::find_if(incompleteRows.begin(), incompleteRows.end(), [](const auto& row) {
+        return row.at("id") == "Library.Utility.Scale(int,int)";
+    });
+    require(omitted != incompleteRows.end() && omitted->at("documentation").empty() &&
+        omitted->at("references").empty(),
+        "oversized documentation leaked text or removed the checked declaration");
 }
 }
 

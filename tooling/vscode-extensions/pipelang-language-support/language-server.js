@@ -11,6 +11,7 @@ const navigation = require("./semantic-navigation");
 const MAX_OPEN_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENTS = 64;
 const MAX_PENDING_REQUESTS = 64;
+const DOCUMENT_LIMIT_MESSAGE = "PipeLang document exceeds the compiler/editor resource limit (1 MiB per document, 16 MiB total, 64 open documents).";
 
 function compare(left, right) {
   return left.line - right.line || left.character - right.character;
@@ -119,10 +120,12 @@ class LanguageServer {
     }
   }
 
-  update(item, text) {
+  update(item, text, { retry = false, rejectionMessage = DOCUMENT_LIMIT_MESSAGE } = {}) {
     const previous = this.documents.get(item.uri);
     const knownVersion = previous?.version ?? this.desynchronized.get(item.uri);
-    if (!Number.isSafeInteger(item.version) || (knownVersion !== undefined && item.version <= knownVersion))
+    const outOfOrder = knownVersion !== undefined && (item.version < knownVersion ||
+      (item.version === knownVersion && (previous || !retry)));
+    if (!Number.isSafeInteger(item.version) || outOfOrder)
       return;
 
     ++this.revision;
@@ -138,10 +141,11 @@ class LanguageServer {
 
     this.documents.delete(item.uri);
     if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES || this.documents.size >= MAX_DOCUMENTS || [...this.documents.values()].reduce((sum, item) => sum + Buffer.byteLength(item.text, "utf8"), 0) + Buffer.byteLength(text || "", "utf8") > MAX_OPEN_BYTES) {
-      if ((previous && this.desynchronized.size < MAX_DOCUMENTS) || this.desynchronized.has(item.uri))
+      if (this.desynchronized.size < MAX_DOCUMENTS || this.desynchronized.has(item.uri))
         this.desynchronized.set(item.uri, item.version);
       this.notify("textDocument/publishDiagnostics", { uri: item.uri, version: item.version, diagnostics: [] });
-      this.notify("window/logMessage", { type: 1, message: "PipeLang document exceeds the compiler/editor resource limit (1 MiB per document, 16 MiB total, 64 open documents)." });
+      this.notify("pipelang/documentResyncRequired", { uri: item.uri, version: item.version });
+      this.notify("window/logMessage", { type: 1, message: rejectionMessage });
       return;
     }
 
@@ -385,12 +389,18 @@ class LanguageServer {
       this.pending.set(id, request);
       request.controller = new AbortController();
       const cancel = () => request.controller.abort();
-      document.controller.signal.addEventListener("abort", cancel, { once: true });
+      const documentSignal = document.controller.signal;
+      documentSignal.addEventListener("abort", cancel, { once: true });
       let checked;
       try {
         checked = await this.scheduleAnalysis(candidate, request.controller.signal);
+      } catch (error) {
+        if (this.pending.get(id) !== request)
+          return;
+
+        throw error;
       } finally {
-        document.controller.signal.removeEventListener("abort", cancel);
+        documentSignal.removeEventListener("abort", cancel);
       }
       if (this.pending.get(id) !== request)
         return;
@@ -525,7 +535,7 @@ class LanguageServer {
         break;
       }
       case "textDocument/didOpen":
-        this.update(params.textDocument, params.textDocument.text);
+        this.update(params.textDocument, params.textDocument.text, { retry: true });
         break;
       case "textDocument/didChange": {
         const document = this.documents.get(params.textDocument.uri);
@@ -540,10 +550,7 @@ class LanguageServer {
         try {
           this.update(params.textDocument, features.applyChanges(document.text, changes));
         } catch (error) {
-          this.retire(document);
-          this.documents.delete(document.uri);
-          this.notify("textDocument/publishDiagnostics", { uri: document.uri, diagnostics: [] });
-          this.notify("window/logMessage", { type: 1, message: error.message });
+          this.update(params.textDocument, undefined, { rejectionMessage: error.message });
         }
         break;
       }

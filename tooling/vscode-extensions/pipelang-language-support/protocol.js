@@ -1,9 +1,16 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+const path = require("path");
+const { fileURLToPath } = require("url");
+
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 1024 * 1024;
 const MAX_HEADER_BYTES = 8192;
 
 class FrameTooLargeError extends Error {}
+
+function fileIdentity(uri) {
+  return path.normalize(fileURLToPath(uri.toString()));
+}
 
 class MessageReader {
   constructor(onMessage, onError, maximumBytes = MAX_FRAME_BYTES) {
@@ -85,4 +92,4 @@ function writeMessage(stream, message) {
   stream.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
 }
 
-module.exports = { MessageReader, writeMessage, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES, FrameTooLargeError };
+module.exports = { MessageReader, writeMessage, fileIdentity, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES, FrameTooLargeError };

@@ -2,7 +2,7 @@
 const vscode = require("vscode");
 const childProcess = require("child_process");
 const path = require("path");
-const { MAX_DOCUMENT_BYTES } = require("./protocol");
+const { fileIdentity, MAX_DOCUMENT_BYTES } = require("./protocol");
 
 const PIPELANG_COMPLETION_KEYWORDS = [
   "public",
@@ -159,6 +159,7 @@ function activateModelEditor(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
   const sessions = new Map();
+  const retryAfter = new Map();
   const documentSessions = new Map();
   const documents = new Map();
   const selector = { language: "pipelang", scheme: "file" };
@@ -237,39 +238,76 @@ function activateModelEditor(context) {
 
       if (method === "textDocument/publishDiagnostics" && documentSessions.get(params.uri) === session)
         publish(params);
+      if (method === "pipelang/documentResyncRequired" && session.versions.get(params.uri) === params.version)
+        session.versions.delete(params.uri);
       if (method === "window/logMessage")
         output.appendLine(params.message);
-    }, (error) => output.appendLine(error.message));
+    }, (error, terminal) => {
+      if (terminal)
+        loseSession(session, error);
+      else
+        output.appendLine(error.message);
+    });
     sessions.set(key, session);
     session.client.ready.then(() => {
       if (sessions.get(key) !== session)
         return;
 
       session.started = true;
+      retryAfter.delete(key);
       for (const uri of session.documents)
         synchronize(session, documents.get(uri));
-    }).catch((error) => {
-      if (sessions.get(key) === session) {
-        output.appendLine(error.message);
-        session.client.dispose();
-      }
-    });
+    }).catch((error) => loseSession(session, error));
     return session;
+  }
+
+  function loseSession(session, error) {
+    if (sessions.get(session.key) !== session)
+      return;
+
+    sessions.delete(session.key);
+    retryAfter.set(session.key, Date.now() + 1000);
+    for (const uri of session.documents) {
+      documentSessions.delete(uri);
+      diagnostics.delete(documents.get(uri).uri);
+    }
+    session.client.dispose();
+    output.appendLine(error.message);
+  }
+
+  function modelConfiguration(document) {
+    const settings = modelSettings(document);
+    if (!settings)
+      return null;
+
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    return { key: JSON.stringify([folder?.uri.toString(), settings]), settings };
   }
 
   function open(document) {
     if (!isSupported(document) || !vscode.workspace.isTrusted)
       return;
 
-    const settings = modelSettings(document);
-    if (!settings)
+    const configuration = modelConfiguration(document);
+    if (!configuration)
       return;
 
+    const { key, settings } = configuration;
+    let session = sessions.get(key);
     const uri = document.uri.toString();
-    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    const key = JSON.stringify([folder?.uri.toString(), settings]);
-    const session = sessions.get(key) || startSession(key, settings);
     documents.set(uri, document);
+    if (!session) {
+      if (Date.now() < (retryAfter.get(key) || 0))
+        return;
+
+      session = startSession(key, settings);
+      for (const [openUri, candidate] of documents) {
+        if (modelConfiguration(candidate)?.key === key) {
+          documentSessions.set(openUri, session);
+          session.documents.add(openUri);
+        }
+      }
+    }
     documentSessions.set(uri, session);
     session.documents.add(uri);
     synchronize(session, document);
@@ -279,6 +317,7 @@ function activateModelEditor(context) {
     for (const session of sessions.values())
       session.client.dispose();
     sessions.clear();
+    retryAfter.clear();
     documentSessions.clear();
     documents.clear();
   }
@@ -291,6 +330,8 @@ function activateModelEditor(context) {
 
   async function query(method, document, position, token, parameters = {}) {
     const uri = document.uri.toString();
+    if (!documentSessions.has(uri))
+      open(document);
     const session = documentSessions.get(uri);
     if (!session)
       return null;
@@ -303,6 +344,8 @@ function activateModelEditor(context) {
     }
     const isCurrent = () => documentSessions.get(uri) === session && session.versions.get(uri) === version &&
       document.version === version && !token?.isCancellationRequested;
+    if (documentSessions.get(uri) === session && document.version === version && !token?.isCancellationRequested)
+      synchronize(session, document);
     if (!isCurrent())
       return null;
 
@@ -315,8 +358,10 @@ function activateModelEditor(context) {
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
       const session = documentSessions.get(document.uri.toString());
-      if (!session)
+      if (!session) {
+        open(document);
         return;
+      }
 
       diagnostics.delete(document.uri);
       synchronize(session, document, contentChanges);
@@ -400,15 +445,17 @@ function activateModelEditor(context) {
         return { range: editorRange(result.range), placeholder: result.placeholder };
       },
       async provideRenameEdits(document, position, newName, token) {
-        const openVersions = new Map(vscode.workspace.textDocuments.map((item) => [item.uri.toString(), item.version]));
+        const versions = () => new Map(vscode.workspace.textDocuments.filter((item) => item.uri.scheme === "file")
+          .map((item) => [fileIdentity(item.uri), item.version]));
+        const openVersions = versions();
         const result = await query("textDocument/rename", document, position, token, { newName });
         if (!result) return null;
 
-        const currentVersions = new Map(vscode.workspace.textDocuments.map((item) => [item.uri.toString(), item.version]));
+        const currentVersions = versions();
         for (const { textDocument } of result.documentChanges) {
-          const current = currentVersions.get(textDocument.uri);
-          if (current !== openVersions.get(textDocument.uri) ||
-            (textDocument.version !== null && textDocument.version !== current))
+          const identity = fileIdentity(textDocument.uri);
+          const current = currentVersions.get(identity);
+          if (current !== openVersions.get(identity) || (current ?? null) !== textDocument.version)
             return null;
         }
 
@@ -509,18 +556,15 @@ function activateModelEditor(context) {
     }, { providedCodeActionKinds: [vscode.CodeActionKind.RefactorRewrite] })
   );
 
-  const hierarchyMetadata = new Map();
-  const hierarchyKey = (item) => `${item.uri.toString()}:${item.selectionRange.start.line}:${item.selectionRange.start.character}`;
+  const hierarchyMetadata = new WeakMap();
   function hierarchyItem(item) {
     const value = new vscode.CallHierarchyItem(item.kind === 9 ? vscode.SymbolKind.Constructor : vscode.SymbolKind.Method,
       item.name, item.detail || "", vscode.Uri.parse(item.uri), editorRange(item.range), editorRange(item.selectionRange));
-    if (hierarchyMetadata.size >= 4096)
-      hierarchyMetadata.clear();
-    hierarchyMetadata.set(hierarchyKey(value), item);
+    hierarchyMetadata.set(value, item);
     return value;
   }
   async function hierarchyQuery(method, item, token) {
-    const metadata = hierarchyMetadata.get(hierarchyKey(item));
+    const metadata = hierarchyMetadata.get(item);
     const uri = metadata?.data?.analysisUri;
     const session = documentSessions.get(uri);
     if (!session)

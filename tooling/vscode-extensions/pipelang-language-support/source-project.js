@@ -12,8 +12,8 @@ async function collectSources(document, roots, overlays = [], signal) {
   const sources = new Map();
   let entries = 0;
   let bytes = 0;
-  async function admit(fileName, text) {
-    if (sources.has(fileName))
+  function admit(identity, fileName, text) {
+    if (sources.has(identity))
       return;
     if (sources.size >= MAX_FILES)
       throw new Error("PipeLang source fragment limit exceeded");
@@ -22,7 +22,7 @@ async function collectSources(document, roots, overlays = [], signal) {
     if (bytes > MAX_SOURCE_BYTES)
       throw new Error("PipeLang editor source byte limit exceeded");
 
-    sources.set(fileName, text);
+    sources.set(identity, { source: text, path: fileName });
   }
 
   async function readSource(fileName) {
@@ -37,8 +37,17 @@ async function collectSources(document, roots, overlays = [], signal) {
     return Buffer.concat(chunks).toString("utf8");
   }
 
-  const live = new Map(overlays.map((item) => [item.fileName, item.text]));
-  live.set(document.fileName, document.text);
+  const live = new Map();
+  for (const item of [...overlays, document]) {
+    signal?.throwIfAborted();
+    const identity = await fs.realpath(item.fileName).catch((error) => {
+      if (error.code !== "ENOENT")
+        throw error;
+
+      return path.normalize(item.fileName);
+    });
+    live.set(identity, item);
+  }
   async function visit(directory, depth) {
     if (signal?.aborted)
       throw new Error("PipeLang source discovery cancelled");
@@ -47,6 +56,7 @@ async function collectSources(document, roots, overlays = [], signal) {
 
     const reader = await fs.opendir(directory);
     for await (const entry of reader) {
+      signal?.throwIfAborted();
       if (++entries > MAX_ENTRIES)
         throw new Error("PipeLang source directory entry limit exceeded");
       if (entry.isSymbolicLink())
@@ -64,12 +74,13 @@ async function collectSources(document, roots, overlays = [], signal) {
           throw new Error("PipeLang source must be a regular file");
 
         if (live.has(fileName)) {
-          await admit(fileName, live.get(fileName));
+          const item = live.get(fileName);
+          admit(fileName, item.fileName, item.text);
         } else {
           if (metadata.size > MAX_SOURCE_BYTES - bytes)
             throw new Error("PipeLang editor source byte limit exceeded");
 
-          await admit(fileName, await readSource(fileName));
+          admit(fileName, fileName, await readSource(fileName));
         }
       }
     }
@@ -84,14 +95,14 @@ async function collectSources(document, roots, overlays = [], signal) {
   }
 
   // Unsaved files are admitted only inside explicit roots, plus the requested file.
-  for (const [fileName, text] of live) {
-    if (fileName === document.fileName || roots.some((root) => {
-      const relative = path.relative(root, fileName);
+  for (const [identity, item] of live) {
+    if (item.fileName === document.fileName || roots.some((root) => {
+      const relative = path.relative(root, identity);
       return relative && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
-    })) await admit(fileName, text);
+    })) admit(identity, item.fileName, item.text);
   }
 
-  return [...sources].sort(([left], [right]) => left.localeCompare(right)).map(([fileName, source]) => ({ source, path: fileName }));
+  return [...sources.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
 function createSourceIndex(source) {

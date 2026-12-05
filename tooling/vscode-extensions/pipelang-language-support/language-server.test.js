@@ -34,8 +34,10 @@ async function testProtocol() {
   assert.strictEqual(failures.length, 0);
 
   for (const malformed of ["Content-Length: 4194305\r\n\r\n", "Content-Length: 10\r\nContent-Length: 10\r\n\r\n", "X".repeat(8192)]) {
+    const delivered = [];
     const errors = [];
-    new MessageReader(() => assert.fail("Invalid frame accepted"), (error) => errors.push(error)).push(Buffer.from(malformed));
+    new MessageReader((message) => delivered.push(message), (error) => errors.push(error)).push(Buffer.from(malformed));
+    assert.deepStrictEqual(delivered, []);
     assert.strictEqual(errors.length, 1);
   }
 }
@@ -74,11 +76,54 @@ async function testCompilerContract(directory) {
   assert.strictEqual(result.symbols[0].type, "int");
   assert.strictEqual(result.symbols[0].range.file, document.fileName);
   assert.strictEqual(result.symbols[0].range.start.character, document.text.indexOf("var"));
-  await assert.rejects(compile(document, { sourceRoots: [] }, controller.signal,
+  await assert.rejects(compile(document, { sourceRoots: [], timeoutMs: 5000 }, controller.signal,
     (_binary, _args, _settings, callback) => {
       queueMicrotask(() => callback(null, '{"schema":1,"diagnostics":[]}'));
       return { stdin: { on() {}, end() {} } };
     }), /does not support/);
+}
+
+async function testDocumentationOutputFallback(directory) {
+  const document = { fileName: path.join(directory, "Fallback.pipe"), text: "public Class Demo {}" };
+  const controller = new AbortController();
+  const requests = [];
+  const execute = (_binary, _arguments, _settings, callback) => ({
+    stdin: { on() {}, end(input) {
+      const request = JSON.parse(input);
+      requests.push(request);
+      if (request.include_documentation) {
+        callback({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }, "");
+        return;
+      }
+      const response = { protocol: request.protocol, ok: true, diagnostics: [] };
+      if (request.sources) {
+        response.documentation_graph = "pipelang.documentation-graph.v1";
+        response.fragments = [{ name: "Fallback", path: request.sources[0].path, imports: [] }];
+      }
+      callback(null, JSON.stringify(response));
+    } }
+  });
+  const result = await compile(document, { sourceRoots: [], timeoutMs: 5000, maxOutputBytes: 1024 }, controller.signal, execute);
+  assert.deepStrictEqual(requests.map((item) => item.include_documentation), [undefined, true, undefined]);
+  assert.deepStrictEqual(result.diagnostics, []);
+}
+
+async function testDiscoveryDeadline(directory) {
+  const actualRealpath = fs.realpath;
+  let release;
+  fs.realpath = () => new Promise((resolve) => { release = resolve; });
+  const document = { fileName: path.join(directory, "Delayed.pipe"), text: "public Class Demo {}" };
+  const settings = { sourceRoots: [], timeoutMs: 100 };
+  const signal = new AbortController().signal;
+  const neverCompile = () => assert.fail("Compiler started after source discovery expired");
+  try {
+    await assert.rejects(compile(document, settings, signal, neverCompile), /discovery cancelled or timed out/);
+    await assert.rejects(compile(document, settings, signal, neverCompile), /previous PipeLang source scan/);
+  } finally {
+    fs.realpath = actualRealpath;
+    release?.(document.fileName);
+    await new Promise(setImmediate);
+  }
 }
 
 async function testSources(directory) {
@@ -103,6 +148,12 @@ async function testSources(directory) {
   const overlapping = await collectSources(document, [root, nested], overlay);
   assert.strictEqual(overlapping.find((item) => item.path === overlay[0].fileName).source, overlay[0].text);
   if (process.platform !== "win32") {
+    const aliasRoot = path.join(directory, "alias");
+    await fs.symlink(root, aliasRoot);
+    const aliasDocument = { ...document, fileName: path.join(aliasRoot, "A.pipe") };
+    const throughAlias = await collectSources(aliasDocument, [root], overlay);
+    assert.strictEqual(throughAlias.filter((item) => path.basename(item.path) === "A.pipe").length, 1);
+    assert.strictEqual(throughAlias.find((item) => item.path === aliasDocument.fileName).source, document.text);
     await fs.symlink(root, path.join(root, "link"));
     await assert.rejects(collectSources(document, [root], overlay), /symbolic links/);
     await fs.unlink(path.join(root, "link"));
@@ -178,8 +229,8 @@ async function testServer() {
   notify(server, "textDocument/didChange", { textDocument: { uri, version: 2 }, contentChanges: [{ text: "var value = true;" }] });
   assert(analyses[0].signal.aborted);
   assert.strictEqual(messages.find((item) => item.id === 2).error.code, -32801);
-  analyses[0].resolve({ diagnostics: [], symbols: [] });
-  await Promise.resolve();
+  analyses[0].resolve({ diagnostics: [{ file: path.join(os.tmpdir(), "Example.pipe"), code: "stale" }], symbols: [] });
+  await new Promise(setImmediate);
   assert(!messages.some((item) => item.method === "textDocument/publishDiagnostics" && item.params.version === 1 && item.params.diagnostics.length > 0));
 
   server.handle(request(3, "textDocument/hover", { textDocument: { uri }, position: { line: 0, character: 1 } }));
@@ -274,11 +325,13 @@ async function testStdioServer() {
 }
 
 (async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pipelang-lsp-tests-"));
+  const directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "pipelang-lsp-tests-"));
   try {
     await testProtocol();
     await testSources(directory);
     await testCompilerContract(directory);
+    await testDocumentationOutputFallback(directory);
+    await testDiscoveryDeadline(directory);
     await testSemanticConversion();
     testDocumentedSignatures(directory);
     await testServer();

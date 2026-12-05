@@ -71,6 +71,7 @@ async function main() {
   try {
     const libraryFile = path.join(directory, "Utility.pipe");
     const libraryUri = pathToFileURL(libraryFile).href;
+    await fs.writeFile(path.join(directory, "Scratch.pipe"), 'module Scratch; public Class Broken { string Value = "unfinished');
     const library = `module Shared;
 public Class Utility {
     public static pure int Read() { var count = 2; return count; }

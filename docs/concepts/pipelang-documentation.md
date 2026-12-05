@@ -123,7 +123,9 @@ When `pipelang.native-model-index.v1` advertises
 `"include_documentation": true` to `pipelang.native-model-analysis.v1`. The
 response includes the unrestricted graph in `documentation_graph` when it fits
 within the compiler's output budget. A checked project whose graph exceeds the
-budget still returns its semantic analysis.
+budget still returns its semantic analysis. A symbol that exceeds the SDK's
+128 KiB query limit keeps its declaration and reports `PLDOC006` in the editor
+graph. Its documentation and links are omitted.
 
 Each `pipelang.documentation-graph.v1` symbol row includes `id`, `kind`,
 `owner`, `qualified_signature`, `type`, parameter types and names, generic

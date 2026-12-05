@@ -72,6 +72,36 @@ function normalizeAnalysis(result, modules, document, expectedProtocol = "pipela
     sources: modules.map((item) => ({ fileName: item.fileName, text: item.source })) };
 }
 
+let discoveryInProgress = false;
+
+async function discoverSources(document, roots, signal, deadline) {
+  if (signal.aborted || Date.now() >= deadline)
+    throw new Error("PipeLang source discovery cancelled or timed out");
+  // Directory operations may remain in the OS after cancellation. Keep at most one live scan.
+  if (discoveryInProgress)
+    throw new Error("A previous PipeLang source scan is still stopping");
+
+  discoveryInProgress = true;
+  const controller = new AbortController();
+  let stop;
+  const cancelled = new Promise((_, reject) => {
+    stop = () => {
+      controller.abort();
+      reject(new Error("PipeLang source discovery cancelled or timed out"));
+    };
+  });
+  signal.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, Math.max(0, deadline - Date.now()));
+  const discovery = collectSources(document, roots, document.overlays, controller.signal)
+    .finally(() => { discoveryInProgress = false; });
+  try {
+    return await Promise.race([discovery, cancelled]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 function compilerRequest(request, document, settings, signal, execute, deadline) {
   const input = JSON.stringify(request);
   if (Buffer.byteLength(input, "utf8") > 4194304)
@@ -106,7 +136,7 @@ function compilerRequest(request, document, settings, signal, execute, deadline)
 
 async function compile(document, settings, signal, execute = childProcess.execFile) {
   const deadline = Date.now() + settings.timeoutMs;
-  const discovered = await collectSources(document, settings.sourceRoots, document.overlays, signal);
+  const discovered = await discoverSources(document, settings.sourceRoots, signal, deadline);
   const allModules = discovered.map((item, index) => ({ ...item,
     fileName: item.path, path: `sources/${index}/${path.basename(item.path)}` }));
   const sources = allModules.map(({ fileName, ...item }) => item);
@@ -157,7 +187,16 @@ async function compile(document, settings, signal, execute = childProcess.execFi
     modules: modules.map(({ fileName, ...item }) => item), entry };
   if (index.documentation_graph === DOCUMENTATION_PROTOCOL)
     analysis.include_documentation = true;
-  const response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
+  let response;
+  try {
+    response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
+  } catch (error) {
+    if (!analysis.include_documentation || error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      throw error;
+
+    delete analysis.include_documentation;
+    response = await compilerRequest(analysis, document, settings, signal, execute, deadline);
+  }
   const result = normalizeAnalysis(response, modules, document);
   result.uncheckedCallerModules = importClosure([...byName.keys()].filter((name) => !closure.has(name)));
   return result;

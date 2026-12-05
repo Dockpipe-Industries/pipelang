@@ -231,7 +231,7 @@ public:
         }
     }
 
-    Json publish(const std::string& entryModule)
+    Json publish(const std::string& entryModule, bool allowMissingDocumentation)
     {
         for (const auto& type : selection_) {
             const auto found = entries_.find(type);
@@ -268,10 +268,17 @@ public:
             }
 
             if (outputBytes_ - before > maximumSymbolBytes) {
-                Diagnostic diagnostic("documentation symbol exceeds the 128 KiB query limit", symbol.start);
-                diagnostic.module = entry.origin.first;
-                diagnostic.path = entry.origin.second;
-                throw diagnostic;
+                const std::string message = "documentation symbol exceeds the 128 KiB query limit";
+                if (!allowMissingDocumentation) {
+                    Diagnostic diagnostic(message, symbol.start);
+                    diagnostic.module = entry.origin.first;
+                    diagnostic.path = entry.origin.second;
+                    throw diagnostic;
+                }
+
+                row["documentation"] = Json::array();
+                row["references"] = Json::array();
+                appendDiagnostic("PLDOC006", message, entry.origin, symbol.start);
             }
             rows.push_back(std::move(row));
         }
@@ -560,7 +567,7 @@ CheckedProgram CheckedProgram::documentedProject(const std::vector<ModuleSource>
         [&](const Program& linked) { graph.indexLinked(linked); });
     graph.attachCheckedIdentities(checked.definition());
     try {
-        documentation = graph.publish(entry);
+        documentation = graph.publish(entry, allowMissingDocumentation);
     } catch (const DocumentationOutputBudgetExceeded&) {
         if (!allowMissingDocumentation)
             throw;

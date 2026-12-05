@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const { pathToFileURL } = require("url");
 const navigation = require("./semantic-navigation");
+const { fileIdentity } = require("./protocol");
 
 const TOKEN_TYPES = ["variable", "parameter", "property", "method", "type"];
 const TOKEN_MODIFIERS = ["declaration"];
@@ -82,7 +83,8 @@ function rename(result, fileName, point, newName, documents) {
 
   // Refuse potential capture. The compiler can later expose a dedicated rename
   // admission query for less conservative capture analysis.
-  if (result.symbols.some((symbol) => symbol.name === newName && symbol.name !== originalName && symbol.range.file === fileName))
+  if (result.symbols.some((symbol) => symbol.name === newName && symbol.name !== originalName &&
+    (method || symbol.range.file === fileName)))
     throw new Error("Rename would conflict with an existing compiler-resolved symbol");
 
   const edits = references(result, fileName, point, true);
@@ -92,8 +94,9 @@ function rename(result, fileName, point, newName, documents) {
       grouped.set(edit.uri, []);
     grouped.get(edit.uri).push({ range: edit.range, newText: newName });
   }
+  const versions = new Map([...documents.values()].map((document) => [fileIdentity(document.uri), document.version]));
   return { documentChanges: [...grouped].map(([uri, changes]) => ({
-    textDocument: { uri, version: documents.get(uri)?.version ?? null }, edits: changes
+    textDocument: { uri, version: versions.get(fileIdentity(uri)) ?? null }, edits: changes
   })) };
 }
 

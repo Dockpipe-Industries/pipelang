@@ -96,8 +96,8 @@ class LanguageClient {
     if (this.disposed)
       return;
 
-    this.onError(error);
     this.dispose();
+    this.onError(error, true);
   }
 
   dispose() {

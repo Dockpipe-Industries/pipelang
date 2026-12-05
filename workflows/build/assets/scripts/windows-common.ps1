@@ -238,10 +238,15 @@ function Invoke-Unit([string] $Name, [string] $Executable, [string[]] $ToolArgum
         Get-Content -LiteralPath "$prefix.launcher.log" -Tail 20 -ErrorAction SilentlyContinue
         if ($hasTestDeadline -and (Test-Path -LiteralPath "$prefix.json" -PathType Leaf)) {
             $receipt = Get-Content -LiteralPath "$prefix.json" -Raw | ConvertFrom-Json
-            if ($receipt.error -ceq "native process or protocol stream timed out") {
+            $errorProperty = $receipt.PSObject.Properties['error']
+            if ($null -ne $errorProperty -and $errorProperty.Value -ceq "native process or protocol stream timed out") {
                 $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
                 $mode = if ($Name.EndsWith("-sanitizer-run")) { "sanitizer" } else { "normal" }
                 throw "Windows/$arch $mode $Name exceeded its test budget (elapsed $($receipt.elapsed_s) s, maximum $configuredTimeout s)"
+            }
+            $exitProperty = $receipt.PSObject.Properties['exit']
+            if ($null -ne $exitProperty -and $null -ne $exitProperty.Value) {
+                throw "Native unit failed: $Name (exit $($exitProperty.Value))"
             }
         }
         throw "Native unit failed: $Name"

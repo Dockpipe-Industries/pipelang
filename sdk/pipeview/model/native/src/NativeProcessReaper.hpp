@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <sys/wait.h>
 #include <thread>
 
@@ -40,15 +41,24 @@ public:
         return reaper;
     }
 
-    std::optional<std::size_t> claim()
+    enum class Owner { Blocking, Managed };
+
+    static constexpr std::size_t blockingSlots = 128;
+    static constexpr std::size_t managedSlots = 32;
+
+    std::optional<std::size_t> claim(Owner owner)
     {
         const std::lock_guard lock(mutex_);
-        const auto free = std::ranges::find(children_, 0);
-        if (free == children_.end())
+        const auto slots = std::span(children_);
+        const auto partition = owner == Owner::Blocking ?
+            slots.first(blockingSlots) : slots.last(managedSlots);
+        const auto free = std::ranges::find(partition, 0);
+        if (free == partition.end())
             return std::nullopt;
 
         *free = -1;
-        return static_cast<std::size_t>(free - children_.begin());
+        const auto offset = owner == Owner::Blocking ? 0 : blockingSlots;
+        return offset + static_cast<std::size_t>(free - partition.begin());
     }
 
     void release(std::size_t slot) noexcept
@@ -92,7 +102,7 @@ private:
     std::mutex mutex_;
     std::condition_variable_any ready_;
     // Zero means free, negative means held by an invocation, positive means deferred.
-    std::array<pid_t, 128> children_{};
+    std::array<pid_t, blockingSlots + managedSlots> children_{};
     std::jthread worker_;
 };
 

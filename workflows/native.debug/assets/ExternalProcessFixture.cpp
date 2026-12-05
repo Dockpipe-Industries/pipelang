@@ -287,15 +287,14 @@ void checkManagedOwnership(std::string_view executable, const std::string& cwd)
     denyProcessSignals = true;
     const auto failedCleanup = owner.stop(denied.handle, 0, 500);
     denyProcessSignals = false;
-    check(failedCleanup.outcome == ManagedProcessOutcome::Stopped && failedCleanup.cleanupError == EPERM,
-          "managed cleanup error replaced the primary outcome");
-    const auto release = fs::path(cwd) / "release-child";
-    const int descriptor = ::open(release.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC | O_EXCL, 0600);
-    check(descriptor >= 0, "could not release the managed child");
-    ::close(descriptor);
-
-    waitForManagedReaper(pid);
-    fs::remove(release);
+    check(failedCleanup.outcome == ManagedProcessOutcome::Failed && failedCleanup.cleanupError == EPERM &&
+          failedCleanup.handle == denied.handle && ::kill(pid, 0) == 0,
+          "refused termination did not preserve the live managed handle");
+    const auto retried = owner.stop(denied.handle, 0, 500);
+    check(retried.outcome == ManagedProcessOutcome::Stopped && retried.cleanupError == 0 &&
+          retried.signal == SIGKILL && ::kill(pid, 0) < 0 && errno == ESRCH,
+          "retry did not terminate and reap the same managed child");
+    noChild();
 
     pid_t abandonedPid = 0;
     {
@@ -304,8 +303,42 @@ void checkManagedOwnership(std::string_view executable, const std::string& cwd)
         const auto output = abandoned.readReady(running.handle, 4096, 2000, {});
         check(output.outcome == ManagedProcessOutcome::Ready, "abandoned child did not report readiness");
         abandonedPid = static_cast<pid_t>(std::stoi(output.line));
+        denyProcessSignals = true;
+        const auto refused = abandoned.stop(running.handle, 0, 500);
+        denyProcessSignals = false;
+        check(refused.outcome == ManagedProcessOutcome::Failed && refused.cleanupError == EPERM,
+              "failed Stop did not leave cleanup to the frame owner");
     }
     waitForManagedReaper(abandonedPid);
+}
+
+void checkManagedQuota(std::string_view executable, const std::string& cwd)
+{
+    const std::array<std::string_view, 1> arguments{"descriptors"};
+    std::array<std::int64_t, 32> handles{};
+    ManagedProcesses owner;
+    for (auto& handle : handles) {
+        const auto admitted = owner.start(executable, arguments, cwd, {}, 0, {});
+        check(admitted.outcome == ManagedProcessOutcome::Started, "managed quota exhausted early");
+        handle = admitted.handle;
+    }
+
+    ManagedProcesses other;
+    const auto refused = other.start(executable, arguments, cwd, {}, 0, {});
+    check(refused.outcome == ManagedProcessOutcome::LaunchFailed && refused.systemError == EAGAIN,
+          "managed quota did not apply across owners");
+    const auto blocking = runProcess(executable, arguments, cwd, 2000, 0, 0, {});
+    check(blocking.outcome == ProcessOutcome::Exited && blocking.exitCode == 0 && blocking.cleanupError == 0,
+          "managed quota exhausted blocking Process.Run admission");
+    for (const auto handle : handles) {
+        const auto stopped = owner.stop(handle, 0, 500);
+        check(stopped.outcome == ManagedProcessOutcome::Stopped && stopped.cleanupError == 0,
+              "managed quota fixture failed to reap its child");
+    }
+    const auto reused = other.start(executable, arguments, cwd, {}, 0, {});
+    check(reused.outcome == ManagedProcessOutcome::Started, "stopped managed children did not release their slots");
+    check(other.stop(reused.handle, 0, 500).cleanupError == 0, "reused slot cleanup failed");
+    noChild();
 }
 
 void verify(std::string_view executable)
@@ -316,6 +349,7 @@ void verify(std::string_view executable)
     checkPartialLaunch(executable, cwd);
     checkDeniedSignal(executable, cwd);
     checkManagedOwnership(executable, cwd);
+    checkManagedQuota(executable, cwd);
     checkQueuedReadinessAfterExit(executable, cwd);
     const auto failed = runProcess(executable, {}, cwd + "/missing", 500, 10, 10, {});
     check(failed.outcome == ProcessOutcome::LaunchFailed && failed.systemError == ENOENT,

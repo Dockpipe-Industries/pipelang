@@ -202,7 +202,10 @@ private:
 
 class Child {
 public:
-    explicit Child(NativeProcessReaper& reaper) : reaper_(reaper), slot_(reaper_.claim()) {}
+    enum class SignalFailure { Defer, Retain };
+
+    Child(NativeProcessReaper& reaper, NativeProcessReaper::Owner owner)
+        : reaper_(reaper), slot_(reaper_.claim(owner)) {}
     Child(const Child&) = delete;
     Child& operator=(const Child&) = delete;
     ~Child()
@@ -214,6 +217,7 @@ public:
     }
 
     bool admitted() const { return slot_.has_value(); }
+    bool ownsPid() const { return pid_ > 0; }
     void started(pid_t pid) { pid_ = pid; }
 
     int observe(siginfo_t& status)
@@ -243,7 +247,8 @@ public:
 
     // Keep the leader waitable until after signalling so its numeric PID
     // cannot be reused for an unrelated process group.
-    int finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr) noexcept
+    int finish(std::chrono::milliseconds limit = reapGrace, int* status = nullptr,
+               SignalFailure onSignalFailure = SignalFailure::Defer) noexcept
     {
         if (pid_ < 0)
             return 0;
@@ -253,6 +258,9 @@ public:
         // The child can leave the initial group. It still belongs to this owner.
         const int directResult = ::kill(pid_, SIGKILL);
         const int directError = directResult < 0 && errno != ESRCH ? errno : 0;
+        const int signalError = directError ? directError : groupError;
+        if (signalError && onSignalFailure == SignalFailure::Retain)
+            return signalError;
 
         const auto deadline = Clock::now() + limit;
         int waitError = 0;
@@ -260,7 +268,6 @@ public:
             const auto wait = tryReapProcess(pid_, status);
             if (wait.finished) {
                 pid_ = -1;
-                const int signalError = directError ? directError : groupError;
                 return signalError ? signalError : wait.error;
             }
             waitError = wait.error;
@@ -273,10 +280,8 @@ public:
         slot_.reset();
         pid_ = -1;
 
-        if (directError)
-            return directError;
-        if (groupError)
-            return groupError;
+        if (signalError)
+            return signalError;
         return waitError ? waitError : ETIMEDOUT;
     }
 
@@ -424,7 +429,7 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
     } catch (const std::system_error& failure) {
         return outcome(ProcessOutcome::LaunchFailed, failure.code().value());
     }
-    Child child(*reaper);
+    Child child(*reaper, NativeProcessReaper::Owner::Blocking);
     if (!child.admitted())
         return outcome(ProcessOutcome::LaunchFailed, EAGAIN);
 
@@ -467,7 +472,7 @@ ManagedProcessResult managedOutcome(ManagedOutcome outcome, int error = 0)
 
 struct ManagedChild {
     explicit ManagedChild(NativeProcessReaper& reaper, std::size_t limit)
-        : child(reaper), stderrLimit(limit)
+        : child(reaper, NativeProcessReaper::Owner::Managed), stderrLimit(limit)
     {
         stderrCapture.bytes.reserve(limit);
     }
@@ -478,7 +483,7 @@ struct ManagedChild {
         child.finish(std::chrono::milliseconds::zero());
     }
 
-    void drainAfterReadiness()
+    void startDraining()
     {
         drainer = std::jthread([this](std::stop_token stop) {
             ProcessCapture discarded;
@@ -717,7 +722,7 @@ ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t h
     }
     result.standardError = process.stderrCapture;
     try {
-        process.drainAfterReadiness();
+        process.startDraining();
     } catch (const std::system_error& failure) {
         process.drainError = failure.code().value();
         if (result.outcome == ManagedOutcome::Ready) {
@@ -738,11 +743,12 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
     if (!children_ || graceMilliseconds < 0 || (graceMilliseconds != 0 && !validDuration(graceMilliseconds)) ||
         !validDuration(reapMilliseconds))
         return managedOutcome(ManagedOutcome::InvalidRequest);
-    auto node = children_->live.extract(handle);
-    if (node.empty())
+    const auto found = children_->live.find(handle);
+    if (found == children_->live.end())
         return managedOutcome(ManagedOutcome::InvalidRequest);
 
-    auto& process = *node.mapped();
+    auto& process = *found->second;
+    process.readinessRead = true;
     process.stopDraining();
     auto result = managedOutcome(ManagedOutcome::Stopped);
     result.handle = handle;
@@ -765,7 +771,24 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
         }
     }
     int status = 0;
-    const int finishError = process.child.finish(std::chrono::milliseconds(reapMilliseconds), &status);
+    const int finishError = process.child.finish(std::chrono::milliseconds(reapMilliseconds), &status,
+                                                 Child::SignalFailure::Retain);
+    if (process.child.ownsPid()) {
+        // Retain the unreaped leader and its group identity for a subsequent Stop.
+        result.outcome = ManagedOutcome::Failed;
+        result.cleanupError = finishError;
+        const int drainError = process.diagnostic.collectQueued(process.stderrCapture, process.stderrLimit);
+        if (process.drainError == 0)
+            process.drainError = drainError;
+        result.standardError = process.stderrCapture;
+        try {
+            process.startDraining();
+        } catch (const std::system_error& failure) {
+            process.drainError = failure.code().value();
+        }
+        return result;
+    }
+
     if (result.cleanupError == 0)
         result.cleanupError = finishError;
     if (finishError == 0 && observed.si_pid != 0) {
@@ -781,6 +804,7 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
     if (result.cleanupError == 0)
         result.cleanupError = process.drainError;
     result.standardError = std::move(process.stderrCapture);
+    children_->live.erase(found);
     return result;
 #else
     return managedOutcome(ManagedOutcome::Unsupported);

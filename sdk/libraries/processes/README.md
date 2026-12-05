@@ -63,8 +63,7 @@ may continue running until it exits or the OS completes termination. The SDK
 reserves one of 128 wait slots per active or deferred child. When all slots
 are occupied, launch fails with `EAGAIN`.
 
-The blocking call completes its cleanup before returning. It shares the same
-128 wait slots with the live-child API.
+The 128 wait slots for blocking calls are independent of managed child admission.
 
 ## Managed children
 
@@ -94,7 +93,9 @@ return ReportResults(ready, stopped);
   entries and replaces the inherited environment. Use an empty array for an
   empty environment. Empty names, missing separators, duplicate names, and NULs
   are invalid. At most 1,024 entries and 1 MiB of environment storage are
-  admitted. The OS may enforce a lower total.
+  admitted. The OS may enforce a lower total. Managed launches share 32
+  process-wide wait slots across frames, including deferred children. When the
+  managed quota is full, `Start` returns `LaunchFailed` with `EAGAIN`.
 - `ReadReady(handle, maximumBytes, timeoutMilliseconds, cancellation)` reads
   the first LF-terminated stdout line, including when writes split the line.
   The byte cap includes LF. The returned `ByteBuffer` excludes LF and preserves
@@ -107,15 +108,19 @@ return ReportResults(ready, stopped);
   the bounded stderr prefix observed so far. Start the readiness read promptly to free pipe
   capacity. The runtime drains both streams in the background after the
   attempt and keeps only the configured stderr prefix.
-- `Stop(handle, graceMilliseconds, reapMilliseconds)` consumes the handle and
-  returns the final bounded stderr prefix. A nonzero grace sends SIGTERM to the
+- `Stop(handle, graceMilliseconds, reapMilliseconds)` returns the bounded
+  stderr prefix and normally consumes the handle. Starting cleanup ends the
+  readiness operation. A nonzero grace sends SIGTERM to the
   group, then allows the configured window for all group members to exit.
   When the grace expires, the runtime sends SIGKILL to the remaining group and
   direct child and waits up to the reap limit. Zero grace starts with SIGKILL.
   Both periods are capped at 24 hours, and the reap limit must be positive.
   Cleanup runs without cancellation. `cleanupError` reports a signal, wait,
-  or pipe error separately from the readiness result. When reaping must be
-  deferred, the runtime retains wait ownership and reports the error.
+  or pipe error separately from the readiness result. If SIGKILL is refused,
+  `Stop` returns `Failed` with the signal error in `cleanupError`. The frame
+  retains the handle and can retry `Stop`. Frame teardown also attempts
+  termination again. When reaping must be deferred, the runtime retains wait
+  ownership and reports the error.
 
 Every started handle belongs to the native frame that launched it. Synchronous
 helpers in that frame can use it. Handles returned to another invocation or

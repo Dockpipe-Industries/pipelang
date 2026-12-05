@@ -44,10 +44,10 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
     elseif(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND
            (CMAKE_OSX_ARCHITECTURES MATCHES "(^|;)arm64(;|$)" OR
             (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")))
-        # Bound the compiler's optimization working set on macOS ARM64.
+        # The macOS ARM64 build exceeds its containment budget even at -O1.
         # The selected LLVM profile still controls the generated PipeLang code.
         set_property(SOURCE ../model-compiler/native-ir/ScalarLowering.cpp APPEND PROPERTY
-            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O1>")
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O0>")
     endif()
 endif()
 foreach(target pipelang_tool_support pipelang_sdk_tools pipelang-sdk-tool)

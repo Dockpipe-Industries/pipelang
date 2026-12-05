@@ -22,7 +22,9 @@ struct NegotiatedPeer {
     std::string protocol;
     // OpenSSL object short name for identified groups, TLS name for provider-defined groups.
     std::string group;
-    std::array<std::byte, 32> certificateSha256;
+    // The fingerprint is meaningful only when the peer certificate was verified.
+    std::array<std::byte, 32> certificateSha256{};
+    bool hasVerifiedPeer = false;
 };
 
 struct OpenResult;
@@ -33,11 +35,15 @@ public:
     static constexpr std::size_t MaxChunkBytes = 64 * 1024;
 
     // The call consumes the transport on every outcome. The credential views
-    // are borrowed for this call. A successful server always verifies mTLS.
+    // are borrowed for this call. accept requires a verified client certificate.
     static OpenResult connect(std::unique_ptr<OwnedDuplex>, const Credentials&,
                               std::string_view serverIp, KeyExchange, const Operation&);
     static OpenResult accept(std::unique_ptr<OwnedDuplex>, const Credentials&,
                              KeyExchange, const Operation&);
+
+    // Presents the server identity without requesting a client certificate.
+    static OpenResult acceptServerOnly(std::unique_ptr<OwnedDuplex>, std::string_view certificateChainPem,
+                                       std::string_view privateKeyPem, KeyExchange, const Operation&);
 
     ~TlsStream();
     TlsStream(const TlsStream&) = delete;
@@ -52,10 +58,11 @@ public:
     Status close(const Operation&);
 
 private:
+    enum class Role { Client, MutualServer, ServerOnly };
     class Session;
     TlsStream(std::unique_ptr<Session>, NegotiatedPeer);
     static OpenResult open(std::unique_ptr<OwnedDuplex>, const Credentials&,
-                           std::string_view serverIp, bool server, KeyExchange,
+                           std::string_view serverIp, Role, KeyExchange,
                            const Operation&);
     IoResult transfer(std::span<std::byte>, std::span<const std::byte>, const Operation&);
 

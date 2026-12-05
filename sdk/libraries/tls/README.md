@@ -4,8 +4,14 @@ Import `PipeLang.Tls` in an ordinary Linux x64 direct-native application. Use
 `Tls.Connect` or `Tls.Accept` with a connected `Tcp` ticket and explicit PEM
 credentials. Set `TlsKeyExchange.RequireX25519MLKEM768` to require TLS 1.3 and
 that group. The client supplies the expected literal IP. The server requires
-a verified client certificate. The returned session exposes the verified leaf
+a verified client certificate when using `Tls.Accept`. The returned session exposes the verified leaf
 SHA-256, negotiated protocol and group, and inherited monotonic deadline.
+
+Use `Tls.AcceptServerOnly(ticket, certificateChainPem, privateKeyPem, policy, token)`
+for a listener that presents its server identity without requesting a client
+certificate. This mode takes a leaf-first certificate chain and its key. The
+returned `TlsSession.verifiedPeerSha256` is the empty string. The key exchange
+policy applies to either listener, and clients still supply a CA and expected IP.
 
 An accepted handoff invalidates the original TCP ticket and the invocation
 owns the new session. On failure or cancellation, `TlsUpgradeError.tcpTicketConsumed`

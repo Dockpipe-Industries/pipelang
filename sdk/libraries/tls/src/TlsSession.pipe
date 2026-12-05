@@ -6,5 +6,6 @@ public Record TlsSession {
     public int deadline;
     public string protocol;
     public string group;
+    // Empty on a server-only accept, which requests no client certificate.
     public string verifiedPeerSha256;
 }

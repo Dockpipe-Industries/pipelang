@@ -6,6 +6,6 @@
 
 namespace pipelang::tls {
 
-bool loadCredentials(SSL_CTX&, const Credentials&, bool requireIdentity);
+bool loadCredentials(SSL_CTX&, const Credentials&, bool requireIdentity, bool verifyPeer);
 
 }

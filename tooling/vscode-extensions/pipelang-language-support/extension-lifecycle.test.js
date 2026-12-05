@@ -196,6 +196,13 @@ Module._load = originalLoad;
   assert.deepStrictEqual(client.notifications[beforeBurst].params.contentChanges, [{ text: document.getText() }]);
   assert.deepStrictEqual(client.notifications.at(-1).params.changes, [{ uri: dependency.toString(), type: 2 }]);
 
+  client.receive("pipelang/documentResyncRequired", {
+    uri: document.uri.toString(), version: document.version - 1, reopen: true
+  });
+  await provider.provideHover(document, { line: 0, character: 1 });
+  assert.strictEqual(client.notifications.at(-1).method, "textDocument/didOpen");
+  assert.strictEqual(client.notifications.at(-1).params.textDocument.version, document.version);
+
   vscode.workspace.textDocuments.push(otherDocument);
   emit("open", otherDocument);
   const otherClient = clients[1];

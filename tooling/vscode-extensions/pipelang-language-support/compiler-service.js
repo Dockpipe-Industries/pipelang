@@ -121,26 +121,38 @@ function compilerRequest(request, document, settings, signal, execute, deadline)
 
   return new Promise((resolve, reject) => {
     let child;
+    let timedOut = false;
     const timer = setTimeout(() => {
+      timedOut = true;
       child?.kill("SIGKILL");
-      reject(new Error("PipeLang analysis time limit exceeded"));
     }, remaining);
+    const finish = (error, stdout) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error("PipeLang analysis time limit exceeded"));
+        return;
+      }
+      if (error && (error.killed || error.name === "AbortError" || !Number.isInteger(error.code))) {
+        reject(error);
+        return;
+      }
+
+      try {
+        resolve(JSON.parse(stdout));
+      } catch (failure) {
+        reject(failure);
+      }
+    };
     try {
       child = execute(settings.executablePath, [],
         { cwd: path.dirname(document.fileName), shell: false, windowsHide: true,
           killSignal: "SIGKILL", maxBuffer: settings.maxOutputBytes, signal },
         (error, stdout) => {
-          clearTimeout(timer);
-          if (error && (error.killed || error.name === "AbortError" || !Number.isInteger(error.code))) {
-            reject(error);
-            return;
-          }
-
-          try {
-            resolve(JSON.parse(stdout));
-          } catch (failure) {
-            reject(failure);
-          }
+          // execFile may report an abort or spawn error before it closes the child.
+          if (error && child?.once && child.exitCode === null && child.signalCode === null)
+            child.once("close", () => finish(error, stdout));
+          else
+            finish(error, stdout);
         });
       child.stdin.on("error", () => {});
       child.stdin.end(input, "utf8");

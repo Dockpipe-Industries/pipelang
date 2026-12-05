@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 const assert = require("assert");
+const { EventEmitter } = require("events");
 const fs = require("fs/promises");
 const os = require("os");
 const path = require("path");
@@ -132,14 +133,43 @@ async function testDiscoveryDeadline(directory) {
 async function testCompilerDeadline(directory) {
   const document = { fileName: path.join(directory, "CompilerDeadline.pipe") };
   let killSignal;
-  const execute = () => ({
+  const execute = (_binary, _arguments, _options, complete) => ({
     stdin: { on() {}, end() {} },
-    kill(signal) { killSignal = signal; }
+    kill(signal) {
+      killSignal = signal;
+      complete(Object.assign(new Error("Killed"), { killed: true }));
+    }
   });
   const signal = new AbortController().signal;
   await assert.rejects(compilerRequest({}, document, { executablePath: "modelc" }, signal, execute, Date.now() + 100),
     /analysis time limit exceeded/);
   assert.strictEqual(killSignal, "SIGKILL");
+}
+
+async function testCompilerCancellationWaitsForClose(directory) {
+  const document = { fileName: path.join(directory, "Cancelled.pipe") };
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  child.stdin = { on() {}, end() {} };
+  const execute = (_binary, _arguments, options, complete) => {
+    options.signal.addEventListener("abort", () => complete(Object.assign(new Error("Cancelled"), {
+      name: "AbortError"
+    })), { once: true });
+    return child;
+  };
+  let settled = false;
+  const pending = compilerRequest({}, document, { executablePath: "modelc" }, controller.signal, execute,
+    Date.now() + 5000).catch((error) => {
+    settled = true;
+    throw error;
+  });
+  controller.abort();
+  await new Promise(setImmediate);
+  assert.strictEqual(settled, false);
+  child.emit("close");
+  await assert.rejects(pending, { name: "AbortError" });
 }
 
 function testCompletedChangeBatch() {
@@ -395,6 +425,7 @@ async function testDependencyDiagnosticsAndCancelledWaiters(directory) {
     await testDocumentationOutputFallback(directory);
     await testDiscoveryDeadline(directory);
     await testCompilerDeadline(directory);
+    await testCompilerCancellationWaitsForClose(directory);
     testCompletedChangeBatch();
     await testSemanticConversion();
     testDocumentedSignatures(directory);

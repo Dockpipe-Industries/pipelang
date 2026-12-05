@@ -149,10 +149,11 @@ class LanguageServer {
 
     this.documents.delete(item.uri);
     if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > MAX_DOCUMENT_BYTES || this.documents.size >= MAX_DOCUMENTS || [...this.documents.values()].reduce((sum, item) => sum + Buffer.byteLength(item.text, "utf8"), 0) + Buffer.byteLength(text || "", "utf8") > MAX_OPEN_BYTES) {
-      if (this.desynchronized.size < MAX_DOCUMENTS || this.desynchronized.has(item.uri))
+      const canRetryChange = this.desynchronized.size < MAX_DOCUMENTS || this.desynchronized.has(item.uri);
+      if (canRetryChange)
         this.desynchronized.set(item.uri, item.version);
       this.notify("textDocument/publishDiagnostics", { uri: item.uri, version: item.version, diagnostics: [] });
-      this.notify("pipelang/documentResyncRequired", { uri: item.uri, version: item.version });
+      this.notify("pipelang/documentResyncRequired", { uri: item.uri, version: item.version, reopen: !canRetryChange });
       this.notify("window/logMessage", { type: 1, message: rejectionMessage });
       return;
     }
@@ -443,12 +444,12 @@ class LanguageServer {
         const checked = await this.scheduleAnalysis(candidate, request.controller.signal, undefined, request);
         validEdit = !hasSemanticErrors(checked);
         if (validEdit) {
-          for (const { textDocument } of edit.documentChanges) {
-            if (textDocument.version !== null)
+          const openFiles = new Set([...this.documents.values()].map((item) => path.normalize(item.fileName)));
+          for (const [fileName, source] of originals) {
+            if (openFiles.has(path.normalize(fileName)))
               continue;
 
-            const fileName = fileURLToPath(textDocument.uri);
-            const original = Buffer.from(originals.get(fileName), "utf8");
+            const original = Buffer.from(source, "utf8");
             const current = await readSourceBytes(fileName, original.length, request.controller.signal).catch(() => null);
             if (!current?.equals(original)) {
               sourcesMatch = false;

@@ -311,7 +311,7 @@ function activateModelEditor(context) {
         publish(params);
       if (method === "pipelang/documentResyncRequired") {
         const latestFull = session.fullVersions.get(params.uri);
-        if (latestFull === undefined || latestFull <= params.version) {
+        if (params.reopen || latestFull === undefined || latestFull <= params.version) {
           session.fullVersions.delete(params.uri);
           session.versions.delete(params.uri);
         }

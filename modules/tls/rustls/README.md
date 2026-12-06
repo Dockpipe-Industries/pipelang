@@ -38,6 +38,8 @@ PipeLang SHA-256 capability.
    and `PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256` from the verified inventories.
    Build and install the binding. The installation puts `native.json` beside
    its pinned archives in `lib/pipelang/tls-rustls` under the install prefix.
+   Archive names include their content digest. The installer publishes the manifest
+   after verifying and staging the archives.
 4. Pin the manifest's SHA-256 and supply `--native-dependencies` and
    `--native-dependencies-sha256` to `pipelang build`. Pin the installed
    SDK and source library references as described in [PipeLang.Tls](../../../sdk/libraries/tls/README.md).

@@ -50,8 +50,7 @@ target_include_directories(pipelang_tls_rustls_native PRIVATE
 target_link_libraries(pipelang_tls_rustls_native PRIVATE PipeLang::ByteStreams)
 
 set(dependency_destination lib/pipelang/tls-rustls)
-install(TARGETS pipelang_tls_rustls_native ARCHIVE DESTINATION "${dependency_destination}")
-install(FILES "$<TARGET_FILE:PipeLang::ByteStreams>" "${rustls_archive}" "${crypto_archive}"
-    DESTINATION "${dependency_destination}")
 configure_file(InstallManifest.cmake.in InstallManifest.cmake @ONLY)
-install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest.cmake")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest-$<CONFIG>.cmake"
+    INPUT "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest.cmake")
+install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest-$<CONFIG>.cmake")

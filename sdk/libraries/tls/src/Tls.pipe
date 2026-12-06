@@ -195,6 +195,8 @@ public Class Tls {
             return TlsError("tls.closed");
         if (code == 114)
             return TlsError("tls.input_limit");
+        if (code == 115)
+            return TlsError("tls.digest_unavailable");
         if (code == 202)
             return TlsError("tls.invalid_tcp_ticket");
         if (code == 203)

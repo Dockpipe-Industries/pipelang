@@ -2,6 +2,7 @@
 #pragma once
 
 #include <pipelang/model/byte_stream.hpp>
+#include <pipelang/tls/Status.hpp>
 #include <pipelang_crypto_stream.h>
 
 namespace pipelang::tls {
@@ -10,10 +11,12 @@ class DigestSink final : public model::ByteSink {
 public:
     ~DigestSink() override { close(); }
 
-    bool initialize(std::uint64_t limit)
+    Status initialize(std::uint64_t limit)
     {
-        return pipelang_crypto_stream_v2_owner_create(&owner_) == 0 &&
-               pipelang_crypto_stream_v2_begin(owner_, limit, &context_) == 0;
+        if (pipelang_crypto_stream_v2_owner_create(&owner_) == 0 &&
+            pipelang_crypto_stream_v2_begin(owner_, limit, &context_) == 0)
+            return Status::Success;
+        return Status::DigestUnavailable;
     }
 
     model::ByteStreamIo writeSome(std::span<const std::uint8_t> bytes,

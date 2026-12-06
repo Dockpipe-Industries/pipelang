@@ -30,7 +30,9 @@ Each call borrows its cancellation signal for the duration of the operation.
 Use `Tls.DigestToLimit` to validate a large binary stream in a bounded
 SHA-256 sink. Success reports the digest and an accepted byte count. Failure
 or cancellation reports the accepted prefix length. An excess byte after
-the limit fails the transfer and releases the session.
+the limit fails the transfer and releases the session. If Rustls reports
+`tls.digest_unavailable`, the request consumed zero bytes and the session
+can still be used.
 
 The source library is part of the installed PipeLang SDK. Select a native
 provider by pinning its dependency manifest when linking the application.

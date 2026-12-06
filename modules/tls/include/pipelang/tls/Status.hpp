@@ -17,7 +17,9 @@ enum class Status {
     HandshakeFailed,
     TransportFailed,
     Truncated,
-    Closed
+    Closed,
+    InputLimit,
+    DigestUnavailable
 };
 
 }

@@ -86,7 +86,6 @@ unit witness-cancel /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
 unit witness-completed /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
     "-I$sdk/include" -c "$assets/handoff/CompletedResourceReply.cpp" -o "$proof/completed-witness.o"
 mkdir -p "$proof/provider" "$proof/project/src"
-unit archive /usr/bin/ar rcs "$proof/provider/libwitness.a" "$proof/witness.o" "$proof/cancel-witness.o" "$proof/completed-witness.o"
 if [[ "$provider" == openssl ]]; then
     unit configure /usr/bin/cmake -S "$PWD/modules/tls/openssl" -B "$proof/tls-build" \
         "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_INSTALL_PREFIX=$proof/tls-sdk" \
@@ -144,10 +143,18 @@ else
     provider_manifest="$installed/native.json"
 fi
 
+digest_witness_flags=()
+if [[ "$provider" == rustls ]]; then
+    digest_witness_flags=(-DPIPELANG_TLS_TEST_RUSTLS "-I$crypto/include")
+fi
+unit witness-digest /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
+    "${digest_witness_flags[@]}" -c "$assets/handoff/DigestAdmission.cpp" -o "$proof/digest-witness.o"
+unit archive /usr/bin/ar rcs "$proof/provider/libwitness.a" "$proof/witness.o" "$proof/cancel-witness.o" \
+    "$proof/completed-witness.o" "$proof/digest-witness.o"
 dependency="$proof/provider/native.json"
 jq --arg witness "$(digest "$proof/provider/libwitness.a")" '.archives |=
     [{path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply",
-             "tls_witness_publish_reader", "tls_witness_completed_read", "tls_witness_wait_until"]}] + .' \
+             "tls_witness_publish_reader", "tls_witness_completed_read", "tls_witness_wait_until", "tls_witness_digest_owners"]}] + .' \
     "$provider_manifest" > "$dependency"
 
 jq -n --arg pin "$PIPELANG_TLS_SDK_SHA256" '{
@@ -183,6 +190,10 @@ for scenario in classical-compatible classical-required; do
     unit "scenario-$scenario-server" /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" \
         "$scenario" external-server
 done
+
+if [[ "$provider" == rustls ]]; then
+    unit scenario-digest-admission /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" digest-admission
+fi
 
 if [[ -n "$PIPELANG_TLS_MCP_ARCHIVE" ]]; then
     : "${PIPELANG_TLS_MCP_CLI:?Select the pinned MCP replay DockPipe CLI}"

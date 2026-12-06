@@ -22,7 +22,7 @@ set_target_properties(pipelang_tls PROPERTIES EXPORT_NAME Tls CXX_EXTENSIONS OFF
 target_compile_features(pipelang_tls PUBLIC cxx_std_20)
 target_compile_options(pipelang_tls PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_include_directories(pipelang_tls PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(pipelang_tls PUBLIC PipeLang::ModelRuntime PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 
@@ -31,15 +31,15 @@ if(PIPELANG_TLS_WITH_BYTE_STREAMS)
     if(NOT TARGET PipeLang::ByteStreams)
         message(FATAL_ERROR "The TLS stream adapter requires an installed PipeLang::ByteStreams SDK")
     endif()
-    add_library(pipelang_tls_byte_streams STATIC byte-streams/TlsByteStream.cpp)
+    add_library(pipelang_tls_byte_streams STATIC ../byte-streams/TlsByteStream.cpp)
     add_library(PipeLang::TlsByteStreams ALIAS pipelang_tls_byte_streams)
     set_target_properties(pipelang_tls_byte_streams PROPERTIES EXPORT_NAME TlsByteStreams CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_tls_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_include_directories(pipelang_tls_byte_streams PUBLIC
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/byte-streams/include>"
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../byte-streams/include>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     target_link_libraries(pipelang_tls_byte_streams PUBLIC PipeLang::Tls PipeLang::ByteStreams)
-    install(DIRECTORY byte-streams/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(DIRECTORY ../byte-streams/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(TARGETS pipelang_tls_byte_streams EXPORT PipeLangTlsTargets)
 endif()
 
@@ -49,7 +49,7 @@ configure_package_config_file(cmake/PipeLangTlsConfig.cmake.in
     INSTALL_DESTINATION "${tls_cmake_directory}")
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/PipeLangTlsConfigVersion.cmake"
     VERSION "${PROJECT_VERSION}" COMPATIBILITY ExactVersion)
-install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(DIRECTORY ../include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(TARGETS pipelang_tls EXPORT PipeLangTlsTargets)
 install(EXPORT PipeLangTlsTargets NAMESPACE PipeLang:: DESTINATION "${tls_cmake_directory}")
 install(FILES cmake/VerifyProvider.cmake "${CMAKE_CURRENT_BINARY_DIR}/PipeLangTlsConfig.cmake"
@@ -63,9 +63,10 @@ if(PIPELANG_TLS_WITH_NATIVE_BINDING)
     if(NOT PIPELANG_TLS_WITH_BYTE_STREAMS)
         message(FATAL_ERROR "The TLS native binding requires the ByteStreams adapter")
     endif()
-    add_library(pipelang_tls_native STATIC native-binding/Dependency.cpp)
+    add_library(pipelang_tls_native STATIC ../native-binding/Dependency.cpp)
     set_target_properties(pipelang_tls_native PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_tls_native PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_include_directories(pipelang_tls_native PRIVATE native-binding)
     target_link_libraries(pipelang_tls_native PRIVATE PipeLang::TlsByteStreams OpenSSL::Crypto)
     install(TARGETS pipelang_tls_native ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 endif()

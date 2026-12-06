@@ -9,7 +9,7 @@ pipelang_add_native_dependency(pipelang_rustls LANGUAGE Rust
     LOCK_SHA256 92ada0ac85b0ba00736211c2cbfec6599d426d4f05a396f1ec2597e26dbaa3df
     TOOLCHAIN_FILE "${PIPELANG_NATIVE_TOOLCHAIN}" TOOLCHAIN_SHA256 "${PIPELANG_NATIVE_TOOLCHAIN_SHA256}"
     CACHE_DIRECTORY "${PIPELANG_NATIVE_CACHE}" LIBRARY_NAME rustls_ffi PACKAGE rustls-ffi
-    FEATURES aws-lc-rs SYSTEM_LIBRARIES gcc_s util rt pthread m dl
+    FEATURES aws-lc-rs prefer-post-quantum SYSTEM_LIBRARIES gcc_s util rt pthread m dl
     RUSTFLAGS "-Cmetadata=rustls-ffi --remap-path-prefix=${PIPELANG_RUSTLS_SOURCE}=rustls-ffi --remap-path-prefix=${PIPELANG_NATIVE_CACHE}=cargo-registry")
 add_executable(rustls-native-boundary tests/NativeBoundary.c)
 target_include_directories(rustls-native-boundary PRIVATE "${PIPELANG_RUSTLS_SOURCE}/librustls/src")

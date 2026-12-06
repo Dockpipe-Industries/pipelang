@@ -107,3 +107,55 @@ this Linux-only package. The selected existing native artifact lacks its complet
 upstream license/notice bundle; retain its exact receipt and Cargo.lock for local
 qualification, and complete redistributable upstream notices before publication.
 Artifact hash pins establish selected-byte integrity, not publisher authenticity.
+
+## Standalone SHA-256
+
+Configure the optional package with `-DPIPELANG_CRYPTO_WITH_NATIVE_BINDING=ON`
+and the same explicit SDK and maintained-provider pins described above. This
+installs the ordinary source library `PipeLang.Crypto.Standalone` under
+`share/pipelang-crypto-stream/standalone` and its native dependency manifest
+at `lib/pipelang-crypto-native.json`. Add its checksum-pinned source descriptor
+and the installed `PipeLang.Native` SDK library to the application's source
+references. Pass the manifest and its SHA-256 to `pipelang build` as
+`--native-dependencies` and `--native-dependencies-sha256`. The manifest
+selects the adapter and a relocatable projection of the pinned maintained
+provider's SHA-256 exports. The complete provider archive and its build
+receipt also remain in the optional package.
+
+Import `PipeLang.Crypto` from ordinary synchronous direct-native code.
+`Sha256.Hash(bytes, token)` accepts a `ByteBuffer` of up to 1 MiB and returns
+exactly 32 owned digest bytes. `Sha256.Begin(maximumBytes, token)` creates a
+stream and enforces the caller's byte budget from zero through
+2,305,843,009,213,693,951 bytes. Pass up to 1 MiB at a time to
+`stream.Update(bytes, token)`, then use `stream.Finish(token)` to return
+the same 32-byte representation. `stream.Abort()` releases a stream early.
+
+The invocation owns the stream's native state. A second reference to the same
+stream shares its ticket and the runtime allows only one borrow at a time.
+Each stream reserves one of the maintained provider's 16 owner slots. Close
+streams as soon as their input is complete to return those slots to the
+provider. Successful finish, abort, update failure, and cancellation consume
+the ticket. Calls with a live token against a consumed ticket report
+`crypto.closed`. An update beyond the running limit reports
+`crypto.message_limit` and releases the state. The provider never publishes a
+prefix digest for that stream. Cancellation is checked before and after
+bounded provider operations. If an explicit token cancels before provider
+entry, the source binding attempts cleanup without that token. The runtime
+reclaims any remaining tickets at invocation exit.
+
+Run `workflows/crypto.build/config.yml` to build the pinned provider and its
+receipt with the existing bounded workflow. To use a newer independently
+qualified runner supplied by the installed SDK, pass its published hash as
+`PIPELANG_CRYPTO_RUNNER_SHA256`.
+
+Then run `workflows/crypto.standalone/config.yml` with the independently
+verified inputs required by its verification script. This installs and
+relocates the optional package, verifies the manifest, and uses the installed
+`pipelang build` command to qualify known vectors, exact and exceeded limits,
+two partitions of 4 MiB, ownership, cleanup and cancellation. It also compiles
+a separate PipeLang consumer that checks all 129 pinned descriptor digests in
+a single invocation. The descriptor inputs are the canonical JSON files
+written by the [PipeServe #18 MCP descriptor verifier](https://github.com/Dockpipe-Industries/pipeserve/blob/f47a13b39b4b4d0ebb0e8eb97cecb6b06be2f7b4/tests/native-http-client/src/McpDescriptors.pipe),
+stored as `<tool-name>.json` without modifying their bytes. The digest pins
+come from [the fixed MCP acceptance inventory](https://github.com/Dockpipe-Industries/dockpipe-mcp/blob/658fc0bb46310b4a6f9ab809d8ae5a9e80a29227/workflows/acceptance/assets/scripts/legacy-tool-descriptors.sha256.json).
+The consumer reads the files and compares each digest in PipeLang.

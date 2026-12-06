@@ -1,0 +1,16 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Crypto.Standalone",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "Sha256.pipe",
+      "sha256": "6f7bf52e43ad487ac3c2f315bdc13bec4dbe2aaa313940f15b9302d8f7fa6388"
+    },
+    {
+      "path": "Sha256Error.pipe",
+      "sha256": "2f63f7a4660ae856bb8d11970482b55bbabae0df1768a8cdeafd4c0712447a00"
+    }
+  ]
+}

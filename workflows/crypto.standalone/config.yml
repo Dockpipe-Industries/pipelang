@@ -1,0 +1,8 @@
+name: pipelang-crypto-standalone
+description: Qualify standalone SHA-256 using the installed SDK and maintained crypto provider
+docker_preflight: false
+steps:
+  - id: crypto-standalone
+    kind: host
+    cwd: repo
+    run: assets/scripts/verify.sh

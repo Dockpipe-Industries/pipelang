@@ -1,0 +1,84 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Crypto;
+
+import PipeLang.Native;
+
+public Class Sha256 {
+    private int ticket;
+
+    private Sha256(int ticket) {
+        this.ticket = ticket;
+    }
+
+    public static Result<ByteBuffer,Sha256Error> Hash(ByteBuffer bytes, CancellationToken token) {
+        var response = Native.Call("sha256_hash", NativePacket(0, bytes), 32, token);
+        return Digest(response);
+    }
+
+    public static Result<Sha256,Sha256Error> Begin(int maximumBytes, CancellationToken token) {
+        var response = Native.Call("sha256_begin", NativePacket(maximumBytes, ByteBuffer.Empty()), 0, token);
+        if (response.IsCancelled)
+            return Result<Sha256,Sha256Error>.Cancelled(Sha256Error("crypto.cancelled"));
+        if (response.IsFailure)
+            return Result<Sha256,Sha256Error>.Failure(DecodeError(response.Error.code));
+
+        return Result<Sha256,Sha256Error>.Success(new Sha256(response.Value.scalar));
+    }
+
+    public Result<void,Sha256Error> Update(ByteBuffer bytes, CancellationToken token) {
+        var response = Native.Call("sha256_update", NativePacket(this.ticket, bytes), 0, token);
+        ReleaseAfterSkippedCall(response);
+        return Step(response);
+    }
+
+    public Result<ByteBuffer,Sha256Error> Finish(CancellationToken token) {
+        var response = Native.Call("sha256_finish", NativePacket(this.ticket, ByteBuffer.Empty()), 32, token);
+        ReleaseAfterSkippedCall(response);
+        return Digest(response);
+    }
+
+    public Result<void,Sha256Error> Abort() {
+        return Step(Native.Call("sha256_abort", NativePacket(this.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
+    }
+
+    private void ReleaseAfterSkippedCall(Result<NativePacket,NativeError> response) {
+        // An explicitly cancelled token can stop the call before it borrows the
+        // ticket. Retry cleanup without that token. Invocation exit also reclaims
+        // the ticket if cancellation applies to the whole invocation.
+        if (response.IsCancelled && !response.Error.enteredProvider) {
+            var released = Abort();
+        }
+    }
+
+    private static Result<void,Sha256Error> Step(Result<NativePacket,NativeError> response) {
+        if (response.IsCancelled)
+            return Result<void,Sha256Error>.Cancelled(Sha256Error("crypto.cancelled"));
+        if (response.IsFailure)
+            return Result<void,Sha256Error>.Failure(DecodeError(response.Error.code));
+        return Result<void,Sha256Error>.Success();
+    }
+
+    private static Result<ByteBuffer,Sha256Error> Digest(Result<NativePacket,NativeError> response) {
+        if (response.IsCancelled)
+            return Result<ByteBuffer,Sha256Error>.Cancelled(Sha256Error("crypto.cancelled"));
+        if (response.IsFailure)
+            return Result<ByteBuffer,Sha256Error>.Failure(DecodeError(response.Error.code));
+        if (response.Value.bytes.Length != 32)
+            return Result<ByteBuffer,Sha256Error>.Failure(Sha256Error("crypto.invalid_provider_output"));
+        return Result<ByteBuffer,Sha256Error>.Success(response.Value.bytes);
+    }
+
+    private static Sha256Error DecodeError(int code) {
+        if (code == 1)
+            return Sha256Error("crypto.invalid_argument");
+        if (code == 2)
+            return Sha256Error("crypto.chunk_limit");
+        if (code == 4 || code == 5 || code == 10 || code == 12)
+            return Sha256Error("crypto.resource_limit");
+        if (code == 7 || code == 8)
+            return Sha256Error("crypto.closed");
+        if (code == 9)
+            return Sha256Error("crypto.message_limit");
+        return Sha256Error("crypto.provider_unavailable");
+    }
+}

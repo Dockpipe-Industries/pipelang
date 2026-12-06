@@ -1,0 +1,171 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CryptoProof;
+
+import PipeLang.Crypto;
+
+public Class Entry {
+    public static Result<int,string> Run() {
+        VerifyKnownAnswers();
+        VerifyLargeInput();
+        VerifyOwnershipAndLimits();
+        return Result<int,string>.Success(0);
+    }
+
+    public static Result<int,string> Cancel(CancellationToken token) {
+        var bytes = ByteBuffer.FromUtf8("abc");
+        var update = Open(3);
+        var finish = Open(3);
+        Expect(update.Update(bytes, CancellationToken.None).IsSuccess, "update setup failed");
+        Expect(finish.Update(bytes, CancellationToken.None).IsSuccess, "finish setup failed");
+
+        // Wait in timed intervals so the watcher can set the explicit
+        // body token even when the two threads are scheduled unevenly.
+        var timer = SemaphoreSlim.Create(0, 1);
+        int waitedMilliseconds = 0;
+        while (!token.IsCancellationRequested && waitedMilliseconds < 5000) {
+            Expect(!timer.Wait(10), "the cancellation timer unexpectedly acquired a permit");
+            waitedMilliseconds = waitedMilliseconds + 10;
+        }
+        Expect(token.IsCancellationRequested, "the launcher did not cancel the body token within five seconds");
+
+        Expect(Sha256.Hash(bytes, token).IsCancelled, "cancelled one-shot call succeeded");
+        Expect(Sha256.Begin(3, token).IsCancelled, "cancelled begin published state");
+        Expect(update.Update(bytes, token).IsCancelled, "cancelled update succeeded");
+        Expect(finish.Finish(token).IsCancelled, "cancelled finish published a digest");
+        ExpectClosed(update);
+        ExpectClosed(finish);
+        VerifyCapacity();
+        return Result<int,string>.Success(0);
+    }
+
+    private static void VerifyKnownAnswers() {
+        var empty = ByteBuffer.Empty();
+        var abc = ByteBuffer.FromUtf8("abc");
+        var zero = Open(0);
+        Expect(zero.Update(empty, CancellationToken.None).IsSuccess, "empty update failed");
+        var emptyStream = zero.Finish(CancellationToken.None);
+        var emptyHash = Sha256.Hash(empty, CancellationToken.None);
+        Expect(emptyStream.IsSuccess && emptyHash.IsSuccess, "empty SHA-256 failed");
+        Expect(emptyStream.Value == emptyHash.Value, "empty one-shot and incremental digests differ");
+        Expect(Hex(emptyHash.Value) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty vector differs");
+
+        var stream = Open(3);
+        var firstByte = abc.Slice(0, 1);
+        Expect(stream.Update(firstByte, CancellationToken.None).IsSuccess, "'a' update failed");
+        firstByte.Append(ByteBuffer.FromUtf8("changed"));
+        Expect(stream.Update(abc.Slice(1, 2), CancellationToken.None).IsSuccess, "'bc' update failed");
+        var digest = stream.Finish(CancellationToken.None);
+        var oneShot = Sha256.Hash(abc, CancellationToken.None);
+        Expect(digest.IsSuccess && oneShot.IsSuccess, "abc SHA-256 failed");
+        Expect(digest.Value == oneShot.Value, "abc one-shot and incremental digests differ");
+        Expect(Hex(digest.Value) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc vector differs");
+    }
+
+    private static void VerifyLargeInput() {
+        var block = ByteBuffer.FromUtf8("a");
+        while (block.Length < 1048576)
+            block.Append(block);
+        Expect(block.Length == 1048576, "chunk exceeds the ByteBuffer ceiling");
+        var oneShot = Sha256.Hash(block, CancellationToken.None);
+        Expect(oneShot.IsSuccess, "the exact one-shot byte ceiling failed");
+        Expect(Hex(oneShot.Value) == "9bc1b2a288b26af7257a36277ae3816a7d4f16e89c1e7e77d0a5c48bad62b360", "1 MiB oracle differs");
+
+        var quarter = block.Slice(0, 262144);
+        var bounded = Open(1048576);
+        for (int index = 0; index < 4; index = index + 1)
+            Expect(bounded.Update(quarter, CancellationToken.None).IsSuccess, "bounded stream update failed");
+        var boundedDigest = bounded.Finish(CancellationToken.None);
+        Expect(boundedDigest.IsSuccess && boundedDigest.Value == oneShot.Value, "1 MiB one-shot and incremental digests differ");
+
+        var largeChunks = Open(4194304);
+        var smallChunks = Open(4194304);
+        for (int index = 0; index < 4; index = index + 1)
+            Expect(largeChunks.Update(block, CancellationToken.None).IsSuccess, "1 MiB update failed");
+        for (int index = 0; index < 16; index = index + 1)
+            Expect(smallChunks.Update(quarter, CancellationToken.None).IsSuccess, "256 KiB update failed");
+
+        var first = largeChunks.Finish(CancellationToken.None);
+        var second = smallChunks.Finish(CancellationToken.None);
+        Expect(first.IsSuccess && second.IsSuccess, "4 MiB hash failed");
+        Expect(first.Value == second.Value, "4 MiB chunk partitions differ");
+        Expect(Hex(first.Value) == "299285fc41a44cdb038b9fdaf494c76ca9d0c866672b2b266c1a0c17dda60a05", "4 MiB oracle differs");
+    }
+
+    private static void VerifyOwnershipAndLimits() {
+        var bytes = ByteBuffer.FromUtf8("abc");
+        var negative = Sha256.Begin(-1, CancellationToken.None);
+        var overflow = Sha256.Begin(2305843009213693952, CancellationToken.None);
+        Expect(negative.IsFailure && negative.Error.code == "crypto.invalid_argument", "negative limit was admitted");
+        Expect(overflow.IsFailure && overflow.Error.code == "crypto.invalid_argument", "bit-length overflow was admitted");
+        var maximum = Open(2305843009213693951);
+        Expect(maximum.Abort().IsSuccess, "maximum bit length could not be opened and aborted");
+
+        var failed = Open(3);
+        var independent = Open(3);
+        var alias = independent;
+        Expect(failed.Update(bytes, CancellationToken.None).IsSuccess, "exact running limit failed");
+        var over = failed.Update(ByteBuffer.FromUtf8("d"), CancellationToken.None);
+        Expect(over.IsFailure && over.Error.code == "crypto.message_limit", "next byte did not exceed the running limit");
+        ExpectClosed(failed);
+        Expect(independent.Update(bytes, CancellationToken.None).IsSuccess, "another stream was affected by the failure");
+        var digest = alias.Finish(CancellationToken.None);
+        Expect(digest.IsSuccess, "alias could not finish the shared stream");
+        ExpectClosed(independent);
+
+        var aborted = Open(3);
+        Expect(aborted.Update(bytes, CancellationToken.None).IsSuccess, "abort setup failed");
+        Expect(aborted.Abort().IsSuccess, "active stream could not be aborted");
+        ExpectClosed(aborted);
+
+        // Every rejected update must dispose of the provider owner.
+        for (int index = 0; index < 32; index = index + 1) {
+            var exhausted = Open(0);
+            var result = exhausted.Update(bytes, CancellationToken.None);
+            Expect(result.IsFailure && result.Error.code == "crypto.message_limit", "failed streams used up provider slots");
+        }
+        VerifyCapacity();
+    }
+
+    private static void VerifyCapacity() {
+        List<Sha256> active = [];
+        for (int index = 0; index < 16; index = index + 1)
+            active.Add(Open(0));
+        var exhausted = Sha256.Begin(0, CancellationToken.None);
+        Expect(exhausted.IsFailure && exhausted.Error.code == "crypto.resource_limit", "provider owner limit was not enforced");
+        for (int index = 0; index < 16; index = index + 1)
+            Expect(active.At(index).Abort().IsSuccess, "capacity fixture could not reclaim a stream");
+    }
+
+    private static Sha256 Open(int maximumBytes) {
+        var result = Sha256.Begin(maximumBytes, CancellationToken.None);
+        if (!result.IsSuccess)
+            throw Error(result.Error.code);
+        return result.Value;
+    }
+
+    private static void ExpectClosed(Sha256 stream) {
+        var finished = stream.Finish(CancellationToken.None);
+        var updated = stream.Update(ByteBuffer.Empty(), CancellationToken.None);
+        var aborted = stream.Abort();
+        Expect(finished.IsFailure && finished.Error.code == "crypto.closed", "terminal finish succeeded");
+        Expect(updated.IsFailure && updated.Error.code == "crypto.closed", "terminal update succeeded");
+        Expect(aborted.IsFailure && aborted.Error.code == "crypto.closed", "terminal abort succeeded");
+    }
+
+    private static void Expect(bool condition, string detail) {
+        if (!condition)
+            throw Error(detail);
+    }
+
+    private static string Hex(ByteBuffer digest) {
+        Expect(digest.Length == 32, "SHA-256 must return exactly 32 owned bytes");
+        var digits = ByteBuffer.FromUtf8("0123456789abcdef");
+        var hex = ByteBuffer.Empty();
+        for (int index = 0; index < digest.Length; index = index + 1) {
+            int value = int.FromUInt32(digest.At(index));
+            hex.Append(digits.Slice(value / 16, 1));
+            hex.Append(digits.Slice(value % 16, 1));
+        }
+        return hex.DecodeUtf8();
+    }
+}

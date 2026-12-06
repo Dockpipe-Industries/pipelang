@@ -8,6 +8,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <span>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -53,6 +54,13 @@ public:
         return words <= maximumReceiverWords &&
             objects_.size() + other.objects_.size() < model::ObjectDomain::maximumCells &&
             usedWords_ + other.usedWords_ + words + receiverHeaderWords <= maximumWords;
+    }
+
+    template<class Visitor>
+    void visitPackedWords(const Visitor& visit) const
+    {
+        for (const auto& entry : objects_)
+            visit(std::span<const std::uint64_t>(entry.second.storage.get(), entry.second.words));
     }
 
     std::size_t checkpoint() const noexcept

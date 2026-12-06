@@ -72,6 +72,19 @@ class NativeDictionaries::Versions {
     }
 
 public:
+    void markByteRoots(NativeBytes& bytes) const
+    {
+        for (const auto& version : versions_) {
+            std::visit([&](const auto& dictionary) {
+                for (std::int64_t index = 0; index < dictionary.count(); ++index) {
+                    dictionary.visitEntry(index, [&](const auto&, const NativeDictionaryValue& value) {
+                        bytes.mark(*value.words);
+                    });
+                }
+            }, version.dictionary);
+        }
+    }
+
     Checkpoint checkpoint() const noexcept { return {versions_.size(), bytes_}; }
 
     void restore(Checkpoint checkpoint) noexcept
@@ -139,6 +152,12 @@ void NativeDictionaries::restore(Checkpoint checkpoint) noexcept
 {
     if (versions_)
         versions_->restore(checkpoint);
+}
+
+void NativeDictionaries::markByteRoots(NativeBytes& bytes) const
+{
+    if (versions_)
+        versions_->markByteRoots(bytes);
 }
 
 bool NativeDictionaries::equal(DictionaryView left, DictionaryView right, const OwnedShape& shape) const

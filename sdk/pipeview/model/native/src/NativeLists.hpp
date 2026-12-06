@@ -52,6 +52,14 @@ public:
         return cost(shape, static_cast<const std::byte*>(value));
     }
 
+    void markByteRoots()
+    {
+        byteBuffers_.mark(arrays_.packedWords());
+        for (const auto& block : blocks_)
+            byteBuffers_.mark(block.bytes);
+        dictionaries_.markByteRoots(byteBuffers_);
+    }
+
     NativeSets& sets() { return sets_; }
     const NativeSets& sets() const { return sets_; }
     NativeBytes& bytes() { return byteBuffers_; }

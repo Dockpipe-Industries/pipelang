@@ -11,6 +11,7 @@
 
 namespace pipelang::native_app_v19 {
 
+class NativeBytes;
 class NativeLists;
 struct NativeDictionaryValue;
 
@@ -26,6 +27,7 @@ public:
 
     Checkpoint checkpoint() const noexcept;
     void restore(Checkpoint checkpoint) noexcept;
+    void markByteRoots(NativeBytes& bytes) const;
 
     void operate(NativeLists& lists, DictionaryOperation operation, const OwnedShape& shape,
                  DictionaryView& view, const void* key, const void* value, const OwnedShape* projection,

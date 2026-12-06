@@ -1294,6 +1294,13 @@ the end of a buffer can reuse its allocation while earlier copies keep their
 original lengths. Hosted values own their bytes and receiver fields retain
 older values as needed for rollback and suspended calls.
 
+Standalone native applications can reclaim temporary byte storage at async
+suspension boundaries. A listener can remain open across requests while
+completed handlers release their temporary byte blocks. Views retained by
+suspended calls, receiver fields, or owned collections stay valid, including
+slices of a returned buffer. The existing byte and block limits still apply
+to allocations between collection points and to retained storage.
+
 For synchronous host results inside a loop, native lowering reuses byte
 storage when checked uses prove that the successful payload stays local.
 Escaped payloads and the failure and cancellation values retain their

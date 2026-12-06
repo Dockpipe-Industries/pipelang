@@ -99,6 +99,16 @@ for profile in debug release; do
     traced_unit "peers-$profile" 10 "$proof/peers-$profile"
 done
 
+mkdir -p "$proof/byte-lifetime/src"
+cp "$assets/ByteLifetime.pipe" "$proof/byte-lifetime/src/ByteLifetime.pipe"
+traced_unit compile-byte-lifetime 30 "$relocated/share/pipelang-model/native-application/pipelang-objectc" \
+    --executable --target linux-x64 --profile release --entry NativeProof.ByteLifetime.Entry.Run \
+    --project-root "$proof/byte-lifetime" --project-entry ByteLifetime.pipe --source-libraries "$proof/references.json" \
+    --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest" --sdk-manifest-sha256 "$PIPELANG_TCP_SDK_SHA256" \
+    --llc "$llc" --linker /usr/bin/ld --link-sdk "$proof/link-sdk" \
+    --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" --output "$proof/byte-lifetime/host"
+traced_unit byte-lifetime 10 "$proof/byte-lifetime/host" 0
+
 mkdir -p "$proof/stack/src"
 cp "$assets/StackBudget.pipe" "$proof/stack/src/StackBudget.pipe"
 stack_compiler=("$relocated/share/pipelang-model/native-application/pipelang-objectc"

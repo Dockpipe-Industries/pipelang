@@ -491,7 +491,11 @@ public:
         T await_resume() { return std::move(**result_); }
         std::shared_ptr<const bool> suspensionState() const { return suspended_; }
         void countSuspensions(std::uint64_t& counter) noexcept { suspensionCount_ = &counter; }
-        void cancelWhileQueued() noexcept { cancelWhileQueued_ = true; }
+        void cancelWhileQueued() noexcept {
+            static_assert(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>,
+                "queued cancellation must publish its result without throwing");
+            cancelWhileQueued_ = true;
+        }
     private:
         TaskScope& scope_;
         std::function<T()> function_;

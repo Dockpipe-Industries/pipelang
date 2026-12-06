@@ -206,13 +206,28 @@ PIPELANG_MODEL_RUNTIME_INLINE std::size_t TaskScope::poll() {
         }
     }
     auto count = ready.size() + cancelledCount;
-    for (auto& completion : ready)
-        completion();
+    // Finish the extracted batch even if a native coroutine promise throws.
+    // An undelivered completion would leave its execution registered forever.
+    std::exception_ptr completionFailure;
+    const auto deliver = [&](const std::function<void()>& completion) {
+        try {
+            completion();
+        } catch (...) {
+            if (!completionFailure)
+                completionFailure = std::current_exception();
+        }
+    };
+    for (const auto& completion : ready)
+        deliver(completion);
     for (std::size_t index = 0; index < cancelledCount; ++index) {
         auto& job = cancelled[index];
         job.execute = nullptr;
         job.cancelPending();
-        job.complete();
+        deliver(job.complete);
+    }
+    if (completionFailure) {
+        reap();
+        std::rethrow_exception(completionFailure);
     }
     for (const auto& state : pollingSnapshot) {
         if (state && state->active && evaluatePoll(*state, closingWait(state->group, state->execution, state->cleanupPhase))) {

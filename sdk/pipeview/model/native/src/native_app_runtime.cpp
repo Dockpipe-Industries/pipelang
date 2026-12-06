@@ -422,10 +422,9 @@ std::int32_t invokeOperation(void* opaque, Operation operation) noexcept
 
 using ParallelWorker = std::int32_t (*)(void*, const std::uint64_t*);
 
-template<class Wait>
 class SegmentWait {
 public:
-    SegmentWait(Wait wait, EvaluationBudget& budget, std::uint64_t& waits)
+    SegmentWait(TaskScope::PollingAwaitable wait, EvaluationBudget& budget, std::uint64_t& waits)
         : wait_(std::move(wait)), budget_(budget), waits_(waits)
     {
     }
@@ -440,7 +439,7 @@ public:
         return suspended_;
     }
 
-    auto await_resume()
+    bool await_resume()
     {
         if (suspended_)
             budget_.reset();
@@ -448,7 +447,7 @@ public:
     }
 
 private:
-    Wait wait_;
+    TaskScope::PollingAwaitable wait_;
     EvaluationBudget& budget_;
     std::uint64_t& waits_;
     bool suspended_ = false;
@@ -862,10 +861,13 @@ model::Coroutine<model::Result<void>> runNative(
                         run(token);
                         return InvocationResult::Success();
                     }, call.cancellation);
-                SegmentWait wait(std::move(operation), budget, waits);
+                operation.countSuspensions(waits);
+                const auto suspended = operation.suspensionState();
                 preparePublication();
                 active.runtime.segment.commit();
-                auto completed = co_await wait;
+                auto completed = co_await std::move(operation);
+                if (*suspended)
+                    budget.reset();
                 call.publish(active.runtime, completed, active.childStorage());
                 active.programCounter = step.resumeBlock;
                 continue;

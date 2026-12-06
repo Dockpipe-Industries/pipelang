@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <coroutine>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -468,6 +469,8 @@ public:
                 if (execution_)
                     ++execution_->waits;
                 *suspended_ = true;
+                if (suspensionCount_)
+                    ++*suspensionCount_;
                 return true;
             } catch (const std::exception& error) {
                 *result_ = T::Failure(safeErrorMessage(error));
@@ -481,6 +484,7 @@ public:
         }
         T await_resume() { return std::move(**result_); }
         std::shared_ptr<const bool> suspensionState() const { return suspended_; }
+        void countSuspensions(std::uint64_t& counter) noexcept { suspensionCount_ = &counter; }
     private:
         TaskScope& scope_;
         std::function<T()> function_;
@@ -491,6 +495,7 @@ public:
         std::shared_ptr<const unsigned char> cleanupPhase_;
         std::shared_ptr<std::optional<T>> result_ = std::make_shared<std::optional<T>>();
         std::shared_ptr<bool> suspended_ = std::make_shared<bool>(false);
+        std::uint64_t* suspensionCount_ = nullptr;
     };
     template<class T>
     HostAwaitable<T> host(std::function<T()> function, CancellationToken cancellation) {

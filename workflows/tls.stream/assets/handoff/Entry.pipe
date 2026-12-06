@@ -96,17 +96,14 @@ public Class Entry {
         var owners = Native.Call("tls_witness_digest_owners", NativePacket(0, ByteBuffer.Empty()), 0, token);
         if (!owners.IsSuccess)
             throw Error("failed to exhaust the Rustls digest owner pool");
-        try {
-            var refused = Tls.DigestToLimit(session, limit, token);
-            if (!refused.IsFailure || refused.Error.code != "tls.digest_unavailable" ||
-                refused.Error.bytesWritten != 0)
-                throw Error("expected Rustls digest admission to refuse without consuming bytes");
-        } finally {
-            var released = Native.Call("tls_witness_digest_owners",
-                NativePacket(owners.Value.scalar, ByteBuffer.Empty()), 0, token);
-            if (!released.IsSuccess)
-                throw Error("failed to release the digest owner pool fixture");
-        }
+        var refused = Tls.DigestToLimit(session, limit, token);
+        var released = Native.Call("tls_witness_digest_owners",
+            NativePacket(owners.Value.scalar, ByteBuffer.Empty()), 0, token);
+        if (!released.IsSuccess)
+            throw Error("failed to release the digest owner pool fixture");
+        if (!refused.IsFailure || refused.Error.code != "tls.digest_unavailable" ||
+            refused.Error.bytesWritten != 0)
+            throw Error("expected Rustls digest admission to refuse without consuming bytes");
     }
 
     private static Result<void,string> Receive(TlsSession session, int limit, bool excess, bool cancel, CancellationToken token) {

@@ -7,6 +7,14 @@ endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+
+foreach(install_directory IN ITEMS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_DATADIR)
+    if("${${install_directory}}" STREQUAL "" OR IS_ABSOLUTE "${${install_directory}}" OR
+            "${${install_directory}}" MATCHES "(^|/)[.]([.])?(/|$)")
+        message(FATAL_ERROR "${install_directory} must stay relative to the CryptoStream install prefix")
+    endif()
+endforeach()
+
 find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -114,6 +122,13 @@ if(PIPELANG_CRYPTO_WITH_NATIVE_BINDING)
     target_compile_features(pipelang_crypto_native PRIVATE cxx_std_20)
     target_include_directories(pipelang_crypto_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../crypto/include")
     target_link_libraries(pipelang_crypto_native PRIVATE PipeLang::CryptoStream)
+    set(standalone_input "${CMAKE_CURRENT_BINARY_DIR}/standalone-provider-input.a")
+    configure_file("${provider_library}" "${standalone_input}" COPYONLY)
+    file(SHA256 "${standalone_input}" standalone_input_sha256)
+    if(NOT standalone_input_sha256 STREQUAL PIPELANG_CRYPTO_PROVIDER_LIBRARY_SHA256)
+        message(FATAL_ERROR "Standalone provider snapshot differs from its explicit pin")
+    endif()
+
     # The direct-native linker rejects diagnostics. Rust's full staticlib can
     # pull unrelated std objects into the final link and trigger glibc's
     # static DNS/account lookup warnings. Retain the maintained ABI roots in
@@ -127,9 +142,9 @@ if(PIPELANG_CRYPTO_WITH_NATIVE_BINDING)
             -u pipelang_crypto_stream_abi_version -u pipelang_crypto_stream_v2_owner_create
             -u pipelang_crypto_stream_v2_owner_close -u pipelang_crypto_stream_v2_begin
             -u pipelang_crypto_stream_v2_update -u pipelang_crypto_stream_v2_finish
-            "${provider_library}" -o "${standalone_object}"
+            "${standalone_input}" -o "${standalone_object}"
         COMMAND "${CMAKE_AR}" rcs "${standalone_provider}" "${standalone_object}"
-        DEPENDS "${provider_library}"
+        DEPENDS "${standalone_input}"
         VERBATIM)
     add_custom_target(pipelang_crypto_standalone_provider ALL DEPENDS "${standalone_provider}")
     install(FILES "${standalone_provider}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")

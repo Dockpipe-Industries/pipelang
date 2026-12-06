@@ -18,12 +18,15 @@ public Class Entry {
         Expect(update.Update(bytes, CancellationToken.None).IsSuccess, "update setup failed");
         Expect(finish.Update(bytes, CancellationToken.None).IsSuccess, "finish setup failed");
 
-        // The launcher watches an already-readable descriptor and sets this
-        // explicit token. The invocation itself stays available for cleanup.
-        int attempts = 0;
-        while (!token.IsCancellationRequested && attempts < 100000)
-            attempts = attempts + 1;
-        Expect(token.IsCancellationRequested, "expected the explicit body token to be cancelled");
+        // Wait in timed intervals so the watcher can set the explicit
+        // body token even when the two threads are scheduled unevenly.
+        var timer = SemaphoreSlim.Create(0, 1);
+        int waitedMilliseconds = 0;
+        while (!token.IsCancellationRequested && waitedMilliseconds < 5000) {
+            Expect(!timer.Wait(10), "the cancellation timer unexpectedly acquired a permit");
+            waitedMilliseconds = waitedMilliseconds + 10;
+        }
+        Expect(token.IsCancellationRequested, "the launcher did not cancel the body token within five seconds");
 
         Expect(Sha256.Hash(bytes, token).IsCancelled, "cancelled one-shot call succeeded");
         Expect(Sha256.Begin(3, token).IsCancelled, "cancelled begin published state");

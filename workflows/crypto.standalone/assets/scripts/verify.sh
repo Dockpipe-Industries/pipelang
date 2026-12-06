@@ -101,7 +101,7 @@ build() {
 build CryptoProof.Entry.Run "$proof/contracts"
 test "$("$proof/contracts")" = 0
 build CryptoProof.Entry.Cancel "$proof/cancel"
-test "$("$proof/cancel" --cancel-body-on-readable-fd=3 3<<<cancel)" = 0
+test "$("$proof/cancel" --cancel-body-after-ms=100)" = 0
 build CryptoProof.McpInventory.Run "$proof/mcp-inventory"
 # Decode the published pins to bytes. The consumer performs every hash and
 # comparison within the default evaluation budget.

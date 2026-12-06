@@ -293,6 +293,32 @@ void readAdmissionPreservesBytes(NativeTcp& tcp, const TcpResult& listener)
     close(tcp, server.handle);
 }
 
+void byteReclamationPreservesLiveAllocations()
+{
+    NativeBytes storage;
+    auto root = storage.add({}, 0, 0);
+    root = storage.add(root, 255, 0);
+    const auto slice = storage.slice(root, 1, 1);
+    const auto stale = storage.add({}, 12, 0);
+    for (std::size_t index = 2; index < pipelang::model::maximumListElements / 2; ++index)
+        storage.add({}, 31, 0);
+
+    require(storage.needsCollection(), "byte storage never reached the collection threshold");
+    const std::array roots{slice.block, slice.offset, slice.size};
+    storage.mark(roots);
+    storage.reclaim();
+    require(!storage.needsCollection() && storage.at(slice, 0) == 255,
+            "collection retained garbage or released a live slice");
+
+    const auto checkpoint = storage.checkpoint();
+    const auto next = storage.add({}, 42, checkpoint);
+    storage.restore(checkpoint);
+    const auto replacement = storage.add({}, 73, checkpoint);
+    require(stale.block < next.block && next.block < replacement.block && storage.at(replacement, 0) == 73 &&
+            storage.at(slice, 0) == 255,
+            "byte identities were reused or rollback changed retained bytes");
+}
+
 }
 
 extern "C" int __real_socket(int domain, int type, int protocol);
@@ -347,6 +373,7 @@ extern "C" int __wrap_close(int fd)
 
 int main()
 {
+    byteReclamationPreservesLiveAllocations();
     const auto original = descriptors();
     {
         NativeTcp tcp;

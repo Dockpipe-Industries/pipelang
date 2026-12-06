@@ -513,6 +513,12 @@ public:
             textStorage, lists, receivers, semaphores, atomics, locks, concurrent, services, parent));
     }
 
+    void markByteRoots(NativeBytes& bytes) const noexcept
+    {
+        for (const auto& frame : frames_)
+            bytes.mark(frame->storage);
+    }
+
     bool empty() const { return frames_.empty(); }
     CompiledFrame& top() { return *frames_.back(); }
     CompiledFrame* parent() { return frames_.size() > 1 ? frames_[frames_.size() - 2].get() : nullptr; }
@@ -813,6 +819,19 @@ model::Coroutine<model::Result<void>> runNative(
     CompiledFrames frames;
     frames.push(function, arguments, receiver, budget, cleanup, textStorage, lists, receivers, semaphores, atomics, locks,
                 concurrent, services, SourceCallContext{});
+    const auto collectByteBuffers = [&] {
+        auto& bytes = lists.bytes();
+        if (receiverStorage || !bytes.needsCollection())
+            return;
+        // A standalone continuation reaches this point after committing its
+        // receiver writes. Its callers are suspended, and pending I/O owns
+        // copied arguments. No construction savepoint spans the suspension.
+        frames.markByteRoots(bytes);
+        bytes.mark(packedValues);
+        receivers.visitPackedWords([&](auto words) { bytes.mark(words); });
+        lists.markByteRoots();
+        bytes.reclaim();
+    };
     for (;;) {
         auto& active = frames.top();
         active.runtime.awaitSite = {};
@@ -858,6 +877,7 @@ model::Coroutine<model::Result<void>> runNative(
 
                 preparePublication();
                 active.runtime.segment.commit();
+                collectByteBuffers();
                 auto completed = InvocationResult::Cancelled("native I/O cancelled");
                 if (!call.cancellation.is_cancelled()) {
                     auto operation = scope.host<InvocationResult>(
@@ -899,6 +919,7 @@ model::Coroutine<model::Result<void>> runNative(
                 const auto suspended = operation.suspensionState();
                 preparePublication();
                 active.runtime.segment.commit();
+                collectByteBuffers();
                 auto completed = co_await std::move(operation);
                 if (*suspended) {
                     ++waits;
@@ -927,6 +948,7 @@ model::Coroutine<model::Result<void>> runNative(
                 SegmentWait wait(semaphore.waitAsync(scope, step.timeout, std::move(cancellationForWait)), budget, waits);
                 preparePublication();
                 active.runtime.segment.commit();
+                collectByteBuffers();
                 active.acquired = co_await wait;
                 active.programCounter = step.resumeBlock;
                 continue;

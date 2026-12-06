@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerLibraryClient;
+import NativeProof.AnalyzerLibrary;
+
+public Class Entry {
+    public static bool Run(string tool, string directory) {
+        return Worker.Launch(tool, directory);
+    }
+}

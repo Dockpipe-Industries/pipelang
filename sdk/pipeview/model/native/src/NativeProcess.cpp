@@ -2,6 +2,7 @@
 #include "ManagedProcesses.hpp"
 
 #include <pipelang/model/byte_buffer.hpp>
+#include <pipelang/model/detail/managed_process_limits.hpp>
 
 #if defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
 #define PIPELANG_LINUX_PROCESS_API
@@ -41,7 +42,7 @@ ProcessResult outcome(ProcessOutcome status, int error = 0)
 #ifdef PIPELANG_LINUX_PROCESS_API
 
 constexpr std::size_t maximumArgumentBytes = 1024 * 1024;
-constexpr auto maximumTimeout = std::chrono::hours(24);
+constexpr auto maximumTimeout = model::detail::maximumProcessTimeout;
 constexpr auto pollInterval = std::chrono::milliseconds(10);
 constexpr auto reapGrace = std::chrono::milliseconds(250);
 using Clock = std::chrono::steady_clock;
@@ -750,8 +751,7 @@ ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle
     [[maybe_unused]] std::int64_t graceMilliseconds, [[maybe_unused]] std::int64_t reapMilliseconds)
 {
 #ifdef PIPELANG_LINUX_PROCESS_API
-    if (!children_ || graceMilliseconds < 0 || (graceMilliseconds != 0 && !validDuration(graceMilliseconds)) ||
-        !validDuration(reapMilliseconds))
+    if (!children_ || !model::detail::validStopTimeouts(graceMilliseconds, reapMilliseconds))
         return managedOutcome(ManagedOutcome::InvalidRequest);
     const auto found = children_->live.find(handle);
     if (found == children_->live.end())

@@ -1,0 +1,33 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerWorker;
+import PipeLang.Processes;
+
+public Class Worker {
+    public static Result<void,string> Failure(string tool, string directory, bool fail) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing stop
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("launch failed");
+        if (fail)
+            throw Error("intentional failure"); // uncovered throw
+
+        var stopped = Process.Stop(child.handle, 100, 500);
+        if (stopped.outcome != ManagedProcessOutcome.Stopped)
+            return Result<void,string>.Failure("cleanup failed");
+        return Result<void,string>.Success();
+    }
+    public static Result<void,string> Cancellation(string tool, string directory, CancellationToken token) {
+        var child = Process.Start(tool, [], directory, [], 1024, token); // expect missing stop
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("launch failed");
+
+        var readiness = Process.ReadReady(child.handle, 4096, 500, token);
+        if (readiness.outcome == ManagedProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("readiness cancelled");
+
+        var stopped = Process.Stop(child.handle, 100, 500);
+        if (stopped.outcome != ManagedProcessOutcome.Stopped)
+            return Result<void,string>.Failure("cleanup failed");
+        return Result<void,string>.Success();
+    }
+
+}

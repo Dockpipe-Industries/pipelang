@@ -1,0 +1,136 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerRegressions;
+import PipeLang.Processes;
+import NativeProof.AnalyzerPredicates;
+import NativeProof.AnalyzerFollowup;
+import NativeProof.AnalyzerBatch;
+
+public Class Regression {
+    public static bool CheckedDivision(string tool, string directory, int divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        int quotient = 10 / divisor;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && quotient == 1;
+    }
+
+    public static bool DivisionOverflow(string tool, string directory, int dividend) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        int quotient = dividend / -1;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && quotient == 1;
+    }
+
+    public static bool DivisionCoveredByFinally(string tool, string directory, uint32 dividend, uint32 divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        try {
+            return dividend / divisor == dividend;
+        } finally {
+            var stopped = Process.Stop(child.handle, 0, 500);
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                throw Error("cleanup incomplete");
+        }
+    }
+
+    public static bool SafeDivision(string tool, string directory, int dividend, float divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        int quotient = dividend / 2;
+        float ratio = 1.0 / divisor;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && quotient == 1 && ratio > 0.0;
+    }
+
+    public static ManagedProcessOutcome FinallyOverrides(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return child.outcome;
+
+        try {
+            var stopped = Process.Stop(child.handle, 0, 500); // expect unchecked
+            return stopped.outcome;
+        } finally {
+            throw Error("cleanup outcome suppressed");
+        }
+    }
+
+    public static ManagedProcessOutcome FinallyPreserves(string tool, string directory, bool wait) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return child.outcome;
+
+        try {
+            var stopped = Process.Stop(child.handle, 0, 500);
+            return stopped.outcome;
+        } finally {
+            while (wait) {
+                break;
+            }
+        }
+    }
+
+    public static bool EnumParameter(string tool, string directory, ManagedProcessOutcome expected) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+
+        var stopped = Process.Stop(child.handle, 0, 500);
+        if (expected == stopped.outcome)
+            return true;
+        return false;
+    }
+
+    public static bool StaleHandle(string tool, string directory) {
+        int saved = 0;
+        bool first = true;
+        while (true) {
+            var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+            if (child.outcome != ManagedProcessOutcome.Started)
+                return false;
+            if (first) {
+                saved = child.handle;
+                first = false;
+            }
+            var stopped = Process.Stop(saved, 0, 500);
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                return false;
+        }
+    }
+
+    public static bool StaleStop(string tool, string directory) {
+        var saved = ManagedProcessResult(ManagedProcessOutcome.InvalidRequest, 0, 0, 0, 0, 0, false,
+            ByteBuffer.Empty(), ByteBuffer.Empty());
+        bool first = true;
+        while (true) {
+            var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+            if (child.outcome != ManagedProcessOutcome.Started)
+                return false;
+            var stopped = Process.Stop(child.handle, 0, 500); // expect unchecked
+            if (!first)
+                return saved.outcome == ManagedProcessOutcome.Stopped;
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                return false;
+            saved = stopped;
+            first = false;
+        }
+    }
+
+    public static bool CrossFileExit(string tool, string directory, Flags flags) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing cross-file
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        bool enabled = Flags.Read(flags); // expect related
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && enabled;
+    }
+}

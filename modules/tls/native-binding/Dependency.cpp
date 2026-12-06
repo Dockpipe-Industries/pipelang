@@ -1,6 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "ConnectedTcpTransport.hpp"
-#include "DigestSink.hpp"
+#include <DigestSink.hpp>
 
 #include <pipelang/native/dependency_resource_v1.h>
 #include <pipelang/native/tcp_handoff_v1.h>
@@ -189,7 +189,7 @@ void digest(const pipelang_dependency_request_v1& request, pipelang_dependency_r
     }
 
     DigestSink sink;
-    if (!sink.initialize()) {
+    if (!sink.initialize(static_cast<std::uint64_t>(limit))) {
         pipelang_dependency_retire_v1(&request);
         fail(reply, Status::TransportFailed);
         return;

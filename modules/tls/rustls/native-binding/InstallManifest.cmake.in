@@ -1,0 +1,29 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set(directory "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@dependency_destination@")
+file(SHA256 "${directory}/libpipelang_tls_rustls_native.a" binding)
+file(SHA256 "${directory}/libpipelang_byte_streams.a" streams)
+file(SHA256 "${directory}/librustls_ffi.a" rustls)
+file(SHA256 "${directory}/libpipelang_crypto.a" crypto)
+if(NOT rustls STREQUAL "@PIPELANG_TLS_RUSTLS_ARCHIVE_SHA256@" OR
+   NOT crypto STREQUAL "@PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256@")
+    message(FATAL_ERROR "The staged Rustls or crypto archive changed after configuration")
+endif()
+
+string(CONFIGURE [=[
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "linux-x64",
+  "nonblocking_operations": ["tls_abort"],
+  "archives": [
+    {
+      "path": "libpipelang_tls_rustls_native.a",
+      "sha256": "${binding}",
+      "operations": ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]
+    },
+    {"path": "libpipelang_byte_streams.a", "sha256": "${streams}", "operations": []},
+    {"path": "librustls_ffi.a", "sha256": "${rustls}", "operations": []},
+    {"path": "libpipelang_crypto.a", "sha256": "${crypto}", "operations": []}
+  ]
+}
+]=] manifest)
+file(WRITE "${directory}/native.json" "${manifest}")

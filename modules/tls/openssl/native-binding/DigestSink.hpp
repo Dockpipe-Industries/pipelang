@@ -13,7 +13,7 @@ class DigestSink final : public model::ByteSink {
 public:
     DigestSink() : digest_(EVP_MD_CTX_new(), EVP_MD_CTX_free) {}
 
-    bool initialize()
+    bool initialize(std::uint64_t)
     {
         return digest_ && EVP_DigestInit_ex(digest_.get(), EVP_sha256(), nullptr) == 1;
     }

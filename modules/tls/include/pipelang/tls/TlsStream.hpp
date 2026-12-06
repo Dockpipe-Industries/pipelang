@@ -20,7 +20,7 @@ struct Credentials {
 
 struct NegotiatedPeer {
     std::string protocol;
-    // OpenSSL object short name for identified groups, TLS name for provider-defined groups.
+    // TLS group name as reported by the selected provider.
     std::string group;
     // The fingerprint is meaningful only when the peer certificate was verified.
     std::array<std::byte, 32> certificateSha256{};

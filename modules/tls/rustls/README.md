@@ -1,22 +1,61 @@
-# Maintained Rust TLS dependency — source candidate
+# Rustls native TLS for PipeLang
 
-This module builds upstream rustls-ffi 0.15.7 with AWS-LC through PipeLang's
-installed native-dependency resolver. It contains no TLS protocol implementation
-or replacement Rust binding. PipeServe owns socket/TLS connection interoperability
-and HTTP hosting; ordinary application logic remains `.pipe`.
+PipeLang can link rustls-ffi 0.15.7 with AWS-LC as an optional Linux x64
+provider for the installed `PipeLang.Tls` operations. Select its native
+dependency manifest at application build time. TCP handoff, credential
+packets, deadlines, cancellation and session ownership use the same source
+API as OpenSSL.
 
-Run the declared `workflows/tls.build/config.yml` with an admitted DockPipe CLI,
-PIPELANG_TLS_SDK_PREFIX, PIPELANG_NATIVE_RESOLVER_PREFIX, an explicit
-PIPELANG_NATIVE_TOOLCHAIN and PIPELANG_NATIVE_TOOLCHAIN_SHA256, prepared offline
-PIPELANG_NATIVE_CACHE, pinned PIPELANG_RUSTLS_ARCHIVE and a fresh absolute
-PIPELANG_TLS_PROOF. The workflow verifies the upstream archive, extracts to the
-owned proof directory, configures the resolver consumer, builds one worker under
-existing containment, and runs an ABI/version/AWS-LC/randomness smoke fixture.
-It installs the library, C header, Cargo.lock and root notices. Distribution also
-requires all linked dependency notices; callers must preserve their verified
-license inventory. Native artifact receipts identify toolchain, manifests, lock
-and library digests. No dependency fetching, fallback provider or system installs.
+`Compatible` supports TLS 1.2 and TLS 1.3. `RequireX25519MLKEM768` enables
+TLS 1.3 and checks the negotiated IANA group before publishing a session.
+A classical group causes `tls.no_shared_group`. A provider that cannot
+report a group for a completed required handshake causes
+`tls.provider_unsupported`. Clients verify the supplied literal IP with
+WebPKI. Mutual TLS servers require a verified client certificate.
+Server-only listeners present their identity and leave the peer fingerprint
+empty. Fingerprints and the bounded stream digest use the separately pinned
+PipeLang SHA-256 capability.
 
-This optional module does not make Rust a prerequisite of the PipeLang compiler.
-Linux x86-64 is locally qualified; ARM/NAS, Windows/macOS, FIPS, installed services
-and Cloudflare deployment are not established by this native dependency build.
+## Build and install
+
+1. Build Rustls with [the DockPipe dependency workflow](../../../workflows/tls.build/config.yml).
+   Supply `PIPELANG_TLS_SDK_PREFIX`, `PIPELANG_TLS_RUNNER_SHA256`,
+   `PIPELANG_NATIVE_RESOLVER_PREFIX`, `PIPELANG_NATIVE_TOOLCHAIN` and its
+   `_SHA256`, a prepared offline `PIPELANG_NATIVE_CACHE`, the pinned
+   `PIPELANG_RUSTLS_ARCHIVE`, and a fresh absolute `PIPELANG_TLS_PROOF`.
+   The installed resolver verifies the lock and tools, builds AWS-LC with
+   hybrid group preference, and runs the ABI, version and randomness check.
+2. Build the existing [PipeLang crypto module](../../crypto/README.md) with
+   the same Rust toolchain. Set `PIPELANG_CRYPTO_RUNNER_SHA256` when using
+   a different installed containment runner from that workflow's default.
+   Use the producer receipts and `SHA256SUMS` files to pin the artifacts.
+3. Configure [native-binding](native-binding) against one installed
+   PipeLang SDK. Set `CMAKE_PREFIX_PATH` to the SDK and set
+   `PIPELANG_TLS_RUSTLS_PREFIX` and `PIPELANG_TLS_CRYPTO_PREFIX` to the two
+   provider installations. Supply
+   `PIPELANG_TLS_RUSTLS_HEADER_SHA256`, `PIPELANG_TLS_RUSTLS_ARCHIVE_SHA256`,
+   `PIPELANG_TLS_CRYPTO_HEADER_SHA256`, `PIPELANG_TLS_CRYPTO_STREAM_HEADER_SHA256`,
+   and `PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256` from the verified inventories.
+   Build and install the binding. The installation puts `native.json` beside
+   its pinned archives in `lib/pipelang/tls-rustls` under the install prefix.
+4. Pin the manifest's SHA-256 and supply `--native-dependencies` and
+   `--native-dependencies-sha256` to `pipelang build`. Pin the installed
+   SDK and source library references as described in [PipeLang.Tls](../../../sdk/libraries/tls/README.md).
+   Select an admitted LLVM `ld.lld` with `--linker` for the static Rust archives.
+
+The provider and crypto archives are static Rust libraries. Keep their toolchain
+in sync. Preserve the producer receipts, locks, and complete license inventory
+when distributing the installed archives.
+
+## Verify
+
+Run [the TLS handoff workflow](../../../workflows/tls.stream/handoff.config.yml)
+with `PIPELANG_TLS_PROVIDER=rustls`, both provider installation prefixes,
+`PIPELANG_TLS_RUSTLS_SUMS_SHA256` and `PIPELANG_TLS_CRYPTO_SUMS_SHA256`.
+Set `PIPELANG_TLS_RUSTLS_LINKER` and `PIPELANG_TLS_RUSTLS_LINKER_SHA256` to
+the absolute LLVM linker and its pin.
+The workflow verifies both artifact inventories and one installed compiler
+SDK, then uses the same source fixture as the OpenSSL lane with synthetic
+loopback credentials. It covers mutual TLS, server-only authentication,
+trust and IP refusals, classical-only peers, binary I/O, deadline and
+cancellation propagation, and cleanup.

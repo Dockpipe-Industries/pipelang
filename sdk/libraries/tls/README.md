@@ -32,13 +32,13 @@ SHA-256 sink. Success reports the digest and an accepted byte count. Failure
 or cancellation reports the accepted prefix length. An excess byte after
 the limit fails the transfer and releases the session.
 
-The source library is part of the installed PipeLang SDK. To link an application,
-install the optional OpenSSL TLS package with `PIPELANG_TLS_WITH_BYTE_STREAMS=ON`
-and `PIPELANG_TLS_WITH_NATIVE_BINDING=ON`. Pin its native archive, the TLS and
-ByteStreams wrapper archives, and both static provider archives in the native
-dependency manifest. Declare `tls_abort` in the manifest’s
-`nonblocking_operations` list. The installed workflow shows the manifest and the
-`pipelang build` command. HTTP framing, redirects, proxies and other HTTP
-policy belong to PipeServe.
-
-[Provider and installed qualification](../../../modules/tls/openssl/README.md)
+The source library is part of the installed PipeLang SDK. Select a native
+provider by pinning its dependency manifest when linking the application.
+[OpenSSL](../../../modules/tls/openssl/README.md) uses the optional TLS
+package with `PIPELANG_TLS_WITH_BYTE_STREAMS=ON` and
+`PIPELANG_TLS_WITH_NATIVE_BINDING=ON`. Its manifest pins the binding, TLS,
+ByteStreams and provider archives. [Rustls](../../../modules/tls/rustls/README.md)
+installs a manifest beside its pinned AWS-LC and SHA-256 dependencies and
+the binding archive. Both manifests declare `tls_abort` in
+`nonblocking_operations`. HTTP framing, redirects, proxies and other HTTP policy
+belong to PipeServe.

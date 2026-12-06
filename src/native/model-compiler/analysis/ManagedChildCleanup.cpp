@@ -32,7 +32,7 @@ struct Value {
     std::string_view text;
     std::set<Invocation> inspectedStops = {};
     std::optional<IntegerRange> integer = {};
-    bool integerConstant = false;
+    bool integerDependsOnLocal = false;
     auto operator<=>(const Value&) const = default;
 };
 
@@ -180,7 +180,6 @@ void normalizeLoopHeader(State& state)
 Value integerLiteral(const Expression& node)
 {
     Value value;
-    value.integerConstant = true;
     if (node.resolution == "minimum_int") {
         value.integer = IntegerRange::exact(std::numeric_limits<std::int64_t>::min());
         return value;
@@ -228,6 +227,14 @@ std::optional<std::int64_t> knownInteger(const Expr& expression, const State& st
         const auto operand = knownInteger(node.children.front(), state);
         if (operand && *operand != std::numeric_limits<std::int64_t>::min())
             return -*operand;
+    }
+    if (node.kind == "binary" && integerType(node) && checkedOperator(node.text)) {
+        const auto left = knownInteger(node.children[0], state);
+        const auto right = knownInteger(node.children[1], state);
+        const bool unsignedType = node.type.name == "uint32";
+        if (left && right && cleanup::binaryFault(node.text, unsignedType, IntegerRange::exact(*left),
+                                                 IntegerRange::exact(*right)) == Fault::Never)
+            return cleanup::constantBinary(node.text, unsignedType, *left, *right);
     }
     return std::nullopt;
 }
@@ -329,6 +336,7 @@ public:
         if (!hasLifecycle(method.body))
             return {};
 
+        indexReads(method.body);
         for (auto& path : block(method.body, {State{}})) {
             if (path.flow == Flow::Return)
                 observe(path, path.returnValue);
@@ -350,6 +358,69 @@ public:
     }
 
 private:
+    void indexReads(const Expr& expression)
+    {
+        if (!expression)
+            return;
+        charge(expression->offset);
+        if (expression->resolution == "local") {
+            lastRead_[expression->text] = ++position_;
+            for (const auto* loop : indexingLoops_)
+                loopReads_[loop].insert(expression->text);
+        }
+        for (const auto& child : expression->children)
+            indexReads(child);
+    }
+
+    void indexReads(const Statements& statements)
+    {
+        for (const auto& statement : statements) {
+            charge(statement.offset);
+            const bool repeats = statement.kind == "for" || statement.kind == "while" || statement.kind == "foreach";
+            indexReads(statement.initialization);
+            if (repeats) {
+                loopReads_.try_emplace(&statement);
+                indexingLoops_.push_back(&statement);
+            }
+            indexReads(statement.expression);
+            indexReads(statement.target);
+            indexReads(statement.body);
+            indexReads(statement.alternative);
+            indexReads(statement.cleanup);
+            indexReads(statement.iteration);
+            if (repeats)
+                indexingLoops_.pop_back();
+            statementEnd_.emplace(&statement, position_);
+        }
+    }
+
+    void forgetDeadLocals(const Statement& statement, State& state)
+    {
+        const auto position = statementEnd_.at(&statement);
+        std::erase_if(state.locals, [&](const auto& local) {
+            const auto read = lastRead_.find(local.first);
+            if (read != lastRead_.end() && read->second > position)
+                return false;
+            // Loop conditions and later iterations can read an earlier binding.
+            return std::none_of(activeLoopReads_.begin(), activeLoopReads_.end(), [&](const auto* reads) {
+                return reads->contains(local.first);
+            });
+        });
+    }
+
+    void widenLoopBackedge(State& state, const std::map<std::string, Value>& previous)
+    {
+        for (auto& [name, value] : state.locals) {
+            if (!value.integer || !value.integer->exactValue() || !value.integerDependsOnLocal)
+                continue;
+            const auto before = previous.find(name);
+            if (before == previous.end() || before->second.integer != value.integer) {
+                value.integer.reset();
+                value.integerDependsOnLocal = false;
+            }
+        }
+    }
+
     void charge(std::size_t offset)
     {
         if (++work_ > 100000)
@@ -365,7 +436,7 @@ private:
     void missingStop(std::size_t site, std::size_t related)
     {
         auto& witness = findings_[{ManagedChildProblem::MissingStop, site}];
-        if (!witness && related != site)
+        if (related != site && (!witness || related < *witness))
             witness = related;
     }
 
@@ -387,6 +458,7 @@ private:
                     continue;
                 }
                 for (auto& path : execute(statement, std::move(state))) {
+                    forgetDeadLocals(statement, path);
                     next.insert(std::move(path));
                     bound(next.size(), statement.offset);
                 }
@@ -499,6 +571,7 @@ private:
 
     Paths loop(const Statement& statement, State state)
     {
+        activeLoopReads_.push_back(&loopReads_.at(&statement));
         Paths headers = block(statement.initialization, {std::move(state)}, false);
         if (statement.kind == "foreach") {
             Paths evaluated;
@@ -522,6 +595,7 @@ private:
             if (!seen.insert(header).second)
                 continue;
             bound(seen.size(), statement.offset);
+            const auto previous = header.locals;
             auto conditions = statement.kind == "foreach" ? Evaluations{{std::move(header), {}}} :
                 evaluate(statement.expression, std::move(header));
             for (auto& condition : conditions) {
@@ -542,7 +616,11 @@ private:
                         exits.push_back(std::move(body));
                     } else if (body.flow == Flow::Next || body.flow == Flow::Continue) {
                         body.flow = Flow::Next;
-                        append(headers, block(statement.iteration, {std::move(body)}));
+                        for (auto& backedge : block(statement.iteration, {std::move(body)})) {
+                            if (backedge.flow == Flow::Next)
+                                widenLoopBackedge(backedge, previous);
+                            headers.push_back(std::move(backedge));
+                        }
                     } else {
                         exits.push_back(std::move(body));
                     }
@@ -552,6 +630,7 @@ private:
         }
         for (auto& exit : exits)
             leaveScope(statement.initialization, exit);
+        activeLoopReads_.pop_back();
         return exits;
     }
 
@@ -564,7 +643,7 @@ private:
         if (node.resolution == "local") {
             const auto found = state.locals.find(node.text);
             auto value = found != state.locals.end() ? found->second : Value{};
-            value.integerConstant = false;
+            value.integerDependsOnLocal = value.integer.has_value();
             return {{std::move(state), value}};
         }
         if (node.kind == "boolean")
@@ -594,12 +673,11 @@ private:
                             const auto rhs = integerRange(right.value, *node.children[1]);
                             const auto fault = cleanup::binaryFault(node.text, unsignedType, lhs, rhs);
                             Value result;
-                            // Fold source constants while keeping computed loop counters abstract.
-                            if (fault == Fault::Never && left.value.integerConstant && right.value.integerConstant &&
-                                lhs.exactValue() && rhs.exactValue()) {
+                            if (fault == Fault::Never && lhs.exactValue() && rhs.exactValue()) {
                                 result.integer = IntegerRange::exact(cleanup::constantBinary(
                                     node.text, unsignedType, *lhs.exactValue(), *rhs.exactValue()));
-                                result.integerConstant = true;
+                                result.integerDependsOnLocal =
+                                    left.value.integerDependsOnLocal || right.value.integerDependsOnLocal;
                             }
                             append(next, checkedResult(node, std::move(right.state), std::move(result), fault));
                             continue;
@@ -626,7 +704,7 @@ private:
                 Value value;
                 if (fault == Fault::Never && input.exactValue()) {
                     value.integer = IntegerRange::exact(-*input.exactValue());
-                    value.integerConstant = operand.value.integerConstant;
+                    value.integerDependsOnLocal = operand.value.integerDependsOnLocal;
                 }
                 append(result, checkedResult(node, std::move(operand.state), std::move(value), fault));
             }
@@ -708,8 +786,8 @@ private:
                 result.push_back(std::move(condition));
                 continue;
             }
+            observe(condition.state, condition.value);
             if (node.kind == "conditional") {
-                observe(condition.state, condition.value);
                 auto taken = condition.state;
                 if (possible(condition.value, true) && refineCondition(taken, node.children[0], true))
                     append(result, evaluate(node.children[1], std::move(taken)));
@@ -815,6 +893,19 @@ private:
                 result.push_back({std::move(next), {ValueKind::Started, launch, {}}});
             } else if (node.resolution == "process_stop") {
                 append(result, stopChild(node, std::move(argument)));
+            } else if (node.resolution == "unsigned_conversion" && node.type.name == "uint32" &&
+                       node.children[1]->type.name == "int") {
+                const auto& input = argument.values.front();
+                const auto range = integerRange(input, *node.children[1]);
+                const auto limit = IntegerRange::full(true);
+                const auto fault = cleanup::outsideRange(range, limit.minimum, limit.maximum);
+                Value converted;
+                if (fault != Fault::Certain) {
+                    converted.integer = IntegerRange{std::max(range.minimum, limit.minimum),
+                                                     std::min(range.maximum, limit.maximum), range.excludesZero};
+                    converted.integerDependsOnLocal = input.integerDependsOnLocal;
+                }
+                append(result, checkedResult(node, std::move(next), std::move(converted), fault));
             } else {
                 result.push_back({std::move(next), {}});
             }
@@ -859,6 +950,12 @@ private:
 
     const CheckedMethods& methods_;
     std::size_t work_ = 0;
+    std::size_t position_ = 0;
+    std::map<const Statement*, std::size_t> statementEnd_;
+    std::map<std::string, std::size_t> lastRead_;
+    std::map<const Statement*, std::set<std::string>> loopReads_;
+    std::vector<const Statement*> indexingLoops_;
+    std::vector<const std::set<std::string>*> activeLoopReads_;
     std::map<std::pair<ManagedChildProblem, std::size_t>, std::optional<std::size_t>> findings_;
 };
 

@@ -39,6 +39,23 @@ for report in findings repeat; do
 done
 cmp "$proof/findings.sarif" "$proof/repeat.sarif"
 
+(
+    repository=$PWD
+    cd "$proof"
+    "$tool" analyze --project-root "$fixture" --project-entry Entry.pipe --repository-root "$repository" \
+        --source-libraries "$proof/references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
+        --sdk-manifest-sha256 "$pin" --output basename.sarif
+    cmp "$proof/findings.sarif" basename.sarif
+    if "$tool" analyze --project-root "$fixture" --project-entry Missing.pipe --repository-root "$repository" \
+        --source-libraries "$proof/references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
+        --sdk-manifest-sha256 "$pin" --output basename.sarif > "$proof/failed-refresh.log" 2>&1; then
+        echo 'Analysis unexpectedly succeeded for a missing project entry.' >&2
+        exit 1
+    fi
+    grep -Fq 'project entry was not discovered' "$proof/failed-refresh.log"
+    cmp "$proof/findings.sarif" basename.sarif
+)
+
 prefix=workflows/test/assets/analyzer/src
 for file in Entry.pipe Worker.pipe; do
     awk -v uri="$prefix/$file" '/\/\/ expect / { print uri ":" NR }' "$fixture/src/$file"
@@ -90,4 +107,38 @@ if "$tool" analyze --project-root "$fixture" --project-entry Entry.pipe --reposi
 fi
 grep -Fq 'project source is outside --repository-root' "$proof/outside.log"
 test ! -e "$proof/outside.sarif"
+
+library="$fixture/dependency/library"
+client="$fixture/dependency/client"
+source_pin=$(sha256sum "$library/src/Worker.pipe" | cut -d ' ' -f 1)
+# Keep the descriptor outside the checkout along with other proof artifacts.
+cp -R "$library" "$proof/library"
+jq -n --arg pin "$source_pin" '{
+    protocol:"pipelang.source-library.v1", name:"NativeProof.AnalyzerLibrary", version:"1",
+    source_root:"src", sources:[{path:"Worker.pipe", sha256:$pin}]
+}' > "$proof/library/library.json"
+descriptor_pin=$(sha256sum "$proof/library/library.json" | cut -d ' ' -f 1)
+jq --arg root "$proof/library" --arg pin "$descriptor_pin" \
+    '.libraries += [{root:$root, descriptor:"library.json", sha256:$pin}]' \
+    "$proof/references.json" > "$proof/dependency-references.json"
+cp -R "$client" "$proof/client"
+dependency_report() {
+    "$tool" analyze --project-root "$proof/client" --project-entry Entry.pipe --repository-root "$1" \
+        --source-libraries "$proof/dependency-references.json" --sdk-prefix "$sdk" --sdk-manifest "$manifest" \
+        --sdk-manifest-sha256 "$pin" --output "$2"
+}
+dependency_report "$proof" "$proof/dependency.sarif"
+library_line=$(awk '/\/\/ expect missing/ { print NR }' "$library/src/Worker.pipe")
+jq -e --argjson line "$library_line" '
+    .runs[0].results | length == 1 and
+    .[0].locations[0].physicalLocation.artifactLocation.uri == "library/src/Worker.pipe" and
+    .[0].locations[0].physicalLocation.region.startLine == $line
+' "$proof/dependency.sarif" > /dev/null
+if dependency_report "$proof/client" "$proof/external-library.sarif" > "$proof/external-library.log" 2>&1; then
+    echo 'Analysis unexpectedly succeeded with an external library finding.' >&2
+    exit 1
+fi
+grep -Fq 'PL1001 finding in source library outside --repository-root: libraries/NativeProof.AnalyzerLibrary/Worker.pipe' \
+    "$proof/external-library.log"
+test ! -e "$proof/external-library.sarif"
 printf '%s\n' 'PipeLang managed cleanup SARIF matched the authored findings across two runs.'

@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
             const fs::path sourceRoot = arguments.optional("--source-root", "src");
             const fs::path entry = arguments.take("--project-entry");
             const fs::path references = arguments.optional("--source-libraries");
-            const fs::path output = arguments.take("--output");
+            const auto output = fs::absolute(arguments.take("--output")).lexically_normal();
             const SourceLibrarySdk sdk{arguments.optional("--sdk-prefix"),
                 arguments.optional("--sdk-manifest"), arguments.optional("--sdk-manifest-sha256")};
             arguments.finish();

@@ -5,6 +5,7 @@
 #include "../model-compiler/ResourceBudget.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -13,10 +14,11 @@ namespace {
 
 constexpr auto ruleId = "PL1001";
 
-std::string sourceUri(const fs::path& path, const fs::path& repository)
+std::optional<std::string> sourceUri(const fs::path& path, const fs::path& repository)
 {
     const auto relative = path.lexically_relative(repository);
-    require(!relative.empty() && *relative.begin() != "..", "project source is outside --repository-root");
+    if (relative.empty() || *relative.begin() == "..")
+        return std::nullopt;
 
     std::string uri;
     constexpr std::string_view digits = "0123456789ABCDEF";
@@ -84,13 +86,16 @@ std::string analyzeProject(const SourceProject& project, const fs::path& reposit
             methods.try_emplace(method.identity, &method);
     }
     for (const auto& declaration : checked.definition().declarations) {
-        const auto file = project.authoredPaths().find(declaration.originPath);
-        if (file == project.authoredPaths().end())
+        if (!sources.contains(declaration.originPath))
             continue;
-        const auto uri = sourceUri(file->second, repositoryRoot);
+        const auto& authored = project.authoredSources().at(declaration.originPath);
+        const auto uri = sourceUri(authored.path, repositoryRoot);
+        require(uri.has_value() || authored.library, "project source is outside --repository-root");
         for (const auto& method : declaration.methods) {
             for (const auto& finding : models::checkManagedChildCleanup(method, methods)) {
-                if (!reported.emplace(uri, finding.offset, finding.problem).second)
+                require(uri.has_value(), "PL1001 finding in source library outside --repository-root: " +
+                    declaration.originPath);
+                if (!reported.emplace(*uri, finding.offset, finding.problem).second)
                     continue;
 
                 const auto& source = coordinates.try_emplace(declaration.originPath, sources.at(declaration.originPath)).first->second;
@@ -98,9 +103,9 @@ std::string analyzeProject(const SourceProject& project, const fs::path& reposit
                 const auto* message = missing ? "A managed child can leave this invocation without an attempt to stop it." :
                     "A Process.Stop outcome can be ignored before leaving this invocation.";
                 Json result{{"ruleId", ruleId}, {"level", "warning"}, {"message", {{"text", message}}},
-                    {"locations", Json::array({source.location(uri, finding.offset)})}};
+                    {"locations", Json::array({source.location(*uri, finding.offset)})}};
                 if (finding.relatedOffset) {
-                    auto related = source.location(uri, *finding.relatedOffset);
+                    auto related = source.location(*uri, *finding.relatedOffset);
                     related["id"] = 1;
                     related["message"] = {{"text", missing ? "Path leaves the invocation here." : "Managed child starts here."}};
                     result["relatedLocations"] = Json::array({std::move(related)});

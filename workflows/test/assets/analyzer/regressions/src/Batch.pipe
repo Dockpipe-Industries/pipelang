@@ -1,0 +1,103 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerBatch;
+import PipeLang.Processes;
+
+public Class Batch {
+    public static bool DeadGuards(string tool, string directory, bool a, bool b, bool c, bool d, bool e, bool f, bool g, bool h) {
+        if (a) {}
+        if (b) {}
+        if (c) {}
+        if (d) {}
+        if (e) {}
+        if (f) {}
+        if (g) {}
+        if (h) {}
+
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool FoldedGuard(string tool, string directory, int reap) {
+        if (reap < 1 + 0 || reap > 86400000)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, reap);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool ExactArgument(string tool, string directory) {
+        int grace = 0;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, grace + 0, 1);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool ObservedBeforeFault(string tool, string directory, int divisor) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped && 10 % divisor == 1;
+    }
+
+    public static bool SkippedOutcome(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500); // expect unchecked
+        return false && stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool CheckedConversion(string tool, string directory, int input) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        uint32 converted = uint32.FromInt(input);
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool GuardedConversion(string tool, string directory, int input) {
+        if (input < 0 || input > 4294967295)
+            return false;
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        uint32 converted = uint32.FromInt(input);
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return stopped.outcome == ManagedProcessOutcome.Stopped;
+    }
+
+    public static bool CoveredConversion(string tool, string directory, int input) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        try {
+            uint32 converted = uint32.FromInt(input);
+            return true;
+        } finally {
+            var stopped = Process.Stop(child.handle, 0, 500);
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                throw Error("cleanup incomplete");
+        }
+    }
+
+    public static bool LargeLoop(string tool, string directory) {
+        for (int iteration = 0; iteration < 512; iteration = iteration + 1) {
+            var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+            if (child.outcome != ManagedProcessOutcome.Started)
+                continue;
+            var stopped = Process.Stop(child.handle, 0, 500);
+            if (stopped.outcome != ManagedProcessOutcome.Stopped)
+                return false;
+        }
+        return true;
+    }
+}

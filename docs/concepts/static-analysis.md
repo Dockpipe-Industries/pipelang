@@ -20,6 +20,13 @@ subdirectory. By default, result paths are relative to the project root.
 Supply the SDK arguments when resolving an installed library reference. The
 command exits successfully when it writes the report, including when it
 contains findings. Invalid inputs and analysis limits fail the command.
+Check the exit status before uploading SARIF. A failed invocation can leave
+an earlier report at the same path. Use a fresh output path for each upload.
+
+The analyzer follows the checked module closure, including checksum-pinned
+source libraries. If a finding lands in a library outside
+`--repository-root`, analysis fails with the library source identity. Set
+the report root so that all reported sources have repository-relative paths.
 
 ## Managed child cleanup
 

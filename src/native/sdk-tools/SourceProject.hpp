@@ -16,6 +16,11 @@ struct SourceLibrarySdk {
     std::string manifestHash;
 };
 
+struct AuthoredProjectSource {
+    fs::path path;
+    bool library = false;
+};
+
 class SourceProject {
 public:
     static SourceProject load(const fs::path& projectRoot, const fs::path& sourceRoot,
@@ -25,7 +30,7 @@ public:
     const std::vector<fs::path>& sourceDirectories() const;
     const std::string& entryModule() const;
     const std::vector<models::ModuleSource>& modules() const;
-    const std::map<std::string, fs::path>& authoredPaths() const;
+    const std::map<std::string, AuthoredProjectSource>& authoredSources() const;
     Json request(const std::string& nameSpace) const;
     Json receipt() const;
     Json information() const;
@@ -42,7 +47,7 @@ private:
     std::vector<fs::path> sourceDirectories_;
     std::string entryModule_;
     std::vector<models::ModuleSource> modules_;
-    std::map<std::string, fs::path> authoredPaths_;
+    std::map<std::string, AuthoredProjectSource> authoredSources_;
     Json index_;
     std::vector<fs::path> dependencies_;
     models::ResourceBudget budget_;

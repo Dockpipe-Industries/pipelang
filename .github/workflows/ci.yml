@@ -138,9 +138,11 @@ jobs:
   analyzer-code-scanning:
     name: Upload PipeLang analyzer qualification
     needs: linux-x64
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_analyzer_fixture && github.ref_protected }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.upload_analyzer_fixture &&
+      github.ref_type == 'branch' && github.ref_protected }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
@@ -149,10 +151,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Prepare Linux containment
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cmake g++ strace
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
+          } >> "$GITHUB_ENV"
+      - name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Download the exact SDK bundle from build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.linux-x64.outputs.analyzer-sarif-id }}
-          path: ${{ runner.temp }}/pipelang-analyzer-upload
+          artifact-ids: ${{ needs.linux-x64.outputs.archive-id }}
+          path: ${{ runner.temp }}
+      - name: Verify the SDK and qualify the report for upload
+        env:
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
+          PIPELANG_CI_SDK_SHA256: ${{ needs.linux-x64.outputs.archive-sha256 }}
+          PIPELANG_ANALYZER_PROOF: ${{ runner.temp }}/pipelang-analyzer-upload
+        run: |
+          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+          export PIPELANG_ANALYZER_SDK="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
+          export PIPELANG_NATIVE_RUNNER="$PIPELANG_ANALYZER_SDK/bin/pipelang-contained"
+          PIPELANG_NATIVE_RUNNER_SHA256=$(sha256sum "$PIPELANG_NATIVE_RUNNER" | cut -d ' ' -f 1)
+          export PIPELANG_NATIVE_RUNNER_SHA256
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/analyzer.config.yml
       - name: Set the qualification identity on a copy of the report
         run: |
           report_dir="$RUNNER_TEMP/pipelang-analyzer-upload"

@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerLibrary;
+import PipeLang.Processes;
+
+public Class Worker {
+    public static bool Launch(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None); // expect missing
+        return child.outcome == ManagedProcessOutcome.Started;
+    }
+}

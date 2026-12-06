@@ -103,7 +103,10 @@ test "$("$proof/contracts")" = 0
 build CryptoProof.Entry.Cancel "$proof/cancel"
 test "$("$proof/cancel" --cancel-body-on-readable-fd=3 3<<<cancel)" = 0
 build CryptoProof.McpInventory.Run "$proof/mcp-inventory"
-test "$("$proof/mcp-inventory" "$PIPELANG_CRYPTO_MCP_DIRECTORY" "$PIPELANG_CRYPTO_MCP_PINS")" = 129
+# Decode the published pins to bytes. The consumer performs every hash and
+# comparison within the default evaluation budget.
+jq -r 'to_entries[].value' "$PIPELANG_CRYPTO_MCP_PINS" | xxd -r -p > "$proof/expected-digests"
+test "$("$proof/mcp-inventory" "$PIPELANG_CRYPTO_MCP_DIRECTORY" "$PIPELANG_CRYPTO_MCP_PINS" "$proof/expected-digests")" = 129
 
 sha256sum "$sdk_manifest" "$manifest" "$package_manifest" "$library/library.json" \
     "$PIPELANG_CRYPTO_LINK_SDK/link-sdk.json" "$provider_receipt" "$PIPELANG_CRYPTO_MCP_PINS" \

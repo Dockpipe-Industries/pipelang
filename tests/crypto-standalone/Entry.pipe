@@ -154,7 +154,7 @@ public Class Entry {
             throw Error(detail);
     }
 
-    public static string Hex(ByteBuffer digest) {
+    private static string Hex(ByteBuffer digest) {
         Expect(digest.Length == 32, "SHA-256 must return exactly 32 owned bytes");
         var digits = ByteBuffer.FromUtf8("0123456789abcdef");
         var hex = ByteBuffer.Empty();

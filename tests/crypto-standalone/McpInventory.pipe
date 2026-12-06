@@ -12,20 +12,21 @@ public Class McpInventory {
     }
 
     public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
-        if (arguments.Length != 2)
-            return Result<int,string>.Failure("expected the canonical descriptor directory and pinned inventory file");
+        if (arguments.Length != 3)
+            return Result<int,string>.Failure("expected the canonical directory, pinned inventory and its decoded digest bytes");
 
         var pins = try File.ReadBytes(arguments.At(1), 65536, token);
+        var expected = try File.ReadBytes(arguments.At(2), 4128, token);
         var service = Json.CreateReader();
         try {
             var proof = new McpInventory(service);
-            return proof.Verify(pins, arguments.At(0), token);
+            return proof.Verify(pins, expected, arguments.At(0), token);
         } finally {
             Json.ReleaseReader(service);
         }
     }
 
-    private Result<int,string> Verify(ByteBuffer pins, string directory, CancellationToken token) {
+    private Result<int,string> Verify(ByteBuffer pins, ByteBuffer expected, string directory, CancellationToken token) {
         int document = try reader.BeginDocument(new JsonReadLimits { inputBytes = 65536 });
         try {
             try reader.AppendDocument(document, pins);
@@ -34,20 +35,19 @@ public Class McpInventory {
                 return Result<int,string>.Failure("expected an object of pinned tool digests");
 
             int count = try reader.Count(root);
-            if (count != 129)
+            if (count != 129 || expected.Length != count * 32)
                 return Result<int,string>.Failure("expected all 129 pinned MCP tool descriptors");
 
             for (int index = 0; index < count; index = index + 1) {
                 var pin = try reader.At(root, index);
                 var name = try reader.NameSlice(pin, 0, try reader.NameLength(pin));
-                var expected = try reader.ScalarSlice(pin, 0, try reader.ScalarLength(pin));
                 var bytes = try File.ReadBytes(directory + "/" + name.DecodeUtf8() + ".json", 1048576, token);
                 var digest = Sha256.Hash(bytes, token);
                 if (digest.IsCancelled)
                     return Result<int,string>.Cancelled(digest.Error.code);
                 if (digest.IsFailure)
                     return Result<int,string>.Failure(digest.Error.code);
-                if (Entry.Hex(digest.Value) != expected.DecodeUtf8())
+                if (digest.Value != expected.Slice(index * 32, 32))
                     return Result<int,string>.Failure("canonical MCP descriptor digest differs for " + name.DecodeUtf8());
             }
             return Result<int,string>.Success(count);

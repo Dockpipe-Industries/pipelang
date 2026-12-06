@@ -52,7 +52,12 @@ when distributing the installed archives.
 Run [the TLS handoff workflow](../../../workflows/tls.stream/handoff.config.yml)
 with `PIPELANG_TLS_PROVIDER=rustls`, both provider installation prefixes,
 `PIPELANG_TLS_RUSTLS_SUMS_SHA256` and `PIPELANG_TLS_CRYPTO_SUMS_SHA256`.
-Set `PIPELANG_TLS_RUSTLS_LINKER` and `PIPELANG_TLS_RUSTLS_LINKER_SHA256` to
+Set `PIPELANG_TLS_SDK_PREFIX`, `PIPELANG_TLS_SDK_SHA256` and
+`PIPELANG_TLS_RUNNER_SHA256` to the installed SDK, its manifest digest and
+its containment runner digest. Use a fresh absolute proof directory outside
+the checkout for `PIPELANG_TLS_STREAM_PROOF`.
+`PIPELANG_TLS_LLC` selects the absolute LLVM object code generator.
+`PIPELANG_TLS_RUSTLS_LINKER` and `PIPELANG_TLS_RUSTLS_LINKER_SHA256` select
 the absolute LLVM linker and its pin.
 The workflow verifies both artifact inventories and one installed compiler
 SDK, then uses the same source fixture as the OpenSSL lane with synthetic

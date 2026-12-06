@@ -101,6 +101,8 @@ public Class Entry {
         if (cancel) {
             if (!transfer.IsCancelled || transfer.Error.bytesWritten != 32768)
                 throw Error("TLS did not cancel after the expected downstream prefix");
+            // The launcher cancels the explicit body token. Abort uses
+            // CancellationToken.None and the invocation remains active for this check.
             ExpectRetired(session);
             return Result<void,string>.Success();
         }

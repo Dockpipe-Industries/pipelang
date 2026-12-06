@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TlsHandoff;
+
+import PipeLang.Networking;
+
+public Class RejectSynchronousAccept {
+    public static async Task<Result<int,string>> Run(CancellationToken token) {
+        var accepted = Tcp.Accept(1, 1, token);
+        return Result<int,string>.Success(accepted.handle);
+    }
+}

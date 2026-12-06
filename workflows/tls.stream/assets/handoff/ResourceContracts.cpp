@@ -75,6 +75,43 @@ void testLease()
     }
 }
 
+void testDeferredPublication()
+{
+    NativeDependencyResources owner;
+    pipelang_dependency_request_v1 request{};
+    const auto initial = released;
+
+    for (const bool commit : {false, true}) {
+        {
+            NativeDependencyResources::Publication publication;
+            std::jthread worker([&] {
+                NativeDependencyResources::Call scope(owner, request);
+                auto resource = std::make_unique<int>(42);
+                assert(pipelang_dependency_publish_v1(&request, &streamType, resource.get(), dispose, &request.scalar) == 1);
+                resource.release();
+                scope.deferPublication(request.scalar, publication);
+            });
+            worker.join();
+            {
+                NativeDependencyResources::Call scope(owner, request);
+                assert(!pipelang_dependency_borrow_v1(&request, &streamType));
+            }
+            if (commit)
+                publication.commit();
+        }
+        NativeDependencyResources::Call scope(owner, request);
+        const auto* value = static_cast<int*>(pipelang_dependency_borrow_v1(&request, &streamType));
+        if (commit) {
+            assert(value && *value == 42);
+            pipelang_dependency_retire_v1(&request);
+        } else {
+            assert(!value);
+            assert(released == initial + 1);
+        }
+    }
+    assert(released == initial + 2);
+}
+
 void testCapacityAndFallback()
 {
     NativeDependencyResources owner;
@@ -94,6 +131,7 @@ void testCapacityAndFallback()
 int main()
 {
     testLease();
+    testDeferredPublication();
     testCapacityAndFallback();
-    assert(released == 130);
+    assert(released == 132);
 }

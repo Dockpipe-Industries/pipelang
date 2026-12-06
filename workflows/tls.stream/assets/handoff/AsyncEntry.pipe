@@ -1,0 +1,223 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TlsHandoff;
+
+import PipeLang.Native;
+import PipeLang.Networking;
+import PipeLang.Tls;
+
+public Class AsyncEntry {
+    private static ByteBuffer Payload() {
+        var bytes = ByteBuffer.Empty();
+        bytes.Add(0u);
+        bytes.Add(255u);
+        bytes.Add(128u);
+        bytes.Add(1u);
+        return bytes;
+    }
+
+    private static async Task<Result<ByteBuffer,string>> Receive(
+            TlsSession session, int length, CancellationToken token) {
+        var received = ByteBuffer.Empty();
+        while (received.Length < length) {
+            int limit = length - received.Length;
+            if (limit > 11)
+                limit = 11;
+            var chunk = await Tls.ReadAsync(session, limit, token);
+            if (!chunk.IsSuccess || chunk.Value.Length == 0 || chunk.Value.Length > limit)
+                throw Error("invalid bounded TLS read");
+            received.Append(chunk.Value);
+        }
+        return Result<ByteBuffer,string>.Success(received);
+    }
+
+    private static async Task<Result<void,string>> Send(
+            TlsSession session, ByteBuffer bytes, CancellationToken token) {
+        int offset = 0;
+        while (offset < bytes.Length) {
+            var fragment = bytes.Slice(offset, bytes.Length - offset);
+            var written = await Tls.WriteAsync(session, fragment, token);
+            if (!written.IsSuccess || written.Value < 1 || written.Value > fragment.Length)
+                throw Error("invalid bounded TLS write");
+            offset = offset + written.Value;
+        }
+        return Result<void,string>.Success();
+    }
+
+    private static ByteBuffer RequestHead() {
+        return ByteBuffer.FromUtf8("POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\n");
+    }
+
+    private static ByteBuffer ResponseHead() {
+        return ByteBuffer.FromUtf8("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n");
+    }
+
+    private static ByteBuffer Dispatch(ByteBuffer request) {
+        var head = RequestHead();
+        if (request.Length != head.Length + 4 || request.Slice(0, head.Length) != head)
+            throw Error("incorrect HTTP request arrived at dispatch");
+        var response = ResponseHead();
+        response.Append(request.Slice(head.Length, 4));
+        return response;
+    }
+
+    private static void VerifyConsumed(int ticket) {
+        if (Tcp.Close(ticket).outcome != TcpOutcome.InvalidHandle)
+            throw Error("TCP still owns the upgraded ticket");
+    }
+
+    private static void VerifyRetired(TlsSession session) {
+        var stale = Tls.Abort(session);
+        if (!stale.IsFailure || stale.Error.code != "tls.closed")
+            throw Error("TLS session survived retirement");
+    }
+
+    private static async Task<Result<int,string>> Server(
+            string mode, TlsCredentials credentials, string fingerprint, CancellationToken token) {
+        int timeout = 6000;
+        if (mode == "accept-timeout" || mode == "handshake-timeout" || mode == "read-timeout")
+            timeout = 1500;
+        int deadline = Tcp.DeadlineAfter(timeout).deadline;
+        var listener = Tcp.Listen(2130706433, 0, deadline, token);
+        if (listener.outcome != TcpOutcome.Success)
+            throw Error("listen failed");
+
+        try {
+            var ready = Native.CallNonblocking("tls_witness_listening", NativePacket(listener.port, ByteBuffer.Empty()), 0, token);
+            if (!ready.IsSuccess)
+                throw Error("failed to report listener readiness");
+            var accepted = await Tcp.AcceptAsync(listener.handle, deadline, token);
+            if (mode == "accept-timeout" || mode == "accept-cancel") {
+                if ((mode == "accept-timeout" && accepted.outcome != TcpOutcome.TimedOut) ||
+                    (mode == "accept-cancel" && accepted.outcome != TcpOutcome.Cancelled) ||
+                    Tcp.OpenCount().count != 1)
+                    throw Error("accept did not preserve outcome and ownership");
+                return Result<int,string>.Success(0);
+            }
+            if (accepted.outcome != TcpOutcome.Success)
+                throw Error("accept failed");
+
+            var upgraded = await Tls.AcceptAsync(accepted.handle, credentials, TlsKeyExchange.Compatible, token);
+            if (!upgraded.IsSuccess) {
+                if (!upgraded.Error.tcpTicketConsumed) {
+                    var closed = Tcp.Close(accepted.handle);
+                    if (closed.outcome != TcpOutcome.Success)
+                        throw Error("could not close retained TCP ticket");
+                    throw Error("provider did not take the accepted ticket");
+                }
+                VerifyConsumed(accepted.handle);
+                if (mode == "unauthenticated" && upgraded.IsFailure &&
+                    upgraded.Error.code == "tls.peer_verification_failed")
+                    return Result<int,string>.Success(0);
+                if (mode == "handshake-timeout" && upgraded.IsFailure && upgraded.Error.code == "tls.timed_out")
+                    return Result<int,string>.Success(0);
+                if (mode == "handshake-cancel" && upgraded.IsCancelled && upgraded.Error.code == "tls.cancelled")
+                    return Result<int,string>.Success(0);
+                throw Error("unexpected handshake outcome " + upgraded.Error.code);
+            }
+            var session = upgraded.Value;
+            bool retired = false;
+            try {
+                VerifyConsumed(accepted.handle);
+                if (session.deadline != deadline || session.verifiedPeerSha256 + "\n" != fingerprint ||
+                    session.protocol != "TLSv1.3")
+                    throw Error("lost accepted deadline or verified identity");
+
+                var invalidRead = await Tls.ReadAsync(session, 65537, token);
+                var invalidWrite = await Tls.WriteAsync(session, ByteBuffer.Empty(), token);
+                if (!invalidRead.IsFailure || invalidRead.Error.code != "tls.invalid_argument" ||
+                    !invalidWrite.IsFailure || invalidWrite.Error.code != "tls.invalid_argument")
+                    throw Error("TLS did not enforce I/O bounds");
+
+                if (mode == "read-timeout" || mode == "read-cancel") {
+                    var stalled = await Tls.ReadAsync(session, 1, token);
+                    if ((mode == "read-timeout" && (!stalled.IsFailure || stalled.Error.code != "tls.timed_out")) ||
+                        (mode == "read-cancel" && (!stalled.IsCancelled || stalled.Error.code != "tls.cancelled")))
+                        throw Error("unexpected stalled read outcome");
+                } else if (mode == "exchange") {
+                    var received = await Receive(session, RequestHead().Length + 4, token);
+                    var sent = await Send(session, Dispatch(received.Value), token);
+                    if (!sent.IsSuccess)
+                        throw Error("response dispatch failed");
+                    var closed = await Tls.CloseAsync(session, token);
+                    retired = closed.IsSuccess || closed.Error.sessionRetired;
+                    if (!closed.IsSuccess)
+                        throw Error("graceful close failed " + closed.Error.code);
+                } else {
+                    throw Error("server admitted an unexpected peer");
+                }
+            } finally {
+                if (!retired && !Tls.Abort(session).IsSuccess)
+                    throw Error("failed to abort open TLS session");
+                VerifyRetired(session);
+                if (Tcp.OpenCount().count != 1)
+                    throw Error("TCP leaked a connection");
+            }
+        } finally {
+            if (Tcp.Close(listener.handle).outcome != TcpOutcome.Success || Tcp.OpenCount().count != 0)
+                throw Error("listener cleanup failed");
+        }
+        return Result<int,string>.Success(0);
+    }
+
+    private static async Task<Result<int,string>> Client(
+            int port, string mode, TlsCredentials credentials, CancellationToken token) {
+        int deadline = Tcp.DeadlineAfter(6000).deadline;
+        var connected = await Tcp.ConnectAsync(2130706433, port, deadline, token);
+        if (connected.outcome != TcpOutcome.Success)
+            throw Error("connect failed");
+
+        var upgrade = await Tls.ConnectAsync(connected.handle, "127.0.0.1", credentials, TlsKeyExchange.Compatible, token);
+        if (!upgrade.IsSuccess) {
+            if (!upgrade.Error.tcpTicketConsumed && Tcp.Close(connected.handle).outcome != TcpOutcome.Success)
+                throw Error("failed to release retained client ticket");
+            throw Error("client handshake failed " + upgrade.Error.code);
+        }
+        var session = upgrade.Value;
+        bool retired = false;
+        try {
+            VerifyConsumed(connected.handle);
+            if (mode == "exchange") {
+                var header = await Send(session, RequestHead(), token);
+                var body = await Send(session, Payload(), token);
+                if (!header.IsSuccess || !body.IsSuccess)
+                    throw Error("client request failed");
+                var response = await Receive(session, ResponseHead().Length + 4, token);
+                var expected = ResponseHead();
+                expected.Append(Payload());
+                if (response.Value != expected)
+                    throw Error("HTTP response altered binary application bytes");
+                var closed = await Tls.CloseAsync(session, token);
+                retired = closed.IsSuccess || closed.Error.sessionRetired;
+                if (!closed.IsSuccess)
+                    throw Error("client close failed " + closed.Error.code);
+            } else {
+                var closed = await Tls.ReadAsync(session, 1, token);
+                if (!closed.IsFailure || closed.Error.code != "tls.truncated")
+                    throw Error("stalled client did not observe TLS abort");
+            }
+        } finally {
+            if (!retired && !Tls.Abort(session).IsSuccess)
+                throw Error("failed to abort client session");
+            VerifyRetired(session);
+            if (Tcp.OpenCount().count != 0)
+                throw Error("TCP leaked a client connection");
+        }
+        return Result<int,string>.Success(0);
+    }
+
+    public static async Task<Result<int,string>> Run(int port, CancellationToken token) {
+        var mode = try File.ReadBytes("mode", 32, token);
+        var trust = try File.ReadBytes("trusted.pem", 262144, token);
+        if (port == 0) {
+            var certificate = try File.ReadBytes("server.pem", 262144, token);
+            var key = try File.ReadBytes("server.key", 262144, token);
+            var fingerprint = try File.ReadBytes("client.sha256", 65, token);
+            var served = await Server(mode.DecodeUtf8(), TlsCredentials(trust, certificate, key), fingerprint.DecodeUtf8(), token);
+            return served;
+        }
+        var certificate = try File.ReadBytes("client.pem", 262144, token);
+        var key = try File.ReadBytes("client.key", 262144, token);
+        var sent = await Client(port, mode.DecodeUtf8(), TlsCredentials(trust, certificate, key), token);
+        return sent;
+    }
+}

@@ -2453,13 +2453,17 @@ private:
         output_ << "  %dependencyScalar" << suffix << " = extractvalue " << request << ", 0\n"
                 << "  %dependencyInput" << suffix << " = extractvalue " << request << ", 1\n"
                 << "  store %pipe.bytes %dependencyInput" << suffix << ", ptr %dependencyBytes\n"
-                << "  %status" << status << " = call i32 @pipelang_native_v19_dependency_call(ptr %runtime"
+                << "  %status" << status << " = call i32 @pipelang_native_v19_"
+                << (call.result ? "dependency_call" : "prepare_dependency_call") << "(ptr %runtime"
                 << ", ptr @" << nativeOperationSymbol(call.operation)
                 << ", ptr @" << nativeOperationSignatureSymbol(call.operation) << ", i64 %dependencyScalar" << suffix
                 << ", ptr %dependencyBytes, i64 " << operandName(call.maximumBytes)
-                << ", ptr " << operandName(call.cancellation) << ", ptr %dependencyResult)";
+                << ", ptr " << operandName(call.cancellation)
+                << (call.result ? ", ptr %dependencyResult)" : ")");
         checkRuntimeStatus(status, offset);
-        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+        if (!call.result)
+            return;
+        output_ << "  " << registerName(*call.result) << " = load " << llvmType(call.resultType)
                 << ", ptr %dependencyResult";
         location(offset);
         output_ << '\n';
@@ -2590,16 +2594,19 @@ private:
         if (bytes)
             output_ << "  store %pipe.bytes " << operandName(*bytes) << ", ptr %tcpBytes\n";
 
-        output_ << "  %status" << status << " = call i32 @pipelang_native_v19_tcp(ptr %runtime, i32 "
+        output_ << "  %status" << status << " = call i32 @pipelang_native_v19_"
+                << (call.result ? "tcp" : "prepare_tcp") << "(ptr %runtime, i32 "
                 << static_cast<std::int32_t>(call.operation);
         for (std::size_t index = 0; index < static_cast<std::size_t>(native_app_v19::TcpArgument::Bytes); ++index) {
             const auto& argument = call.slots[index];
             output_ << ", i64 " << (argument ? operandName(*argument) : "0");
         }
         output_ << ", ptr " << (bytes ? "%tcpBytes" : "null") << ", ptr "
-                << (token ? operandName(*token) : "null") << ", ptr %tcpResult)";
+                << (token ? operandName(*token) : "null") << (call.result ? ", ptr %tcpResult)" : ")");
         checkRuntimeStatus(status, offset);
-        output_ << "  " << registerName(call.result) << " = load " << llvmType(call.resultType)
+        if (!call.result)
+            return;
+        output_ << "  " << registerName(*call.result) << " = load " << llvmType(call.resultType)
                 << ", ptr %tcpResult";
         location(offset);
         output_ << '\n';
@@ -3424,7 +3431,8 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
            << "target triple = \"" << triple << "\"\n\n";
     const auto operations = nativeOperations(program);
     if (!operations.empty()) {
-        output << "declare i32 @pipelang_native_v19_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n";
+        output << "declare i32 @pipelang_native_v19_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_prepare_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr)\n";
         for (const auto& operation : operations) {
             output << "declare void @" << nativeOperationSymbol(operation) << "(ptr, ptr)\n"
                    << '@' << nativeOperationSignatureSymbol(operation) << " = external constant i8\n";
@@ -3662,6 +3670,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_write_atomic(ptr, ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_prepare_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_workspace(ptr, i32, ptr, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_run(ptr, ptr, ptr, ptr, ptr, i64, i64, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_process_start(ptr, ptr, ptr, ptr, ptr, ptr, i64, ptr, ptr)\n"
@@ -3760,6 +3769,8 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                 cancellationArguments |= native_app_v19::synchronousCancellationCapability;
             if (function.checksPortableBinary32OnPoll)
                 cancellationArguments |= native_app_v19::portableBinary32PollCapability;
+            if (program.layouts[function.result.layout].fields.at(1).type != ScalarType::Text)
+                cancellationArguments |= native_app_v19::typedAsyncErrorCapability;
             for (std::size_t index = argumentBegin; index < function.parameterCount; ++index) {
                 if (function.slots[index].type == ScalarType::CancellationToken)
                     cancellationArguments |= std::uint64_t{1} << (index - argumentBegin);

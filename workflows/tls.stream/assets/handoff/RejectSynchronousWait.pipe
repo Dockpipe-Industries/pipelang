@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TlsHandoff;
+
+import PipeLang.Networking;
+import PipeLang.Tls;
+
+public Class RejectSynchronousWait {
+    private static Result<ByteBuffer,TlsError> ReadSynchronously(TlsSession session, CancellationToken token) {
+        return Tls.Read(session, 1, token);
+    }
+
+    public static async Task<Result<int,string>> Run(CancellationToken token) {
+        var read = ReadSynchronously(TlsSession(1, 0, "", "", ""), token);
+        if (read.IsSuccess)
+            return Result<int,string>.Success(read.Value.Length);
+        return Result<int,string>.Failure(read.Error.code);
+    }
+}

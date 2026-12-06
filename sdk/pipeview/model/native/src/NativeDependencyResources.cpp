@@ -31,6 +31,33 @@ NativeDependencyResources::Entry::~Entry()
         dispose(resource);
 }
 
+NativeDependencyResources::Publication::~Publication()
+{
+    if (ticket_ != 0)
+        owner_->finishPublication(ticket_, false);
+}
+
+void NativeDependencyResources::Publication::commit()
+{
+    if (ticket_ != 0) {
+        owner_->finishPublication(ticket_, true);
+        ticket_ = 0;
+    }
+}
+
+void NativeDependencyResources::finishPublication(std::int64_t ticket, bool commit)
+{
+    std::unique_ptr<Entry> discarded;
+    const std::lock_guard lock(mutex_);
+    const auto found = entries_.find(ticket);
+    if (commit) {
+        found->second->leased = false;
+    } else {
+        discarded = std::move(found->second);
+        entries_.erase(found);
+    }
+}
+
 NativeDependencyResources::Call::Call(NativeDependencyResources& owner,
                                        const pipelang_dependency_request_v1& request) noexcept
     : owner_(owner), request_(request), previous_(std::exchange(active_, this))
@@ -40,19 +67,11 @@ NativeDependencyResources::Call::Call(NativeDependencyResources& owner,
 NativeDependencyResources::Call::~Call()
 {
     active_ = previous_;
-    std::unique_ptr<Entry> unpublished;
-    std::unique_ptr<Entry> retired;
-    const std::lock_guard lock(owner_.mutex_);
-    if (published_ != 0) {
-        auto found = owner_.entries_.find(published_);
-        if (committed_) {
-            found->second->leased = false;
-        } else {
-            unpublished = std::move(found->second);
-            owner_.entries_.erase(found);
-        }
-    }
+    if (published_ != 0)
+        owner_.finishPublication(published_, committed_);
     if (borrowed_ != 0) {
+        std::unique_ptr<Entry> retired;
+        const std::lock_guard lock(owner_.mutex_);
         auto found = owner_.entries_.find(borrowed_);
         if (retire_) {
             retired = std::move(found->second);
@@ -66,6 +85,14 @@ NativeDependencyResources::Call::~Call()
 void NativeDependencyResources::Call::commit(std::int64_t replyScalar) noexcept
 {
     committed_ = published_ != 0 && replyScalar == published_;
+}
+
+void NativeDependencyResources::Call::deferPublication(std::int64_t replyScalar, Publication& publication) noexcept
+{
+    if (published_ != 0 && replyScalar == published_ && publication.ticket_ == 0) {
+        publication.owner_ = &owner_;
+        publication.ticket_ = std::exchange(published_, 0);
+    }
 }
 
 NativeDependencyResources::Call* NativeDependencyResources::Call::active(

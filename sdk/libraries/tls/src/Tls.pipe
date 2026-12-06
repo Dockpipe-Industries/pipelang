@@ -14,6 +14,16 @@ public Class Tls {
         return OpenResult(response, true);
     }
 
+    public static async Task<Result<TlsSession,TlsUpgradeError>> ConnectAsync(int tcpTicket, string serverIp, TlsCredentials credentials,
+                                                     TlsKeyExchange policy, CancellationToken token) {
+        var input = EncodeCredentials(serverIp, credentials, policy, false);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = await Native.CallAsync("tls_connect", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response, true);
+    }
+
     public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket, TlsCredentials credentials,
                                                     TlsKeyExchange policy, CancellationToken token) {
         var input = EncodeCredentials("", credentials, policy, false);
@@ -21,6 +31,16 @@ public Class Tls {
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
 
         var response = Native.Call("tls_accept", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response, true);
+    }
+
+    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptAsync(int tcpTicket, TlsCredentials credentials,
+                                                    TlsKeyExchange policy, CancellationToken token) {
+        var input = EncodeCredentials("", credentials, policy, false);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = await Native.CallAsync("tls_accept", NativePacket(tcpTicket, input), 256, token);
         return OpenResult(response, true);
     }
 
@@ -35,11 +55,34 @@ public Class Tls {
         return OpenResult(response, false);
     }
 
+    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptServerOnlyAsync(int tcpTicket, ByteBuffer certificateChainPem,
+            ByteBuffer privateKeyPem, TlsKeyExchange policy, CancellationToken token) {
+        var credentials = TlsCredentials(ByteBuffer.Empty(), certificateChainPem, privateKeyPem);
+        var input = EncodeCredentials("", credentials, policy, true);
+        if (input.Length == 0)
+            return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
+
+        var response = await Native.CallAsync("tls_accept", NativePacket(tcpTicket, input), 256, token);
+        return OpenResult(response, false);
+    }
+
     public static Result<ByteBuffer,TlsError> Read(TlsSession session, int maximumBytes, CancellationToken token) {
         if (maximumBytes < 1 || maximumBytes > 65536)
             return Result<ByteBuffer,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
         var response = Native.Call("tls_read", NativePacket(session.ticket, ByteBuffer.Empty()), maximumBytes, token);
+        return ReadResult(response);
+    }
+
+    public static async Task<Result<ByteBuffer,TlsError>> ReadAsync(TlsSession session, int maximumBytes, CancellationToken token) {
+        if (maximumBytes < 1 || maximumBytes > 65536)
+            return Result<ByteBuffer,TlsError>.Failure(TlsError("tls.invalid_argument"));
+
+        var response = await Native.CallAsync("tls_read", NativePacket(session.ticket, ByteBuffer.Empty()), maximumBytes, token);
+        return ReadResult(response);
+    }
+
+    private static Result<ByteBuffer,TlsError> ReadResult(Result<NativePacket,NativeError> response) {
         if (response.IsCancelled)
             return Result<ByteBuffer,TlsError>.Cancelled(TlsError("tls.cancelled"));
         if (response.IsFailure)
@@ -52,6 +95,18 @@ public Class Tls {
             return Result<int,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
         var response = Native.Call("tls_write", NativePacket(session.ticket, bytes), 0, token);
+        return WriteResult(response);
+    }
+
+    public static async Task<Result<int,TlsError>> WriteAsync(TlsSession session, ByteBuffer bytes, CancellationToken token) {
+        if (bytes.Length < 1 || bytes.Length > 65536)
+            return Result<int,TlsError>.Failure(TlsError("tls.invalid_argument"));
+
+        var response = await Native.CallAsync("tls_write", NativePacket(session.ticket, bytes), 0, token);
+        return WriteResult(response);
+    }
+
+    private static Result<int,TlsError> WriteResult(Result<NativePacket,NativeError> response) {
         if (response.IsCancelled)
             return Result<int,TlsError>.Cancelled(TlsError("tls.cancelled"));
         if (response.IsFailure)
@@ -81,6 +136,15 @@ public Class Tls {
 
     public static Result<void,TlsCloseError> Close(TlsSession session, CancellationToken token) {
         var response = Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
+        return DecodeClose(response);
+    }
+
+    public static async Task<Result<void,TlsCloseError>> CloseAsync(TlsSession session, CancellationToken token) {
+        var response = await Native.CallAsync("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
+        return DecodeClose(response);
+    }
+
+    private static Result<void,TlsCloseError> DecodeClose(Result<NativePacket,NativeError> response) {
         if (response.IsSuccess)
             return Result<void,TlsCloseError>.Success();
 

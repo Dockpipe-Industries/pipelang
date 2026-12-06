@@ -236,19 +236,27 @@ inline constexpr std::uint64_t sourceTraceCapability = std::uint64_t{1} << 63;
 inline constexpr std::uint64_t processArgumentsCapability = std::uint64_t{1} << 62;
 inline constexpr std::uint64_t synchronousCancellationCapability = std::uint64_t{1} << 61;
 inline constexpr std::uint64_t portableBinary32PollCapability = std::uint64_t{1} << 60;
-static_assert(maximumArguments < 60);
+inline constexpr std::uint64_t typedAsyncErrorCapability = std::uint64_t{1} << 59;
+static_assert(maximumArguments < 59);
 
 inline std::uint64_t cancellationArgumentMask(const AsyncFunction& function)
 {
     return function.cancellationArguments &
-        ~(sourceTraceCapability | processArgumentsCapability | synchronousCancellationCapability | portableBinary32PollCapability);
+        ~(sourceTraceCapability | processArgumentsCapability | synchronousCancellationCapability |
+          portableBinary32PollCapability | typedAsyncErrorCapability);
+}
+
+inline bool hasTypedAsyncError(const AsyncFunction& function)
+{
+    return (function.cancellationArguments & typedAsyncErrorCapability) != 0;
 }
 
 inline bool validAsyncFunction(const AsyncFunction& function)
 {
     return function.resume && function.frameWords <= maximumFrameWords && function.argumentCount <= maximumArguments &&
         (cancellationArgumentMask(function) >> function.argumentCount) == 0 &&
-        function.resultWords >= resultHeaderWords && function.resultWords <= maximumFrameWords - function.frameWords &&
+        function.resultWords >= (hasTypedAsyncError(function) ? 2 : resultHeaderWords) &&
+        function.resultWords <= maximumFrameWords - function.frameWords &&
         function.childResultWords <= maximumFrameWords - function.frameWords - function.resultWords;
 }
 

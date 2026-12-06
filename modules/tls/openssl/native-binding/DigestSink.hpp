@@ -2,6 +2,7 @@
 #pragma once
 
 #include <pipelang/model/byte_stream.hpp>
+#include <pipelang/tls/Status.hpp>
 
 #include <array>
 #include <memory>
@@ -13,9 +14,11 @@ class DigestSink final : public model::ByteSink {
 public:
     DigestSink() : digest_(EVP_MD_CTX_new(), EVP_MD_CTX_free) {}
 
-    bool initialize()
+    Status initialize(std::uint64_t)
     {
-        return digest_ && EVP_DigestInit_ex(digest_.get(), EVP_sha256(), nullptr) == 1;
+        if (digest_ && EVP_DigestInit_ex(digest_.get(), EVP_sha256(), nullptr) == 1)
+            return Status::Success;
+        return Status::TransportFailed;
     }
 
     model::ByteStreamIo writeSome(std::span<const std::uint8_t> bytes,

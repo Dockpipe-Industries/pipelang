@@ -1,5 +1,5 @@
 name: pipelang-tls-handoff
-description: Exercise the native TLS ownership handoff from an installed PipeLang application
+description: Qualify OpenSSL or Rustls from a checksum-pinned installed PipeLang application
 docker_preflight: false
 steps:
   - id: installed-tls-handoff

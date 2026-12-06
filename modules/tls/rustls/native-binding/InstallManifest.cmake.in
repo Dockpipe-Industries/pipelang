@@ -28,19 +28,24 @@ stage_archive("$<TARGET_FILE:PipeLang::ByteStreams>" streams "")
 stage_archive("@rustls_archive@" rustls "@PIPELANG_TLS_RUSTLS_ARCHIVE_SHA256@")
 stage_archive("@crypto_archive@" crypto "@PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256@")
 
-# Publish immutable archive names first. A concurrent install can reuse an
-# identical archive, and readers of the old manifest still see its archives.
-foreach(stem IN ITEMS binding streams rustls crypto)
-    set(destination "${directory}/${${stem}_name}")
-    file(RENAME "${stage}/${stem}.a" "${destination}" RESULT published NO_REPLACE)
+function(publish_file staged destination digest)
+    file(RENAME "${staged}" "${destination}" RESULT published NO_REPLACE)
     if(published STREQUAL "NO_REPLACE")
+        if(IS_SYMLINK "${destination}" OR IS_DIRECTORY "${destination}")
+            fail_install("The installed artifact is not a regular file: ${destination}")
+        endif()
         file(SHA256 "${destination}" existing)
-        if(NOT existing STREQUAL "${${stem}_digest}")
-            fail_install("Unexpected content in installed archive: ${destination}")
+        if(NOT existing STREQUAL digest)
+            fail_install("Unexpected content in installed artifact: ${destination}")
         endif()
     elseif(NOT published STREQUAL "0")
         fail_install("Cannot install ${destination}: ${published}")
     endif()
+endfunction()
+
+# Concurrent installers can reuse identical archives.
+foreach(stem IN ITEMS binding streams rustls crypto)
+    publish_file("${stage}/${stem}.a" "${directory}/${${stem}_name}" "${${stem}_digest}")
 endforeach()
 
 string(CONFIGURE [=[
@@ -60,9 +65,15 @@ string(CONFIGURE [=[
   ]
 }
 ]=] manifest)
+file(WRITE "${stage}/pinned.json" "${manifest}")
+file(SHA256 "${stage}/pinned.json" manifest_digest)
+set(manifest_name "native-${manifest_digest}.json")
+publish_file("${stage}/pinned.json" "${directory}/${manifest_name}" "${manifest_digest}")
+
 file(WRITE "${stage}/native.json" "${manifest}")
 file(RENAME "${stage}/native.json" "${directory}/native.json" RESULT published)
 if(NOT published STREQUAL "0")
     fail_install("Cannot install native.json: ${published}")
 endif()
 file(REMOVE_RECURSE "${stage}")
+message(STATUS "Pinned Rustls dependency manifest: ${directory}/${manifest_name}")

@@ -36,11 +36,11 @@ PipeLang SHA-256 capability.
    `PIPELANG_TLS_RUSTLS_HEADER_SHA256`, `PIPELANG_TLS_RUSTLS_ARCHIVE_SHA256`,
    `PIPELANG_TLS_CRYPTO_HEADER_SHA256`, `PIPELANG_TLS_CRYPTO_STREAM_HEADER_SHA256`,
    and `PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256` from the verified inventories.
-   Build and install the binding. The installation puts `native.json` beside
-   its pinned archives in `lib/pipelang/tls-rustls` under the install prefix.
-   Archive names include their content digest. The installer publishes the manifest
-   after verifying and staging the archives.
-4. Pin the manifest's SHA-256 and supply `--native-dependencies` and
+   Build and install the binding. The installer prints the path to the immutable
+   `native-<sha256>.json` beside its checksum-named archives in
+   `lib/pipelang/tls-rustls` under the install prefix. The neighboring
+   `native.json` contains the latest selection.
+4. Pin the immutable manifest's SHA-256 and supply `--native-dependencies` and
    `--native-dependencies-sha256` to `pipelang build`. Pin the installed
    SDK and source library references as described in [PipeLang.Tls](../../../sdk/libraries/tls/README.md).
    Select an admitted LLVM `ld.lld` with `--linker` for the static Rust archives.

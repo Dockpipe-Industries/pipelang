@@ -140,7 +140,7 @@ else
     unit install /usr/bin/cmake --install "$proof/tls-build"
     installed="$proof/tls-sdk/lib/pipelang/tls-rustls"
     unit stage-rustls /usr/bin/cp "$installed/"*.a "$proof/provider/"
-    provider_manifest="$installed/native.json"
+    provider_manifest="$installed/native-$(digest "$installed/native.json").json"
 fi
 
 digest_witness_flags=()

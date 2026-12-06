@@ -1,0 +1,20 @@
+set(crypto_libdir "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@CMAKE_INSTALL_LIBDIR@")
+file(SHA256 "${crypto_libdir}/libpipelang_crypto_native.a" binding_sha256)
+file(SHA256 "${crypto_libdir}/libpipelang_crypto_standalone_provider.a" provider_sha256)
+file(WRITE "${crypto_libdir}/pipelang-crypto-native.json" "{
+  \"abi\": \"pipelang.native-dependency.v1\",
+  \"target\": \"linux-x64\",
+  \"archives\": [
+    {
+      \"path\": \"libpipelang_crypto_native.a\",
+      \"sha256\": \"${binding_sha256}\",
+      \"operations\": [\"sha256_hash\", \"sha256_begin\", \"sha256_update\", \"sha256_finish\", \"sha256_abort\"]
+    },
+    {
+      \"path\": \"libpipelang_crypto_standalone_provider.a\",
+      \"sha256\": \"${provider_sha256}\",
+      \"operations\": []
+    }
+  ]
+}
+")

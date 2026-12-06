@@ -108,5 +108,37 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangCryptoStreamConfig.cmake"
 install(EXPORT PipeLangCryptoStreamTargets NAMESPACE PipeLang::
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/PipeLangCryptoStream")
 
+option(PIPELANG_CRYPTO_WITH_NATIVE_BINDING "Build the standalone PipeLang SHA-256 binding" OFF)
+if(PIPELANG_CRYPTO_WITH_NATIVE_BINDING)
+    add_library(pipelang_crypto_native STATIC native-binding/Dependency.cpp)
+    target_compile_features(pipelang_crypto_native PRIVATE cxx_std_20)
+    target_include_directories(pipelang_crypto_native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../crypto/include")
+    target_link_libraries(pipelang_crypto_native PRIVATE PipeLang::CryptoStream)
+    # The direct-native linker rejects diagnostics. Rust's full staticlib can
+    # pull unrelated std objects into the final link and trigger glibc's
+    # static DNS/account lookup warnings. Retain the maintained ABI roots in
+    # a relocatable object before admitting it to the standalone link.
+    set(standalone_provider "${CMAKE_CURRENT_BINARY_DIR}/libpipelang_crypto_standalone_provider.a")
+    set(standalone_object "${CMAKE_CURRENT_BINARY_DIR}/pipelang_crypto_standalone_provider.o")
+    add_custom_command(OUTPUT "${standalone_provider}"
+        BYPRODUCTS "${standalone_object}"
+        COMMAND "${CMAKE_LINKER}" -r --gc-sections
+            -u pipelang_crypto_abi_version -u pipelang_crypto_v1_sha256
+            -u pipelang_crypto_stream_abi_version -u pipelang_crypto_stream_v2_owner_create
+            -u pipelang_crypto_stream_v2_owner_close -u pipelang_crypto_stream_v2_begin
+            -u pipelang_crypto_stream_v2_update -u pipelang_crypto_stream_v2_finish
+            "${provider_library}" -o "${standalone_object}"
+        COMMAND "${CMAKE_AR}" rcs "${standalone_provider}" "${standalone_object}"
+        DEPENDS "${provider_library}"
+        VERBATIM)
+    add_custom_target(pipelang_crypto_standalone_provider ALL DEPENDS "${standalone_provider}")
+    install(FILES "${standalone_provider}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(TARGETS pipelang_crypto_native ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(DIRECTORY standalone/ DESTINATION "${package_share}/standalone")
+    configure_file(cmake/InstallNativeManifest.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/InstallNativeManifest.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallNativeManifest.cmake")
+endif()
+
 configure_file(cmake/InstallManifest.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest.cmake" @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallManifest.cmake")

@@ -7,13 +7,14 @@ set -euo pipefail
 : "${PIPELANG_NATIVE_CACHE:?Select the prepared offline dependency cache}"
 : "${PIPELANG_CRYPTO_PROOF:?Select a fresh absolute proof path}"
 runner="$PIPELANG_CRYPTO_SDK_PREFIX/bin/pipelang-contained"
-expected=19d55b36acc5796f86b44d2ee6e965991663d844c8468d86d20fab33e2272173
+expected=${PIPELANG_CRYPTO_RUNNER_SHA256:-19d55b36acc5796f86b44d2ee6e965991663d844c8468d86d20fab33e2272173}
 [[ "$(sha256sum "$runner" | cut -d' ' -f1)" == "$expected" ]]
 [[ "$PIPELANG_CRYPTO_PROOF" == /* ]]
 if [[ "${1:-}" != --inside ]]; then
     mkdir "$PIPELANG_CRYPTO_PROOF"
     exec "$runner" job --output "$PIPELANG_CRYPTO_PROOF/job" --estate "$PIPELANG_CRYPTO_PROOF" --timeout 600 -- \
         /usr/bin/env PIPELANG_CRYPTO_SDK_PREFIX="$PIPELANG_CRYPTO_SDK_PREFIX" \
+        PIPELANG_CRYPTO_RUNNER_SHA256="$expected" \
         PIPELANG_NATIVE_RESOLVER_PREFIX="$PIPELANG_NATIVE_RESOLVER_PREFIX" \
         PIPELANG_NATIVE_TOOLCHAIN="$PIPELANG_NATIVE_TOOLCHAIN" PIPELANG_NATIVE_TOOLCHAIN_SHA256="$PIPELANG_NATIVE_TOOLCHAIN_SHA256" \
         PIPELANG_NATIVE_CACHE="$PIPELANG_NATIVE_CACHE" PIPELANG_CRYPTO_PROOF="$PIPELANG_CRYPTO_PROOF" \

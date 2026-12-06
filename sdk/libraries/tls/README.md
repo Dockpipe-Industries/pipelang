@@ -69,7 +69,8 @@ allowlist.
 A task scope serializes queued native calls on its bounded host worker and
 resumes source code on the owner thread. Use independent execution scopes for
 peers that must make simultaneous I/O progress. An accept can hold its worker
-until a connection, deadline, or cancellation arrives.
+until a connection, deadline, or cancellation arrives. Owner polling can
+complete a cancelled queued operation while the worker is occupied.
 
 For a gradual PipeServe migration, keep the generated C++ hosting entry and its
 host interfaces available for existing CMake consumers. Build a separate

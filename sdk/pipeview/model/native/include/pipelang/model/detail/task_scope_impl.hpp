@@ -189,13 +189,31 @@ PIPELANG_MODEL_RUNTIME_INLINE std::size_t TaskScope::poll() {
     // Only the queue present at entry is delivered. Jobs submitted by these
     // continuations are delivered on a later poll, avoiding an unbounded pump.
     std::deque<std::function<void()>> ready;
+    std::array<Job, TaskOptions::maximumCapacity> cancelled;
+    std::size_t cancelledCount = 0;
     {
         std::lock_guard lock(mutex_);
         ready.swap(completed_);
+        // Only jobs still held by the queue can be cancelled here. A dequeued
+        // job owns its completion and may already have made external progress.
+        for (auto job = jobs_.begin(); job != jobs_.end();) {
+            if (job->cancelPending && job->cancellation.is_cancelled()) {
+                cancelled[cancelledCount++] = std::move(*job);
+                job = jobs_.erase(job);
+            } else {
+                ++job;
+            }
+        }
     }
-    auto count = ready.size();
+    auto count = ready.size() + cancelledCount;
     for (auto& completion : ready)
         completion();
+    for (std::size_t index = 0; index < cancelledCount; ++index) {
+        auto& job = cancelled[index];
+        job.execute = nullptr;
+        job.cancelPending();
+        job.complete();
+    }
     for (const auto& state : pollingSnapshot) {
         if (state && state->active && evaluatePoll(*state, closingWait(state->group, state->execution, state->cleanupPhase))) {
             completePoll(state);
@@ -349,14 +367,14 @@ PIPELANG_MODEL_RUNTIME_INLINE void TaskScope::abandonDormant(const std::shared_p
 }
 
 PIPELANG_MODEL_RUNTIME_INLINE void TaskScope::submit(std::function<void()> execute, std::function<void()> complete,
-    const std::shared_ptr<Execution>& execution,
-    const std::shared_ptr<const unsigned char>& cleanupPhase) {
+    const std::shared_ptr<Execution>& execution, const std::shared_ptr<const unsigned char>& cleanupPhase,
+    std::function<void()> cancelPending, CancellationToken cancellation) {
     std::lock_guard lock(mutex_);
     if (stopping_ || (closing_ && (!cleanupPhase || !execution || execution->settled ||
         execution->cleanupDepth == 0 || execution->cleanupPhase != cleanupPhase)) ||
         jobs_.size() >= capacity_)
         throw ExecutionFailure("host queue unavailable");
-    jobs_.push_back({std::move(execute), std::move(complete)});
+    jobs_.push_back({std::move(execute), std::move(complete), std::move(cancelPending), std::move(cancellation)});
     if (!worker_.joinable()) {
         try {
             // Hold the queue lock until startup succeeds: a failed thread

@@ -1,5 +1,9 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include <pipelang/model/task.hpp>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 
@@ -27,6 +31,41 @@ Coroutine<Result<void>> wait(TaskScope& scope, CancellationToken token, bool& re
     }, token);
     co_return Result<void>::Success();
 }
+Coroutine<Result<void>> queuedHostWork(TaskScope& scope, std::function<Result<void>()> work,
+                                       CancellationToken token) {
+    auto operation = scope.host(std::move(work), std::move(token));
+    operation.cancelWhileQueued();
+    co_return co_await std::move(operation);
+}
+void testQueuedHostCancellation() {
+    TaskScope scope;
+    std::promise<void> releaseWorker;
+    auto gate = releaseWorker.get_future().share();
+    auto blocking = scope.start<Result<void>>([&](CancellationToken token) {
+        return queuedHostWork(scope, [gate] {
+            if (gate.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                return Result<void>::Failure("fixture gate expired");
+            return Result<void>::Success();
+        }, token);
+    });
+    std::atomic<bool> enteredProvider{false};
+    auto queued = scope.start<Result<void>>([&](CancellationToken token) {
+        return queuedHostWork(scope, [&] {
+            enteredProvider.store(true, std::memory_order_relaxed);
+            return Result<void>::Success();
+        }, token);
+    });
+
+    queued.cancel();
+    (void)scope.poll();
+    const bool cancelledWhileQueued = queued.completed() && queued.result().is_cancelled();
+    const bool workerStillOccupied = !blocking.completed();
+    releaseWorker.set_value();
+    scope.shutdown();
+
+    require(cancelledWhileQueued && workerStillOccupied, "queued cancellation waited for the occupied worker");
+    require(!enteredProvider.load(std::memory_order_relaxed), "cancelled queued work entered its provider");
+}
 Coroutine<Result<void>> shutdownReentry(TaskScope& scope, const std::shared_ptr<TaskGroup>& group) {
     bool shutdownRefused = false;
     bool drainRefused = false;
@@ -46,6 +85,7 @@ Coroutine<Result<void>> shutdownReentry(TaskScope& scope, const std::shared_ptr<
 }
 int main() {
     try {
+        testQueuedHostCancellation();
         TaskScope scope;
         const auto group = scope.createGroup();
         const auto reentry = scope.tryStart<Result<void>>(group, [&](CancellationToken) {

@@ -866,6 +866,7 @@ model::Coroutine<model::Result<void>> runNative(
                             return InvocationResult::Success();
                         }, call.cancellation);
                     operation.countSuspensions(waits);
+                    operation.cancelWhileQueued();
                     const auto suspended = operation.suspensionState();
                     completed = co_await std::move(operation);
                     if (*suspended)

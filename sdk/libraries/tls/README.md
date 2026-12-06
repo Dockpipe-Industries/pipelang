@@ -59,7 +59,9 @@ Reads and writes each admit 1–65,536 bytes. Handle partial writes using the
 returned byte count. An upgrade failure or cancellation carries
 `tcpTicketConsumed`. Close a retained ticket with `Tcp.Close`. After a
 successful upgrade, use `Tls.Abort` in `finally` if the session still
-belongs to the caller. A failed or cancelled `Tls.CloseAsync` reports
+belongs to the caller. A provider I/O failure can retire the session. Treat
+`tls.closed` from cleanup as confirmation that the ticket is gone. A failed
+or cancelled `Tls.CloseAsync` reports
 `sessionRetired`; use that field to decide whether cleanup still owns it.
 Mutual TLS reports the verified peer SHA-256 fingerprint for the application's
 allowlist.

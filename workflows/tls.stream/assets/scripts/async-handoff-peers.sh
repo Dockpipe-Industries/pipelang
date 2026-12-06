@@ -30,12 +30,20 @@ fi
 "$application" 0 "${cancel[@]}" > async-server.stdout 2> async-server.stderr &
 server=$!
 port=''
-until [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; do
+while true; do
+    read -r port < async-server.stdout || true
+    if [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        break
+    fi
     if ! kill -0 "$server" 2>/dev/null; then
+        # The cancellation case can finish between the read and process check.
+        read -r port < async-server.stdout || true
+        if [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]]; then
+            break
+        fi
         cat async-server.stderr >&2
         exit 1
     fi
-    read -r port < async-server.stdout || true
     sleep 0.02
 done
 test "$port" -le 65535

@@ -1,0 +1,88 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Analyzer;
+import PipeLang.Processes;
+import NativeProof.AnalyzerWorker;
+
+public Class Probe {
+    private static bool CleanupFinished(ManagedProcessResult stopped) {
+        return stopped.outcome == ManagedProcessOutcome.Stopped || stopped.outcome == ManagedProcessOutcome.ReapDeferred;
+    }
+
+    public static Result<void,string> EarlyReturn(string tool, string directory, bool leave) {
+        var child = Process.Start(tool, [], directory, [], 4096, CancellationToken.None); // expect missing stop
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("launch failed");
+        if (leave)
+            return Result<void,string>.Success(); // uncovered return
+
+        var stopped = Process.Stop(child.handle, 100, 500);
+        if (stopped.outcome == ManagedProcessOutcome.Stopped)
+            return Result<void,string>.Success();
+        return Result<void,string>.Failure("cleanup incomplete");
+    }
+
+    public static Result<void,string> IgnoredOutcome(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 4096, CancellationToken.None);
+        if (child.outcome == ManagedProcessOutcome.Started) {
+            var ignored = Process.Stop(child.handle, 100, 500); // expect unchecked stop
+            bool discarded = ignored.outcome == ManagedProcessOutcome.Stopped;
+        }
+        return Result<void,string>.Success();
+    }
+
+    public static Result<void,string> Propagate(string tool, string directory, string path) {
+        var child = Process.Start(tool, [], directory, [], 4096, CancellationToken.None); // expect missing stop
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("launch failed");
+
+        var bytes = try File.ReadBytes(path, 16, CancellationToken.None); // uncovered propagation
+        var stopped = Process.Stop(child.handle, 100, 500);
+        if (stopped.outcome != ManagedProcessOutcome.Stopped)
+            return Result<void,string>.Failure("cleanup incomplete");
+        return Result<void,string>.Success();
+    }
+
+    public static Result<void,string> Loop(string tool, string directory, bool wait) {
+        for (int iteration = 0; iteration < 2; iteration = iteration + 1) {
+            var child = Process.Start(tool, [], directory, [], 4096, CancellationToken.None);
+            if (child.outcome != ManagedProcessOutcome.Started)
+                continue;
+
+            var stopped = child;
+            try {
+                if (wait)
+                    continue;
+            } finally {
+                stopped = Process.Stop(child.handle, 0, 500);
+                if (!CleanupFinished(stopped))
+                    throw Error("cleanup incomplete");
+            }
+        }
+        return Result<void,string>.Success();
+    }
+
+    public static Result<void,string> Covered(string tool, string directory, string path, CancellationToken token) {
+        var child = Process.Start(tool, [], directory, [], 4096, token);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return Result<void,string>.Failure("no handle acquired");
+
+        int handle = child.handle;
+        var stopped = child;
+        try {
+            var ready = Process.ReadReady(handle, 4096, 500, token);
+            if (ready.outcome == ManagedProcessOutcome.Cancelled)
+                return Result<void,string>.Cancelled("readiness cancelled");
+            var bytes = try File.ReadBytes(path, 16, token);
+            if (bytes.Length == 0)
+                throw Error("empty input");
+        } finally {
+            stopped = Process.Stop(handle, 100, 500);
+            if (stopped.outcome == ManagedProcessOutcome.Failed)
+                stopped = Process.Stop(handle, 0, 500);
+            bool cleaned = CleanupFinished(stopped);
+            if (!cleaned)
+                throw Error("cleanup failed");
+        }
+        return Result<void,string>.Success();
+    }
+}

@@ -13,8 +13,8 @@ The supported native entrypoints are:
 - `pipelang-model-viewc`: typed model/view bindings and resolved authored styles.
 - `pipelang-native-cpp`: the active `pipelang.cpp.float64-calls.v1` scalar frontend,
   using an explicitly selected, checksum-pinned native emitter.
-- `pipelang-sdk-tool`: manifest verification, bindings, execution audits and
-  deterministic SDK packaging/extraction.
+- `pipelang-sdk-tool`: manifest verification, bindings, execution audits,
+  deterministic SDK packaging/extraction, and [PipeLang source analysis](docs/concepts/static-analysis.md).
 
 Unused historical profiles, Go APIs, stream/research frontends and old Python
 orchestration have been retired. Their existence does not imply native support.

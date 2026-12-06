@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.AnalyzerPredicates;
+
+public Class Flags {
+    public bool enabled = true;
+
+    public static bool Read(Flags flags) {
+        return flags.enabled;
+    }
+}

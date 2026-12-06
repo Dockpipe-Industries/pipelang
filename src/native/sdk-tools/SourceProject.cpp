@@ -142,7 +142,9 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
     std::vector<IndexedSource> sources;
     for (const auto& path : result.dependencies_) {
         const auto relative = path.lexically_relative(directory).generic_string();
-        sources.push_back({path, sourceLibraries.empty() ? relative : "project/" + relative, {}, {}});
+        const auto identity = sourceLibraries.empty() ? relative : "project/" + relative;
+        sources.push_back({path, identity, {}, {}});
+        result.authoredSources_.emplace(identity, AuthoredProjectSource{path});
     }
     if (!sourceLibraries.empty()) {
         const auto referenceBytes = metadata(sourceLibraries, indexedBytes);
@@ -246,7 +248,9 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
             for (const auto& path : paths) {
                 const auto relative = path.lexically_relative(libraryDirectory).generic_string();
                 require(pinnedSources.contains(relative), "source library discovered unpinned source: " + relative);
-                sources.push_back({path, "libraries/" + name + "/" + relative, name, pinnedSources.at(relative)});
+                const auto identity = "libraries/" + name + "/" + relative;
+                sources.push_back({path, identity, name, pinnedSources.at(relative)});
+                result.authoredSources_.emplace(identity, AuthoredProjectSource{path, true});
                 result.dependencies_.push_back(path);
             }
             result.libraries_.push_back({{"name", name}, {"version", descriptor.at("version")}, {"root", root.generic_string()},
@@ -380,6 +384,10 @@ const std::string& SourceProject::entryModule() const {
 
 const std::vector<models::ModuleSource>& SourceProject::modules() const {
     return modules_;
+}
+
+const std::map<std::string, AuthoredProjectSource>& SourceProject::authoredSources() const {
+    return authoredSources_;
 }
 
 Json SourceProject::request(const std::string& nameSpace) const {

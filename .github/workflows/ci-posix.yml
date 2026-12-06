@@ -17,6 +17,11 @@ on:
       json-shadow:
         type: boolean
         default: false
+    outputs:
+      archive-id:
+        value: ${{ jobs.build.outputs.archive-id }}
+      archive-sha256:
+        value: ${{ jobs.build.outputs.archive-sha256 }}
 permissions:
   contents: read
 defaults:
@@ -84,6 +89,16 @@ jobs:
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - name: Qualify native PipeLang analysis
+        if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
+        env:
+          PIPELANG_ANALYZER_PROOF: ${{ runner.temp }}/pipelang-analyzer
+        run: |
+          export PIPELANG_ANALYZER_SDK="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
+          export PIPELANG_NATIVE_RUNNER="$PIPELANG_ANALYZER_SDK/bin/pipelang-contained"
+          PIPELANG_NATIVE_RUNNER_SHA256=$(sha256sum "$PIPELANG_NATIVE_RUNNER" | cut -d ' ' -f 1)
+          export PIPELANG_NATIVE_RUNNER_SHA256
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/analyzer.config.yml
       - name: Report native build and test timings
         env:
           PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native

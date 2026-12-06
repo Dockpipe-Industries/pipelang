@@ -200,6 +200,18 @@ done
 grep -F 'blocking Tcp calls are forbidden in async methods' "$proof/units/reject-RejectSynchronousAccept.output"
 grep -F 'blocking Native.Call is forbidden in async, lock and finally call closures' "$proof/units/reject-RejectSynchronousWait.output"
 
+typed_project="$proof/RejectTypedAsyncHost"
+mkdir -p "$typed_project/src"
+cp "$assets/handoff/RejectTypedAsyncHost.pipe" "$typed_project/src/Entry.pipe"
+if unit reject-typed-async-host "$runtime/pipelang-objectc" \
+    --project-root "$typed_project" --project-entry Entry.pipe \
+    --entry NativeProof.TlsHandoff.RejectTypedAsyncHost.Run --host-symbol reject_typed_async_host \
+    --target linux-x64 --llc "$PIPELANG_TLS_LLC" --output "$proof/rejected.o"; then
+    echo 'A typed async method compiled as a native hosted root' >&2
+    exit 1
+fi
+grep -F 'native async entrypoints require string Result errors' "$proof/units/reject-typed-async-host.output"
+
 compile compile "$proof/project" NativeProof.TlsHandoff.Entry.Run "$proof/peers" "$dependency"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"
 unit over-limit /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" over

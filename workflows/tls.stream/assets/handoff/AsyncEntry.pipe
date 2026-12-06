@@ -135,6 +135,12 @@ public Class AsyncEntry {
                     throw Error("TLS did not enforce I/O bounds");
 
                 if (mode == "read-timeout" || mode == "read-cancel") {
+                    if (mode == "read-cancel") {
+                        var reading = Native.CallNonblocking("tls_witness_listening",
+                            NativePacket(1, ByteBuffer.Empty()), 0, token);
+                        if (!reading.IsSuccess)
+                            throw Error("failed to report read phase");
+                    }
                     var stalled = await Tls.ReadAsync(session, 1, token);
                     if ((mode == "read-timeout" && (!stalled.IsFailure || stalled.Error.code != "tls.timed_out")) ||
                         (mode == "read-cancel" && (!stalled.IsCancelled || stalled.Error.code != "tls.cancelled")))

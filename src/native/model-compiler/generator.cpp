@@ -1205,12 +1205,6 @@ private:
             for (const auto& method : declaration.methods) {
                 if (!objectClass(declaration) && !declaration.sourceInterface && !method.staticMethod)
                     continue;
-                if (method.asynchronous && method.result.arguments[0].arguments[1].name != "string") {
-                    Diagnostic diagnostic("typed async errors require the ordinary native backend", method.offset);
-                    diagnostic.path = declaration.originPath;
-                    diagnostic.module = declaration.module;
-                    throw diagnostic;
-                }
                 line(objectTemplatePrefix() + objectInline() + objectReturn(declaration, method) + " " + objectFunction(method.identity) +
                      "(" + objectParameters(declaration, method) + ");");
                 if (method.constructor)

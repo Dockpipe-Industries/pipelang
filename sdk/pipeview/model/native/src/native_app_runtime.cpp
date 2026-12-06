@@ -856,18 +856,22 @@ model::Coroutine<model::Result<void>> runNative(
                 if (call.resultWords > active.function.childResultWords)
                     throw ExecutionFailure("native I/O result exceeds the caller's payload storage");
 
-                auto operation = scope.host<InvocationResult>(
-                    [run = std::move(call.run), token = call.cancellation] {
-                        run(token);
-                        return InvocationResult::Success();
-                    }, call.cancellation);
-                operation.countSuspensions(waits);
-                const auto suspended = operation.suspensionState();
                 preparePublication();
                 active.runtime.segment.commit();
-                auto completed = co_await std::move(operation);
-                if (*suspended)
-                    budget.reset();
+                auto completed = InvocationResult::Cancelled("native I/O cancelled");
+                if (!call.cancellation.is_cancelled()) {
+                    auto operation = scope.host<InvocationResult>(
+                        [run = std::move(call.run), token = call.cancellation] {
+                            run(token);
+                            return InvocationResult::Success();
+                        }, call.cancellation);
+                    operation.countSuspensions(waits);
+                    const auto suspended = operation.suspensionState();
+                    completed = co_await std::move(operation);
+                    if (*suspended)
+                        budget.reset();
+                }
+                preparePublication();
                 call.publish(active.runtime, completed, active.childStorage());
                 active.programCounter = step.resumeBlock;
                 continue;

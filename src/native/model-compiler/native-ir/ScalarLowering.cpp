@@ -752,6 +752,8 @@ public:
             throw Diagnostic("native scalar entry must return int", method.offset);
         if (function_.continuation()) {
             const auto& result = method.asynchronous ? method.result.arguments.at(0) : method.result;
+            if (exported && method.asynchronous && result.arguments.at(1) != Type{"string", {}})
+                throw Diagnostic("native async entrypoints require string Result errors", method.offset);
             if (!function_.returnsVoid)
                 function_.result = layouts_.type(result, method.offset);
             if ((method.asynchronous || !adaptsResult) && function_.result != ScalarType::Result)

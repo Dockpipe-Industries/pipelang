@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TlsHandoff;
+
+public Record HostFault {
+    public int code;
+}
+
+public model Class RejectTypedAsyncHost {
+    public async Task<Result<int,HostFault>> Run() {
+        return Result<int,HostFault>.Failure(HostFault(1));
+    }
+}

@@ -28,6 +28,38 @@ public Class Entry {
             throw Error("TCP retained the transferred stream");
     }
 
+    private static void ExpectRetired(TlsSession session) {
+        var stale = Tls.Abort(session);
+        if (!stale.IsFailure || stale.Error.code != "tls.closed")
+            throw Error("TLS session survived retirement");
+    }
+
+    private static void VerifyClassical(TlsSession session, TcpResult transport, int deadline,
+                                            string peer, CancellationToken token) {
+        if (session.deadline != deadline || session.protocol != "TLSv1.3" ||
+            session.group != "X25519" || session.verifiedPeerSha256 + "\n" != peer)
+            throw Error("Compatible policy reported incorrect classical session details");
+        ExpectConsumed(transport);
+        var closed = Tls.Close(session, token);
+        if (!closed.IsSuccess)
+            throw Error("classical session close failed " + closed.Error.code);
+        ExpectRetired(session);
+    }
+
+    private static void ReceiveProbe(TlsSession session, CancellationToken token) {
+        var expected = Pattern().Slice(0, 4);
+        var received = ByteBuffer.Empty();
+        while (received.Length < expected.Length) {
+            int remaining = expected.Length - received.Length;
+            var read = Tls.Read(session, remaining, token);
+            if (!read.IsSuccess || read.Value.Length == 0 || read.Value.Length > remaining)
+                throw Error("invalid bounded TLS read progress");
+            received.Append(read.Value);
+        }
+        if (received != expected)
+            throw Error("TLS altered binary read bytes");
+    }
+
     private static void SendPrefix(TlsSession session, int total, CancellationToken token) {
         var pattern = Pattern();
         int sent = 0;
@@ -60,6 +92,20 @@ public Class Entry {
             throw Error("TLS session survived its close");
     }
 
+    private static void VerifyDigestAdmission(TlsSession session, int limit, CancellationToken token) {
+        var owners = Native.Call("tls_witness_digest_owners", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (!owners.IsSuccess)
+            throw Error("failed to exhaust the Rustls digest owner pool");
+        var refused = Tls.DigestToLimit(session, limit, token);
+        var released = Native.Call("tls_witness_digest_owners",
+            NativePacket(owners.Value.scalar, ByteBuffer.Empty()), 0, token);
+        if (!released.IsSuccess)
+            throw Error("failed to release the digest owner pool fixture");
+        if (!refused.IsFailure || refused.Error.code != "tls.digest_unavailable" ||
+            refused.Error.bytesWritten != 0)
+            throw Error("expected Rustls digest admission to refuse without consuming bytes");
+    }
+
     private static Result<void,string> Receive(TlsSession session, int limit, bool excess, bool cancel, CancellationToken token) {
         var expectedDigest = ByteBuffer.Empty();
         if (!excess && !cancel)
@@ -69,11 +115,15 @@ public Class Entry {
         if (cancel) {
             if (!transfer.IsCancelled || transfer.Error.bytesWritten != 32768)
                 throw Error("TLS did not cancel after the expected downstream prefix");
+            // The launcher cancels the explicit body token. Abort uses
+            // CancellationToken.None and the invocation remains active for this check.
+            ExpectRetired(session);
             return Result<void,string>.Success();
         }
         if (excess) {
             if (!transfer.IsFailure || transfer.Error.code != "tls.input_limit" || transfer.Error.bytesWritten != limit)
                 throw Error("unexpected over-limit outcome from the bounded TLS transfer");
+            ExpectRetired(session);
             return Result<void,string>.Success();
         }
         if (!transfer.IsSuccess || transfer.Value.bytesWritten != limit || transfer.Value.sha256 != expectedDigest)
@@ -82,6 +132,7 @@ public Class Entry {
         var released = Tls.Abort(session);
         if (!released.IsSuccess)
             throw Error("failed to release the receiving TLS owner");
+        ExpectRetired(session);
         return Result<void,string>.Success();
     }
 
@@ -189,10 +240,14 @@ public Class Entry {
         int limit = 10485760;
         var mode = try File.ReadBytes("mode", 24, token);
         string scenario = mode.DecodeUtf8();
-        bool serverOnly = scenario == "server-only";
+        bool compatible = scenario == "classical-compatible";
+        bool requireHybrid = scenario == "classical-required";
+        bool serverOnly = scenario == "server-only" || scenario == "server-only-wrong-ip";
+        bool probe = scenario == "exact";
         bool excess = scenario == "over";
         bool cancel = scenario == "cancel";
-        bool rejectedServer = scenario == "wrong-ip" || scenario == "untrusted-server";
+        bool rejectedServer = scenario == "wrong-ip" || scenario == "untrusted-server" ||
+            scenario == "server-only-wrong-ip";
         bool rejectedClient = scenario == "missing-client" || scenario == "untrusted-client";
         bool stall = scenario == "stall";
         bool ownership = scenario == "ownership";
@@ -211,14 +266,14 @@ public Class Entry {
             }
             var certificate = ByteBuffer.Empty();
             var key = ByteBuffer.Empty();
-            if (scenario != "missing-client" && !serverOnly) {
+            if (scenario != "missing-client" && !serverOnly && !compatible && !requireHybrid) {
                 certificate = try File.ReadBytes(certificateFile, 262144, token);
                 key = try File.ReadBytes(keyFile, 262144, token);
             }
             if (scenario == "untrusted-server")
                 trust = try File.ReadBytes("untrusted.pem", 262144, token);
             string ip = "127.0.0.1";
-            if (scenario == "wrong-ip")
+            if (scenario == "wrong-ip" || scenario == "server-only-wrong-ip")
                 ip = "127.0.0.2";
 
             var fingerprint = try File.ReadBytes("server.sha256", 65, token);
@@ -241,9 +296,20 @@ public Class Entry {
                 return Result<int,string>.Success(0);
             }
 
-            var opening = Tls.Connect(connected.handle, ip, credentials,
-                                      TlsKeyExchange.RequireX25519MLKEM768, token);
-            if (cancelUpgrade) {
+            var policy = TlsKeyExchange.RequireX25519MLKEM768;
+            if (compatible)
+                policy = TlsKeyExchange.Compatible;
+            var opening = Tls.Connect(connected.handle, ip, credentials, policy, token);
+            if (compatible) {
+                if (!opening.IsSuccess)
+                    throw Error("Compatible policy refused a classical server " + opening.Error.code);
+                VerifyClassical(opening.Value, connected, deadline, fingerprint.DecodeUtf8(), token);
+            } else if (requireHybrid) {
+                if (!opening.IsFailure || !opening.Error.tcpTicketConsumed ||
+                    (opening.Error.code != "tls.no_shared_group" && opening.Error.code != "tls.handshake_failed"))
+                    throw Error("required hybrid policy did not reject a classical server");
+                ExpectConsumed(connected);
+            } else if (cancelUpgrade) {
                 if (!opening.IsCancelled || opening.Error.code != "tls.cancelled" || !opening.Error.tcpTicketConsumed)
                     throw Error("cancelled handshake failed to report the consumed TCP ticket");
                 ExpectConsumed(connected);
@@ -268,8 +334,13 @@ public Class Entry {
                     VerifyCompletedProgress(opening.Value, token);
                 else if (lateClose)
                     VerifyCloseRetirement(opening.Value, token);
-                else
+                else {
+                    if (probe)
+                        ReceiveProbe(opening.Value, token);
+                    if (scenario == "digest-admission")
+                        VerifyDigestAdmission(opening.Value, limit, token);
                     try Receive(opening.Value, limit, excess, cancel, token);
+                }
             }
             if (Tcp.OpenCount().count != 0)
                 throw Error("transferred client stream stayed in the TCP table");
@@ -293,13 +364,32 @@ public Class Entry {
                     VerifyAcceptOwnership(accepted, token);
                 } else if (stall || cancelUpgrade || cancelReply) {
                     Stall(accepted, deadline, token);
+                } else if (compatible || requireHybrid) {
+                    var policy = TlsKeyExchange.Compatible;
+                    if (requireHybrid)
+                        policy = TlsKeyExchange.RequireX25519MLKEM768;
+                    var opening = Tls.AcceptServerOnly(accepted.handle, certificate, key, policy, token);
+                    if (requireHybrid) {
+                        ExpectUpgradeFailure(opening, "tls.no_shared_group", true);
+                        ExpectConsumed(accepted);
+                    } else {
+                        if (!opening.IsSuccess)
+                            throw Error("Compatible policy refused a classical peer " + opening.Error.code);
+                        VerifyClassical(opening.Value, accepted, deadline, "\n", token);
+                    }
                 } else if (serverOnly) {
                     var opening = Tls.AcceptServerOnly(accepted.handle, certificate, key,
                         TlsKeyExchange.RequireX25519MLKEM768, token);
-                    if (!opening.IsSuccess)
-                        throw Error("server-only TLS accept failed " + opening.Error.code);
-                    Verify(opening.Value, accepted, deadline, "\n");
-                    Send(opening.Value, limit, false, false, token);
+                    if (rejectedServer) {
+                        if (!opening.IsFailure || !opening.Error.tcpTicketConsumed)
+                            throw Error("server-only handshake survived an IP rejection");
+                        ExpectConsumed(accepted);
+                    } else {
+                        if (!opening.IsSuccess)
+                            throw Error("server-only TLS accept failed " + opening.Error.code);
+                        Verify(opening.Value, accepted, deadline, "\n");
+                        Send(opening.Value, limit, false, false, token);
+                    }
                 } else {
                     var opening = Tls.Accept(accepted.handle, TlsCredentials(trust, certificate, key),
                                              TlsKeyExchange.RequireX25519MLKEM768, token);
@@ -312,6 +402,8 @@ public Class Entry {
                         if (!opening.IsSuccess)
                             throw Error("TLS accept failed " + opening.Error.code);
                         Verify(opening.Value, accepted, deadline, fingerprint.DecodeUtf8());
+                        if (probe)
+                            SendPrefix(opening.Value, 4, token);
                         int offered = limit;
                         if (excess)
                             offered = offered + 1;

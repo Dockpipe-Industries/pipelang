@@ -8,13 +8,14 @@ set -euo pipefail
 : "${PIPELANG_RUSTLS_ARCHIVE:?Select the pinned upstream source archive}"
 : "${PIPELANG_TLS_PROOF:?Select a fresh absolute proof path}"
 runner="$PIPELANG_TLS_SDK_PREFIX/bin/pipelang-contained"
-expected=19d55b36acc5796f86b44d2ee6e965991663d844c8468d86d20fab33e2272173
+expected="${PIPELANG_TLS_RUNNER_SHA256:-19d55b36acc5796f86b44d2ee6e965991663d844c8468d86d20fab33e2272173}"
 [[ "$(sha256sum "$runner" | cut -d' ' -f1)" == "$expected" ]]
 [[ "$PIPELANG_TLS_PROOF" == /* ]]
 if [[ "${1:-}" != --inside ]]; then
     mkdir "$PIPELANG_TLS_PROOF"
     exec "$runner" job --output "$PIPELANG_TLS_PROOF/job" --estate "$PIPELANG_TLS_PROOF" --timeout 600 -- \
         /usr/bin/env PIPELANG_TLS_SDK_PREFIX="$PIPELANG_TLS_SDK_PREFIX" \
+        PIPELANG_TLS_RUNNER_SHA256="$expected" \
         PIPELANG_NATIVE_RESOLVER_PREFIX="$PIPELANG_NATIVE_RESOLVER_PREFIX" \
         PIPELANG_NATIVE_TOOLCHAIN="$PIPELANG_NATIVE_TOOLCHAIN" PIPELANG_NATIVE_TOOLCHAIN_SHA256="$PIPELANG_NATIVE_TOOLCHAIN_SHA256" \
         PIPELANG_NATIVE_CACHE="$PIPELANG_NATIVE_CACHE" PIPELANG_RUSTLS_ARCHIVE="$PIPELANG_RUSTLS_ARCHIVE" PIPELANG_TLS_PROOF="$PIPELANG_TLS_PROOF" \

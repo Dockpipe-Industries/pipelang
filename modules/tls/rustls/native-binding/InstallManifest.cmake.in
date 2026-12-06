@@ -1,0 +1,79 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set(directory "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@dependency_destination@")
+string(RANDOM LENGTH 24 ALPHABET 0123456789abcdef nonce)
+set(stage "${directory}/.install-${nonce}")
+file(MAKE_DIRECTORY "${stage}")
+
+function(fail_install message)
+    file(REMOVE_RECURSE "${stage}")
+    message(FATAL_ERROR "${message}")
+endfunction()
+
+function(stage_archive source stem expected)
+    set(staged "${stage}/${stem}.a")
+    file(COPY_FILE "${source}" "${staged}" RESULT copied)
+    if(NOT copied STREQUAL "0")
+        fail_install("Cannot stage ${source}: ${copied}")
+    endif()
+    file(SHA256 "${staged}" digest)
+    if(NOT expected STREQUAL "" AND NOT digest STREQUAL expected)
+        fail_install("The staged archive changed after configuration: ${source}")
+    endif()
+    set(${stem}_name "${stem}-${digest}.a" PARENT_SCOPE)
+    set(${stem}_digest "${digest}" PARENT_SCOPE)
+endfunction()
+
+stage_archive("$<TARGET_FILE:pipelang_tls_rustls_native>" binding "")
+stage_archive("$<TARGET_FILE:PipeLang::ByteStreams>" streams "")
+stage_archive("@rustls_archive@" rustls "@PIPELANG_TLS_RUSTLS_ARCHIVE_SHA256@")
+stage_archive("@crypto_archive@" crypto "@PIPELANG_TLS_CRYPTO_ARCHIVE_SHA256@")
+
+function(publish_file staged destination digest)
+    file(RENAME "${staged}" "${destination}" RESULT published NO_REPLACE)
+    if(published STREQUAL "NO_REPLACE")
+        if(IS_SYMLINK "${destination}" OR IS_DIRECTORY "${destination}")
+            fail_install("The installed artifact is not a regular file: ${destination}")
+        endif()
+        file(SHA256 "${destination}" existing)
+        if(NOT existing STREQUAL digest)
+            fail_install("Unexpected content in installed artifact: ${destination}")
+        endif()
+    elseif(NOT published STREQUAL "0")
+        fail_install("Cannot install ${destination}: ${published}")
+    endif()
+endfunction()
+
+# Concurrent installers can reuse identical archives.
+foreach(stem IN ITEMS binding streams rustls crypto)
+    publish_file("${stage}/${stem}.a" "${directory}/${${stem}_name}" "${${stem}_digest}")
+endforeach()
+
+string(CONFIGURE [=[
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "linux-x64",
+  "nonblocking_operations": ["tls_abort"],
+  "archives": [
+    {
+      "path": "${binding_name}",
+      "sha256": "${binding_digest}",
+      "operations": ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]
+    },
+    {"path": "${streams_name}", "sha256": "${streams_digest}", "operations": []},
+    {"path": "${rustls_name}", "sha256": "${rustls_digest}", "operations": []},
+    {"path": "${crypto_name}", "sha256": "${crypto_digest}", "operations": []}
+  ]
+}
+]=] manifest)
+file(WRITE "${stage}/pinned.json" "${manifest}")
+file(SHA256 "${stage}/pinned.json" manifest_digest)
+set(manifest_name "native-${manifest_digest}.json")
+publish_file("${stage}/pinned.json" "${directory}/${manifest_name}" "${manifest_digest}")
+
+file(WRITE "${stage}/native.json" "${manifest}")
+file(RENAME "${stage}/native.json" "${directory}/native.json" RESULT published)
+if(NOT published STREQUAL "0")
+    fail_install("Cannot install native.json: ${published}")
+endif()
+file(REMOVE_RECURSE "${stage}")
+message(STATUS "Pinned Rustls dependency manifest: ${directory}/${manifest_name}")

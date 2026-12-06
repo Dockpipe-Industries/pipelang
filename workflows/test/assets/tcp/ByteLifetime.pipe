@@ -1,0 +1,91 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ByteLifetime;
+
+import PipeLang.Networking;
+
+public Class SavedBuffer {
+    private ByteBuffer bytes = ByteBuffer.Empty();
+
+    public void Save(ByteBuffer value) {
+        bytes = value;
+    }
+
+    public uint32 Read() {
+        return bytes.At(0);
+    }
+}
+
+public Class Entry {
+    private static ByteBuffer Slice(uint32 value) {
+        var bytes = ByteBuffer.Empty();
+        bytes.Add(0u);
+        bytes.Add(value);
+        return bytes.Slice(1, 1);
+    }
+
+    private static Array<ByteBuffer> SavedArray() {
+        return [Slice(5u)];
+    }
+
+    private static List<ByteBuffer> SavedList() {
+        var list = List<ByteBuffer>.Empty();
+        list.Add(Slice(6u));
+        return list;
+    }
+
+    private static Dictionary<int,ByteBuffer> SavedDictionary() {
+        var dictionary = Dictionary<int,ByteBuffer>.Empty();
+        dictionary.Add(0, Slice(7u));
+        return dictionary;
+    }
+
+    private static int TemporaryBuffer() {
+        return Slice(255u).Length;
+    }
+
+    public static async Task<Result<int,string>> Run(int scenario) {
+        var baseline = Tcp.OpenCount();
+        var deadline = Tcp.DeadlineAfter(1000);
+        var listener = Tcp.Listen(2130706433, 0, deadline.deadline, CancellationToken.None);
+        if (listener.outcome != TcpOutcome.Success)
+            throw Error("listen failed");
+
+        var frame = Slice(3u);
+        var receiver = new SavedBuffer();
+        receiver.Save(Slice(4u));
+        var array = SavedArray();
+        var list = SavedList();
+        var dictionary = SavedDictionary();
+        var timer = SemaphoreSlim.Create(0, 1);
+
+        try {
+            for (int index = 0; index < 5120; index = index + 1) {
+                if (TemporaryBuffer() != 1)
+                    throw Error("temporary buffer was altered");
+                if (index % 32 == 31) {
+                    var awakened = await timer.WaitAsync(1, CancellationToken.None);
+                    if (awakened)
+                        throw Error("unexpected signal");
+                }
+            }
+
+            if (Tcp.OpenCount().count != baseline.count + 1)
+                throw Error("the listener was lost during byte reclamation");
+
+            var shortDeadline = Tcp.DeadlineAfter(20);
+            var next = await Tcp.AcceptAsync(listener.handle, shortDeadline.deadline, CancellationToken.None);
+            if (next.outcome != TcpOutcome.TimedOut)
+                throw Error("the same listener could no longer accept");
+        } finally {
+            var closed = Tcp.Close(listener.handle);
+            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0 ||
+                Tcp.OpenCount().count != baseline.count)
+                throw Error("listener cleanup failed");
+            if (frame.At(0) != 3u || receiver.Read() != 4u || array.At(0).At(0) != 5u ||
+                list.At(0).At(0) != 6u || dictionary.At(0).At(0) != 7u)
+                throw Error("an escaped byte view was lost during reclamation");
+        }
+
+        return Result<int,string>.Success(0);
+    }
+}

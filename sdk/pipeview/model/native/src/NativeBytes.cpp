@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstring>
+#include <limits>
 
 namespace pipelang::native_app_v19 {
 
@@ -27,14 +29,14 @@ std::span<std::uint8_t> NativeBytes::Input::prepare(std::size_t size)
     model::byte_buffer::admitAppend(0, size);
     auto& block = owner_.allocateBlock(size);
     block.resize(size);
-    view_ = {owner_.blocks_.size(), 0, size};
+    view_ = {owner_.lastBlock_, 0, size};
     return block;
 }
 
 ByteView NativeBytes::Input::commit(std::size_t size) noexcept
 {
     assert(view_.block != 0 && size <= view_.size);
-    owner_.blocks_[view_.block - 1].resize(size);
+    owner_.blocks_.find(view_.block)->second.bytes.resize(size);
     view_.size = size;
     committed_ = true;
     return view_;
@@ -60,9 +62,10 @@ std::span<const std::uint8_t> NativeBytes::view(ByteView value) const
             throw model::ExecutionFailure("invalid native byte buffer borrow");
         return {reinterpret_cast<const std::uint8_t*>(value.offset), static_cast<std::size_t>(value.size)};
     }
-    if (value.block > blocks_.size())
+    const auto allocation = blocks_.find(value.block);
+    if (allocation == blocks_.end())
         throw model::ExecutionFailure("invalid native byte buffer handle");
-    const auto& block = blocks_[value.block - 1];
+    const auto& block = allocation->second.bytes;
     if (value.offset > block.size() || value.size > block.size() - value.offset)
         throw model::ExecutionFailure("invalid native byte buffer range");
     return std::span(block).subspan(value.offset, value.size);
@@ -95,9 +98,53 @@ ByteView NativeBytes::slice(ByteView source, std::int64_t start, std::int64_t co
 
 void NativeBytes::restore(std::size_t checkpoint) noexcept
 {
-    while (blocks_.size() > checkpoint) {
-        bytes_ -= blocks_.back().capacity();
-        blocks_.pop_back();
+    auto first = blocks_.upper_bound(checkpoint);
+    while (first != blocks_.end()) {
+        bytes_ -= first->second.bytes.capacity();
+        first = blocks_.erase(first);
+    }
+}
+
+bool NativeBytes::needsCollection() const noexcept
+{
+    return blocks_.size() >= model::maximumListElements / 2 || bytes_ >= maximumBytes / 2;
+}
+
+void NativeBytes::mark(std::uint64_t word) noexcept
+{
+    if (word >= firstBlock && word <= lastBlock_) {
+        const auto block = blocks_.find(word);
+        if (block != blocks_.end())
+            block->second.marked = true;
+    }
+}
+
+void NativeBytes::mark(std::span<const std::uint64_t> words) noexcept
+{
+    for (const auto word : words)
+        mark(word);
+}
+
+void NativeBytes::mark(std::span<const std::byte> words) noexcept
+{
+    while (words.size() >= sizeof(std::uint64_t)) {
+        std::uint64_t word;
+        std::memcpy(&word, words.data(), sizeof(word));
+        mark(word);
+        words = words.subspan(sizeof(word));
+    }
+}
+
+void NativeBytes::reclaim() noexcept
+{
+    for (auto block = blocks_.begin(); block != blocks_.end();) {
+        if (block->second.marked) {
+            block->second.marked = false;
+            ++block;
+        } else {
+            bytes_ -= block->second.bytes.capacity();
+            block = blocks_.erase(block);
+        }
     }
 }
 
@@ -145,11 +192,11 @@ ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> su
 
     // A constructor may grow a previously allocated prefix only in a new block.
     // Its savepoint can then release the entire growth on failure.
-    if (receiver.block > protectedBlocks && receiver.offset == 0 &&
-        prefix.size() == blocks_[receiver.block - 1].size()) {
+    const auto allocation = receiver.block > protectedBlocks ? blocks_.find(receiver.block) : blocks_.end();
+    if (allocation != blocks_.end() && receiver.offset == 0 && prefix.size() == allocation->second.bytes.size()) {
         // Older views keep their lengths. A self-append recomputes the
         // source address after growing storage, then copies from the prefix.
-        auto& block = blocks_[receiver.block - 1];
+        auto& block = allocation->second.bytes;
         reserve(block, size);
         if (alias.block == receiver.block)
             suffix = std::span<const std::uint8_t>(block).subspan(alias.offset, alias.size);
@@ -162,7 +209,7 @@ ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> su
     auto& block = allocateBlock(size);
     block.insert(block.end(), prefix.begin(), prefix.end());
     block.insert(block.end(), suffix.begin(), suffix.end());
-    return {blocks_.size(), 0, size};
+    return {lastBlock_, 0, size};
 }
 
 NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
@@ -174,9 +221,13 @@ NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
     block.reserve(size);
     const auto capacity = block.capacity();
     admit(capacity);
-    blocks_.push_back(std::move(block));
+    if (lastBlock_ == std::numeric_limits<std::uint64_t>::max())
+        throw model::EvaluationLimitFailure("native byte buffer identities exhausted");
+    const auto identity = lastBlock_ == 0 ? firstBlock : lastBlock_ + 1;
+    auto inserted = blocks_.emplace(identity, Allocation{std::move(block)});
+    lastBlock_ = identity;
     bytes_ += capacity;
-    return blocks_.back();
+    return inserted.first->second.bytes;
 }
 
 }

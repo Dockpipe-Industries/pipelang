@@ -23,6 +23,8 @@ public:
         std::size_t versions;
     };
 
+    std::span<const std::uint64_t> packedWords() const noexcept { return values_; }
+
     Checkpoint checkpoint() const noexcept
     {
         return {nodes_.size(), values_.size(), versions_.size()};

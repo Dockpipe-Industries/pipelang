@@ -177,7 +177,7 @@ struct ByteCall {
 };
 
 struct NativeDependencyCall {
-    Register result;
+    std::optional<Register> result;
     NativeType resultType;
     std::string operation;
     Operand request;
@@ -227,7 +227,7 @@ struct ProcessCall {
 };
 
 struct TcpCall {
-    Register result;
+    std::optional<Register> result;
     NativeType resultType;
     native_app_v19::TcpOperation operation;
     std::array<std::optional<Operand>, 6> slots;

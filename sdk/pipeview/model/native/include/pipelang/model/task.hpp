@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <chrono>
 #include <coroutine>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -442,6 +443,11 @@ public:
                 auto result = result_;
                 auto cancellation = cancellation_;
                 auto function = std::move(function_);
+                std::function<void()> cancelPending;
+                if (cancelWhileQueued_) {
+                    auto cancelled = std::make_shared<T>(T::Cancelled("operation cancelled"));
+                    cancelPending = [result, cancelled] { *result = std::move(*cancelled); };
+                }
                 scope_.submit([result, cancellation, function = std::move(function)]() mutable {
                     if (cancellation.is_cancelled()) {
                         *result = T::Cancelled("operation cancelled");
@@ -464,10 +470,13 @@ public:
                             return;
                     }
                     scope->resume(continuation, group, permit, execution);
-                }, execution_, cleanupPhase_);
+                }, execution_, cleanupPhase_, std::move(cancelPending),
+                    cancelWhileQueued_ ? cancellation : CancellationToken{});
                 if (execution_)
                     ++execution_->waits;
                 *suspended_ = true;
+                if (suspensionCount_)
+                    ++*suspensionCount_;
                 return true;
             } catch (const std::exception& error) {
                 *result_ = T::Failure(safeErrorMessage(error));
@@ -481,6 +490,12 @@ public:
         }
         T await_resume() { return std::move(**result_); }
         std::shared_ptr<const bool> suspensionState() const { return suspended_; }
+        void countSuspensions(std::uint64_t& counter) noexcept { suspensionCount_ = &counter; }
+        void cancelWhileQueued() noexcept {
+            static_assert(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>,
+                "queued cancellation must publish its result without throwing");
+            cancelWhileQueued_ = true;
+        }
     private:
         TaskScope& scope_;
         std::function<T()> function_;
@@ -491,6 +506,8 @@ public:
         std::shared_ptr<const unsigned char> cleanupPhase_;
         std::shared_ptr<std::optional<T>> result_ = std::make_shared<std::optional<T>>();
         std::shared_ptr<bool> suspended_ = std::make_shared<bool>(false);
+        std::uint64_t* suspensionCount_ = nullptr;
+        bool cancelWhileQueued_ = false;
     };
     template<class T>
     HostAwaitable<T> host(std::function<T()> function, CancellationToken cancellation) {
@@ -596,6 +613,8 @@ private:
     struct Job {
         std::function<void()> execute;
         std::function<void()> complete;
+        std::function<void()> cancelPending;
+        CancellationToken cancellation;
     };
     void reap();
     // Native clients may deliberately suspend without registering a wakeup.
@@ -603,8 +622,8 @@ private:
     // Preserve the SDK's nonthrowing abandonment fallback for those dormant frames.
     void abandonDormant(const std::shared_ptr<TaskGroup>& group = {});
     void submit(std::function<void()> execute, std::function<void()> complete,
-        const std::shared_ptr<Execution>& execution,
-        const std::shared_ptr<const unsigned char>& cleanupPhase);
+        const std::shared_ptr<Execution>& execution, const std::shared_ptr<const unsigned char>& cleanupPhase,
+        std::function<void()> cancelPending, CancellationToken cancellation);
     void work();
     inline static thread_local TaskScope* resumingScope_ = nullptr;
     std::thread::id owner_;

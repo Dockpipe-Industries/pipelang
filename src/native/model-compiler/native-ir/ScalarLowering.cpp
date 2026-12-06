@@ -752,6 +752,8 @@ public:
             throw Diagnostic("native scalar entry must return int", method.offset);
         if (function_.continuation()) {
             const auto& result = method.asynchronous ? method.result.arguments.at(0) : method.result;
+            if (exported && method.asynchronous && result.arguments.at(1) != Type{"string", {}})
+                throw Diagnostic("native async entrypoints require string Result errors", method.offset);
             if (!function_.returnsVoid)
                 function_.result = layouts_.type(result, method.offset);
             if ((method.asynchronous || !adaptsResult) && function_.result != ScalarType::Result)
@@ -1551,34 +1553,9 @@ private:
             }
         }
         if (expression->resolution.starts_with("native_dependency_")) {
-            if (!function_.usesRuntime() || function_.construction())
-                throw Diagnostic("Native.Call requires an ordinary executable", expression->offset);
-
             const auto type = layouts_.type(expression->type, expression->offset);
-            const auto& resultFields = layouts_[type].fields;
-            const auto error = resultFields.at(1).type;
-            const auto packet = resultFields.at(2).type;
-            const std::array packetFields{
-                ValueField{"scalar", ScalarType::Integer}, ValueField{"bytes", ScalarType::ByteBuffer},
-            };
-            const std::array errorFields{
-                ValueField{"code", ScalarType::Integer}, ValueField{"enteredProvider", ScalarType::Boolean},
-            };
-            const auto matchesField = [](const auto& actual, const auto& expected) {
-                return actual.name == expected.name && actual.type.kind == expected.type.kind;
-            };
-            if (packet != ScalarType::Record || error != ScalarType::Record ||
-                !std::ranges::equal(layouts_[packet].fields, packetFields, matchesField) ||
-                !std::ranges::equal(layouts_[error].fields, errorFields, matchesField)) {
-                throw Diagnostic("Native.Call requires the installed NativePacket and NativeError layouts",
-                                 expression->offset);
-            }
-
-            const auto arguments = evaluateOperands(std::span(expression->children).subspan(2), bindings, block);
             const Register result{registers_++};
-            function_.blocks[block].instructions.push_back({expression->offset,
-                NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2],
-                    expression->resolution == "native_dependency_nonblocking"}});
+            lowerNativeDependency(expression, type, result, bindings, block);
             return {type, result};
         }
         if (expression->resolution.starts_with("json_service_")) {
@@ -1657,36 +1634,9 @@ private:
             return {type, result};
         }
         if (expression->resolution == "tcp_call" || expression->resolution == "tcp_wait") {
-            if (!function_.usesRuntime() || function_.construction())
-                throw Diagnostic("Tcp requires a native application invocation", expression->offset);
             const auto type = layouts_.type(expression->type, expression->offset);
-            const auto& layout = layouts_[type];
-            const std::array expectedFields{
-                ValueField{"outcome", ScalarType::Enum}, ValueField{"handle", ScalarType::Integer},
-                ValueField{"address", ScalarType::Integer}, ValueField{"port", ScalarType::Integer},
-                ValueField{"count", ScalarType::Integer}, ValueField{"deadline", ScalarType::Integer},
-                ValueField{"systemError", ScalarType::Integer}, ValueField{"cleanupError", ScalarType::Integer},
-                ValueField{"bytes", ScalarType::ByteBuffer},
-            };
-            const std::array<std::string_view, 12> outcomes{
-                "Success", "EndOfStream", "TimedOut", "Cancelled", "PeerReset", "ConnectionRefused",
-                "InvalidRequest", "InvalidHandle", "Busy", "Idle", "Failed", "Unsupported",
-            };
-            if (type != ScalarType::Record ||
-                !std::ranges::equal(layout.fields, expectedFields, [](const auto& actual, const auto& expected) {
-                    return actual.name == expected.name && actual.type.kind == expected.type.kind;
-                }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, outcomes)) {
-                throw Diagnostic("Tcp requires the installed TcpResult layout", expression->offset);
-            }
-
-            const auto& spec = *native_app_v19::findTcpCall(expression->children.front()->text);
-            const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
             const Register result{registers_++};
-            TcpCall call{result, type, spec.operation, {}};
-            std::size_t index = 0;
-            for (const auto slot : spec.arguments)
-                call.slots[static_cast<std::size_t>(slot)] = arguments[index++];
-            function_.blocks[block].instructions.push_back({expression->offset, std::move(call)});
+            lowerTcp(expression, type, result, bindings, block);
             return {type, result};
         }
         if (expression->resolution.starts_with("process_")) {
@@ -2132,18 +2082,90 @@ private:
         return {type, output};
     }
 
+    void lowerNativeDependency(const Expr& expression, NativeType type, std::optional<Register> result,
+                               const Bindings& bindings, std::size_t& block)
+    {
+        if (!function_.usesRuntime() || function_.construction())
+            throw Diagnostic("Native.Call requires an ordinary executable", expression->offset);
+
+        const auto& resultFields = layouts_[type].fields;
+        const auto error = resultFields.at(1).type;
+        const auto packet = resultFields.at(2).type;
+        const std::array packetFields{
+            ValueField{"scalar", ScalarType::Integer}, ValueField{"bytes", ScalarType::ByteBuffer},
+        };
+        const std::array errorFields{
+            ValueField{"code", ScalarType::Integer}, ValueField{"enteredProvider", ScalarType::Boolean},
+        };
+        const auto matchesField = [](const auto& actual, const auto& expected) {
+            return actual.name == expected.name && actual.type.kind == expected.type.kind;
+        };
+        if (packet != ScalarType::Record || error != ScalarType::Record ||
+            !std::ranges::equal(layouts_[packet].fields, packetFields, matchesField) ||
+            !std::ranges::equal(layouts_[error].fields, errorFields, matchesField)) {
+            throw Diagnostic("Native.Call requires the installed NativePacket and NativeError layouts",
+                             expression->offset);
+        }
+
+        const auto arguments = evaluateOperands(std::span(expression->children).subspan(2), bindings, block);
+        function_.blocks[block].instructions.push_back({expression->offset,
+            NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2],
+                expression->resolution == "native_dependency_nonblocking"}});
+    }
+
+    void lowerTcp(const Expr& expression, NativeType type, std::optional<Register> result,
+                  const Bindings& bindings, std::size_t& block)
+    {
+        if (!function_.usesRuntime() || function_.construction())
+            throw Diagnostic("Tcp requires a native application invocation", expression->offset);
+        const auto& layout = layouts_[type];
+        const std::array expectedFields{
+            ValueField{"outcome", ScalarType::Enum}, ValueField{"handle", ScalarType::Integer},
+            ValueField{"address", ScalarType::Integer}, ValueField{"port", ScalarType::Integer},
+            ValueField{"count", ScalarType::Integer}, ValueField{"deadline", ScalarType::Integer},
+            ValueField{"systemError", ScalarType::Integer}, ValueField{"cleanupError", ScalarType::Integer},
+            ValueField{"bytes", ScalarType::ByteBuffer},
+        };
+        const std::array<std::string_view, 12> outcomes{
+            "Success", "EndOfStream", "TimedOut", "Cancelled", "PeerReset", "ConnectionRefused",
+            "InvalidRequest", "InvalidHandle", "Busy", "Idle", "Failed", "Unsupported",
+        };
+        if (type != ScalarType::Record ||
+            !std::ranges::equal(layout.fields, expectedFields, [](const auto& actual, const auto& expected) {
+                return actual.name == expected.name && actual.type.kind == expected.type.kind;
+            }) || !std::ranges::equal(layouts_[layout.fields.front().type].enumerators, outcomes)) {
+            throw Diagnostic("Tcp requires the installed TcpResult layout", expression->offset);
+        }
+
+        std::string_view operation = expression->children.front()->text;
+        if (!result)
+            operation.remove_suffix(std::string_view("Async").size());
+        const auto& spec = *native_app_v19::findTcpCall(operation);
+        const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+        TcpCall call{result, type, spec.operation, {}};
+        std::size_t index = 0;
+        for (const auto slot : spec.arguments)
+            call.slots[static_cast<std::size_t>(slot)] = arguments[index++];
+        function_.blocks[block].instructions.push_back({expression->offset, std::move(call)});
+    }
+
+    Operand resumeExternalCall(NativeType type, std::size_t offset, std::size_t& block)
+    {
+        const auto resume = newBlock();
+        terminate(block, offset, AwaitHost{resume});
+        block = resume;
+        const Register output{registers_++};
+        function_.childResultWords = std::max(function_.childResultWords, valueWords(type, layouts_.view()));
+        function_.blocks[block].instructions.push_back({offset, ResumedCall{output, type}});
+        return {type, output};
+    }
+
     Operand awaitHostCall(const Expr& expression, const Bindings& bindings, std::size_t& block)
     {
         auto call = lowerHostCall(expression->children.at(0), expression->type, bindings, block);
         const auto type = call.resultType;
         function_.blocks[block].instructions.push_back({expression->offset, std::move(call)});
-        const auto resume = newBlock();
-        terminate(block, expression->offset, AwaitHost{resume});
-        block = resume;
-        const Register output{registers_++};
-        function_.childResultWords = std::max(function_.childResultWords, valueWords(type, layouts_.view()));
-        function_.blocks[block].instructions.push_back({expression->offset, ResumedCall{output, type}});
-        return {type, output};
+        return resumeExternalCall(type, expression->offset, block);
     }
 
     Operand checkedInteger(IntegerOperation operation, Operand left, Operand right,
@@ -3187,6 +3209,14 @@ private:
         const auto& call = expression->children.at(0);
         if (call->resolution == "host")
             return awaitHostCall(expression, bindings, block);
+        if (call->resolution == "native_dependency_async" || call->resolution == "tcp_async") {
+            const auto type = layouts_.type(expression->type, expression->offset);
+            if (call->resolution == "native_dependency_async")
+                lowerNativeDependency(call, type, std::nullopt, bindings, block);
+            else
+                lowerTcp(call, type, std::nullopt, bindings, block);
+            return resumeExternalCall(type, expression->offset, block);
+        }
         const bool dispatch = call->resolution == "source_interface_async" ||
             call->resolution == "class_virtual_async";
         const bool instance = dispatch || call->resolution == "object_async" || call->resolution == "local_async";

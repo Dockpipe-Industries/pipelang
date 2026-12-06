@@ -120,3 +120,21 @@ call closures. Use `Native.CallNonblocking` for operations guaranteed to return
 without waiting. The checksum-pinned manifest must list every such operation in
 `nonblocking_operations`. This declaration is a contract of the trusted native
 provider. Both call forms still honor invocation cancellation.
+
+Ordinary direct-native applications can also directly await
+`Native.CallAsync`. The runtime copies the bounded request before queuing the
+operation on the task scope's host worker. The provider uses the same C ABI.
+The worker holds any newly published resource until the owner thread packs the
+reply. Source continuations and source-owned values stay on the owner thread.
+A provider used across sync and async calls must allow its resources to move
+between operation threads. Each individual call and its request views remain
+confined to the thread invoking it. Use an absolute deadline and check the
+cancellation callback during provider waits. The task scope serves jobs in
+FIFO order and uses one worker, so operations that require another peer to
+make progress should use independent scopes.
+
+Async methods in ordinary native projects can return `Task<Result<T,E>>`
+with an owned record or enum error. Authored failures and cancellations retain
+their typed payload. Unexpected execution faults reach source error handling.
+The executable launcher and outbound async host-service contracts keep their
+existing string error boundary.

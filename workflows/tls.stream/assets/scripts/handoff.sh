@@ -156,6 +156,8 @@ jq --arg witness "$(digest "$proof/provider/libwitness.a")" '.archives |=
     [{path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply",
              "tls_witness_publish_reader", "tls_witness_completed_read", "tls_witness_wait_until", "tls_witness_digest_owners"]}] + .' \
     "$provider_manifest" > "$dependency"
+async_dependency="$proof/provider/async-native.json"
+jq '.nonblocking_operations += ["tls_witness_listening"]' "$dependency" > "$async_dependency"
 
 jq -n --arg pin "$PIPELANG_TLS_SDK_SHA256" '{
     protocol: "pipelang.source-library-references.v1",
@@ -178,6 +180,37 @@ compile() {
         --linker "$linker" --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
         --native-dependencies "$dependencies" --native-dependencies-sha256 "$(digest "$dependencies")" --output "$output"
 }
+
+mkdir -p "$proof/async-project/src"
+cp "$assets/handoff/AsyncEntry.pipe" "$proof/async-project/src/Entry.pipe"
+compile compile-async "$proof/async-project" NativeProof.TlsHandoff.AsyncEntry.Run "$proof/async-peers" "$async_dependency"
+for scenario in exchange unauthenticated accept-timeout accept-cancel handshake-timeout handshake-cancel read-timeout read-cancel; do
+    unit "async-$scenario" /bin/bash "$assets/scripts/async-handoff-peers.sh" "$proof/async-peers" "$credentials" "$scenario"
+done
+
+for fixture in RejectSynchronousAccept RejectSynchronousWait; do
+    rejected_project="$proof/$fixture"
+    mkdir -p "$rejected_project/src"
+    cp "$assets/handoff/$fixture.pipe" "$rejected_project/src/Entry.pipe"
+    if compile "reject-$fixture" "$rejected_project" "NativeProof.TlsHandoff.$fixture.Run" "$proof/rejected" "$async_dependency"; then
+        echo "Synchronous operation compiled inside an async call closure ($fixture)" >&2
+        exit 1
+    fi
+done
+grep -F 'blocking Tcp calls are forbidden in async methods' "$proof/units/reject-RejectSynchronousAccept.output"
+grep -F 'blocking Native.Call is forbidden in async, lock and finally call closures' "$proof/units/reject-RejectSynchronousWait.output"
+
+typed_project="$proof/RejectTypedAsyncHost"
+mkdir -p "$typed_project/src"
+cp "$assets/handoff/RejectTypedAsyncHost.pipe" "$typed_project/src/Entry.pipe"
+if unit reject-typed-async-host "$runtime/pipelang-objectc" \
+    --project-root "$typed_project" --project-entry Entry.pipe \
+    --entry NativeProof.TlsHandoff.RejectTypedAsyncHost.Run --host-symbol reject_typed_async_host \
+    --target linux-x64 --llc "$PIPELANG_TLS_LLC" --output "$proof/rejected.o"; then
+    echo 'A typed async method compiled as a native hosted root' >&2
+    exit 1
+fi
+grep -F 'native async entrypoints require string Result errors' "$proof/units/reject-typed-async-host.output"
 
 compile compile "$proof/project" NativeProof.TlsHandoff.Entry.Run "$proof/peers" "$dependency"
 unit peers /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials"

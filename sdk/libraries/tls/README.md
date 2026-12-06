@@ -44,3 +44,38 @@ installs a manifest beside its pinned AWS-LC and SHA-256 dependencies and
 the binding archive. Both manifests declare `tls_abort` in
 `nonblocking_operations`. HTTP framing, redirects, proxies and other HTTP policy
 belong to PipeServe.
+
+## Async inbound hosts
+
+An ordinary installed PipeLang application can await
+`Tcp.AcceptAsync(listener, deadline, token)`. Pass the resulting connected
+ticket to `Tls.AcceptAsync` for mTLS or `Tls.AcceptServerOnlyAsync` for
+server-only TLS. A client can use `Tcp.ConnectAsync` and `Tls.ConnectAsync`
+with the same provider manifest. The accepted connection's monotonic deadline
+applies to the handshake, I/O and graceful shutdown.
+
+Use `Tls.ReadAsync`, `Tls.WriteAsync` and `Tls.CloseAsync` for the session.
+Reads and writes each admit 1–65,536 bytes. Handle partial writes using the
+returned byte count. An upgrade failure or cancellation carries
+`tcpTicketConsumed`. Close a retained ticket with `Tcp.Close`. After a
+successful upgrade, use `Tls.Abort` in `finally` if the session still
+belongs to the caller. A provider I/O failure can retire the session. Treat
+`tls.closed` from cleanup as confirmation that the ticket is gone. A failed
+or cancelled `Tls.CloseAsync` reports
+`sessionRetired`; use that field to decide whether cleanup still owns it.
+Mutual TLS reports the verified peer SHA-256 fingerprint for the application's
+allowlist.
+
+A task scope serializes queued native calls on its bounded host worker and
+resumes source code on the owner thread. Use independent execution scopes for
+peers that must make simultaneous I/O progress. An accept can hold its worker
+until a connection, deadline, or cancellation arrives. Owner polling can
+complete a cancelled queued operation while the worker is occupied.
+
+For a gradual PipeServe migration, keep the generated C++ hosting entry and its
+host interfaces available for existing CMake consumers. Build a separate
+ordinary `pipelang build` executable for the source-owned application and
+transport. The source build uses `source Interface` for its ports. Its native
+dependency manifest selects the TLS provider and can link a C ABI shim to an
+existing application archive. The ordinary executable is the migration entry
+for [PipeServe #19](https://github.com/Dockpipe-Industries/pipeserve/issues/19).

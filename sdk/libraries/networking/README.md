@@ -2,9 +2,13 @@
 
 Select the checksum-pinned `PipeLang.Networking` SDK source library and import
 `PipeLang.Networking` in an ordinary direct-native application. The `Tcp`
-operations run synchronously and can run in bounded `parallel foreach`
-workers. `Connect`, `Accept`, `Read`, and `Write` require synchronous code
-outside locks and `finally` bodies, including through helper calls. The SDK
+operations `Connect`, `Accept`, `Read`, and `Write` wait synchronously
+and can run in bounded `parallel foreach` workers. Use them outside async,
+lock and `finally` bodies, including through helper calls. Directly await
+`ConnectAsync(address, port, deadline, token)` or
+`AcceptAsync(listener, deadline, token)` from an async method. These return
+the same `TcpResult` on the source owner thread after the SDK worker
+finishes the bounded wait. The SDK
 implements IPv4 TCP on Linux and returns `Unsupported` on other native hosts.
 The installed consumer qualification targets Linux x64.
 

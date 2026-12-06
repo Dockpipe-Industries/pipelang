@@ -446,7 +446,7 @@ private:
             if (!allowTask || value.arguments.size() != 1 || value.arguments[0].name != "Result")
                 fail("Task is supported only as Task<Result<T,string>> method return", offset);
             type(value.arguments[0], offset);
-            if (value.arguments[0].arguments[1] != stringType)
+            if (value.arguments[0].arguments[1] != stringType && (!program_.projectEnabled || !program_.objectEnabled))
                 fail("Task requires string Result errors", offset);
             return;
         }
@@ -735,6 +735,9 @@ private:
                     fail("methods cannot return synchronization handles", method.offset);
                 if (service(method.result) || method.result.name == "Atomic" || method.result.name == "CancellationToken")
                     fail("methods cannot return service references or cancellation tokens", method.offset);
+                if (owner.kind == "Interface" && !owner.sourceInterface && method.asynchronous &&
+                    method.result.arguments[0].arguments[1] != stringType)
+                    fail("host async interfaces require string Result errors", method.offset);
                 if (owner.kind == "Interface" && !owner.sourceInterface &&
                     !method.asynchronous && method.result.name != "Result") {
                     if (!method.pure)
@@ -1685,9 +1688,12 @@ private:
             if (!program_.projectEnabled || !program_.objectEnabled)
                 fail("Native.Call requires an ordinary native project", node->offset);
             const bool nonblocking = target->text == "CallNonblocking";
-            if (target->text != "Call" && !nonblocking)
+            const bool asynchronous = target->text == "CallAsync";
+            if (target->text != "Call" && !nonblocking && !asynchronous)
                 fail("unknown Native operation", target->offset);
-            if (!nonblocking && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+            if (asynchronous && !allowServiceCall)
+                fail("Native.CallAsync must be directly awaited in an async method", node->offset);
+            if (!nonblocking && !asynchronous && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
                 fail("blocking Native.Call is forbidden in async, lock and finally bodies", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
                 fail("Native.Call requires a nonparallel effect outside a constructor", node->offset);
@@ -1700,8 +1706,13 @@ private:
             const auto& operation = node->children[1];
             if (operation->kind != "text" || !validNativeOperation(operation->text))
                 fail("Native.Call requires a literal operation identifier", operation->offset);
+            const Type result{"Result", {packet, nominal(*nativeError_)}};
+            if (asynchronous) {
+                node->resolution = "native_dependency_async";
+                return Type{"Task", {result}};
+            }
             node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
-            return Type{"Result", {packet, nominal(*nativeError_)}};
+            return result;
         }
         if (receiver->kind == "name" && receiver->text == "Json" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
@@ -1834,14 +1845,20 @@ private:
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
                 fail("Tcp requires an ordinary native project", node->offset);
-            const auto* call = native_app_v19::findTcpCall(target->text);
+            const bool asynchronous = target->text == "AcceptAsync" || target->text == "ConnectAsync";
+            std::string_view operation = target->text;
+            if (asynchronous)
+                operation.remove_suffix(std::string_view("Async").size());
+            const auto* call = native_app_v19::findTcpCall(operation);
             if (!call)
                 fail("unknown Tcp operation", target->offset);
             if (!tcpResult_)
                 fail("Tcp requires the PipeLang.Networking SDK source library", node->offset);
             if (method_->pure || method_->constructor)
                 fail("Tcp requires an effect outside a constructor", node->offset);
-            if (call->waits && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+            if (asynchronous && !allowServiceCall)
+                fail("async Tcp calls must be directly awaited in an async method", node->offset);
+            if (call->waits && !asynchronous && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
                 fail("blocking Tcp calls are forbidden in async methods, lock bodies and finally", node->offset);
 
             std::vector<Field> parameters;
@@ -1854,6 +1871,10 @@ private:
                 parameters.push_back({*type, "", true, node->offset});
             }
             arguments(node, parameters);
+            if (asynchronous) {
+                node->resolution = "tcp_async";
+                return Type{"Task", {nominal(*tcpResult_)}};
+            }
             node->resolution = call->waits ? "tcp_wait" : "tcp_call";
             return nominal(*tcpResult_);
         }

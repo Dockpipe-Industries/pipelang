@@ -2979,6 +2979,9 @@ private:
         storeAwaited(statement, result, indentation);
     }
     void emitAwait(const Statement& statement, unsigned indentation) {
+        const auto& result = statement.expression->type;
+        if (result.name == "Result" && result.arguments[1].name != "string")
+            throw Diagnostic("awaiting typed Result errors requires the ordinary native backend", statement.expression->offset);
         const auto& call = statement.expression->children[0];
         const auto& target = call->children[0];
         if (call->resolution == "object_async" || call->resolution == "static_async" || call->resolution == "source_interface_async" || call->resolution == "class_virtual_async") {
@@ -3435,6 +3438,8 @@ private:
         endMember();
     }
     void asyncWrapper(const Method& method) {
+        if (method.result.arguments[0].arguments[1].name != "string")
+            throw Diagnostic("generated C++ async entrypoints require string Result errors", method.offset);
         beginMember(cpp(method.result), method.name, parameters(method));
         line("pl_scope.requireOwner();", 2);
         std::string capture = "this";

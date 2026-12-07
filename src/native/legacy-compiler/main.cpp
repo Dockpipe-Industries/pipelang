@@ -47,7 +47,8 @@ int main(int argc, char** argv) {
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help"))
             std::cout << "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
-                         "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n";
+                         "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
+                         "  --resource-budget FILE selects an explicit compiler resource budget profile.\n";
 #endif
         return status;
     } catch (const pipelang::legacy::Diagnostic& error) {

@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Json.TypedCodecTests;
+
+import PipeLang.Json;
+
+public json(snake_case) Record RpcEnvelope {
+    public int Id;
+    public JsonNode? Parameters json("params");
+}

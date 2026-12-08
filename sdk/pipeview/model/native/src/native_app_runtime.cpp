@@ -66,6 +66,7 @@ using IntegerResult = Result<std::int64_t>;
 using HostResult = Result<HostedServiceValue>;
 
 struct RuntimeFrame;
+class InvocationByteRoots;
 
 struct PendingNativeIo {
     CancellationToken cancellation;
@@ -214,6 +215,8 @@ struct RuntimeFrame {
     BoundServices services;
     std::size_t sourceDepth;
     ReceiverTransactions segment;
+    const InvocationByteRoots* byteRoots = nullptr;
+    SynchronousByteFrame* byteFrame = nullptr;
     std::optional<PendingHostCall> pendingHost;
     std::optional<PendingNativeIo> pendingNativeIo;
     const CancellationToken* parallelWaitCancellation = nullptr;
@@ -515,8 +518,10 @@ public:
 
     void markByteRoots(NativeBytes& bytes) const noexcept
     {
-        for (const auto& frame : frames_)
+        for (const auto& frame : frames_) {
             bytes.mark(frame->storage);
+            frame->runtime.segment.writes().markByteRoots(bytes);
+        }
     }
 
     bool empty() const { return frames_.empty(); }
@@ -526,6 +531,35 @@ public:
 
 private:
     std::vector<std::unique_ptr<CompiledFrame>> frames_;
+};
+
+class InvocationByteRoots {
+public:
+    InvocationByteRoots(const CompiledFrames& frames, std::span<const std::uint64_t> arguments)
+        : frames_(frames), arguments_(arguments) {}
+
+    void collect(RuntimeFrame& frame, std::span<const std::uint64_t> slots = {}) const
+    {
+        auto& bytes = frame.lists.bytes();
+        if (!bytes.needsCollection() || frame.segment.constructing())
+            return;
+
+        frames_.markByteRoots(bytes);
+        bytes.mark(arguments_);
+        bytes.mark(slots);
+        frame.receivers.visitPackedWords([&](auto words) { bytes.mark(words); });
+        frame.lists.markByteRoots();
+        for (auto* caller = frame.byteFrame; caller; caller = caller->parent)
+            bytes.mark(std::span(caller->receivers, caller->receiverWords));
+
+        // An outer synchronous expression may hold a byte view in a register
+        // across a call. Its allocations all predate the innermost activation.
+        bytes.reclaim(frame.byteFrame ? frame.byteFrame->protectedThrough : 0);
+    }
+
+private:
+    const CompiledFrames& frames_;
+    std::span<const std::uint64_t> arguments_;
 };
 
 ResultHeader failedResult(std::exception_ptr failure, InvocationText& textStorage)
@@ -819,21 +853,10 @@ model::Coroutine<model::Result<void>> runNative(
     CompiledFrames frames;
     frames.push(function, arguments, receiver, budget, cleanup, textStorage, lists, receivers, semaphores, atomics, locks,
                 concurrent, services, SourceCallContext{});
-    const auto collectByteBuffers = [&] {
-        auto& bytes = lists.bytes();
-        if (receiverStorage || !bytes.needsCollection())
-            return;
-        // A standalone continuation reaches this point after committing its
-        // receiver writes. Its callers are suspended, and pending I/O owns
-        // copied arguments. No construction savepoint spans the suspension.
-        frames.markByteRoots(bytes);
-        bytes.mark(packedValues);
-        receivers.visitPackedWords([&](auto words) { bytes.mark(words); });
-        lists.markByteRoots();
-        bytes.reclaim();
-    };
+    const InvocationByteRoots byteRoots(frames, packedValues);
     for (;;) {
         auto& active = frames.top();
+        active.runtime.byteRoots = receiverStorage ? nullptr : &byteRoots;
         active.runtime.awaitSite = {};
         ResultHeader result{};
         std::exception_ptr terminal;
@@ -877,7 +900,8 @@ model::Coroutine<model::Result<void>> runNative(
 
                 preparePublication();
                 active.runtime.segment.commit();
-                collectByteBuffers();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 auto completed = InvocationResult::Cancelled("native I/O cancelled");
                 if (!call.cancellation.is_cancelled()) {
                     auto operation = scope.host<InvocationResult>(
@@ -919,7 +943,8 @@ model::Coroutine<model::Result<void>> runNative(
                 const auto suspended = operation.suspensionState();
                 preparePublication();
                 active.runtime.segment.commit();
-                collectByteBuffers();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 auto completed = co_await std::move(operation);
                 if (*suspended) {
                     ++waits;
@@ -948,7 +973,8 @@ model::Coroutine<model::Result<void>> runNative(
                 SegmentWait wait(semaphore.waitAsync(scope, step.timeout, std::move(cancellationForWait)), budget, waits);
                 preparePublication();
                 active.runtime.segment.commit();
-                collectByteBuffers();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 active.acquired = co_await wait;
                 active.programCounter = step.resumeBlock;
                 continue;
@@ -2397,6 +2423,31 @@ extern "C" std::int32_t pipelang_native_v19_context_owner_call(
 extern "C" std::int32_t pipelang_native_v19_step(void* opaque) noexcept
 {
     return invokeOperation(opaque, [](RuntimeFrame& frame) { frame.budget.step(); });
+}
+
+extern "C" void pipelang_native_v19_enter_byte_frame(void* opaque, SynchronousByteFrame* roots,
+    const std::uint64_t* receivers, std::uint64_t receiverWords) noexcept
+{
+    auto& frame = *static_cast<RuntimeFrame*>(opaque);
+    *roots = {frame.byteFrame, receivers, receiverWords, frame.lists.bytes().checkpoint()};
+    frame.byteFrame = roots;
+}
+
+extern "C" void pipelang_native_v19_leave_byte_frame(void* opaque, const SynchronousByteFrame* roots) noexcept
+{
+    auto& frame = *static_cast<RuntimeFrame*>(opaque);
+    frame.byteFrame = roots->parent;
+}
+
+extern "C" std::int32_t pipelang_native_v19_step_with_byte_roots(void* opaque, const std::uint64_t* slots,
+    std::uint64_t slotWords, std::uint64_t steps) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        if (steps)
+            frame.budget.chargeSteps(steps);
+        if (frame.byteRoots)
+            frame.byteRoots->collect(frame, std::span(slots, slotWords));
+    });
 }
 
 extern "C" std::int32_t pipelang_native_v19_enter_source_call(void* opaque) noexcept

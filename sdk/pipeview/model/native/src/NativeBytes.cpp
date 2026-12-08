@@ -135,10 +135,10 @@ void NativeBytes::mark(std::span<const std::byte> words) noexcept
     }
 }
 
-void NativeBytes::reclaim() noexcept
+void NativeBytes::reclaim(std::uint64_t protectedThrough) noexcept
 {
     for (auto block = blocks_.begin(); block != blocks_.end();) {
-        if (block->second.marked) {
+        if (block->first <= protectedThrough || block->second.marked) {
             block->second.marked = false;
             ++block;
         } else {

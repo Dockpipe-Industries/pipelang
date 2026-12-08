@@ -1332,6 +1332,14 @@ receivers and local records. The hosted receiver fixture checks that an old
 record snapshot survives suspension, text and bytes survive the invocation
 that wrote them, and failure restores writes across two receivers.
 
+Standalone native applications also reclaim temporary byte-buffer allocations
+under arena pressure at synchronous statement and loop boundaries. A live
+buffer or slice keeps its backing allocation, including across nested
+synchronous calls. Collection preserves receiver rollback state and runs
+outside active constructor transactions. Byte-buffer and invocation arena
+limits still apply to retained values. Rebuild the standalone executable with
+the compiler and runtime from the same SDK to use synchronous reclamation.
+
 Ordinary class references can travel through contextual and async calls,
 results, and invocation-owned collections. Native lowering promotes
 locally constructed receivers when their references are used as values.

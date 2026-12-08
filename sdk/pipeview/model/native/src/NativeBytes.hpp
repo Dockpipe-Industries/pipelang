@@ -45,7 +45,7 @@ public:
     // ByteView block identities occupy whole words in the packed native ABI.
     void mark(std::span<const std::uint64_t> words) noexcept;
     void mark(std::span<const std::byte> words) noexcept;
-    void reclaim() noexcept;
+    void reclaim(std::uint64_t protectedThrough = 0) noexcept;
 
     ByteView append(ByteView receiver, ByteView value, std::size_t protectedBlocks);
     ByteView add(ByteView receiver, std::uint32_t value, std::size_t protectedBlocks);

@@ -1,0 +1,72 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.SynchronousByteLifetime;
+
+public Class SavedBuffer {
+    private ByteBuffer bytes = ByteBuffer.Empty();
+
+    public void Save(ByteBuffer value) {
+        bytes = value;
+    }
+
+    public uint32 FirstByte() {
+        return bytes.At(0);
+    }
+}
+
+public Class Entry {
+    private static Result<int,string> ReadRepeatedly(string path, CancellationToken token) {
+        var saved = new SavedBuffer();
+        saved.Save(Slice(2u));
+        int total = 0;
+        for (int index = 0; index < 640; index = index + 1) {
+            var chunk = try File.ReadBytes(path, 65536, token);
+            if (chunk.At(0) != 0u)
+                return Result<int,string>.Failure("temporary buffer changed");
+            total = total + chunk.Length;
+        }
+        if (saved.FirstByte() != 2u)
+            return Result<int,string>.Failure("nested collection lost receiver bytes");
+        return Result<int,string>.Success(total);
+    }
+
+    private static ByteBuffer Slice(uint32 value) {
+        var bytes = ByteBuffer.Empty();
+        bytes.Add(0u);
+        bytes.Add(value);
+        return bytes.Slice(1, 1);
+    }
+
+    private static Result<void,string> Check(ByteBuffer argument, int total) {
+        if (argument.At(0) != 7u || total != 41943040)
+            return Result<void,string>.Failure("nested call lost a temporary argument or returned a short read");
+        return Result<void,string>.Success();
+    }
+
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        var saved = new SavedBuffer();
+        saved.Save(Slice(3u));
+        var local = Slice(4u);
+        Array<ByteBuffer> array = [Slice(5u)];
+        var dictionary = Dictionary<int,ByteBuffer>.Empty();
+        dictionary.Add(0, Slice(6u));
+
+        // The first argument remains a temporary while the second performs
+        // enough synchronous reads to collect inside the nested activation.
+        try Check(Slice(7u), try ReadRepeatedly(arguments.At(0), token));
+
+        int total = 0;
+        for (int index = 0; index < 640; index = index + 1) {
+            var chunk = try File.ReadBytes(arguments.At(0), 65536, token);
+            if (chunk.At(0) != 0u)
+                return Result<int,string>.Failure("entry temporary buffer changed");
+            total = total + chunk.Length;
+        }
+        if (total != 41943040)
+            return Result<int,string>.Failure("entry returned a short read");
+
+        if (saved.FirstByte() != 3u || local.At(0) != 4u ||
+            array.At(0).At(0) != 5u || dictionary.At(0).At(0) != 6u)
+            return Result<int,string>.Failure("synchronous collection lost a live value");
+        return Result<int,string>.Success(0);
+    }
+}

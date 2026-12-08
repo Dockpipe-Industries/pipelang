@@ -110,6 +110,13 @@ public:
         valueOwner_ = nullptr;
     }
 
+    void markByteRoots(NativeBytes& bytes) const noexcept
+    {
+        if (first_.receiver && first_.inlined)
+            bytes.mark(std::span(small_).first(first_.words));
+        bytes.mark(overflow_);
+    }
+
     void trackText(NativeReceiverText& owner, NativeReceiverText::Field& field)
     {
         textCheckpoints_.try_emplace(&field, field.current());

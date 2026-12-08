@@ -219,11 +219,13 @@ public:
     LlvmIrEmitter(const ScalarFunction& function, std::string_view source, const Target& target, bool debug,
                   std::size_t metadataStart, std::span<const ValueLayout> layouts,
                   std::span<const std::size_t> layoutMetadata, bool tracksSourceCallDepth, bool sourceTrace,
-                  bool retainsObjectGraphs, bool allowsMultipleTasks, bool activeHostFloating, bool retainsScopedBytes)
+                  bool retainsObjectGraphs, bool allowsMultipleTasks, bool activeHostFloating, bool retainsScopedBytes,
+                  bool standalone)
         : function_(function), target_(target), debug_(debug), metadataStart_(metadataStart),
           layouts_(layouts), layoutMetadata_(layoutMetadata), tracksSourceCallDepth_(tracksSourceCallDepth),
           retainsObjectGraphs_(retainsObjectGraphs), allowsMultipleTasks_(allowsMultipleTasks),
-          activeHostFloating_(activeHostFloating), retainsScopedBytes_(retainsScopedBytes)
+          activeHostFloating_(activeHostFloating), retainsScopedBytes_(retainsScopedBytes),
+          collectsSynchronousBytes_(standalone && function.usesRuntime() && !function.construction())
     {
         if (sourceTrace && function_.usesRuntime()) {
             traceFunction_ = hostString("trace.function", function_.name, 0);
@@ -500,6 +502,12 @@ private:
 
         if (!function_.continuation()) {
             emitStackSlots();
+            if (collectsSynchronousBytes_) {
+                output_ << "  %byteFrame = alloca {ptr, ptr, i64, i64}, align 8\n"
+                        << "  call void @pipelang_native_v19_enter_byte_frame(ptr %runtime, ptr %byteFrame, ptr "
+                        << (function_.receiverStorageWords ? "%stackReceivers" : "null") << ", i64 "
+                        << function_.receiverStorageWords << ")\n";
+            }
             if (function_.childResultWords != 0)
                 output_ << "  %childResult = alloca [" << function_.childResultWords << " x i64], align 8\n";
             if (hasFaultTargets_)
@@ -508,6 +516,8 @@ private:
             return;
         }
 
+        if (collectsSynchronousBytes_ && debug_)
+            emitPackedByteSlots();
         std::size_t word = 0;
         for (std::size_t slot = 0; slot < function_.slots.size(); ++slot) {
             output_ << (debug_ ? "  %savedSlot" : "  %slot") << slot
@@ -518,8 +528,9 @@ private:
                 // Debug builds mirror durable values in typed stack slots so
                 // the debugger can locate them after every dispatch.
                 const auto type = storageType(function_.slots[slot].type);
-                output_ << "  %slot" << slot << " = alloca " << type << '\n'
-                        << "  %restoredSlot" << slot << " = load " << type << ", ptr %savedSlot" << slot << '\n'
+                if (!collectsSynchronousBytes_)
+                    output_ << "  %slot" << slot << " = alloca " << type << '\n';
+                output_ << "  %restoredSlot" << slot << " = load " << type << ", ptr %savedSlot" << slot << '\n'
                         << "  store " << type << " %restoredSlot" << slot << ", ptr %slot" << slot << '\n';
             }
         }
@@ -563,13 +574,42 @@ private:
             }
             output_ << "unhandled:\n";
         }
+        leaveByteFrame();
         output_ << "  ret i32 1\n";
+    }
+
+    void leaveByteFrame()
+    {
+        if (collectsSynchronousBytes_ && !function_.continuation())
+            output_ << "  call void @pipelang_native_v19_leave_byte_frame(ptr %runtime, ptr %byteFrame)\n";
+    }
+
+    void emitPackedByteSlots()
+    {
+        if (function_.slots.empty())
+            return;
+        const auto words = slotStorageWords(function_, layouts_);
+        output_ << "  %byteSlots = alloca [" << words << " x i64], align 8\n"
+                << "  store [" << words << " x i64] zeroinitializer, ptr %byteSlots, align 8\n";
+        std::size_t word = 0;
+        for (std::size_t slot = 0; slot < function_.slots.size(); ++slot) {
+            output_ << "  %slot" << slot << " = getelementptr i64, ptr %byteSlots, i64 " << word << '\n';
+            word += valueWords(function_.slots[slot].type, layouts_);
+        }
     }
 
     void emitStackSlots()
     {
-        if (function_.receiverStorageWords != 0)
+        if (function_.receiverStorageWords != 0) {
             output_ << "  %stackReceivers = alloca [" << function_.receiverStorageWords << " x i64], align 8\n";
+            if (collectsSynchronousBytes_)
+                output_ << "  store [" << function_.receiverStorageWords
+                        << " x i64] zeroinitializer, ptr %stackReceivers, align 8\n";
+        }
+        if (collectsSynchronousBytes_) {
+            emitPackedByteSlots();
+            return;
+        }
         for (std::size_t slot = 0; slot < function_.slots.size(); ++slot)
             output_ << "  %slot" << slot << " = alloca " << storageType(function_.slots[slot].type) << '\n';
     }
@@ -1097,10 +1137,17 @@ private:
 
     void emitInstruction(const BudgetStep& step, std::size_t offset)
     {
+        if (step.count == 0 && !collectsSynchronousBytes_)
+            return;
         const auto sequence = runtimeCalls_++;
         output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_";
         if (!function_.usesRuntime())
             output_ << "charge_hosted_initialization(ptr %arena, i64 " << step.count << ')';
+        else if (collectsSynchronousBytes_ && step.atStatementBoundary) {
+            const auto slotWords = !function_.continuation() || debug_ ? slotStorageWords(function_, layouts_) : 0;
+            output_ << "step_with_byte_roots(ptr %runtime, ptr " << (slotWords ? "%byteSlots" : "null")
+                    << ", i64 " << slotWords << ", i64 " << step.count << ')';
+        }
         else if (step.count == 1)
             output_ << "step(ptr %runtime)";
         else
@@ -2855,8 +2902,10 @@ private:
             }
             if (function_.continuation())
                 output_ << "  ret void";
-            else
+            else {
+                leaveByteFrame();
                 output_ << "  ret i32 0";
+            }
         } else if (returned.value) {
             const auto type = returned.value->type;
             output_ << "  ret " << (type == ScalarType::Record ? llvmType(type) : "i64")
@@ -3049,6 +3098,7 @@ private:
     bool allowsMultipleTasks_;
     bool activeHostFloating_;
     bool retainsScopedBytes_;
+    bool collectsSynchronousBytes_;
     bool hasFaultTargets_ = false;
     bool hasHostedResultGuard_ = false;
     bool usesFloating_ = false;
@@ -3632,6 +3682,9 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_hosted_initialization_call(ptr, i64, ptr, ptr, ptr, i64, ptr, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_prepare_host_call(ptr, i64, ptr, ptr, ptr, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_step(ptr)\n"
+               << "declare void @pipelang_native_v19_enter_byte_frame(ptr, ptr, ptr, i64)\n"
+               << "declare void @pipelang_native_v19_leave_byte_frame(ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_step_with_byte_roots(ptr, ptr, i64, i64)\n"
                << "declare i32 @pipelang_native_v19_enter_source_call(ptr)\n"
                << "declare void @pipelang_native_v19_leave_source_call(ptr)\n"
                << "declare i32 @pipelang_native_v19_charge(ptr, i64)\n"
@@ -4052,7 +4105,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                              tracksSourceCallDepth, sourceTrace,
                              program.hosted && program.hosted->retainsObjectGraphs,
                              program.hosted && program.hosted->retainsObjectGraphs && program.hosted->allowsMultipleTasks,
-                             activeHostFloating, program.hosted && !program.hosted->recipes.empty());
+                             activeHostFloating, program.hosted && !program.hosted->recipes.empty(), !program.hosted);
         output << emitter.emit() << '\n';
         metadata = emitter.nextMetadata();
     }

@@ -109,6 +109,21 @@ traced_unit compile-byte-lifetime 30 "$relocated/share/pipelang-model/native-app
     --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" --output "$proof/byte-lifetime/host"
 traced_unit byte-lifetime 10 "$proof/byte-lifetime/host" 0
 
+mkdir -p "$proof/synchronous-byte-lifetime/src"
+cp "$assets/SynchronousByteLifetime.pipe" "$proof/synchronous-byte-lifetime/src/SynchronousByteLifetime.pipe"
+unit synchronous-byte-input 5 /usr/bin/truncate -s 65536 "$proof/byte-input"
+for profile in debug release; do
+    traced_unit "compile-synchronous-byte-lifetime-$profile" 30 \
+        "$relocated/share/pipelang-model/native-application/pipelang-objectc" \
+        --executable --target linux-x64 --profile "$profile" --entry NativeProof.SynchronousByteLifetime.Entry.Run \
+        --project-root "$proof/synchronous-byte-lifetime" --project-entry SynchronousByteLifetime.pipe \
+        --source-libraries "$proof/references.json" \
+        --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest" --sdk-manifest-sha256 "$PIPELANG_TCP_SDK_SHA256" \
+        --llc "$llc" --linker /usr/bin/ld --link-sdk "$proof/link-sdk" \
+        --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" --output "$proof/synchronous-byte-lifetime/$profile"
+    traced_unit "synchronous-byte-lifetime-$profile" 10 "$proof/synchronous-byte-lifetime/$profile" "$proof/byte-input"
+done
+
 mkdir -p "$proof/stack/src"
 cp "$assets/StackBudget.pipe" "$proof/stack/src/StackBudget.pipe"
 stack_compiler=("$relocated/share/pipelang-model/native-application/pipelang-objectc"

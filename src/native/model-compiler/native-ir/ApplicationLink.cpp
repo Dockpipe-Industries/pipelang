@@ -270,7 +270,7 @@ void normalizeObjectTime(const fs::path& path)
 
 ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std::string digest,
                                  const fs::path& linker, const fs::path& output, const fs::path& symbols,
-                                 MacApplicationTools mac)
+                                 MacApplicationTools mac, const fs::path& resourceBudget)
     : target_(target), digest_(std::move(digest)), output_(publicationPath(output)), mac_(std::move(mac))
 {
     require(!target.runtimeTriple.empty(), "--executable is unavailable for " + std::string(target.name));
@@ -304,6 +304,10 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
         require(mac_.sysroot.empty() && mac_.sdkVersion.empty() && mac_.dsymutil.empty(),
                 "--macos-sysroot, --macos-sdk-version and --dsymutil require a macOS target");
     }
+    if (!resourceBudget.empty() && !symbols_.empty())
+        require(symbols_ != fs::weakly_canonical(resourceBudget),
+                "native output cannot overwrite the resource budget profile");
+
     sdk_ = fs::canonical(sdk);
     // LLVM selects its linker flavor using the invoked filename.
     linker_ = nativeExecutable(linker);

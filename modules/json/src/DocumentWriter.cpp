@@ -231,8 +231,12 @@ void DocumentWriter::borrowed(NodeHandle value, const std::function<bool()>& can
         if (cancelled && cancelled())
             throw ReadFailure("json.cancelled");
 
+        const auto surroundingDepth = depth_ + options_.initialDepth;
+        if (reader_.containerDepth(value) > frames_.size() - surroundingDepth)
+            throw ReadFailure("json.writer.depth");
+
         beforeValue();
-        RenderOptions selected{options_.maximumBytes - delivered_, options_.layout, options_.ascii, depth_ + options_.initialDepth};
+        RenderOptions selected{options_.maximumBytes - delivered_, options_.layout, options_.ascii, surroundingDepth};
         if (selected.maximumBytes == 0)
             throw ReadFailure("json.writer.byte_limit");
 

@@ -62,3 +62,24 @@ if build --resource-budget "$profile" > "$proof/invalid.log" 2>&1; then
 fi
 grep -F 'unrecognized_budget' "$proof/invalid.log"
 sha256sum --check "$proof/envelope.sha256"
+
+symbol_profile="$proof/windows.pdb"
+printf '{"tokens":65536}\n' > "$symbol_profile"
+sha256sum "$symbol_profile" > "$proof/windows-profile.sha256"
+for output in windows alternate; do
+    symbol_options=()
+    if [[ "$output" == alternate ]]; then
+        symbol_options=(--pdb "$symbol_profile")
+    fi
+    if "$installed_sdk/bin/pipelang" build --target windows-x64 --profile release \
+        --entry PipeLang.Json.TypedCodecTests.RpcEnvelopeProof.Run --project-root "$proof/project" \
+        --project-entry RpcEnvelopeProof.pipe --resource-budget "$symbol_profile" \
+        --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest" --llc "$llc" --linker /usr/bin/ld \
+        --output "$proof/$output.exe" "${symbol_options[@]}" > "$proof/$output.log" 2>&1; then
+        printf 'The native build accepted a colliding symbol destination.\n' >&2
+        exit 1
+    fi
+    grep -F 'native output cannot overwrite the resource budget profile' "$proof/$output.log"
+    test ! -e "$proof/$output.exe"
+done
+sha256sum --check "$proof/windows-profile.sha256"

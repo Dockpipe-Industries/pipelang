@@ -103,8 +103,7 @@ int main(int argc, char** argv)
 
         if (!budgetPath.empty()) {
             const auto profilePath = fs::weakly_canonical(budgetPath);
-            tools::require(fs::weakly_canonical(fs::absolute(output)) != profilePath &&
-                (symbols.empty() || fs::weakly_canonical(fs::absolute(symbols)) != profilePath),
+            tools::require(fs::weakly_canonical(fs::absolute(output)) != profilePath,
                 "native output cannot overwrite the resource budget profile");
         }
 
@@ -128,7 +127,7 @@ int main(int argc, char** argv)
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
-            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac));
+            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath);
         } else {
             tools::require(linkSdk.empty() && linkSdkDigest.empty() && linker.empty() && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");

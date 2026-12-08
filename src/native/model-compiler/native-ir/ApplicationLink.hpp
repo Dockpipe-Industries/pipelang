@@ -18,7 +18,7 @@ class ApplicationLink {
 public:
     ApplicationLink(const Target& target, const tools::fs::path& sdk, std::string digest,
                     const tools::fs::path& linker, const tools::fs::path& output, const tools::fs::path& symbols,
-                    MacApplicationTools mac);
+                    MacApplicationTools mac, const tools::fs::path& resourceBudget = {});
     void publish(std::string_view object, const std::function<void()>& verifySources,
                  const NativeDependencySet* dependencies,
                  const std::set<std::string>& operations) const;

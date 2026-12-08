@@ -162,6 +162,7 @@ unit native-standalone-workspace /bin/bash "$assets/scripts/verify-standalone-wo
     "$proof/cmake-sdk/$(<"$proof/cmake-sdk/bin-directory")/pipelang" "$proof/process-source-sdk" \
     "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")"
 if [[ "$(uname -m)" == x86_64 ]]; then
+    unit build-standalone-json-sdk /usr/bin/cmake --build "$build" --parallel 1
     unit stage-standalone-json-sdk /usr/bin/cmake --install "$build" --prefix "$proof/standalone-json-sdk"
     unit native-standalone-json-envelope /bin/bash "$assets/scripts/verify-standalone-json-envelope.sh" \
         "$proof/standalone-json-sdk" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/standalone-json-envelope"

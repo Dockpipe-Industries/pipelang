@@ -304,9 +304,18 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
         require(mac_.sysroot.empty() && mac_.sdkVersion.empty() && mac_.dsymutil.empty(),
                 "--macos-sysroot, --macos-sdk-version and --dsymutil require a macOS target");
     }
-    if (!resourceBudget.empty() && !symbols_.empty())
-        require(symbols_ != fs::weakly_canonical(resourceBudget),
+    if (!resourceBudget.empty() && !symbols_.empty()) {
+        const auto profile = fs::weakly_canonical(resourceBudget);
+        require(profile != symbols_,
                 "native output cannot overwrite the resource budget profile");
+        if (target_.format == ObjectFormat::MachO && fs::is_directory(symbols_)) {
+            // Compare directory identity on both case-sensitive and case-insensitive volumes.
+            for (auto parent = profile.parent_path(); parent != parent.root_path(); parent = parent.parent_path()) {
+                require(!fs::equivalent(parent, symbols_),
+                        "native output cannot overwrite the resource budget profile");
+            }
+        }
+    }
 
     sdk_ = fs::canonical(sdk);
     // LLVM selects its linker flavor using the invoked filename.

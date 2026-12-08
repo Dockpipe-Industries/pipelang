@@ -83,3 +83,23 @@ for output in windows alternate; do
     test ! -e "$proof/$output.exe"
 done
 sha256sum --check "$proof/windows-profile.sha256"
+
+# Refusal precedes linking, so the collision check needs no macOS toolchain.
+sysroot="$proof/macos-sdk"
+mkdir -p "$sysroot/usr/lib" "$proof/macos.dSYM/Contents"
+touch "$sysroot/usr/lib/libSystem.tbd" "$sysroot/usr/lib/libc++.tbd"
+bundle_profile="$proof/macos.dSYM/Contents/Info.plist"
+printf '{"tokens":65536}\n' > "$bundle_profile"
+sha256sum "$bundle_profile" > "$proof/macos-profile.sha256"
+if "$installed_sdk/bin/pipelang" build --target macos-x64 --profile release \
+    --entry PipeLang.Json.TypedCodecTests.RpcEnvelopeProof.Run --project-root "$proof/project" \
+    --project-entry RpcEnvelopeProof.pipe --resource-budget "$bundle_profile" \
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest" --llc "$llc" --linker /usr/bin/ld \
+    --macos-sysroot "$sysroot" --macos-sdk-version 15.5 --dsymutil /usr/bin/true \
+    --output "$proof/macos" > "$proof/macos.log" 2>&1; then
+    printf 'The native build accepted a budget profile inside its dSYM destination.\n' >&2
+    exit 1
+fi
+grep -F 'native output cannot overwrite the resource budget profile' "$proof/macos.log"
+test ! -e "$proof/macos"
+sha256sum --check "$proof/macos-profile.sha256"

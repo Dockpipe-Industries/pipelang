@@ -5,7 +5,7 @@
 #include "SourceProject.hpp"
 #include "ProjectAnalysis.hpp"
 #include "ProjectDocumentation.hpp"
-#include "../model-compiler/ScopedResourceBudget.hpp"
+#include "ResourceBudgetReceipt.hpp"
 #include <iostream>
 
 int main(int argc, char** argv) {
@@ -14,16 +14,7 @@ int main(int argc, char** argv) {
         require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|project-docs|source-set-info|analyze [arguments]");
         const std::string command = argv[1];
         Arguments arguments(argc, argv, 2);
-        const fs::path budgetPath = arguments.optional("--resource-budget");
-        pipelang::models::ResourceBudget selectedBudget;
-        std::string budgetHash;
-        if (!budgetPath.empty()) {
-            require(budgetPath.is_absolute(), "resource budget profile path must be absolute");
-            const auto bytes = readFile(budgetPath, 65536);
-            selectedBudget = pipelang::models::ResourceBudget::fromText(bytes);
-            budgetHash = sha256(bytes);
-        }
-        const pipelang::models::ScopedResourceBudget budgetScope(selectedBudget, budgetPath.generic_string(), budgetHash);
+        const auto budgetScope = selectResourceBudget(arguments.optional("--resource-budget"));
         if (command == "analyze") {
             const auto root = fs::absolute(arguments.take("--project-root")).lexically_normal();
             const auto repository = fs::absolute(arguments.optional("--repository-root", root.string())).lexically_normal();

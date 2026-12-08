@@ -77,6 +77,35 @@ void borrowing(Reader& reader, const JsonByteSink& sink, std::string& output) {
     reader.close(document);
 }
 
+void borrowedDepth(Reader& reader, const JsonByteSink& sink, std::string& output) {
+    const auto nested = std::string(64, '[') + "null" + std::string(64, ']');
+    const auto document = reader.begin({});
+    reader.append(document, std::span(reinterpret_cast<const std::uint8_t*>(nested.data()), nested.size()));
+    const auto root = reader.complete(document);
+
+    output.clear();
+    DocumentWriter exact(reader, {256}, sink);
+    exact.beginArray();
+    exact.borrowed(reader.at(root, 0));
+    exact.endArray();
+    exact.finish();
+    require(output == nested + "\n", "borrowed value at the depth limit changed");
+
+    output.clear();
+    DocumentWriter tooDeep(reader, {256}, sink);
+    tooDeep.beginArray();
+    tooDeep.nullValue();
+    const auto prefix = output;
+    refuses([&] { tooDeep.borrowed(root); }, "json.writer.depth");
+    require(output == prefix, "depth refusal wrote part of the borrowed value");
+
+    refuses([&] {
+        (void)DocumentWriter::capture(reader, {256, RenderLayout::Compact, false, 1},
+            [&](DocumentWriter& writer) { writer.borrowed(root); });
+    }, "json.writer.depth");
+    reader.close(document);
+}
+
 void captures(Reader& reader, const JsonByteSink& sink, std::string& output) {
     output.clear();
     auto value = DocumentWriter::capture(reader, {2, RenderLayout::Compact, false, 1},
@@ -147,6 +176,7 @@ int main() {
         };
         settersAndBounds(reader, sink, bytes);
         borrowing(reader, sink, bytes);
+        borrowedDepth(reader, sink, bytes);
         captures(reader, sink, bytes);
         require(reader.liveDocuments() == 0, "borrowed source released");
         std::cout << "Structured JSON native bounds, lifetime and failure contracts passed\n";

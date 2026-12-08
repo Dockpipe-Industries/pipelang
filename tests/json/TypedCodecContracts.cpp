@@ -186,6 +186,69 @@ void boundedOutput(const std::shared_ptr<Reader>& reader) {
     require(cancelled.is_cancelled(), "codec ignored cancellation");
 }
 
+void borrowedEnvelope(const std::shared_ptr<Reader>& reader) {
+    const std::string_view envelopes[]{
+        R"({"id":1,"params":{"message":"wire value"}})",
+        R"({"id":1,"params":[1,false,null]})",
+        R"({"id":1,"params":"hello"})",
+        R"({"id":1,"params":1.25})",
+        R"({"id":1,"params":true})",
+        R"({"id":1,"params":null})",
+        R"({"id":1})"
+    };
+    auto otherReader = std::make_shared<Reader>();
+    auto selected = limits();
+    selected.unsignedDecimalIntegers = false;
+    for (const auto envelope : envelopes) {
+        const auto document = reader->BeginDocument(selected).value();
+        require(reader->AppendDocument(document, input(envelope)).is_success(), "envelope append failed");
+        const auto parsed = reader->CompleteDocument(document, {});
+        require(parsed.is_success(), parsed.is_failure() ? parsed.error() : "envelope parse cancelled");
+        const auto root = parsed.value();
+
+        auto output = std::make_shared<Output>(reader->nativeReader(), 8192);
+        dto::RpcEnvelopeJsonCodec codec(reader, output);
+        const auto decoded = codec.DecodeNode(root, true, {});
+        require(decoded.is_success() && decoded.value().Id == 1, "borrowed envelope decode failed");
+        require(decoded.value().Parameters.has_value() == (envelope != envelopes[6]),
+                "present null and omitted parameter became indistinguishable");
+        const auto encoded = codec.Encode(decoded.value(), false, {});
+        require(encoded.is_success() && encoded.value().decodeUtf8() == envelope,
+                "dynamic payload changed on round trip");
+        require(reader->nativeReader().liveDocuments() == 1, "borrowed codec closed the caller's document");
+
+        if (decoded.value().Parameters.has_value()) {
+            auto foreignOutput = std::make_shared<Output>(otherReader->nativeReader(), 8192);
+            dto::RpcEnvelopeJsonCodec foreignCodec(otherReader, foreignOutput);
+            require(foreignCodec.DecodeNode(root, true, {}).is_failure(), "foreign decoder admitted a node");
+            require(foreignCodec.Encode(decoded.value(), false, {}).is_failure(),
+                    "foreign writer admitted a node");
+        }
+
+        pipelang::model::CancellationSource source;
+        source.cancel();
+        require(codec.DecodeNode(root, true, source.token()).is_cancelled(), "borrowed decode ignored cancellation");
+        require(reader->CloseDocument(document).is_success(), "caller could not close its document");
+        require(codec.DecodeNode(root, true, {}).is_failure(), "stale root remained readable");
+        if (decoded.value().Parameters.has_value()) {
+            auto freshOutput = std::make_shared<Output>(reader->nativeReader(), 8192);
+            dto::RpcEnvelopeJsonCodec freshCodec(reader, freshOutput);
+            require(freshCodec.Encode(decoded.value(), false, {}).is_failure(), "stale field remained writable");
+        }
+    }
+
+    const auto document = reader->BeginDocument(limits()).value();
+    require(reader->AppendDocument(document, input(R"({"id":"1","params":null})")).is_success(),
+            "invalid typed field fixture could not be appended");
+    const auto root = reader->CompleteDocument(document, {}).value();
+    auto output = std::make_shared<Output>(reader->nativeReader(), 8192);
+    dto::RpcEnvelopeJsonCodec codec(reader, output);
+    const auto rejected = codec.DecodeNode(root, true, {});
+    require(rejected.is_failure() && rejected.error() == "json.codec.kind:$.id",
+            "dynamic field weakened the fixed envelope schema");
+    require(reader->CloseDocument(document).is_success(), "failure lost the caller's document");
+}
+
 }
 
 int main() {
@@ -197,6 +260,7 @@ int main() {
         permissionRoundTrip(reader);
         envelopeRoundTrip(reader);
         boundedOutput(reader);
+        borrowedEnvelope(reader);
         require(reader->nativeReader().liveDocuments() == 0, "typed JSON codec leaked a document");
         std::cout << "Generated typed JSON codec contracts passed\n";
         return 0;

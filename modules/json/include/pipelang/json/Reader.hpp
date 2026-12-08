@@ -120,8 +120,10 @@ public:
     std::size_t retainedCapacity(std::int64_t document) const;
 
 private:
+    friend class DocumentWriter;
     friend class hosted::HostedJsonReader;
 
+    std::size_t containerDepth(NodeHandle node) const;
     // The hosted adapter copies these into an owned value before returning.
     std::span<const std::uint8_t> scalarSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const;
     std::span<const std::uint8_t> nameSliceView(NodeHandle node, std::int64_t start, std::int64_t count) const;

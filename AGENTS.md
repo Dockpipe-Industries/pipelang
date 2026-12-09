@@ -112,7 +112,8 @@ Apply this rule to authored code, tests, fixtures, and build tooling.
 - Use serializers or codecs to produce JSON. Compare decoded values in tests.
   Never assemble JSON through string concatenation, interpolation, or
   handwritten escaping outside intentional raw test fixtures.
-- Tests may use or generate raw JSON when they deliberately exercise malformed
-  input, exact wire bytes, protocol framing, or a size or streaming limit.
-  Document the property or threshold under test and why the fixture needs
-  control of the raw input.
+- Tests may author or generate raw JSON for independent parser inputs,
+  including valid representations, malformed input, exact wire bytes, protocol
+  framing, and size or streaming limits. Fixtures may concatenate or repeat
+  bytes to reach an exact boundary. Document the property under test and the
+  exact byte or element count when the test depends on it.

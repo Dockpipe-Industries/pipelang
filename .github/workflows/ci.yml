@@ -12,6 +12,8 @@ on:
         default: false
   push:
     branches: ['**']
+  merge_group:
+    types: [checks_requested]
   pull_request:
     # A base change can alter the diff and branch protection without a new commit.
     types: [opened, synchronize, reopened, edited]

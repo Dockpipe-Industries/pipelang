@@ -29,6 +29,7 @@ pipelang_add_model(json_model
     ENTRY Entry.pipe
     NAMESPACE pipelang_json_tests
     SOURCE_LIBRARIES "${source_references}"
+    RESOURCE_BUDGET "${CMAKE_CURRENT_SOURCE_DIR}/compiler-budget.json"
     COMPILATION COMPILED
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 

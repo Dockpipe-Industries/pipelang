@@ -109,6 +109,28 @@ traced_unit compile-byte-lifetime 30 "$relocated/share/pipelang-model/native-app
     --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" --output "$proof/byte-lifetime/host"
 traced_unit byte-lifetime 10 "$proof/byte-lifetime/host" 0
 
+prove_synchronous_byte_lifetime() {
+    local name=$1 fixture=$2 size=$3
+    local project="$proof/$name"
+    local profile
+    mkdir -p "$project/src"
+    cp "$assets/$fixture.pipe" "$project/src/"
+    unit "$name-input" 5 /usr/bin/truncate -s "$size" "$project/input"
+    for profile in debug release; do
+        traced_unit "compile-$name-$profile" 30 \
+            "$relocated/share/pipelang-model/native-application/pipelang-objectc" \
+            --executable --target linux-x64 --profile "$profile" --entry "NativeProof.$fixture.Entry.Run" \
+            --project-root "$project" --project-entry "$fixture.pipe" \
+            --source-libraries "$proof/references.json" \
+            --sdk-prefix "$relocated" --sdk-manifest "$relocated/$manifest" --sdk-manifest-sha256 "$PIPELANG_TCP_SDK_SHA256" \
+            --llc "$llc" --linker /usr/bin/ld --link-sdk "$proof/link-sdk" \
+            --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" --output "$project/$profile"
+        traced_unit "$name-$profile" 10 "$project/$profile" "$project/input"
+    done
+}
+prove_synchronous_byte_lifetime synchronous-byte-lifetime SynchronousByteLifetime 65536
+prove_synchronous_byte_lifetime synchronous-byte-root-release SynchronousByteRootRelease 1048576
+
 mkdir -p "$proof/stack/src"
 cp "$assets/StackBudget.pipe" "$proof/stack/src/StackBudget.pipe"
 stack_compiler=("$relocated/share/pipelang-model/native-application/pipelang-objectc"

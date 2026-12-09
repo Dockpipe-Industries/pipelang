@@ -66,6 +66,7 @@ using IntegerResult = Result<std::int64_t>;
 using HostResult = Result<HostedServiceValue>;
 
 struct RuntimeFrame;
+class InvocationByteRoots;
 
 struct PendingNativeIo {
     CancellationToken cancellation;
@@ -214,12 +215,27 @@ struct RuntimeFrame {
     BoundServices services;
     std::size_t sourceDepth;
     ReceiverTransactions segment;
+    const InvocationByteRoots* byteRoots = nullptr;
+    SynchronousByteFrame* byteFrame = nullptr;
     std::optional<PendingHostCall> pendingHost;
     std::optional<PendingNativeIo> pendingNativeIo;
     const CancellationToken* parallelWaitCancellation = nullptr;
     ManagedProcesses processes;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
+
+    void invalidateByteRoots(std::span<const std::uint64_t> words) noexcept
+    {
+        if (byteRoots)
+            lists.bytes().invalidateRoots(words);
+    }
+
+    void commitReceiverWrites()
+    {
+        if (byteRoots)
+            lists.bytes().invalidateRoots();
+        segment.commit();
+    }
 
     OwnedCollection& collection(void* handle)
     {
@@ -513,10 +529,15 @@ public:
             textStorage, lists, receivers, semaphores, atomics, locks, concurrent, services, parent));
     }
 
-    void markByteRoots(NativeBytes& bytes) const noexcept
+    void markByteRoots(NativeBytes& bytes, std::size_t liveSlotsOutsideStorage) const noexcept
     {
-        for (const auto& frame : frames_)
-            bytes.mark(frame->storage);
+        for (const auto& frame : frames_) {
+            auto storage = std::span<const std::uint64_t>(frame->storage);
+            if (frame.get() == frames_.back().get())
+                storage = storage.subspan(liveSlotsOutsideStorage);
+            bytes.mark(storage);
+            frame->runtime.segment.writes().markByteRoots(bytes);
+        }
     }
 
     bool empty() const { return frames_.empty(); }
@@ -526,6 +547,38 @@ public:
 
 private:
     std::vector<std::unique_ptr<CompiledFrame>> frames_;
+};
+
+class InvocationByteRoots {
+public:
+    InvocationByteRoots(const CompiledFrames& frames, std::span<const std::uint64_t> arguments)
+        : frames_(frames), arguments_(arguments) {}
+
+    void collect(RuntimeFrame& frame, std::span<const std::uint64_t> slots = {}) const
+    {
+        auto& bytes = frame.lists.bytes();
+        const auto protectedThrough = frame.byteFrame ? frame.byteFrame->protectedThrough : 0;
+        if (!bytes.needsCollection(protectedThrough) || frame.segment.constructing())
+            return;
+
+        // A running debug continuation uses live slots instead of its saved
+        // copies. A synchronous callee passes its own slots in a byte frame.
+        frames_.markByteRoots(bytes, frame.byteFrame ? 0 : slots.size());
+        bytes.mark(arguments_);
+        bytes.mark(slots);
+        frame.receivers.visitPackedWords([&](auto words) { bytes.mark(words); });
+        frame.lists.markByteRoots();
+        for (auto* caller = frame.byteFrame; caller; caller = caller->parent)
+            bytes.mark(std::span(caller->receivers, caller->receiverWords));
+
+        // An outer synchronous expression may hold a byte view in a register
+        // across a call. Its allocations all predate the innermost activation.
+        bytes.reclaim(protectedThrough);
+    }
+
+private:
+    const CompiledFrames& frames_;
+    std::span<const std::uint64_t> arguments_;
 };
 
 ResultHeader failedResult(std::exception_ptr failure, InvocationText& textStorage)
@@ -819,21 +872,10 @@ model::Coroutine<model::Result<void>> runNative(
     CompiledFrames frames;
     frames.push(function, arguments, receiver, budget, cleanup, textStorage, lists, receivers, semaphores, atomics, locks,
                 concurrent, services, SourceCallContext{});
-    const auto collectByteBuffers = [&] {
-        auto& bytes = lists.bytes();
-        if (receiverStorage || !bytes.needsCollection())
-            return;
-        // A standalone continuation reaches this point after committing its
-        // receiver writes. Its callers are suspended, and pending I/O owns
-        // copied arguments. No construction savepoint spans the suspension.
-        frames.markByteRoots(bytes);
-        bytes.mark(packedValues);
-        receivers.visitPackedWords([&](auto words) { bytes.mark(words); });
-        lists.markByteRoots();
-        bytes.reclaim();
-    };
+    const InvocationByteRoots byteRoots(frames, packedValues);
     for (;;) {
         auto& active = frames.top();
+        active.runtime.byteRoots = receiverStorage ? nullptr : &byteRoots;
         active.runtime.awaitSite = {};
         ResultHeader result{};
         std::exception_ptr terminal;
@@ -876,8 +918,9 @@ model::Coroutine<model::Result<void>> runNative(
                     throw ExecutionFailure("native I/O result exceeds the caller's payload storage");
 
                 preparePublication();
-                active.runtime.segment.commit();
-                collectByteBuffers();
+                active.runtime.commitReceiverWrites();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 auto completed = InvocationResult::Cancelled("native I/O cancelled");
                 if (!call.cancellation.is_cancelled()) {
                     auto operation = scope.host<InvocationResult>(
@@ -918,8 +961,9 @@ model::Coroutine<model::Result<void>> runNative(
                 auto operation = scope.host<HostResult>(std::move(callback), std::move(hostToken));
                 const auto suspended = operation.suspensionState();
                 preparePublication();
-                active.runtime.segment.commit();
-                collectByteBuffers();
+                active.runtime.commitReceiverWrites();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 auto completed = co_await std::move(operation);
                 if (*suspended) {
                     ++waits;
@@ -932,7 +976,7 @@ model::Coroutine<model::Result<void>> runNative(
                 if (step.callee->resultWords > active.function.childResultWords)
                     throw ExecutionFailure("native child result exceeds the caller's payload storage");
                 preparePublication();
-                active.runtime.segment.commit();
+                active.runtime.commitReceiverWrites();
                 active.programCounter = step.resumeBlock;
                 active.callFaultBlock = step.faultBlock;
                 frames.push(*step.callee, step.arguments, step.receiver, budget, cleanup, textStorage, lists,
@@ -947,8 +991,9 @@ model::Coroutine<model::Result<void>> runNative(
                 }
                 SegmentWait wait(semaphore.waitAsync(scope, step.timeout, std::move(cancellationForWait)), budget, waits);
                 preparePublication();
-                active.runtime.segment.commit();
-                collectByteBuffers();
+                active.runtime.commitReceiverWrites();
+                if (active.runtime.byteRoots)
+                    byteRoots.collect(active.runtime);
                 active.acquired = co_await wait;
                 active.programCounter = step.resumeBlock;
                 continue;
@@ -978,6 +1023,8 @@ model::Coroutine<model::Result<void>> runNative(
         }
 
         if (terminal) {
+            if (active.runtime.byteRoots)
+                lists.bytes().invalidateRoots();
             frames.pop();
             while (!frames.empty() && frames.top().callFaultBlock == 0)
                 frames.pop();
@@ -992,7 +1039,9 @@ model::Coroutine<model::Result<void>> runNative(
 
         if (auto* parent = frames.parent()) {
             if (sourceReturned)
-                active.runtime.segment.commit();
+                active.runtime.commitReceiverWrites();
+            else if (active.runtime.byteRoots)
+                lists.bytes().invalidateRoots();
             auto* destination = parent->childStorage();
             if (result.tag == ResultTag::Success || hasTypedAsyncError(active.function)) {
                 std::copy_n(active.resultStorage(), active.function.resultWords, destination);
@@ -1148,6 +1197,8 @@ extern "C" void pipelang_native_v19_finish_construction(void* opaque, std::int32
     auto& frame = *static_cast<RuntimeFrame*>(opaque);
     const auto exit = frame.segment.finishConstruction(status == 0);
     if (status != 0) {
+        if (frame.byteRoots)
+            frame.lists.bytes().invalidateRoots();
         frame.textStorage.restoreReceiverValues(exit.receiverValueCheckpoint);
         frame.sharedSemaphores.restore(exit.semaphoreCheckpoint);
         frame.atomics.restore(exit.atomicCheckpoint);
@@ -1333,6 +1384,8 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_bytes(void* opaque, v
                                                       receiver, *owner, address, source);
             value = retained ? NativeBytes::borrowed(*retained) : ByteView{};
         }
+        if (address[0] != value.block)
+            frame.invalidateByteRoots(std::span<const std::uint64_t>(address, 1));
         std::memcpy(address, &value, sizeof(value));
     });
 }
@@ -1589,6 +1642,7 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_sets(void* opaque, vo
             for (auto& entry : sets)
                 owner->sets.replace(*entry.field, {std::move(entry.value), true});
         }
+        frame.invalidateByteRoots(std::span<const std::uint64_t>(destination, shape->words));
         std::copy_n(value, shape->words, destination);
     });
 }
@@ -1631,6 +1685,7 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_values(void* opaque, 
             for (auto& entry : values)
                 owner->values.replace(*entry.field, std::move(entry.value));
         }
+        frame.invalidateByteRoots(std::span<const std::uint64_t>(destination, shape->words));
         std::copy_n(value, shape->words, destination);
     });
 }
@@ -1667,6 +1722,7 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_record(void* opaque, 
         if (auto* owner = frame.textStorage.receiverText(); owner && owner->owns(receiver))
             prepareReceiverRecord(frame.lists.bytes(), frame.textStorage.receiverBorrows(), frame.segment,
                                   receiver, *owner, *shape, destination, value);
+        frame.invalidateByteRoots(std::span<const std::uint64_t>(destination, shape->words));
         std::copy_n(value, shape->words, destination);
     });
 }
@@ -2397,6 +2453,40 @@ extern "C" std::int32_t pipelang_native_v19_context_owner_call(
 extern "C" std::int32_t pipelang_native_v19_step(void* opaque) noexcept
 {
     return invokeOperation(opaque, [](RuntimeFrame& frame) { frame.budget.step(); });
+}
+
+extern "C" void pipelang_native_v19_enter_byte_frame(void* opaque, SynchronousByteFrame* roots,
+    const std::uint64_t* receivers, std::uint64_t receiverWords) noexcept
+{
+    auto& frame = *static_cast<RuntimeFrame*>(opaque);
+    *roots = {frame.byteFrame, receivers, receiverWords, frame.lists.bytes().checkpoint()};
+    frame.byteFrame = roots;
+}
+
+extern "C" void pipelang_native_v19_leave_byte_frame(void* opaque, const SynchronousByteFrame* roots) noexcept
+{
+    auto& frame = *static_cast<RuntimeFrame*>(opaque);
+    if (frame.byteRoots && frame.lists.bytes().checkpoint() > roots->protectedThrough)
+        frame.lists.bytes().invalidateRoots();
+    frame.byteFrame = roots->parent;
+}
+
+extern "C" void pipelang_native_v19_invalidate_byte_roots(void* opaque, const std::uint64_t* words,
+    std::uint64_t count) noexcept
+{
+    auto& frame = *static_cast<RuntimeFrame*>(opaque);
+    frame.invalidateByteRoots(std::span(words, count));
+}
+
+extern "C" std::int32_t pipelang_native_v19_step_with_byte_roots(void* opaque, const std::uint64_t* slots,
+    std::uint64_t slotWords, std::uint64_t steps) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        if (steps)
+            frame.budget.chargeSteps(steps);
+        if (frame.byteRoots)
+            frame.byteRoots->collect(frame, std::span(slots, slotWords));
+    });
 }
 
 extern "C" std::int32_t pipelang_native_v19_enter_source_call(void* opaque) noexcept

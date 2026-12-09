@@ -3287,10 +3287,11 @@ private:
                          ScalarType::Float32, ScalarType::Integer, {}}});
     }
 
-    void budgetStep(std::size_t block, std::size_t offset, std::size_t count = 1)
+    void budgetStep(std::size_t block, std::size_t offset, std::size_t count = 1,
+                    bool atStatementBoundary = false)
     {
-        if ((function_.usesRuntime() || function_.construction()) && count != 0)
-            function_.blocks[block].instructions.push_back({offset, BudgetStep{count}});
+        if ((function_.usesRuntime() || function_.construction()) && (count != 0 || atStatementBoundary))
+            function_.blocks[block].instructions.push_back({offset, BudgetStep{count, atStatementBoundary}});
     }
 
     std::optional<std::size_t> conditionLoop(const Statement& statement, Bindings scope, std::size_t block)
@@ -3305,6 +3306,8 @@ private:
         const auto repeat = isFor ? newBlock() : start;
         const auto exit = newBlock();
         terminate(block, statement.offset, Jump{start});
+        if (function_.usesRuntime() && !function_.construction())
+            budgetStep(header, statement.offset, 0, true);
         const auto condition = value(statement.expression, scope, header);
         terminate(header, statement.offset, Branch{condition, body, exit});
 
@@ -3417,7 +3420,7 @@ private:
         function_.blocks[header].instructions.push_back({statement.offset, Compare{inBounds, Predicate::Less, index, limit}});
         terminate(header, statement.offset, Branch{{ScalarType::Boolean, inBounds}, body, exit});
 
-        budgetStep(body, statement.offset);
+        budgetStep(body, statement.offset, 1, true);
         const auto currentSnapshot = load(snapshotSlot, statement.offset, body);
         const auto item = collection.type == ScalarType::ByteBuffer
             ? emitByteCall(native_app_v19::ByteOperation::At, sourceItemType, {currentSnapshot, index}, body, statement.offset)
@@ -3610,7 +3613,9 @@ private:
     {
         for (std::size_t statementIndex = 0; statementIndex < body.size(); ++statementIndex) {
             const auto& statement = body[statementIndex];
-            budgetStep(block, statement.offset);
+            // Source statements do not carry byte-valued SSA temporaries into
+            // the next statement. Values needed later are in slots or receivers.
+            budgetStep(block, statement.offset, 1, true);
             if (statement.kind == "local") {
                 std::optional<ReceiverAllocation> allocation;
                 const auto initial = initializeLocal(statement, bindings, block, allocation);
@@ -4787,6 +4792,8 @@ private:
         }
 
         auto stackWords = slotStorageWords(function, layouts_.view()) + function.receiverStorageWords;
+        if (mode == FunctionMode::Contextual && !hostedOwner_)
+            stackWords += sizeof(native_app_v19::SynchronousByteFrame) / sizeof(std::uint64_t);
         const auto scratch = runtimeScratch(function, layouts_.view());
         if (mode == FunctionMode::Construction)
             stackWords += function.childResultWords + scratch.hostArguments * 2 +

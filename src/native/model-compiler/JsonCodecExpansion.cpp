@@ -10,6 +10,8 @@
 namespace pipelang::models {
 namespace {
 
+constexpr std::string_view jsonNodeType = "PipeLang.Json.JsonNode";
+
 bool upper(char value) {
     return value >= 'A' && value <= 'Z';
 }
@@ -107,6 +109,7 @@ private:
     std::set<std::string> imports_{"PipeLang.Json"};
     std::set<std::string> activeRecords_;
     std::size_t rootShape_ = 0;
+    bool borrowsDocument_ = false;
 
     [[noreturn]] static void fail(const Declaration& owner, std::size_t offset, std::string message) {
         Diagnostic diagnostic(std::move(message), offset);
@@ -159,8 +162,14 @@ private:
         } else {
             if (!type.arguments.empty())
                 fail(owner, offset, "unsupported typed JSON field type '" + type.text() + "'");
-            if (type.name != "string" && type.name != "bool" && type.name != "int")
-                return addRecord(resolveRecord_(owner, type, offset));
+            if (type.name != "string" && type.name != "bool" && type.name != "int") {
+                const auto& record = resolveRecord_(owner, type, offset);
+                if (record.module != "PipeLang.Json" || record.name != "JsonNode")
+                    return addRecord(record);
+
+                type.name = jsonNodeType;
+                borrowsDocument_ = true;
+            }
         }
         const auto [found, inserted] = shapeIndices_.emplace(type.text(), shapes_.size());
         if (inserted)
@@ -186,6 +195,13 @@ private:
 
     void emitDecode(std::ostream& source) const {
         const auto result = resultOf(record_.name);
+        if (borrowsDocument_) {
+            source << "    public " << result << " DecodeNode(PipeLang.Json.JsonNode root, "
+                   << "bool rejectUnknown, CancellationToken token) {\n"
+                   << "        return ReadValue" << rootShape_ << "(root, \"$\", rejectUnknown, token);\n"
+                   << "    }\n";
+            return;
+        }
         source << "    public " << result << " Decode(ByteBuffer json, PipeLang.Json.JsonReadLimits limits, "
                << "bool rejectUnknown, CancellationToken token) {\n";
         checkpoint(source, result, "        ");
@@ -288,6 +304,8 @@ private:
             source << "        int length = try reader.ScalarLength(node);\n"
                    << "        ByteBuffer bytes = try reader.ScalarSlice(node, 0, length);\n"
                    << "        return " << result << ".Success(bytes.DecodeUtf8());\n";
+        } else if (shape.name == jsonNodeType) {
+            source << "        return " << result << ".Success(node);\n";
         } else {
             const auto inner = shapeIndices_.at(shape.arguments.back().text());
             if (optional(shape)) {
@@ -330,6 +348,8 @@ private:
         } else if (shape.name == "bool" || shape.name == "string") {
             source << "        return output." << (shape.name == "bool" ? "WriteBoolean" : "WriteText")
                    << "(value);\n";
+        } else if (shape.name == jsonNodeType) {
+            source << "        return output.WriteValue(value, token);\n";
         } else {
             const auto inner = shapeIndices_.at(shape.arguments.back().text());
             if (optional(shape)) {

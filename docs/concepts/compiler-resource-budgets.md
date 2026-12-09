@@ -27,6 +27,12 @@ pipelang-sdk-tool model-bindings --resource-budget /project/compiler-budget.json
     --namespace application --output-directory /build/generated
 ```
 
+The installed executable build uses the same profile and validation. Use
+`pipelang build --resource-budget /project/compiler-budget.json` with the
+project's normal SDK, entry, and toolchain arguments. This selects admission
+limits for project discovery and native compilation, including generated
+typed JSON codecs.
+
 The native compiler accepts the same object through the host argument
 `pipelang-modelc --resource-budget-json '{"declarations":512}'`, before reading
 its JSON request from stdin. No environment variable or application-specific

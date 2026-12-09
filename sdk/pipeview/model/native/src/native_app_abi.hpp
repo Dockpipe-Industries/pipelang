@@ -448,6 +448,13 @@ static_assert(sizeof(StepState) == 56 + maximumArguments * sizeof(Argument) && o
               offsetof(StepState, faultBlock) == 40 + maximumArguments * sizeof(Argument) &&
               offsetof(StepState, cancellation) == 48 + maximumArguments * sizeof(Argument));
 
+struct SynchronousByteFrame {
+    SynchronousByteFrame* parent;
+    const std::uint64_t* receivers;
+    std::uint64_t receiverWords;
+    std::uint64_t protectedThrough;
+};
+
 }
 
 extern "C" {
@@ -457,6 +464,13 @@ std::int32_t pipelang_native_v19_semaphore(void* frame, std::int64_t site, std::
 void pipelang_native_v19_invalid_result_value(void* frame) noexcept;
 void pipelang_native_v19_invalid_optional_value(void* frame) noexcept;
 std::int32_t pipelang_native_v19_step(void* frame) noexcept;
+void pipelang_native_v19_enter_byte_frame(void* frame, pipelang::native_app_v19::SynchronousByteFrame* roots,
+                                          const std::uint64_t* receivers, std::uint64_t receiverWords) noexcept;
+void pipelang_native_v19_leave_byte_frame(void* frame,
+                                          const pipelang::native_app_v19::SynchronousByteFrame* roots) noexcept;
+void pipelang_native_v19_invalidate_byte_roots(void* frame, const std::uint64_t* words, std::uint64_t count) noexcept;
+std::int32_t pipelang_native_v19_step_with_byte_roots(void* frame, const std::uint64_t* slots,
+                                                     std::uint64_t slotWords, std::uint64_t steps) noexcept;
 std::int32_t pipelang_native_v19_cancellation_requested(const void* token) noexcept;
 std::int32_t pipelang_native_v19_begin_cleanup(void* frame) noexcept;
 std::int32_t pipelang_native_v19_end_cleanup(void* frame) noexcept;

@@ -8,6 +8,7 @@
 #include "../CompositionPlanner.hpp"
 #include "../CompositionFactoryProfile.hpp"
 #include "../../sdk-tools/SourceProject.hpp"
+#include "../../sdk-tools/ResourceBudgetReceipt.hpp"
 #include "../../sdk-tools/source_set.hpp"
 
 #include <algorithm>
@@ -48,6 +49,8 @@ int main(int argc, char** argv)
     std::optional<tools::SourceSet> sourceSet;
     try {
         tools::Arguments arguments(argc, argv);
+        const fs::path budgetPath = arguments.optional("--resource-budget");
+        const auto budgetScope = tools::selectResourceBudget(budgetPath);
         sourceFile = arguments.optional("--source");
         const fs::path modelFile = arguments.optional("--model");
         auto modelExports = arguments.repeated("--model-export");
@@ -98,6 +101,12 @@ int main(int argc, char** argv)
         const auto& target = models::native_ir::findTarget(targetName);
         arguments.finish();
 
+        if (!budgetPath.empty()) {
+            const auto profilePath = fs::weakly_canonical(budgetPath);
+            tools::require(fs::weakly_canonical(fs::absolute(output)) != profilePath,
+                "native output cannot overwrite the resource budget profile");
+        }
+
         const auto inputCount = static_cast<int>(!sourceFile.empty()) +
             static_cast<int>(!projectRoot.empty()) + static_cast<int>(!sourceSetPath.empty()) +
             static_cast<int>(!modelFile.empty());
@@ -118,7 +127,7 @@ int main(int argc, char** argv)
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
-            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac));
+            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath);
         } else {
             tools::require(linkSdk.empty() && linkSdkDigest.empty() && linker.empty() && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
@@ -148,6 +157,7 @@ int main(int argc, char** argv)
                 cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes);
             tools::require(tools::readFile(sourceFile, 64U << 10) == fragment.source,
                 "native source changed during compilation");
+            tools::verifyResourceBudgetUnchanged();
             tools::atomicWrite(fs::absolute(output), object);
             return 0;
         }
@@ -292,6 +302,7 @@ int main(int argc, char** argv)
         tools::require(models::native_ir::matchesObjectTarget(object.output, target),
             "LLVM did not produce a relocatable object for " + targetName);
         const auto verifySources = [&] {
+            tools::verifyResourceBudgetUnchanged();
             if (project) {
                 project->verifyUnchanged();
             } else if (sourceSet) {

@@ -53,6 +53,7 @@ struct Node {
     std::pmr::map<std::pmr::string, std::int64_t, TextLess> members;
     bool boolean = false;
     bool named = false;
+    std::uint8_t containerDepth = 0;
 
     Node(Kind inputKind, std::pmr::memory_resource* memory)
         : kind(inputKind), text(memory), name(memory), children(memory), members(memory) {}
@@ -405,7 +406,7 @@ private:
     bool start(Kind kind) {
         if (depth_ >= static_cast<std::size_t>(document_.limits.depth))
             refuse("json.depth_limit");
-        add(kind);
+        add(kind).containerDepth = 1;
         stack_[depth_++] = document_.tree->nodes.size() - 1;
         return true;
     }
@@ -413,6 +414,12 @@ private:
     bool end() {
         checkpoint();
         --depth_;
+        if (depth_ != 0) {
+            const auto& child = document_.tree->nodes[stack_[depth_]];
+            auto& parent = document_.tree->nodes[stack_[depth_ - 1]];
+            const auto childDepth = static_cast<std::uint8_t>(child.containerDepth + 1);
+            parent.containerDepth = std::max(parent.containerDepth, childDepth);
+        }
         return true;
     }
 };
@@ -675,6 +682,10 @@ void Reader::closeStringIndex(StringIndexHandle handle) {
         return;
 
     refuse("json.string_index");
+}
+
+std::size_t Reader::containerDepth(NodeHandle source) const {
+    return state_->node(source).containerDepth;
 }
 
 std::size_t Reader::render(NodeHandle source, RenderOptions options, const JsonByteSink& sink,

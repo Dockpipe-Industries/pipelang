@@ -76,6 +76,8 @@ propagation, cleanup, bounded concurrency and result ordering coherently.
 Use descriptive names, ordinary formatting, clear failure propagation and bounded
 resources. Do not introduce engine implementation code or sibling checkout paths.
 
+Preserve blank lines between logical sections. Do not compress or remove spacing that aids readability.
+
 Route tasks through `docs/agents/index.yaml`. Read focused architecture,
 validation and workflow guidance as needed. `docs/agents/backlog.md` records the
 gradual C++ migration direction and outstanding publication/qualification work.

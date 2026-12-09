@@ -1,6 +1,11 @@
 name: Native PipeLang Windows
 on:
   workflow_call:
+    outputs:
+      archive-id:
+        value: ${{ jobs.build.outputs.archive-id }}
+      archive-sha256:
+        value: ${{ jobs.build.outputs.archive-sha256 }}
 permissions:
   contents: read
 defaults:

@@ -6,6 +6,10 @@ on:
         description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
         type: boolean
         default: false
+      compiler_performance:
+        description: Record compiler phase timings and artifact sizes on the native matrix
+        type: boolean
+        default: false
       upload_analyzer_fixture:
         description: Upload the managed-child analyzer fixture to GitHub code scanning
         type: boolean
@@ -274,3 +278,80 @@ jobs:
           NATIVE_RESULT: ${{ needs.windows-x64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
+  compiler-performance:
+    name: Compiler performance (${{ matrix.runner }})
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
+    needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            source: linux-x64
+          - runner: ubuntu-24.04-arm
+            source: linux-arm64
+          - runner: macos-26
+            source: macos-arm64
+          - runner: macos-26-intel
+            source: macos-x64
+          - runner: windows-2022
+            source: windows-x64
+    env:
+      PIPELANG_CI_SDK_SHA256: ${{ needs[matrix.source].outputs.archive-sha256 }}
+      PIPELANG_COMPILER_BENCHMARK_REVISION: ${{ github.sha }}
+      PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare Linux containment
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u)"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
+          } >> "$GITHUB_ENV"
+      - name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="${{ runner.temp }}/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Download the exact native SDK bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs[matrix.source].outputs.archive-id }}
+          path: ${{ runner.temp }}
+      - name: Restore native SDK and measure compiler performance
+        env: &compiler-performance-paths
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
+          PIPELANG_COMPILER_BENCHMARK_OUTPUT: ${{ runner.temp }}/compiler-performance
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          wc -c < "$PIPELANG_CI_SDK_ARCHIVE" > "$RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
+          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+          "$DOCKPIPE_BIN" --workflow-file workflows/performance/config.yml
+      - name: Restore Windows SDK and measure compiler performance
+        env: *compiler-performance-paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-Item -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE).Length | Set-Content -LiteralPath "$env:RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
+          & $env:DOCKPIPE_BIN --workflow-file workflows/performance/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload compiler performance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-performance-${{ matrix.runner }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/compiler-performance/benchmark/receipt.json
+            ${{ runner.temp }}/compiler-performance/benchmark/**/phases/*.json
+            ${{ runner.temp }}/compiler-performance/job.json
+            ${{ runner.temp }}/ci-sdk-bundle-bytes.txt
+          retention-days: 14
+          if-no-files-found: warn

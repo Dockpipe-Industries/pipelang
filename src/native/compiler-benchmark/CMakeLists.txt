@@ -1,0 +1,6 @@
+add_executable(pipelang-compiler-benchmark Main.cpp Fixture.cpp Trial.cpp)
+target_link_libraries(pipelang-compiler-benchmark PRIVATE pipelang_tool_support)
+set_target_properties(pipelang-compiler-benchmark PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(pipelang-compiler-benchmark PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()

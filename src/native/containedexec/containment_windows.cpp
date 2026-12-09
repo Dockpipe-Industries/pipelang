@@ -251,18 +251,21 @@ int execute(const Request& request, const fs::path& executable) {
     const auto start = std::chrono::steady_clock::now();
     auto lastEstate = start - std::chrono::seconds(1);
     std::uint64_t bytes = 0;
+    std::uint64_t peakBytes = 0;
     std::uint64_t peak = 0;
     std::uint64_t kernelPeak = 0;
     InterlockedExchange(&cancelled, 0);
     const bool consoleHandler = SetConsoleCtrlHandler(cancel, TRUE) != FALSE;
     try {
         bytes = allocated(request.estate, request.estateLimit);
+        peakBytes = std::max(peakBytes, bytes);
         const auto monitor = [&] {
             require(!InterlockedCompareExchange(&cancelled, 0, 0) && WaitForSingleObject(event.get(), 0) == WAIT_TIMEOUT,
                 "native workload cancelled");
             const auto now = std::chrono::steady_clock::now();
             if (now - lastEstate >= std::chrono::milliseconds(200)) {
                 bytes = allocated(request.estate, request.estateLimit);
+                peakBytes = std::max(peakBytes, bytes);
                 lastEstate = now;
             }
         };
@@ -288,6 +291,7 @@ int execute(const Request& request, const fs::path& executable) {
         SetConsoleCtrlHandler(cancel, FALSE);
     try {
         bytes = allocated(request.estate, request.estateLimit);
+        peakBytes = std::max(peakBytes, bytes);
     } catch (const std::exception& error) {
         report["outcome"] = "failed";
         report["estate_error"] = error.what();
@@ -296,6 +300,7 @@ int execute(const Request& request, const fs::path& executable) {
     report["sampled_peak_private_commit_bytes"] = peak;
     report["kernel_reported_peak_bytes"] = kernelPeak;
     report["allocated_bytes"] = bytes;
+    report["peak_allocated_bytes"] = peakBytes;
     report["elapsed_s"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     atomicWrite(receipt, canonical(report));
     const bool success = report.at("outcome") == "completed" && report.at("descendants_removed") == true;

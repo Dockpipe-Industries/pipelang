@@ -1,0 +1,92 @@
+# Compiler performance
+
+Use the same installed SDK and contained runner as native CI. The reporting
+workflow records compiler phase timings, elapsed time, peak memory under the
+host's measurement contract, and sizes of the files produced. An incomplete
+workload is reported explicitly. The workflow leaves the inputs, per-process
+profiles, and containment receipts available in the proof directory.
+
+## Run a baseline
+
+First run the declared build using the checksum-locked DockPipe from
+`dockpipe.lock.json`. Set `PIPELANG_NATIVE_TOOLCHAIN_PROOF` to the build's
+absolute proof directory, `PIPELANG_COMPILER_BENCHMARK_OUTPUT` to a fresh
+absolute output directory outside the checkout, and
+`PIPELANG_COMPILER_BENCHMARK_REVISION` and
+`PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS` to the measured revision and host
+class. Invoke the reporting workflow with that same DockPipe.
+
+```sh
+"$DOCKPIPE_BIN" --workflow-file workflows/performance/config.yml
+```
+
+The default is three recorded samples per workload. Set
+`PIPELANG_COMPILER_BENCHMARK_SAMPLES` for focused investigation. Choose a
+different runner class for a physical Apple Silicon machine and a hosted
+runner so their results use independent baselines.
+
+For native executable cases, provide `PIPELANG_COMPILER_BENCHMARK_LLC`,
+`PIPELANG_COMPILER_BENCHMARK_LINKER`, `PIPELANG_COMPILER_BENCHMARK_LINK_SDK`,
+and `PIPELANG_COMPILER_BENCHMARK_LINK_SDK_SHA256`. Use existing staged link SDK
+inputs for the host target. On macOS, also select the pinned sysroot, SDK
+version, and `dsymutil` with the `MACOS_SYSROOT`, `MACOS_SDK_VERSION`,
+and `DSYMUTIL` suffixes. For the optional cross-language comparison,
+provide an absolute tool path and its SHA-256 using the
+`PIPELANG_COMPILER_BENCHMARK_GO`, `PIPELANG_COMPILER_BENCHMARK_RUSTC`, or
+`PIPELANG_COMPILER_BENCHMARK_CXX` variable and its matching `_SHA256` variable.
+Use Go as the primary comparator. Record linkage, profile, and cache
+conditions when interpreting its results.
+
+For hosted baselines, select **Record compiler phase timings and artifact
+sizes on the native matrix** when dispatching **Native PipeLang**. The
+performance jobs reuse the native build archives and run on Linux x86-64 and
+ARM64, Apple Silicon and Intel macOS, and Windows x86-64. Supply the external
+toolchains only for focused comparative runs.
+
+## Review an optimization
+
+Compare repeated measurements from the same host class, profile and toolchain.
+Evaluate the time to check, emit, or link alongside each produced artifact and
+the retained and peak build footprint. Compare shipped binaries and debug
+output separately. Explain material growth in the PR along with the measured
+latency gain and any effect on SDK packaging and extraction.
+
+Review all affected fixture, subprocess, containment and job deadlines.
+Measure before and after on x86-64 and ARM64, including the modes and platforms
+that share the deadline. Record the old and new values, normal variation and
+remaining timeout headroom. Update performance thresholds and safety
+timeouts independently.
+
+After initial reporting establishes variance, review a budget file for each
+runner class. Set `PIPELANG_COMPILER_BENCHMARK_BUDGETS` to apply it while
+running the workflow. The budget file uses the schema below. The workload
+identity fields must match a completed result in the receipt. Elapsed-time
+budgets use the workload median. Disk, memory and artifact budgets use the
+largest measured sample. The numeric value below is an example.
+
+```json
+{
+  "schema": "pipelang.compiler-benchmark-budgets.v1",
+  "os": "linux",
+  "architecture": "x86-64",
+  "runner_class": "ubuntu-24.04",
+  "limits": [
+    {
+      "id": "<workload ID>",
+      "language": "pipelang",
+      "phase": "<measured phase>",
+      "profile": "<build profile>",
+      "cache": "<cache condition>",
+      "metric": "median_wall_ns",
+      "max_value": 100000000
+    }
+  ]
+}
+```
+
+To budget SDK size too, add an optional `sdk_limits` array. Use
+`{"metric":"installed_bytes","max_value":100000000}` for expanded SDK contents
+and `{"metric":"archive_bytes","max_value":20000000}` when the run measures an
+archive selected by `PIPELANG_COMPILER_BENCHMARK_SDK_ARCHIVE`. Limits are in
+bytes. The hosted build bundle also reports its own archive size separately
+because it includes CI test executables.

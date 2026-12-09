@@ -13,6 +13,7 @@ if ($Operation -eq 'Create') {
         'sdk',
         'build/containedexec/pipelang-contained.exe',
         'build/containedexec/pipelang-containment-probe.exe',
+        'build/compiler-benchmark/pipelang-compiler-benchmark.exe',
         'build/legacy-compiler/pipelang-diagnostic-tests.exe',
         'build/legacy-compiler/pipelang-legacy-compiler-tests.exe',
         'build/legacy-compiler/pipelang-materialize-tests.exe',

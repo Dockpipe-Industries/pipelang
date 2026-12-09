@@ -42,6 +42,8 @@ public:
     void restore(std::size_t checkpoint) noexcept;
 
     bool needsCollection(std::uint64_t protectedThrough = 0) const noexcept;
+    void invalidateRoots() noexcept { collectionRequested_ = true; }
+    void invalidateRoots(std::span<const std::uint64_t> words) noexcept;
     // ByteView block identities occupy whole words in the packed native ABI.
     void mark(std::span<const std::uint64_t> words) noexcept;
     void mark(std::span<const std::byte> words) noexcept;
@@ -61,6 +63,7 @@ private:
     void mark(std::uint64_t word) noexcept;
     void admit(std::size_t bytes) const;
     void reserve(Block& block, std::size_t size);
+    bool underCollectionPressure() const noexcept;
     ByteView extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,
                     std::size_t protectedBlocks);
 
@@ -71,7 +74,7 @@ private:
     std::uint64_t lastBlock_ = 0;
     std::size_t bytes_ = 0;
     std::uint64_t lastCollectionProtection_ = 0;
-    bool grewSinceCollection_ = false;
+    bool collectionRequested_ = false;
 };
 
 }

@@ -367,6 +367,12 @@ void retainedByteCapacityDoesNotRepeatCollection()
     storage.mark(roots);
     storage.reclaim();
     require(!storage.needsCollection(), "retained byte capacity requested another collection without growth");
+
+    const std::array scalarWords{std::uint64_t{24}};
+    storage.invalidateRoots(scalarWords);
+    require(!storage.needsCollection(), "discarding a scalar word requested byte collection");
+    storage.invalidateRoots(std::span(roots).first(1));
+    require(storage.needsCollection(), "discarding a live root did not rearm collection without growth");
 }
 
 }

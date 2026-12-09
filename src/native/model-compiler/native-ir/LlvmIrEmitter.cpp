@@ -1831,8 +1831,28 @@ private:
             return;
         }
 
+        if (collectsSynchronousBytes_ && hasPackedByteRoots(store.value.type))
+            emitByteRootInvalidation("%slot" + std::to_string(store.slot), valueWords(store.value.type, layouts_), offset);
         output_ << "  store " << llvmType(store.value.type) << ' ' << operandName(store.value)
                 << ", ptr %slot" << store.slot;
+    }
+
+    bool hasPackedByteRoots(NativeType type) const
+    {
+        if (type == ScalarType::ByteBuffer)
+            return true;
+        if (!usesAggregateLayout(type) || usesCollectionHandle(type.kind))
+            return false;
+        return std::ranges::any_of(layouts_[type.layout].fields,
+                                   [&](const auto& field) { return hasPackedByteRoots(field.type); });
+    }
+
+    void emitByteRootInvalidation(std::string_view address, std::size_t words, std::size_t offset)
+    {
+        output_ << "  call void @pipelang_native_v19_invalidate_byte_roots(ptr %runtime, ptr " << address
+                << ", i64 " << words << ')';
+        location(offset);
+        output_ << '\n';
     }
 
     void emitOperation(const Compare& compare, std::size_t)
@@ -2013,7 +2033,8 @@ private:
             checkRuntimeStatus(status, offset);
             return;
         }
-        const auto layout = "[" + std::to_string(native_app_v19::receiverHeaderWords + object.words) + " x i64]";
+        const auto receiverWords = native_app_v19::receiverHeaderWords + object.words;
+        const auto layout = "[" + std::to_string(receiverWords) + " x i64]";
         output_ << "  " << name;
         if (function_.continuation()) {
             const auto words = slotStorageWords(function_, layouts_) + object.frameOffset;
@@ -2022,7 +2043,10 @@ private:
             output_ << " = getelementptr i64, ptr %stackReceivers, i64 " << object.frameOffset;
         }
         location(offset);
-        output_ << "\n  store " << layout << " zeroinitializer, ptr " << name << ", align 8";
+        output_ << '\n';
+        if (collectsSynchronousBytes_)
+            emitByteRootInvalidation(name, receiverWords, offset);
+        output_ << "  store " << layout << " zeroinitializer, ptr " << name << ", align 8";
         location(offset);
         output_ << "\n  store i64 " << object.words << ", ptr " << name << ", align 8";
         location(offset);
@@ -2323,6 +2347,8 @@ private:
             checkRuntimeStatus(status, offset);
         }
         const auto address = fieldAddress(write.receiver, write.field, offset);
+        if (collectsSynchronousBytes_ && hasPackedByteRoots(write.value.type))
+            emitByteRootInvalidation(address, valueWords(write.value.type, layouts_), offset);
         if (function_.mode == FunctionMode::Construction) {
             const auto status = runtimeCalls_++;
             output_ << "  %status" << status << " = call i32 @pipelang_native_v19_hosted_track_receiver(ptr %arena, ptr "
@@ -3684,6 +3710,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_step(ptr)\n"
                << "declare void @pipelang_native_v19_enter_byte_frame(ptr, ptr, ptr, i64)\n"
                << "declare void @pipelang_native_v19_leave_byte_frame(ptr, ptr)\n"
+               << "declare void @pipelang_native_v19_invalidate_byte_roots(ptr, ptr, i64)\n"
                << "declare i32 @pipelang_native_v19_step_with_byte_roots(ptr, ptr, i64, i64)\n"
                << "declare i32 @pipelang_native_v19_enter_source_call(ptr)\n"
                << "declare void @pipelang_native_v19_leave_source_call(ptr)\n"

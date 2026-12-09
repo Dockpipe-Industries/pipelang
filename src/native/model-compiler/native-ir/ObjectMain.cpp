@@ -237,7 +237,7 @@ int main(int argc, char** argv)
                 return models::CheckedProgram::complete(std::move(program), explicitObjectModel, std::move(modelExports));
             }
             const auto& module = project ? project->entryModule() : standalone.front().name;
-            return models::CheckedProgram::project(sources, module, numeric);
+            return models::CheckedProgram::project(sources, module, numeric, true);
         }();
         const auto& program = checked.definition();
         const auto compositions = program.compositions.empty() ? std::vector<models::CompositionGraph>{}

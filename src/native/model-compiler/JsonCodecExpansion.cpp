@@ -82,7 +82,7 @@ public:
 
     std::vector<std::string> imports() const { return {imports_.begin(), imports_.end()}; }
 
-    std::string emit() const {
+    std::string emit(bool standalone) const {
         std::ostringstream source;
         const auto& name = record_.name;
         source << "public model Class " << name << "JsonCodec {\n"
@@ -93,6 +93,8 @@ public:
             << "        this.reader = reader;\n        this.output = output;\n    }\n";
         emitDecode(source);
         emitEncode(source);
+        if (standalone && !borrowsDocument_)
+            emitOwnedOperations(source);
         for (std::size_t index = 0; index < shapes_.size(); ++index) {
             emitReadShape(source, index);
             emitWriteShape(source, index);
@@ -221,6 +223,38 @@ private:
                << " value, bool unsignedDecimalIntegers, CancellationToken token) {\n"
                << "        try WriteValue" << rootShape_ << "(value, \"$\", unsignedDecimalIntegers, token);\n"
                << "        return output.Finish(token);\n    }\n";
+    }
+
+    void emitOwnedOperations(std::ostream& source) const {
+        const auto result = resultOf(record_.name);
+        source << "    public static " << result << " DecodeOwned(ByteBuffer json, "
+               << "PipeLang.Json.JsonReadLimits limits, bool rejectUnknown, CancellationToken token) {\n";
+        checkpoint(source, result, "        ");
+        // Decode uses only the reader. The existing codec constructor requires an
+        // output binding, whose staging buffer stays empty throughout the call.
+        emitOwnedCall(source, "1", "Decode(json, limits, rejectUnknown, token)");
+        source << "    }\n";
+
+        source << "    public static Result<ByteBuffer,string> EncodeOwned(" << record_.name
+               << " value, int maximumBytes, bool unsignedDecimalIntegers, CancellationToken token) {\n";
+        checkpoint(source, "Result<ByteBuffer,string>", "        ");
+        emitOwnedCall(source, "maximumBytes", "Encode(value, unsignedDecimalIntegers, token)");
+        source << "    }\n";
+    }
+
+    void emitOwnedCall(std::ostream& source, std::string_view maximumBytes, std::string_view operation) const {
+        source << "        var ownedReader = Json.CreateReader();\n"
+               << "        try {\n"
+               << "            var ownedOutput = Json.CreateValueOutput(ownedReader, " << maximumBytes << ");\n"
+               << "            try {\n"
+               << "                var codec = new " << record_.name << "JsonCodec(ownedReader, ownedOutput);\n"
+               << "                return codec." << operation << ";\n"
+               << "            } finally {\n"
+               << "                Json.ReleaseValueOutput(ownedOutput);\n"
+               << "            }\n"
+               << "        } finally {\n"
+               << "            Json.ReleaseReader(ownedReader);\n"
+               << "        }\n";
     }
 
     static void emitRecordRead(std::ostream& source, const CodecShape& shape, std::string_view result) {
@@ -379,7 +413,7 @@ private:
 }
 
 Program expandJsonCodec(const Declaration& record, const JsonRecordResolver& resolveRecord,
-                       std::size_t& sourceBytes) {
+                       std::size_t& sourceBytes, bool standalone) {
     if (record.name.size() > 96 - std::string_view("JsonCodec").size()) {
         Diagnostic diagnostic("JSON codec companion name exceeds the identifier limit", record.offset);
         diagnostic.module = record.module;
@@ -388,7 +422,7 @@ Program expandJsonCodec(const Declaration& record, const JsonRecordResolver& res
     }
 
     const CodecSource generated(record, resolveRecord);
-    const auto source = generated.emit();
+    const auto source = generated.emit(standalone);
     if (budgetExceeded(sourceBytes, source.size(), resourceBudget().inputBytes)) {
         Diagnostic diagnostic("input_bytes resource budget exceeded while generating JSON codec", record.offset);
         diagnostic.module = record.module;

@@ -243,11 +243,13 @@ private:
     }
 
     void emitOwnedCall(std::ostream& source, std::string_view maximumBytes, std::string_view operation) const {
-        source << "        var ownedReader = Json.CreateReader();\n"
+        const auto codecType = record_.name + "JsonCodec";
+        source << "        PipeLang.Json.JsonReader ownedReader = Json.CreateReader();\n"
                << "        try {\n"
-               << "            var ownedOutput = Json.CreateValueOutput(ownedReader, " << maximumBytes << ");\n"
+               << "            PipeLang.Json.JsonValueOutput ownedOutput = Json.CreateValueOutput(ownedReader, "
+               << maximumBytes << ");\n"
                << "            try {\n"
-               << "                var codec = new " << record_.name << "JsonCodec(ownedReader, ownedOutput);\n"
+               << "                " << codecType << " codec = new " << codecType << "(ownedReader, ownedOutput);\n"
                << "                return codec." << operation << ";\n"
                << "            } finally {\n"
                << "                Json.ReleaseValueOutput(ownedOutput);\n"

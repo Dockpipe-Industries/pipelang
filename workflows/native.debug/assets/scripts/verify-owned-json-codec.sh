@@ -23,9 +23,10 @@ jq -n --arg pin "$sdk_digest" '{
 }' > "$proof/references.json"
 
 build() {
+    local entry_module="${2:-BrowserCodecExample}"
     "$sdk/bin/pipelang" build --target linux-x64 --profile release \
         --project-root "$proof" --project-entry "$1.pipe" \
-        --entry "BrowserCodecExample.$1.Run" \
+        --entry "$entry_module.$1.Run" \
         --source-libraries "$proof/references.json" --sdk-prefix "$sdk" \
         --sdk-manifest "$manifest" --sdk-manifest-sha256 "$sdk_digest" \
         --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest" \
@@ -58,6 +59,30 @@ timeout --kill-after=1s 10s "$gdb" -nx -batch --return-child-result \
 grep -Fx 'Signalling cancellation after JSON document acquisition' "$proof/cancel.log"
 grep -Fx 42 "$proof/cancel.log"
 
+cat > "$proof/src/NamedVarCodec.pipe" <<'PIPE'
+module NamedVarExample;
+
+import PipeLang.Json;
+
+public Record var {}
+
+public json(identity) Record Marker {
+    public int Value;
+}
+
+public Class NamedVarCodec {
+    public static Result<int,string> Run() {
+        ByteBuffer bytes = try MarkerJsonCodec.EncodeOwned(new Marker { Value = 42 },
+            64, false, CancellationToken.None);
+        Marker decoded = try MarkerJsonCodec.DecodeOwned(bytes,
+            new JsonReadLimits { inputBytes = 64 }, true, CancellationToken.None);
+        return Result<int,string>.Success(decoded.Value);
+    }
+}
+PIPE
+build NamedVarCodec NamedVarExample
+test "$(timeout --kill-after=1s 10s "$proof/NamedVarCodec")" = 42
+
 cat > "$proof/src/BorrowedCodec.pipe" <<'PIPE'
 module BrowserCodecExample;
 
@@ -82,5 +107,5 @@ fi
 grep -F "no exact matching method overload for 'DecodeOwned'" "$proof/borrowed.log"
 test ! -e "$proof/BorrowedCodec"
 
-sha256sum "$manifest" "$link_sdk/link-sdk.json" "$proof/OwnedCodec" > "$proof/inputs.sha256"
+sha256sum "$manifest" "$link_sdk/link-sdk.json" "$proof/OwnedCodec" "$proof/NamedVarCodec" > "$proof/inputs.sha256"
 printf 'Installed one-shot JSON codec contracts passed\n'

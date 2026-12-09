@@ -1,0 +1,78 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.SynchronousByteRootRelease;
+
+public Class Entry {
+    private const int MiB = 1048576;
+
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        string path = arguments.At(0);
+        // Each local owns a distinct allocation. Putting the buffers in an
+        // invocation collection would retain older collection versions as roots.
+        var buffer01 = try File.ReadBytes(path, MiB, token);
+        var buffer02 = try File.ReadBytes(path, MiB, token);
+        var buffer03 = try File.ReadBytes(path, MiB, token);
+        var buffer04 = try File.ReadBytes(path, MiB, token);
+        var buffer05 = try File.ReadBytes(path, MiB, token);
+        var buffer06 = try File.ReadBytes(path, MiB, token);
+        var buffer07 = try File.ReadBytes(path, MiB, token);
+        var buffer08 = try File.ReadBytes(path, MiB, token);
+        var buffer09 = try File.ReadBytes(path, MiB, token);
+        var buffer10 = try File.ReadBytes(path, MiB, token);
+        var buffer11 = try File.ReadBytes(path, MiB, token);
+        var buffer12 = try File.ReadBytes(path, MiB, token);
+        var buffer13 = try File.ReadBytes(path, MiB, token);
+        var buffer14 = try File.ReadBytes(path, MiB, token);
+        var buffer15 = try File.ReadBytes(path, MiB, token);
+        var buffer16 = try File.ReadBytes(path, MiB, token);
+        var buffer17 = try File.ReadBytes(path, MiB, token);
+        var buffer18 = try File.ReadBytes(path, MiB, token);
+        var buffer19 = try File.ReadBytes(path, MiB, token);
+        var buffer20 = try File.ReadBytes(path, MiB, token);
+        var buffer21 = try File.ReadBytes(path, MiB, token);
+        var buffer22 = try File.ReadBytes(path, MiB, token);
+        var buffer23 = try File.ReadBytes(path, MiB, token);
+        var buffer24 = try File.ReadBytes(path, MiB, token);
+        if (buffer01.At(0) != 0u || buffer24.Length != MiB)
+            return Result<int,string>.Failure("unexpected retained buffer");
+
+        // Clearing these roots does not allocate or change frame protection.
+        buffer01 = ByteBuffer.Empty();
+        buffer02 = ByteBuffer.Empty();
+        buffer03 = ByteBuffer.Empty();
+        buffer04 = ByteBuffer.Empty();
+        buffer05 = ByteBuffer.Empty();
+        buffer06 = ByteBuffer.Empty();
+        buffer07 = ByteBuffer.Empty();
+        buffer08 = ByteBuffer.Empty();
+        buffer09 = ByteBuffer.Empty();
+        buffer10 = ByteBuffer.Empty();
+        buffer11 = ByteBuffer.Empty();
+        buffer12 = ByteBuffer.Empty();
+        buffer13 = ByteBuffer.Empty();
+        buffer14 = ByteBuffer.Empty();
+        buffer15 = ByteBuffer.Empty();
+        buffer16 = ByteBuffer.Empty();
+        buffer17 = ByteBuffer.Empty();
+        buffer18 = ByteBuffer.Empty();
+        buffer19 = ByteBuffer.Empty();
+        buffer20 = ByteBuffer.Empty();
+        buffer21 = ByteBuffer.Empty();
+        buffer22 = ByteBuffer.Empty();
+        buffer23 = ByteBuffer.Empty();
+        buffer24 = ByteBuffer.Empty();
+
+        // One expression has no statement safe point between these reads.
+        int total = (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length
+            + (try File.ReadBytes(path, MiB, token)).Length;
+        if (total != 9 * MiB)
+            return Result<int,string>.Failure("unexpected burst size");
+        return Result<int,string>.Success(0);
+    }
+}

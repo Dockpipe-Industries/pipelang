@@ -387,6 +387,7 @@ struct FloatingCall {
 
 struct BudgetStep {
     std::size_t count = 1;
+    bool atStatementBoundary = false;
 };
 struct BeginCleanup {};
 struct EndCleanup {};

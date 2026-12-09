@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "manifest.hpp"
 #include <algorithm>
 
@@ -62,6 +63,7 @@ Json recordManifest(const fs::path& prefix, const fs::path& manifest, const Json
     return value;
 }
 Json verifyManifest(const fs::path& prefix, const fs::path& manifest, const std::string& expected) {
+    const profiling::Span phase(profiling::Phase::SdkVerification);
     exactHash(expected);
     within(prefix, manifest);
     const auto bytes = readFile(manifest, 16U << 20);

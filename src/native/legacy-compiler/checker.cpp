@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "legacy.hpp"
 #include <algorithm>
 
@@ -51,6 +52,7 @@ void conformance(const Declaration& owner, const Declaration& contract) {
 }
 }
 void check(const Program& program) {
+    const profiling::Span phase(profiling::Phase::TypeChecking);
     std::map<std::string, const Declaration*> declarations;
     for (const auto& declaration : program.declarations) {
         const auto previous = declarations.find(declaration.name);

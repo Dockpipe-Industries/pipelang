@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
 #include "ScalarFunction.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "Target.hpp"
@@ -3499,6 +3500,7 @@ HostedRecipeTables emitHostedComposition(std::ostream& output, const HostedEntry
 std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSource>& sources,
                        const Target& target, bool debug, bool sourceTrace, bool activeHostFloating)
 {
+    const profiling::Span phase(profiling::Phase::IrEmission);
     const auto& functions = program.functions;
     const auto triple = functions.back().usesRuntime() && !target.runtimeTriple.empty()
         ? target.runtimeTriple : target.triple;

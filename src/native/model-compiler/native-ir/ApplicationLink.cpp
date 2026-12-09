@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
 #include "ApplicationLink.hpp"
 #include "NativeDependencySet.hpp"
 #include "NativeLinkedSignatures.hpp"
@@ -432,6 +433,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         // This command-line driver owns the process cwd. Restore it before
         // verifying relative source paths or publishing outputs.
         const LinkDirectory directory(stage.path);
+        const profiling::Span phase(profiling::Phase::Linking);
         return process(command);
     }();
     if (result.exit != 0) {
@@ -447,8 +449,10 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         verifyNativeLinkedSignatures(executable, operations);
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {
-        const auto symbols = process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
-                                      executable.string(), "--out", dsym.string()});
+        const auto symbols = profiling::measure(profiling::Phase::DebugSymbols, [&] {
+            return process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
+                            executable.string(), "--out", dsym.string()});
+        });
         require(symbols.exit == 0 && symbols.diagnostic.empty(),
                 "native dSYM generation failed (exit " + std::to_string(symbols.exit) + "): " + symbols.diagnostic);
         const auto dwarf = dsym / "Contents/Resources/DWARF" / output_.filename();

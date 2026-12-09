@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "compiler.hpp"
 #include "ScopedResourceBudget.hpp"
 #include "../lexer/lexer.hpp"
@@ -27,8 +28,9 @@ void requireFields(const json& value, const std::set<std::string>& required,
 
 }
 
-int main(int argc, char** argv) {
+static int runCommand(int argc, char** argv) {
     try {
+        pipelang::profiling::Span startup(pipelang::profiling::Phase::Startup);
         pipelang::models::ResourceBudget configured;
         if (argc != 1) {
             if (argc != 3 || std::string(argv[1]) != "--resource-budget-json")
@@ -37,6 +39,8 @@ int main(int argc, char** argv) {
         }
         const pipelang::models::ScopedResourceBudget budgetScope(configured);
         const auto& budget = pipelang::models::resourceBudget();
+        startup.finish();
+        pipelang::profiling::Span inputPhase(pipelang::profiling::Phase::InputVerification);
         std::string input;
         std::array<char, 8192> buffer{};
         while (std::cin) {
@@ -158,6 +162,7 @@ int main(int argc, char** argv) {
                 documentationSelection.push_back(selector.get<std::string>());
             }
         }
+        inputPhase.finish();
         json response;
         try {
             const auto nameSpace = request.value("namespace", "pipelang_models");
@@ -234,6 +239,8 @@ int main(int argc, char** argv) {
                 response = {{"protocol", protocol}, {"ok", false}, {"diagnostics", json::array({detail})}};
             }
         }
+        if (pipelang::profiling::enabled() && response.contains("diagnostics") && !response.at("diagnostics").empty())
+            pipelang::profiling::recordDiagnostic();
         const auto output = response.dump();
         if (pipelang::models::budgetExceeded(output.size(), 1, budget.outputBytes))
             throw std::runtime_error("response output_bytes resource budget exceeded; configure output_bytes");
@@ -245,4 +252,9 @@ int main(int argc, char** argv) {
         std::cerr << "pipelang-modelc: " << error.what() << '\n';
         return 2;
     }
+}
+
+int main(int argc, char** argv)
+{
+    return pipelang::profiling::run("pipelang-modelc", runCommand, argc, argv);
 }

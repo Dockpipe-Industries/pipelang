@@ -41,7 +41,7 @@ public:
     std::size_t checkpoint() const noexcept { return blocks_.empty() ? 0 : blocks_.rbegin()->first; }
     void restore(std::size_t checkpoint) noexcept;
 
-    bool needsCollection() const noexcept;
+    bool needsCollection(std::uint64_t protectedThrough = 0) const noexcept;
     // ByteView block identities occupy whole words in the packed native ABI.
     void mark(std::span<const std::uint64_t> words) noexcept;
     void mark(std::span<const std::byte> words) noexcept;
@@ -70,6 +70,8 @@ private:
     std::map<std::uint64_t, Allocation> blocks_;
     std::uint64_t lastBlock_ = 0;
     std::size_t bytes_ = 0;
+    std::uint64_t lastCollectionProtection_ = 0;
+    bool grewSinceCollection_ = false;
 };
 
 }

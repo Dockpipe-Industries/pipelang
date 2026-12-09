@@ -105,9 +105,14 @@ void NativeBytes::restore(std::size_t checkpoint) noexcept
     }
 }
 
-bool NativeBytes::needsCollection() const noexcept
+bool NativeBytes::needsCollection(std::uint64_t protectedThrough) const noexcept
 {
-    return blocks_.size() >= model::maximumListElements / 2 || bytes_ >= maximumBytes / 2;
+    constexpr auto maximumBlocks = model::maximumListElements;
+    const bool underPressure = blocks_.size() >= maximumBlocks / 2 || bytes_ >= maximumBytes / 2;
+    // Near a hard limit, roots can disappear without arena growth. Collect at
+    // the next safe point so a pending allocation can still use that space.
+    const bool nearLimit = blocks_.size() >= maximumBlocks * 7 / 8 || bytes_ >= maximumBytes * 7 / 8;
+    return nearLimit || (underPressure && (grewSinceCollection_ || protectedThrough < lastCollectionProtection_));
 }
 
 void NativeBytes::mark(std::uint64_t word) noexcept
@@ -146,6 +151,8 @@ void NativeBytes::reclaim(std::uint64_t protectedThrough) noexcept
             block = blocks_.erase(block);
         }
     }
+    grewSinceCollection_ = false;
+    lastCollectionProtection_ = protectedThrough;
 }
 
 ByteView NativeBytes::append(ByteView receiver, ByteView value, std::size_t protectedBlocks)
@@ -179,6 +186,7 @@ void NativeBytes::reserve(Block& block, std::size_t size)
     replacement.insert(replacement.end(), block.begin(), block.end());
     block.swap(replacement);
     bytes_ += added;
+    grewSinceCollection_ = true;
 }
 
 ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,
@@ -227,6 +235,7 @@ NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
     auto inserted = blocks_.emplace(identity, Allocation{std::move(block)});
     lastBlock_ = identity;
     bytes_ += capacity;
+    grewSinceCollection_ = true;
     return inserted.first->second.bytes;
 }
 

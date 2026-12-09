@@ -1337,8 +1337,12 @@ under arena pressure at synchronous statement and loop boundaries. A live
 buffer or slice keeps its backing allocation, including across nested
 synchronous calls. Collection preserves receiver rollback state and runs
 outside active constructor transactions. Byte-buffer and invocation arena
-limits still apply to retained values. Rebuild the standalone executable with
-the compiler and runtime from the same SDK to use synchronous reclamation.
+limits still apply to retained values. The first qualified SDK is the Linux
+x64 candidate from [PipeLang source revision `9f90ee1`](https://github.com/Dockpipe-Industries/pipelang/commit/9f90ee1c3214b9be9106241b6ad961fef26b5fb3),
+with SDK manifest SHA-256
+`ba9c4e09de51db684e9ac8a1afe085a1ecd7b37547368482758f2692dd9f02f1`.
+Rebuild the standalone executable using the compiler and runtime from that
+SDK or from the same later SDK that includes synchronous reclamation.
 
 Ordinary class references can travel through contextual and async calls,
 results, and invocation-owned collections. Native lowering promotes

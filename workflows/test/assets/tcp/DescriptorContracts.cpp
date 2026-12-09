@@ -319,6 +319,56 @@ void byteReclamationPreservesLiveAllocations()
             "byte identities were reused or rollback changed retained bytes");
 }
 
+void byteCollectionRearmsUnderPressure()
+{
+    NativeBytes storage;
+    const auto first = storage.add({}, 0, 0);
+    std::vector<std::uint64_t> roots{first.block};
+    while (roots.size() < pipelang::model::maximumListElements / 2)
+        roots.push_back(storage.add({}, 0, 0).block);
+
+    const auto protection = storage.checkpoint();
+    require(storage.needsCollection(protection), "block growth did not request collection");
+    storage.reclaim(protection);
+    require(!storage.needsCollection(protection), "unchanged protected storage requested another collection");
+    require(storage.needsCollection(), "leaving the protected frame did not rearm collection");
+
+    storage.mark(roots);
+    storage.reclaim();
+    require(!storage.needsCollection(), "retained blocks requested another collection without growth");
+    const auto extended = storage.add(first, 255, 0);
+    require(extended.block == first.block && storage.needsCollection(), "in-place growth did not rearm collection");
+
+    storage.mark(roots);
+    storage.reclaim();
+    roots.push_back(storage.add({}, 0, 0).block);
+    require(storage.needsCollection(), "new block did not rearm collection");
+
+    while (roots.size() < pipelang::model::maximumListElements)
+        roots.push_back(storage.add({}, 0, 0).block);
+    storage.mark(roots);
+    storage.reclaim();
+    require(storage.needsCollection(), "the hard block limit suppressed a collection");
+    storage.reclaim();
+    require(!storage.needsCollection(), "unrooted blocks remained after collection at the hard limit");
+}
+
+void retainedByteCapacityDoesNotRepeatCollection()
+{
+    NativeBytes storage;
+    std::array<std::uint64_t, 16> roots{};
+    for (auto& root : roots) {
+        NativeBytes::Input input(storage);
+        input.prepare(pipelang::model::maximumByteBufferBytes);
+        root = input.commit(pipelang::model::maximumByteBufferBytes).block;
+    }
+
+    require(storage.needsCollection(), "byte capacity did not reach the collection threshold");
+    storage.mark(roots);
+    storage.reclaim();
+    require(!storage.needsCollection(), "retained byte capacity requested another collection without growth");
+}
+
 }
 
 extern "C" int __real_socket(int domain, int type, int protocol);
@@ -374,6 +424,8 @@ extern "C" int __wrap_close(int fd)
 int main()
 {
     byteReclamationPreservesLiveAllocations();
+    byteCollectionRearmsUnderPressure();
+    retainedByteCapacityDoesNotRepeatCollection();
     const auto original = descriptors();
     {
         NativeTcp tcp;

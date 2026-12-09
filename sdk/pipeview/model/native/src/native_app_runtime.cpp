@@ -541,7 +541,8 @@ public:
     void collect(RuntimeFrame& frame, std::span<const std::uint64_t> slots = {}) const
     {
         auto& bytes = frame.lists.bytes();
-        if (!bytes.needsCollection() || frame.segment.constructing())
+        const auto protectedThrough = frame.byteFrame ? frame.byteFrame->protectedThrough : 0;
+        if (!bytes.needsCollection(protectedThrough) || frame.segment.constructing())
             return;
 
         frames_.markByteRoots(bytes);
@@ -554,7 +555,7 @@ public:
 
         // An outer synchronous expression may hold a byte view in a register
         // across a call. Its allocations all predate the innermost activation.
-        bytes.reclaim(frame.byteFrame ? frame.byteFrame->protectedThrough : 0);
+        bytes.reclaim(protectedThrough);
     }
 
 private:

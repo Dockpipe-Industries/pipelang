@@ -10,6 +10,7 @@
 #include <iostream>
 
 #ifdef _WIN32
+#include "../support.hpp"
 #include <windows.h>
 #include <psapi.h>
 #else
@@ -108,22 +109,10 @@ public:
 
     void publish(const std::string& name, const std::string& bytes) const
     {
-        const auto pending = name + ".pending";
 #ifdef _WIN32
-        const auto temporary = directory_ / pending;
-        const auto destination = directory_ / name;
-        const auto file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
-            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE)
-            throw std::runtime_error("cannot create compiler phase receipt");
-        DWORD written = 0;
-        const bool complete = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
-            written == bytes.size();
-        const bool closed = CloseHandle(file);
-        const bool published = complete && closed && MoveFileExW(temporary.c_str(), destination.c_str(), 0);
-        if (!published)
-            DeleteFileW(temporary.c_str());
+        tools::atomicWriteWindowsOwnerOnly(directory_ / name, bytes, false);
 #else
+        const auto pending = name + ".pending";
         const auto fd = ::openat(directory_, pending.c_str(),
             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
         if (fd < 0)
@@ -141,9 +130,9 @@ public:
         const bool published = complete &&
             ::linkat(directory_, pending.c_str(), directory_, name.c_str(), 0) == 0;
         ::unlinkat(directory_, pending.c_str(), 0);
-#endif
         if (!published)
             throw std::runtime_error("cannot publish compiler phase receipt");
+#endif
     }
 
 private:

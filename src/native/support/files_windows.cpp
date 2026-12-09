@@ -83,7 +83,7 @@ void ordinary(HANDLE file) {
         "Windows output must be an ordinary nonsymbolic file");
 }
 void writeWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes,
-                  SECURITY_ATTRIBUTES* attributes) {
+                  SECURITY_ATTRIBUTES* attributes, DWORD publicationFlags) {
     File file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, attributes, CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     ordinary(file.get());
@@ -97,18 +97,18 @@ void writeWindows(const fs::path& temporary, const fs::path& output, std::string
     }
     require(FlushFileBuffers(file.get()), "cannot synchronize staged Windows output");
     file.close();
-    require(MoveFileExW(temporary.c_str(), output.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
+    require(MoveFileExW(temporary.c_str(), output.c_str(), publicationFlags | MOVEFILE_WRITE_THROUGH),
         "cannot publish staged Windows output");
 }
 }
 void atomicWriteWindows(const fs::path& temporary, const fs::path& output, std::string_view bytes) {
-    writeWindows(temporary, output, bytes, nullptr);
+    writeWindows(temporary, output, bytes, nullptr, MOVEFILE_REPLACE_EXISTING);
 }
-void atomicWriteWindowsOwnerOnly(const fs::path& output, std::string_view bytes) {
+void atomicWriteWindowsOwnerOnly(const fs::path& output, std::string_view bytes, bool replaceExisting) {
     const auto temporary = output.parent_path() / (".pipelang-docs-" + uniqueName());
     PrivateAccess access;
     try {
-        writeWindows(temporary, output, bytes, access.attributes());
+        writeWindows(temporary, output, bytes, access.attributes(), replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0);
     } catch (...) {
         std::error_code ignored;
         fs::remove(temporary, ignored);

@@ -43,7 +43,9 @@ void compare(const fs::path& modelCompiler, const fs::path& directory, const std
     auto files = fs::directory_iterator(directory);
     const auto end = fs::directory_iterator();
     require(files != end && files->path().extension() == ".json", "compiler did not produce a JSON receipt");
-#ifndef _WIN32
+#ifdef _WIN32
+    require(windowsPrivateFile(files->path()), "compiler profile receipt grants access outside its owner");
+#else
     const auto otherPermissions = fs::perms::group_all | fs::perms::others_all;
     require((files->status().permissions() & otherPermissions) == fs::perms::none,
         "compiler profile receipt grants access outside its owner");

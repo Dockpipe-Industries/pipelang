@@ -43,6 +43,11 @@ void compare(const fs::path& modelCompiler, const fs::path& directory, const std
     auto files = fs::directory_iterator(directory);
     const auto end = fs::directory_iterator();
     require(files != end && files->path().extension() == ".json", "compiler did not produce a JSON receipt");
+#ifndef _WIN32
+    const auto otherPermissions = fs::perms::group_all | fs::perms::others_all;
+    require((files->status().permissions() & otherPermissions) == fs::perms::none,
+        "compiler profile receipt grants access outside its owner");
+#endif
     const auto receipt = parseJson(readFile(files->path(), 16384));
     require(++files == end, "compiler wrote more than one receipt");
     require(receipt.at("schema") == "pipelang.compiler-phases.v1" && receipt.at("tool") == "pipelang-modelc" &&

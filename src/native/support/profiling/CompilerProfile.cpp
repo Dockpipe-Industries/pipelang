@@ -13,7 +13,9 @@
 #include <windows.h>
 #include <psapi.h>
 #else
+#include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -76,7 +78,83 @@ Json processIdentityAndMemory()
 #endif
 }
 
-void publish(const fs::path& directory, const char* tool, const Measurement& sample,
+class ReceiptDirectory {
+public:
+    explicit ReceiptDirectory(const fs::path& requested)
+    {
+        if (!requested.is_absolute())
+            throw std::runtime_error("PIPELANG_COMPILER_PROFILE_DIR requires an existing absolute directory");
+        const auto directory = fs::canonical(requested);
+#ifdef _WIN32
+        if (!fs::is_directory(directory))
+            throw std::runtime_error("PIPELANG_COMPILER_PROFILE_DIR requires an existing absolute directory");
+        directory_ = directory;
+#else
+        directory_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (directory_ < 0)
+            throw std::runtime_error("cannot open compiler profile directory");
+#endif
+    }
+
+    ~ReceiptDirectory()
+    {
+#ifndef _WIN32
+        ::close(directory_);
+#endif
+    }
+
+    ReceiptDirectory(const ReceiptDirectory&) = delete;
+    ReceiptDirectory& operator=(const ReceiptDirectory&) = delete;
+
+    void publish(const std::string& name, const std::string& bytes) const
+    {
+        const auto pending = name + ".pending";
+#ifdef _WIN32
+        const auto temporary = directory_ / pending;
+        const auto destination = directory_ / name;
+        const auto file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            throw std::runtime_error("cannot create compiler phase receipt");
+        DWORD written = 0;
+        const bool complete = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
+            written == bytes.size();
+        const bool closed = CloseHandle(file);
+        const bool published = complete && closed && MoveFileExW(temporary.c_str(), destination.c_str(), 0);
+        if (!published)
+            DeleteFileW(temporary.c_str());
+#else
+        const auto fd = ::openat(directory_, pending.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+        if (fd < 0)
+            throw std::runtime_error("cannot create compiler phase receipt");
+        auto* file = ::fdopen(fd, "wb");
+        bool complete = false;
+        if (file) {
+            const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+            complete = std::fclose(file) == 0 && written;
+        } else {
+            ::close(fd);
+        }
+
+        // Publish only a complete file. A pre-existing destination is left intact.
+        const bool published = complete &&
+            ::linkat(directory_, pending.c_str(), directory_, name.c_str(), 0) == 0;
+        ::unlinkat(directory_, pending.c_str(), 0);
+#endif
+        if (!published)
+            throw std::runtime_error("cannot publish compiler phase receipt");
+    }
+
+private:
+#ifdef _WIN32
+    fs::path directory_;
+#else
+    int directory_ = -1;
+#endif
+};
+
+void publish(const ReceiptDirectory& directory, const char* tool, const Measurement& sample,
              Clock::time_point started, int exit)
 {
     const auto wall = std::chrono::duration_cast<Nanoseconds>(Clock::now() - started);
@@ -103,22 +181,7 @@ void publish(const fs::path& directory, const char* tool, const Measurement& sam
     const auto bytes = receipt.dump() + '\n';
     const auto name = std::string(tool) + "-" + receipt.at("pid").dump() + "-" +
         std::to_string(started.time_since_epoch().count()) + ".json";
-    const auto destination = directory / name;
-    const auto temporary = directory / (name + ".pending");
-#ifdef _WIN32
-    auto* file = _wfopen(temporary.c_str(), L"wbx");
-#else
-    auto* file = std::fopen(temporary.c_str(), "wbx");
-#endif
-    if (!file)
-        throw std::runtime_error("cannot create compiler phase receipt");
-    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-    const bool closed = std::fclose(file) == 0;
-    if (!closed || !written)
-        throw std::runtime_error("cannot finish compiler phase receipt");
-    if (fs::exists(destination))
-        throw std::runtime_error("compiler phase receipt already exists");
-    fs::rename(temporary, destination);
+    directory.publish(name, bytes);
 }
 
 }
@@ -170,9 +233,7 @@ int run(const char* tool, Command command, int argc, char** argv)
 
     const auto started = Clock::now();
     try {
-        const fs::path directory(setting);
-        if (!directory.is_absolute() || !fs::is_directory(directory))
-            throw std::runtime_error("PIPELANG_COMPILER_PROFILE_DIR requires an existing absolute directory");
+        const ReceiptDirectory directory(setting);
         Measurement sample;
         measurement = &sample;
         const int exit = command(argc, argv);

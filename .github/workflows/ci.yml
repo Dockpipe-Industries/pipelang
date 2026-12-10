@@ -302,7 +302,11 @@ jobs:
         run: *require-native-or-identical-tree
   compiler-performance:
     name: Compiler performance (${{ matrix.runner }})
-    if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance &&
+      needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
+      needs.macos-arm64-hosted-performance.result == 'success' &&
+      needs.macos-x64.result == 'success' && needs.windows-x64.result == 'success' }}
     needs: [linux-x64, linux-arm64, macos-arm64-hosted-performance, macos-x64, windows-x64]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30

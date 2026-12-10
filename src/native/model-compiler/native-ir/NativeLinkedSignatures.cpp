@@ -55,6 +55,53 @@ void verifySignature(std::string_view image, std::string_view sections, std::str
 
 }
 
+void verifySharedRuntimeReference(const tools::fs::path& executable, std::string_view runtimeName)
+{
+    const auto image = tools::readFile(executable, 64U << 20);
+    constexpr unsigned dynamicSection = 6;
+    constexpr unsigned stringTable = 3;
+    constexpr unsigned needed = 1;
+    constexpr unsigned runpath = 29;
+    constexpr std::size_t entrySize = 16;
+    const auto sectionCount = littleEndian(image, 60, 2);
+    require(littleEndian(image, 58, 2) == sectionHeaderSize && sectionCount != 0,
+        "Linux shared executable requires ELF section headers");
+    const auto sections = range(image, littleEndian(image, 40, 8), sectionCount * sectionHeaderSize);
+    for (std::size_t index = 0; index < sectionCount; ++index) {
+        const auto section = sections.substr(index * sectionHeaderSize, sectionHeaderSize);
+        if (littleEndian(section, 4, 4) != dynamicSection)
+            continue;
+
+        const auto stringsIndex = littleEndian(section, 40, 4);
+        const auto entries = sectionData(image, section);
+        require(stringsIndex < sectionCount && entries.size() % entrySize == 0,
+            "invalid Linux executable dynamic table");
+        const auto stringsSection = sections.substr(stringsIndex * sectionHeaderSize, sectionHeaderSize);
+        require(littleEndian(stringsSection, 4, 4) == stringTable, "invalid Linux executable dynamic names");
+        const auto names = sectionData(image, stringsSection);
+        bool matchedRuntime = false;
+        bool matchedRunpath = false;
+        for (std::size_t offset = 0; offset < entries.size(); offset += entrySize) {
+            const auto tag = littleEndian(entries, offset, 8);
+            if (tag == 0)
+                break;
+            if (tag != needed && tag != runpath)
+                continue;
+            const auto start = littleEndian(entries, offset + 8, 8);
+            require(start < names.size(), "invalid Linux executable dynamic name");
+            const auto text = names.substr(start);
+            const auto end = text.find('\0');
+            require(end != std::string_view::npos, "unterminated Linux executable dynamic name");
+            const auto name = text.substr(0, end);
+            matchedRuntime = matchedRuntime || (tag == needed && name == runtimeName);
+            matchedRunpath = matchedRunpath || (tag == runpath && name == "$ORIGIN");
+        }
+        require(matchedRuntime && matchedRunpath, "Linux executable does not reference its pinned runtime beside the app");
+        return;
+    }
+    require(false, "Linux shared executable has no dynamic table");
+}
+
 void verifyNativeLinkedSignatures(const tools::fs::path& executable, const std::set<std::string>& operations)
 {
     const auto image = tools::readFile(executable, 64U << 20);

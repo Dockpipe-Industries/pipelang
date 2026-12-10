@@ -1,0 +1,8 @@
+name: pipelang-compiler-performance
+description: Measure compiler performance and artifact size with the built native SDK.
+docker_preflight: false
+steps:
+  - id: compiler-performance
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/performance/assets/scripts/run.cmake

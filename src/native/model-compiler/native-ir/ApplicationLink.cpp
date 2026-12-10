@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
 #include "ApplicationLink.hpp"
 #include "NativeDependencySet.hpp"
 #include "NativeLinkedSignatures.hpp"
@@ -29,6 +30,9 @@ struct LinkInputs {
 constexpr std::array linuxStartup{"crt1.o", "crti.o", "crtbeginT.o"};
 constexpr std::array linuxLibraries{"libpipelang_native_app_runtime.a", "libstdc++.a", "libgcc.a", "libgcc_eh.a", "libc.a"};
 constexpr std::array linuxTermination{"crtend.o", "crtn.o"};
+constexpr std::array linuxSharedStartup{"crt1.o", "crti.o", "crtbegin.o"};
+constexpr std::array linuxSharedLibraries{"libc.so.6"};
+constexpr auto linuxSharedRuntimeName = "libpipelang_native_app_runtime.so.19";
 constexpr std::array windowsStartup{"crt2.o", "crtbegin.o"};
 constexpr auto windowsLibraries(const char* builtins)
 {
@@ -41,7 +45,14 @@ constexpr auto windowsArm64Libraries = windowsLibraries("libclang_rt.builtins-aa
 constexpr std::array windowsTermination{"crtend.o"};
 constexpr std::array macLibraries{"libpipelang_native_app_runtime.a"};
 
-LinkInputs inputsFor(const Target& target)
+bool isMacVersion(std::string_view version)
+{
+    return !version.empty() && version.size() <= 24 &&
+        version.find_first_not_of("0123456789.") == std::string_view::npos &&
+        version.front() != '.' && version.back() != '.' && version.find("..") == std::string_view::npos;
+}
+
+LinkInputs inputsFor(const Target& target, bool linuxSharedRuntime)
 {
     if (target.format == ObjectFormat::Coff) {
         const auto& libraries = target.architecture == Architecture::Arm64 ? windowsArm64Libraries : windowsX64Libraries;
@@ -49,6 +60,8 @@ LinkInputs inputsFor(const Target& target)
     }
     if (target.format == ObjectFormat::MachO)
         return {{}, macLibraries, {}, ""};
+    if (linuxSharedRuntime)
+        return {linuxSharedStartup, linuxSharedLibraries, linuxTermination, ""};
     return {linuxStartup, linuxLibraries, linuxTermination, ""};
 }
 
@@ -168,6 +181,24 @@ bool matchesMachOHeader(std::string_view bytes, const Target& target, std::strin
            bytes.substr(12, 4) == fileType;
 }
 
+bool matchesElfHeader(std::string_view bytes, const Target& target, std::string_view fileType)
+{
+    const auto machine = target.architecture == Architecture::Arm64 ?
+        std::string_view("\xb7\x00", 2) : std::string_view("\x3e\x00", 2);
+    return bytes.starts_with("\x7f" "ELF\x02\x01\x01") &&
+           bytes.substr(16, 2) == fileType && bytes.substr(18, 2) == machine;
+}
+
+void checkSharedLibrary(const fs::path& library, const Target& target)
+{
+    std::array<char, 64> header{};
+    std::ifstream stream(library, std::ios::binary);
+    require(static_cast<bool>(stream.read(header.data(), header.size())) &&
+                matchesElfHeader(std::string_view(header.data(), header.size()), target, std::string_view("\x03\x00", 2)),
+            "Linux shared link SDK input is not an ELF64 shared library for " +
+                std::string(target.name) + ": " + library.filename().string());
+}
+
 void checkExecutable(const fs::path& executable, const Target& target)
 {
     regularFile(executable);
@@ -195,10 +226,7 @@ void checkExecutable(const fs::path& executable, const Target& target)
         require(matchesMachOHeader(bytes, target, std::string_view("\x02\0\0\0", 4)),
                 "native linker did not produce a Mach-O executable for " + std::string(target.name));
     } else {
-        const auto machine = target.architecture == Architecture::Arm64 ?
-            std::string_view("\xb7\x00", 2) : std::string_view("\x3e\x00", 2);
-        require(bytes.starts_with("\x7f" "ELF\x02\x01\x01") &&
-                bytes.substr(16, 2) == std::string_view("\x02\x00", 2) && bytes.substr(18, 2) == machine,
+        require(matchesElfHeader(bytes, target, std::string_view("\x02\x00", 2)),
                 "native linker did not produce an ELF64 executable for " + std::string(target.name));
     }
 }
@@ -253,6 +281,21 @@ void publishWithSymbols(const fs::path& executable, const fs::path& output,
     }
 }
 
+void publishSharedRuntime(const fs::path& staged, const fs::path& destination, const std::string& digest)
+{
+    require(fileHash(staged) == digest, "Linux shared runtime staging changed during linking");
+    // An already published executable may load this name. Publish a new
+    // directory entry without replacing a runtime another app depends on.
+    std::error_code error;
+    fs::create_hard_link(staged, destination, error);
+    if (!error)
+        return;
+    require(error == std::errc::file_exists,
+            "cannot publish Linux shared runtime at " + destination.string() + ": " + error.message());
+    require(fileHash(destination) == digest,
+            "Linux shared runtime at the destination differs from the pinned SDK: " + destination.string());
+}
+
 void normalizeObjectTime(const fs::path& path)
 {
     constexpr std::int64_t objectTime = 946684800;
@@ -270,10 +313,16 @@ void normalizeObjectTime(const fs::path& path)
 
 ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std::string digest,
                                  const fs::path& linker, const fs::path& output, const fs::path& symbols,
-                                 MacApplicationTools mac, const fs::path& resourceBudget)
-    : target_(target), digest_(std::move(digest)), output_(publicationPath(output)), mac_(std::move(mac))
+                                 MacApplicationTools mac, const fs::path& resourceBudget, bool linuxSharedRuntime)
+    : target_(target), digest_(std::move(digest)), output_(publicationPath(output)), mac_(std::move(mac)),
+      linuxSharedRuntime_(linuxSharedRuntime)
 {
     require(!target.runtimeTriple.empty(), "--executable is unavailable for " + std::string(target.name));
+    if (linuxSharedRuntime_)
+        require(target_.format == ObjectFormat::Elf, "--linux-shared-runtime requires a Linux target");
+    if (target_.format == ObjectFormat::Elf)
+        require(output_.filename() != linuxSharedRuntimeName,
+                "Linux executable output cannot have the installed shared runtime name");
     require(sdk.is_absolute() && linker.is_absolute(),
             "--link-sdk and --linker must be absolute paths");
     if (target_.format == ObjectFormat::Coff) {
@@ -286,11 +335,11 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
     if (target_.format == ObjectFormat::MachO) {
         require(mac_.sysroot.is_absolute() && mac_.dsymutil.is_absolute(),
                 "macOS requires absolute --macos-sysroot and --dsymutil paths");
-        require(!mac_.sdkVersion.empty() && mac_.sdkVersion.size() <= 24 &&
-                mac_.sdkVersion.find_first_not_of("0123456789.") == std::string::npos &&
-                mac_.sdkVersion.front() != '.' && mac_.sdkVersion.back() != '.' &&
-                mac_.sdkVersion.find("..") == std::string::npos,
-                "macOS requires a numeric --macos-sdk-version such as 15.5");
+        require(isMacVersion(mac_.sdkVersion), "macOS requires a numeric --macos-sdk-version such as 15.5");
+        if (mac_.deploymentTarget.empty())
+            mac_.deploymentTarget = "11.0";
+        require(isMacVersion(mac_.deploymentTarget),
+                "macOS requires a numeric --macos-deployment-target such as 26.0");
         mac_.sysroot = fs::canonical(mac_.sysroot);
         regularFile(fs::canonical(mac_.sysroot / "usr/lib/libSystem.tbd"));
         regularFile(fs::canonical(mac_.sysroot / "usr/lib/libc++.tbd"));
@@ -301,12 +350,13 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
         symbols_ = publicationPath(bundle, true);
         validateDsymDestination(symbols_, output_.filename());
     } else {
-        require(mac_.sysroot.empty() && mac_.sdkVersion.empty() && mac_.dsymutil.empty(),
-                "--macos-sysroot, --macos-sdk-version and --dsymutil require a macOS target");
+        require(mac_.sysroot.empty() && mac_.sdkVersion.empty() && mac_.dsymutil.empty() &&
+                mac_.deploymentTarget.empty(), "macOS tool arguments require a macOS target");
     }
-    if (!resourceBudget.empty() && !symbols_.empty()) {
+    if (!resourceBudget.empty() && (!symbols_.empty() || linuxSharedRuntime_)) {
         const auto profile = fs::weakly_canonical(resourceBudget);
-        require(profile != symbols_,
+        require(profile != symbols_ &&
+                (!linuxSharedRuntime_ || profile != output_.parent_path() / linuxSharedRuntimeName),
                 "native output cannot overwrite the resource budget profile");
         if (target_.format == ObjectFormat::MachO && fs::is_directory(symbols_)) {
             // Compare directory identity on both case-sensitive and case-insensitive volumes.
@@ -322,16 +372,21 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
     linker_ = nativeExecutable(linker);
     require(fs::is_directory(sdk_), "--link-sdk must identify a directory");
     regularFile(fs::canonical(linker_));
-    hasLinuxMath_ = verifySdk();
+    sdkDetails_ = verifySdk();
 }
 
-bool ApplicationLink::verifySdk() const
+ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
 {
-    const auto manifest = verifyManifest(sdk_, sdk_ / "link-sdk.json", digest_);
+    const auto manifest = verifyManifest(sdk_, sdk_ / "link-sdk.json", digest_, ManifestHashing::Parallel);
+    SdkDetails details;
     std::set<std::string> files;
-    for (const auto& entry : manifest.at("files"))
-        files.insert(entry.at("path").get<std::string>());
-    const auto inputs = inputsFor(target_);
+    for (const auto& entry : manifest.at("files")) {
+        const auto path = entry.at("path").get<std::string>();
+        files.insert(path);
+        if (linuxSharedRuntime_ && path == linuxSharedRuntimeName)
+            details.sharedRuntimeDigest = entry.at("sha256").get<std::string>();
+    }
+    const auto inputs = inputsFor(target_, linuxSharedRuntime_);
     for (const auto group : {inputs.startup, inputs.libraries, inputs.termination}) {
         for (const auto* name : group) {
             const auto path = (fs::path(inputs.directory) / name).generic_string();
@@ -345,7 +400,14 @@ bool ApplicationLink::verifySdk() const
                 matchesObjectTarget(std::string_view(header.data(), header.size()), target_),
                 "native link SDK crt1.o does not match " + std::string(target_.name));
     }
-    return target_.format == ObjectFormat::Elf && files.contains("libm.a");
+    if (linuxSharedRuntime_) {
+        require(!details.sharedRuntimeDigest.empty(),
+                "Linux shared link SDK manifest omits " + std::string(linuxSharedRuntimeName));
+        checkSharedLibrary(sdk_ / linuxSharedRuntimeName, target_);
+        checkSharedLibrary(sdk_ / linuxSharedLibraries.front(), target_);
+    } else
+        details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
+    return details;
 }
 
 void ApplicationLink::publish(std::string_view object, const std::function<void()>& verifySources,
@@ -367,7 +429,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     atomicWrite(objectPath, object);
 
     std::vector<std::string> command{linker_.string()};
-    const auto inputs = inputsFor(target_);
+    const auto inputs = inputsFor(target_, linuxSharedRuntime_);
     fs::path sdkInputs = sdk_ / inputs.directory;
     if (windows) {
         const auto symbolName = symbols_.filename().string();
@@ -397,11 +459,23 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         normalizeObjectTime(archive);
         sdkInputs = archive.parent_path();
         const auto architecture = target_.architecture == Architecture::Arm64 ? "arm64" : "x86_64";
-        command.insert(command.end(), {"-arch", architecture, "-platform_version", "macos", "11.0", mac_.sdkVersion,
+        command.insert(command.end(), {"-arch", architecture, "-platform_version", "macos", mac_.deploymentTarget,
+                                       mac_.sdkVersion,
                                        "-syslibroot", mac_.sysroot.string(), "-oso_prefix", stage.path.string() + "/"});
     } else {
         const auto machine = target_.architecture == Architecture::Arm64 ? "aarch64linux" : "elf_x86_64";
-        command.insert(command.end(), {"-m", machine, "-static", "-z", "noexecstack", "-z", "relro"});
+        if (linuxSharedRuntime_) {
+            const auto interpreter = target_.architecture == Architecture::Arm64 ?
+                "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
+            fs::copy_file(sdkInputs / linuxSharedRuntimeName, stage.path / linuxSharedRuntimeName);
+            command.insert(command.end(), {"-m", machine, "--dynamic-linker", interpreter,
+                "--gc-sections", "--build-id=none", "-z", "noexecstack", "-z", "relro",
+                "--enable-new-dtags", "-rpath", "$ORIGIN", "--export-dynamic-symbol=pipelang_native_v19_entry",
+                "--allow-shlib-undefined"});
+        } else {
+            command.insert(command.end(), {"-m", machine, "-static", "--gc-sections", "-z", "noexecstack",
+                                           "-z", "relro"});
+        }
     }
 
     command.insert(command.end(), {"-o", executableName});
@@ -421,8 +495,10 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             for (const auto& archive : dependencies->stage(stage.path / "dependencies"))
                 command.push_back(archive.generic_string());
         }
+        if (linuxSharedRuntime_)
+            command.insert(command.end(), {"-L", ".", "-l:" + std::string(linuxSharedRuntimeName)});
         appendInputs(inputs.libraries);
-        if (hasLinuxMath_)
+        if (sdkDetails_.hasLinuxMath)
             command.push_back((sdkInputs / "libm.a").generic_string());
         command.push_back("--end-group");
     }
@@ -432,6 +508,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         // This command-line driver owns the process cwd. Restore it before
         // verifying relative source paths or publishing outputs.
         const LinkDirectory directory(stage.path);
+        const profiling::Span phase(profiling::Phase::Linking);
         return process(command);
     }();
     if (result.exit != 0) {
@@ -443,12 +520,16 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     }
     require(result.diagnostic.empty(), "native linker reported a diagnostic: " + result.diagnostic);
     checkExecutable(executable, target_);
+    if (linuxSharedRuntime_)
+        verifySharedRuntimeReference(executable, linuxSharedRuntimeName);
     if (!operations.empty())
         verifyNativeLinkedSignatures(executable, operations);
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {
-        const auto symbols = process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
-                                      executable.string(), "--out", dsym.string()});
+        const auto symbols = profiling::measure(profiling::Phase::DebugSymbols, [&] {
+            return process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
+                            executable.string(), "--out", dsym.string()});
+        });
         require(symbols.exit == 0 && symbols.diagnostic.empty(),
                 "native dSYM generation failed (exit " + std::to_string(symbols.exit) + "): " + symbols.diagnostic);
         const auto dwarf = dsym / "Contents/Resources/DWARF" / output_.filename();
@@ -481,6 +562,9 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     } else if (mac) {
         publishWithSymbols(executable, output_, dsym, symbols_, true);
     } else {
+        if (linuxSharedRuntime_)
+            publishSharedRuntime(stage.path / linuxSharedRuntimeName, output_.parent_path() / linuxSharedRuntimeName,
+                                 sdkDetails_.sharedRuntimeDigest);
         fs::rename(executable, output_);
     }
 }

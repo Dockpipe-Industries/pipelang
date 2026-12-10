@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "composition.hpp"
 #include "CheckedProgram.hpp"
 #include "JsonCodecExpansion.hpp"
@@ -836,15 +837,20 @@ private:
             }
             rewriteExpression(statement.expression, parameters, values);
             rewriteExpression(statement.target, parameters, values);
-            auto bodyValues = values;
-            auto alternativeValues = values;
-            if (statement.kind == "foreach" || statement.kind == "parallel_foreach")
-                bodyValues.insert(statement.name);
-            if (statement.kind == "try" && !statement.name.empty())
-                alternativeValues.insert(statement.name);
-            rewriteStatements(statement.body, parameters, bodyValues);
-            rewriteStatements(statement.alternative, parameters, alternativeValues);
-            rewriteStatements(statement.cleanup, parameters, values);
+            if (!statement.body.empty()) {
+                auto bodyValues = values;
+                if (statement.kind == "foreach" || statement.kind == "parallel_foreach")
+                    bodyValues.insert(statement.name);
+                rewriteStatements(statement.body, parameters, std::move(bodyValues));
+            }
+            if (!statement.alternative.empty()) {
+                auto alternativeValues = values;
+                if (statement.kind == "try" && !statement.name.empty())
+                    alternativeValues.insert(statement.name);
+                rewriteStatements(statement.alternative, parameters, std::move(alternativeValues));
+            }
+            if (!statement.cleanup.empty())
+                rewriteStatements(statement.cleanup, parameters, values);
             if (statement.kind == "local")
                 values.insert(statement.name);
         }
@@ -1741,6 +1747,7 @@ private:
 }
 
 Program linkModules(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax, bool projectSyntax) {
+    const profiling::Span phase(profiling::Phase::Binding);
     return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax);
 }
 
@@ -1765,6 +1772,7 @@ void normalizeComposition(Program& program) {
 }
 
 void normalizeAndCheckComposition(Program& program) {
+    const profiling::Span phase(profiling::Phase::TypeChecking);
     CompositionNormalizer(program).run(true);
 }
 

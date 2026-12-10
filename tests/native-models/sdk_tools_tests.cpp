@@ -2,6 +2,7 @@
 #include "../../src/native/sdk-tools/bindings.hpp"
 #include "../../src/native/sdk-tools/source_set.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
+#include "CompilerProfileTests.hpp"
 #include "ProjectTests.hpp"
 #include "DocumentationTests.hpp"
 #include "BuildTimestamp.h"
@@ -177,7 +178,48 @@ void primitiveContracts(const fs::path& root, const fs::path& self) {
 #endif
 }
 
+void parallelManifestContracts(const fs::path& root) {
+    const auto prefix = root / "parallel-inventory";
+    const auto manifest = prefix / "sdk.json";
+    for (int index = 0; index < 21; ++index)
+        atomicWrite(prefix / "lib" / std::to_string(index), std::string(4096 + index, 'x'));
+
+    const auto declared = recordManifest(prefix, manifest, Json::array({"lib", "lib/1"}));
+    const auto verify = [&](const std::string& pin) {
+        return verifyManifest(prefix, manifest, pin, ManifestHashing::Parallel);
+    };
+    require(verify(fileHash(manifest)) == declared,
+            "parallel verification changed inventory order or overlapping root identities");
+
+    auto excessive = declared;
+    excessive["files"] = Json::array();
+    for (std::size_t index = 0; index < 4097; ++index)
+        excessive["files"].push_back(declared["files"][0]);
+    atomicWrite(manifest, canonical(excessive, true));
+    refuse([&] { verify(fileHash(manifest)); }, "oversized parallel inventory", "invalid SDK file inventory");
+
+#ifndef _WIN32
+    const auto first = prefix / "first";
+    const auto second = prefix / "second";
+    atomicWrite(first, "first");
+    atomicWrite(second, std::string(8192, 'y'));
+    recordManifest(prefix, manifest, Json::array({"first", "second", "lib"}));
+    const auto pin = fileHash(manifest);
+    fs::permissions(first, fs::perms::none);
+    fs::permissions(second, fs::perms::none);
+    if (access(first.c_str(), R_OK) != 0) {
+        const auto expected = "cannot open hash input: " + first.string();
+        refuse([&] { verify(pin); }, "concurrent read failures", expected);
+        fs::rename(prefix / "lib", prefix / "moved");
+        refuse([&] { verify(pin); }, "pending read failure before missing root", expected);
+    }
+    fs::permissions(first, fs::perms::owner_all);
+    fs::permissions(second, fs::perms::owner_all);
+#endif
+}
+
 void admissionAndPublication(const fs::path& root, const fs::path& self) {
+    parallelManifestContracts(root);
     const auto prefix = root / "fake-sdk";
     fs::create_directories(prefix / "bin");
     const auto model = nativeExecutable(prefix / "bin/fake-model");
@@ -809,6 +851,8 @@ int main(int argc, char** argv) {
         projectContracts(argv[2], output / "projects");
         sdkCheck = "SDK project modules";
         projectModuleContracts(argv[2], output / "module-parts");
+        sdkCheck = "installed compiler phase receipts";
+        compilerProfileContracts(argv[2], output / "compiler-profile");
         sdkCheck = "SDK test receipt";
         atomicWrite(output / "acceptance.json", canonical({{"status", "passed"}, {"refusals", refusals},
             {"native_sdk_install_and_consume", true}, {"python_discovery_disabled", true}}));

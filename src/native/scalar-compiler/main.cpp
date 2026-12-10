@@ -1,9 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "scalar.hpp"
 #include "../sdk-tools/manifest.hpp"
 #include <iostream>
 
-int main(int argc, char** argv) {
+static int runCommand(int argc, char** argv) {
     using namespace pipelang::tools;
     try {
         Arguments arguments(argc, argv);
@@ -34,7 +35,9 @@ int main(int argc, char** argv) {
             require(sourceHash == expectedSource, "scalar source checksum differs");
         }
         const auto compilation = pipelang::scalar::compile(bytes, package, module);
-        const auto executed = process({emitter.string()}, compilation.request.dump(), std::chrono::seconds(45), 32U << 20);
+        const auto executed = pipelang::profiling::measure(pipelang::profiling::Phase::CompilerSubprocess, [&] {
+            return process({emitter.string()}, compilation.request.dump(), std::chrono::seconds(45), 32U << 20);
+        });
         require(executed.exit == 0 && executed.diagnostic.empty(), "selected scalar emitter failed: " + executed.diagnostic);
         const auto response = parseJson(executed.output, 32U << 20);
         exactObject(response, {"contract", "profile", "source", "functions"}, {}, "scalar emitter response");
@@ -61,4 +64,9 @@ int main(int argc, char** argv) {
         std::cerr << "pipelang-native-cpp: " << error.what() << '\n';
         return 2;
     }
+}
+
+int main(int argc, char** argv)
+{
+    return pipelang::profiling::run("pipelang-native-cpp", runCommand, argc, argv);
 }

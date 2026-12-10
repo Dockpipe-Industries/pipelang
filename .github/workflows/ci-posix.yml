@@ -8,9 +8,15 @@ on:
       architecture:
         required: true
         type: string
+      hosted-only:
+        type: boolean
+        default: false
       resource-profile:
         type: string
         default: system
+      shared-runtime:
+        type: boolean
+        default: false
       json:
         type: boolean
         default: false
@@ -30,7 +36,7 @@ defaults:
 jobs:
   build:
     runs-on: &native-runner >-
-      ${{ inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
+      ${{ !inputs.hosted-only && inputs.runner == 'macos-26' && inputs.architecture == 'arm64' &&
       github.repository == 'Dockpipe-Industries/pipelang' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.ref_type == 'branch' && github.ref_protected &&
@@ -86,6 +92,8 @@ jobs:
         name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
       - name: Build and check through DockPipe
+        env:
+          PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
@@ -119,7 +127,7 @@ jobs:
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-sdk-${{ inputs.runner }}-${{ github.run_attempt }}
+          name: native-sdk-${{ inputs.runner }}${{ inputs.hosted-only && '-performance' || '' }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-sdk.tar.gz
           compression-level: 0
           retention-days: 7
@@ -177,7 +185,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-timings-${{ inputs.runner }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: native-timings-${{ inputs.runner }}${{ inputs.hosted-only && '-performance' || '' }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-test-timings.csv
           retention-days: 7
   json:

@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
 #include "ScalarFunction.hpp"
 #include "Target.hpp"
 #include "ApplicationLink.hpp"
@@ -41,13 +42,14 @@ void requirePublicSymbol(std::string_view symbol, std::string_view option)
 
 }
 
-int main(int argc, char** argv)
+static int runCommand(int argc, char** argv)
 {
     fs::path sourceFile;
     std::vector<models::ModuleSource> standalone;
     std::optional<tools::SourceProject> project;
     std::optional<tools::SourceSet> sourceSet;
     try {
+        profiling::Span startup(profiling::Phase::Startup);
         tools::Arguments arguments(argc, argv);
         const fs::path budgetPath = arguments.optional("--resource-budget");
         const auto budgetScope = tools::selectResourceBudget(budgetPath);
@@ -76,6 +78,7 @@ int main(int argc, char** argv)
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
+        const bool linuxSharedRuntime = arguments.flag("--linux-shared-runtime");
         const bool runtime = arguments.flag("--runtime") || executable;
         const bool sourceTrace = arguments.flag("--source-trace");
         const fs::path linkSdk = arguments.optional("--link-sdk");
@@ -86,7 +89,7 @@ int main(int argc, char** argv)
         const fs::path symbols = arguments.optional("--pdb");
         models::native_ir::MacApplicationTools mac{
             arguments.optional("--macos-sysroot"), arguments.optional("--macos-sdk-version"),
-            arguments.optional("--dsymutil")};
+            arguments.optional("--dsymutil"), arguments.optional("--macos-deployment-target")};
         const auto hostSymbol = arguments.optional("--host-symbol");
         const auto numericSymbols = arguments.repeated("--numeric-symbol");
         const auto hostConstructor = arguments.optional("--host-constructor");
@@ -100,6 +103,7 @@ int main(int argc, char** argv)
             ? std::string(models::native_ir::hostTargetName()) : requestedTarget;
         const auto& target = models::native_ir::findTarget(targetName);
         arguments.finish();
+        startup.finish();
 
         if (!budgetPath.empty()) {
             const auto profilePath = fs::weakly_canonical(budgetPath);
@@ -119,6 +123,9 @@ int main(int argc, char** argv)
         } else {
             tools::require(!projectEntry.empty(), "--project-root requires --project-entry");
         }
+        tools::require(!linuxSharedRuntime || executable, "--linux-shared-runtime requires --executable");
+        tools::require(!linuxSharedRuntime || (dependencyManifest.empty() && dependencyDigest.empty()),
+            "Linux shared runtime does not admit external native dependency archives");
         std::optional<models::native_ir::NativeDependencySet> dependencies;
         if (!dependencyManifest.empty() || !dependencyDigest.empty()) {
             tools::require(executable && !dependencyManifest.empty() && !dependencyDigest.empty(),
@@ -127,12 +134,13 @@ int main(int argc, char** argv)
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
-            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath);
+            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath,
+                                    linuxSharedRuntime);
         } else {
             tools::require(linkSdk.empty() && linkSdkDigest.empty() && linker.empty() && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
-            tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty(),
-                "--macos-sysroot, --macos-sdk-version and --dsymutil require --executable");
+            tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty() &&
+                mac.deploymentTarget.empty(), "macOS tool arguments require --executable");
             tools::require(output.extension() == target.extension,
                 "native object output for " + targetName + " must use " + std::string(target.extension));
         }
@@ -269,6 +277,7 @@ int main(int argc, char** argv)
         verifySourceSetOutputs();
 
         const auto lowered = [&] {
+            const profiling::Span phase(profiling::Phase::Lowering);
             if (numeric)
                 return models::native_ir::lowerNumericProgram(checked, entry, numericSymbols.front());
             if (!hostSymbol.empty())
@@ -295,7 +304,9 @@ int main(int argc, char** argv)
         std::vector<std::string> codeGenerator{llc.string(), debug ? "-O0" : "-O2", "-filetype=obj", "-o", "-"};
         if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
             codeGenerator.push_back("-relocation-model=pic");
-        const auto object = tools::process(codeGenerator, llvmIr, std::chrono::seconds(30), 2U << 20);
+        const auto object = profiling::measure(profiling::Phase::ObjectEmission, [&] {
+            return tools::process(codeGenerator, llvmIr, std::chrono::seconds(30), 2U << 20);
+        });
 
         tools::require(object.exit == 0, "LLVM object emission failed for " + targetName + ": " + object.diagnostic);
         tools::require(object.diagnostic.empty(), "LLVM reported an object emission diagnostic: " + object.diagnostic);
@@ -337,4 +348,9 @@ int main(int argc, char** argv)
     }
 
     return 1;
+}
+
+int main(int argc, char** argv)
+{
+    return pipelang::profiling::run("pipelang-objectc", runCommand, argc, argv);
 }

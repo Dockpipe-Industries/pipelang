@@ -95,6 +95,14 @@ build_with_trace() {
     /usr/bin/strace -f -qq -e execve,execveat -o "$proof/$trace.exec" \
         "${empty_path[@]}" /usr/bin/cmake --build "$build" --parallel 1
 }
+assert_source_rebuild() {
+    local trace="$proof/$1.exec"
+    if rg -F '"project-info"' "$trace"; then
+        echo "CMake repeated configure-time project discovery for $1" >&2
+        return 1
+    fi
+    test "$(rg -c 'pipelang-objectc", .*--project-root' "$trace")" = 1
+}
 build_with_trace initial
 test "$("${empty_path[@]}" "$build/bin/standalone")" = 42
 test "$("${empty_path[@]}" "$build/bin/project_app")" = 42
@@ -113,6 +121,36 @@ test "$("${empty_path[@]}" "$build/bin/project_app")" = 43
 test "$(rg -c 'pipelang-objectc", .*--project-root' "$proof/library_change.exec")" = 1
 sed -i 's/return Helper.Answer() + 1;/return Helper.Answer() + 2;/' "$source/src/Entry.pipe"
 build_with_trace project_change
+test "$("${empty_path[@]}" "$build/bin/project_app")" = 44
+assert_source_rebuild project_change
+"${empty_path[@]}" /usr/bin/cmake -S "$source" -B "$build"
+build_with_trace reconfigured_after_edit
+if rg -F 'pipelang-objectc",' "$proof/reconfigured_after_edit.exec"; then
+    echo 'Reconfiguration invalidated an already compiled source edit' >&2
+    exit 1
+fi
+
+# An import can select a file that was already in the project's full index.
+# Membership changes still regenerate the CMake graph, including on deletion.
+cat > "$source/src/Offset.pipe" <<'PIPE'
+module NativeCmakeProof.Offset;
+public Class Offset {
+    public static int Value() => 3;
+}
+PIPE
+build_with_trace added_module
+rg -Fq '"project-info"' "$proof/added_module.exec"
+cp "$source/src/Entry.pipe" "$proof/entry-before-import.pipe"
+sed -i '/^import NativeCmakeProof.Helper;/a import NativeCmakeProof.Offset;' "$source/src/Entry.pipe"
+sed -i 's/Helper.Answer() + 2/Helper.Answer() + Offset.Value()/' "$source/src/Entry.pipe"
+build_with_trace import_change
+assert_source_rebuild import_change
+test "$("${empty_path[@]}" "$build/bin/project_app")" = 45
+mv "$proof/entry-before-import.pipe" "$source/src/Entry.pipe"
+# The restored source deliberately gets a fresh edit timestamp.
+touch "$source/src/Entry.pipe"
+build_with_trace restored_import
+assert_source_rebuild restored_import
 test "$("${empty_path[@]}" "$build/bin/project_app")" = 44
 
 mkdir "$source/src/moved"

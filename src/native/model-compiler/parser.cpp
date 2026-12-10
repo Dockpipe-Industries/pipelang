@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "syntax.hpp"
 #include "DocumentationTarget.hpp"
 #include "CInteropSyntax.hpp"
@@ -999,6 +1000,7 @@ private:
 
 Program parseWithLimits(const std::string& source, bool objectSyntax, std::size_t parameterLimit,
                         bool projectSyntax, std::size_t memberLimit, unsigned typeNestingLimit) {
+    const profiling::Span phase(profiling::Phase::Parsing);
     if (parameterLimit != 32 && parameterLimit != 64)
         throw Diagnostic("unrecognized parser parameter bound", 0);
     if (source.size() > resourceBudget().inputBytes)
@@ -1033,6 +1035,7 @@ DocumentationTarget parseDocumentationTarget(const std::string& spelling) {
 }
 
 CInteropSource parseCInterop(const std::string& source) {
+    const profiling::Span phase(profiling::Phase::Parsing);
     constexpr std::size_t maximumTokens = 8192;
     auto lexed = native::lex(source, native::NumericSyntax::Binary64, maximumTokens);
     if (lexed.failure)
@@ -1056,6 +1059,7 @@ std::string moduleIdentityFromStem(const std::string& stem) {
 }
 
 Program parseModuleHeader(const std::string& source, native::LexicalExtent extent) {
+    const profiling::Span phase(profiling::Phase::Parsing);
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("indexed source input_bytes resource budget exceeded; configure input_bytes", 0);
     auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens,

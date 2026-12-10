@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "composition.hpp"
 #include "CheckedProgram.hpp"
 #include "OutputBudgetStream.hpp"
@@ -27,6 +28,7 @@ nlohmann::json compileProgram(const CheckedProgram& checked, const std::string& 
                               const std::string& protocol,
                               const std::string& emission = {},
                               bool emitCompositionFactory = false) {
+    const profiling::Span phase(profiling::Phase::GeneratedSourceEmission);
     const auto& program = checked.definition();
     const auto plans = compositionPlans(program);
     if (emitCompositionFactory && program.compositions.empty())

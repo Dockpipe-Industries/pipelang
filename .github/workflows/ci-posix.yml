@@ -14,6 +14,9 @@ on:
       resource-profile:
         type: string
         default: system
+      shared-runtime:
+        type: boolean
+        default: false
       json:
         type: boolean
         default: false
@@ -89,6 +92,8 @@ jobs:
         name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
       - name: Build and check through DockPipe
+        env:
+          PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml

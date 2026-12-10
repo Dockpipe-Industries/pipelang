@@ -1,0 +1,38 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.CompactIntegerInitializers;
+
+public Class App {
+    public static int Run(int input) {
+        try {
+            string marker = "kept";
+            bool selected = input == 42;
+            int shifted = input + 2;
+            int restored = shifted - 2;
+            int scaled = restored * 3;
+            int divided = scaled / 3;
+            int remainder = divided % 127;
+            int increasedOne = remainder + 1;
+            int restoredOne = increasedOne - 1;
+            int increasedTwo = restoredOne + 2;
+            int restoredTwo = increasedTwo - 2;
+            int increasedThree = restoredTwo + 3;
+            int restoredThree = increasedThree - 3;
+            int increasedFour = restoredThree + 4;
+            int restoredFour = increasedFour - 4;
+            int increasedFive = restoredFour + 5;
+            int restoredFive = increasedFive - 5;
+            int increasedSix = restoredFive + 6;
+            int restoredSix = increasedSix - 6;
+
+            if (marker != "kept")
+                throw Error("integer initialization changed a text local");
+            if (selected)
+                return restoredSix + 1;
+            return restoredSix;
+        } catch (Error failure) {
+            if (input == 9223372036854775807 && failure.Message == "integer addition overflow")
+                return 41;
+            throw failure;
+        }
+    }
+}

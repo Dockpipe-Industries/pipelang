@@ -58,6 +58,8 @@ struct Store {
     std::size_t slot;
     Operand value;
     bool declaration;
+    // Complete lexical initializer, including its statement budget step and store.
+    std::size_t initializerInstructionCount = 0;
 };
 
 struct Compare {

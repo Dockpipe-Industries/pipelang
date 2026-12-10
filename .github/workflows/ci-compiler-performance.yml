@@ -1,0 +1,139 @@
+name: PipeLang compiler performance
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      archive-id:
+        required: true
+        type: string
+      archive-sha256:
+        required: true
+        type: string
+      run-comparison:
+        type: boolean
+        default: false
+      shared-runtime:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    env:
+      PIPELANG_CI_SDK_SHA256: ${{ inputs.archive-sha256 }}
+      PIPELANG_SHARED_RUNTIME_COMPARISON: ${{ inputs.shared-runtime }}
+      PIPELANG_RUN_COMPILER_COMPARISON: ${{ inputs.run-comparison }}
+      PIPELANG_COMPILER_BENCHMARK_REVISION: ${{ github.sha }}
+      PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS: ${{ inputs.runner }}
+    steps:
+      - name: Require native build bundle identity
+        shell: bash
+        env:
+          NATIVE_SDK_ARTIFACT_ID: ${{ inputs.archive-id }}
+        run: |
+          if [[ ! "$NATIVE_SDK_ARTIFACT_ID" =~ ^[0-9]+$ ||
+                ! "$PIPELANG_CI_SDK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Native build bundle ID or SHA-256 is missing or invalid. See the SDK producer job.'
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare Linux containment
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u)"
+          {
+            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
+            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
+          } >> "$GITHUB_ENV"
+      - name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="${{ runner.temp }}/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Download the exact native SDK bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.archive-id }}
+          path: ${{ runner.temp }}
+      - name: Restore the native SDK
+        env: &compiler-performance-paths
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
+          PIPELANG_COMPILER_BENCHMARK_OUTPUT: ${{ runner.temp }}/compiler-performance
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          wc -c < "$PIPELANG_CI_SDK_ARCHIVE" > "$RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
+          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+      - name: Prepare Linux native benchmark tools
+        if: runner.os == 'Linux'
+        env: *compiler-performance-paths
+        shell: bash
+        run: |
+          if ! command -v llc-18 >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes llvm-18
+          fi
+          if [[ "$PIPELANG_SHARED_RUNTIME_COMPARISON" == true ]] && ! command -v mold >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes mold
+          fi
+          comparison=()
+          if [[ "$PIPELANG_RUN_COMPILER_COMPARISON" == true ]]; then
+            comparison+=(--compare-go)
+          fi
+          sh workflows/performance/assets/scripts/prepare-linux-comparison.sh "${comparison[@]}"
+      - name: Qualify the Linux shared runtime
+        if: runner.os == 'Linux' && inputs.run-comparison && inputs.shared-runtime
+        env: *compiler-performance-paths
+        shell: bash
+        run: |
+          sdk="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
+          runner="$sdk/bin/pipelang-contained"
+          proof=$(mktemp -d "$RUNNER_TEMP/shared-runtime-qualification.XXXXXXXX")
+          "$runner" job --output "$proof/job" --estate "$proof" --timeout 45 -- \
+            "$runner" unit --output "$proof/unit" --estate "$proof" --timeout 15 -- \
+            /bin/bash "$PWD/workflows/native.debug/assets/scripts/verify-linux-shared-runtime.sh" \
+            "$sdk" "$PIPELANG_COMPILER_BENCHMARK_LINK_SDK" "$PIPELANG_COMPILER_BENCHMARK_LLC" \
+            "$PIPELANG_COMPILER_BENCHMARK_LINKER" "$proof/fixtures"
+      - name: Prepare macOS executable benchmarks
+        if: runner.os == 'macOS'
+        env: *compiler-performance-paths
+        shell: bash
+        run: bash workflows/performance/assets/scripts/prepare-macos-executable.sh
+      - name: Measure native compiler performance
+        if: runner.os != 'Windows'
+        env: *compiler-performance-paths
+        shell: bash
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/performance/config.yml
+      - name: Restore Windows SDK and measure compiler performance
+        env: *compiler-performance-paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-Item -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE).Length | Set-Content -LiteralPath "$env:RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
+          & $env:DOCKPIPE_BIN --workflow-file workflows/performance/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload compiler performance evidence
+        if: ${{ always() && inputs.archive-id != '' && inputs.archive-sha256 != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-performance-${{ inputs.runner }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/compiler-performance/benchmark/receipt.json
+            ${{ runner.temp }}/compiler-performance/benchmark/**/phases/*.json
+            ${{ runner.temp }}/compiler-performance/benchmark/**/plan.json
+            ${{ runner.temp }}/compiler-performance/benchmark/**/command.json
+            ${{ runner.temp }}/compiler-performance/benchmark/**/command.stderr
+            ${{ runner.temp }}/compiler-performance/benchmark/**/containment.json
+            ${{ runner.temp }}/compiler-performance/job.json
+            ${{ runner.temp }}/ci-sdk-bundle-bytes.txt
+          retention-days: 14
+          if-no-files-found: warn

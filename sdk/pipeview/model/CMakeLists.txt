@@ -13,6 +13,7 @@ message(STATUS "PipeLang CXX resource profile: ${cxx_resource_profile}")
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)
+option(PIPELANG_BUILD_LINUX_SHARED_RUNTIME "Build the opt-in Linux host-ABI application runtime" OFF)
 get_filename_component(PIPELANG_MODEL_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/model-compiler"
@@ -70,13 +71,30 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
     target_include_directories(pipelang_native_app_runtime PRIVATE "${PIPELANG_MODEL_SOURCE_ROOT}/modules/json/include")
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_native_app_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    if(APPLE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        target_compile_options(pipelang_native_app_runtime PRIVATE -ffunction-sections -fdata-sections)
+    elseif(APPLE)
         target_compile_options(pipelang_native_app_runtime PRIVATE -mmacosx-version-min=11.0)
     endif()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-app-runtime-compiler"
         CONTENT "${CMAKE_CXX_COMPILER}\n")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-app-runtime-compiler-id"
         CONTENT "${CMAKE_CXX_COMPILER_ID}\n")
+endif()
+if(PIPELANG_BUILD_LINUX_SHARED_RUNTIME)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT TARGET pipelang_native_app_runtime OR
+        NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        message(FATAL_ERROR "The shared application runtime requires the Linux GNU-compatible native toolchain")
+    endif()
+    set_target_properties(pipelang_native_app_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(pipelang_native_app_runtime_shared SHARED
+        $<TARGET_OBJECTS:pipelang_native_app_runtime> $<TARGET_OBJECTS:pipelang_json_objects>)
+    target_link_libraries(pipelang_native_app_runtime_shared PRIVATE Threads::Threads)
+    set(runtime_exports "${CMAKE_CURRENT_SOURCE_DIR}/native/native-app-runtime.exports")
+    target_link_options(pipelang_native_app_runtime_shared PRIVATE
+        "LINKER:--version-script,${runtime_exports}" "LINKER:--gc-sections,-z,noexecstack,-z,relro")
+    set_target_properties(pipelang_native_app_runtime_shared PROPERTIES
+        LINKER_LANGUAGE CXX OUTPUT_NAME pipelang_native_app_runtime SOVERSION 19 LINK_DEPENDS "${runtime_exports}")
 endif()
 target_include_directories(pipelang_model_runtime INTERFACE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/native/include>"
@@ -114,6 +132,10 @@ if(TARGET pipelang_native_app_runtime)
     install(TARGETS pipelang_native_app_runtime ARCHIVE DESTINATION "${model_native_application_directory}")
     set(model_installed_application_runtime
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
+endif()
+if(TARGET pipelang_native_app_runtime_shared)
+    install(TARGETS pipelang_native_app_runtime_shared
+        LIBRARY DESTINATION "${model_native_application_directory}" NAMELINK_SKIP)
 endif()
 install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     PATTERN "dependency_v1.h" EXCLUDE)

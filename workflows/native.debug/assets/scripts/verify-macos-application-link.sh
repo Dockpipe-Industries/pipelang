@@ -50,7 +50,7 @@ done
 /bin/bash "$assets/scripts/stage-macos-link-sdk.sh" "$proof/runtime.a" "$sdk_tool" "$proof/sdk"
 arguments=(--target "$target" --executable --llc "$llc" --linker "$linker"
     --link-sdk "$proof/sdk" --link-sdk-sha256 "$(<"$proof/sdk/link-sdk.sha256")"
-    --macos-sysroot "$proof/sysroot" --macos-sdk-version 11.0 --source "$assets/MachOApplicationLink.pipe"
+    --macos-sysroot "$proof/sysroot" --macos-sdk-version 13.0 --source "$assets/MachOApplicationLink.pipe"
     --entry NativeProof.MachOApplicationLink.App.Run)
 dwarf=app.dSYM/Contents/Resources/DWARF/app
 
@@ -69,10 +69,25 @@ for profile in debug release; do
     test -n "$executable_uuid" && test "$executable_uuid" = "$symbols_uuid"
 done
 
+mkdir "$proof/deployment"
+deployment="$proof/deployment/app"
+"$compiler" "${arguments[@]}" --macos-deployment-target 12.0 \
+    --profile release --dsymutil "$llvm/dsymutil" --output "$deployment"
+"$llvm/llvm-readobj" --macho-version-min "$deployment" > "$proof/deployment/versions.txt"
+grep -Fx '  Version: 12.0' "$proof/deployment/versions.txt"
+grep -Fx '  SDK: 13.0' "$proof/deployment/versions.txt"
+if "$compiler" "${arguments[@]}" --macos-deployment-target 12..0 \
+    --profile release --dsymutil "$llvm/dsymutil" --output "$deployment" 2> "$proof/deployment/invalid.log"; then
+    exit 1
+fi
+grep -F 'macOS requires a numeric --macos-deployment-target' "$proof/deployment/invalid.log"
+
 rm "$proof/debug/$dwarf"
 "$compiler" "${arguments[@]}" --profile debug --dsymutil "$llvm/dsymutil" --output "$proof/debug/app"
 cmp "$proof/debug/$dwarf" "$proof/repeat/debug/$dwarf"
 rm "$proof/debug/$dwarf" "$proof/debug/app.dSYM/Contents/Info.plist"
+# Leave only the empty bundle skeleton. Some dsymutil versions write relocation maps.
+rm -rf -- "$proof/debug/app.dSYM/Contents/Resources/Relocations"
 "$compiler" "${arguments[@]}" --profile debug --dsymutil "$llvm/dsymutil" --output "$proof/debug/app"
 cmp "$proof/debug/$dwarf" "$proof/repeat/debug/$dwarf"
 

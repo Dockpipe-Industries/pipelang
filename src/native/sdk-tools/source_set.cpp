@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "source_set.hpp"
 #include "ResourceBudgetReceipt.hpp"
 
@@ -20,6 +21,7 @@ void nonsymbolicInput(const fs::path& path) {
 }
 
 SourceSet SourceSet::load(const fs::path& descriptor) {
+    const profiling::Span phase(profiling::Phase::ProjectDiscovery);
     nonsymbolicInput(descriptor);
     require(descriptor.generic_string().find_first_of(";\r\n") == std::string::npos,
             "source-set descriptor path cannot contain CMake list or line separators");
@@ -142,6 +144,7 @@ Json SourceSet::information() const {
 }
 
 void SourceSet::verifyUnchanged() const {
+    const profiling::Span phase(profiling::Phase::InputVerification);
     for (std::size_t index = 0; index < dependencies_.size(); ++index) {
         nonsymbolicInput(dependencies_[index]);
         require(readFile(dependencies_[index], contents_[index].size()) == contents_[index],

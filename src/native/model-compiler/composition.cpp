@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "composition.hpp"
 #include "CheckedProgram.hpp"
 #include "JsonCodecExpansion.hpp"
@@ -1741,6 +1742,7 @@ private:
 }
 
 Program linkModules(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax, bool projectSyntax) {
+    const profiling::Span phase(profiling::Phase::Binding);
     return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax);
 }
 
@@ -1765,6 +1767,7 @@ void normalizeComposition(Program& program) {
 }
 
 void normalizeAndCheckComposition(Program& program) {
+    const profiling::Span phase(profiling::Phase::TypeChecking);
     CompositionNormalizer(program).run(true);
 }
 

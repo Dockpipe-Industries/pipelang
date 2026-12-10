@@ -123,7 +123,8 @@ if(PIPELANG_BUILD_SDK_TOOL_TESTS)
     endif()
     add_executable(pipelang-sdk-tool-tests ../../../tests/native-models/sdk_tools_tests.cpp ../../../tests/native-models/ProjectTests.cpp ../../../tests/native-models/DocumentationTests.cpp ../../../tests/native-models/NativeNumericExportTests.cpp ../../../tests/native-models/NativeNumericRecordFixture.cpp
         ../../../tests/native-models/NativeNumericResultFixture.cpp ../../../tests/native-models/NativeNumericArrayFixture.cpp ../../../tests/native-models/NativeNumericFloatingFixture.cpp ../../../tests/native-models/NativeNumericEnvironmentFixture.cpp ../../../tests/native-models/NativeNumericCountedArrayFixture.cpp ../../../tests/native-models/NativeNumericIntegerFixture.cpp ../../../tests/native-models/NativeObservationFixture.cpp ../../../tests/native-models/NativeActiveNumericFixture.cpp ../../../tests/native-models/NativeExponentFixture.cpp ../../../tests/native-models/NativeByteTextFixture.cpp ../../../tests/native-models/NativeNumericHeaderFixture.cpp ../../../tests/native-models/CompiledProjectTests.cpp ../../../tests/native-models/CompiledOwnerFixture.cpp ../../../tests/native-models/CompiledImplementationUnitTests.cpp ../../../tests/native-models/ProjectModuleTests.cpp ../../../tests/native-models/ProjectFacetFixture.cpp)
-    target_sources(pipelang-sdk-tool-tests PRIVATE ../../../tests/native-models/LinkedRuntimeFixture.cpp)
+    target_sources(pipelang-sdk-tool-tests PRIVATE ../../../tests/native-models/LinkedRuntimeFixture.cpp
+        ../../../tests/native-models/CompilerProfileTests.cpp)
     target_link_libraries(pipelang-sdk-tool-tests PRIVATE pipelang_sdk_tools)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(pipelang-sdk-tool-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

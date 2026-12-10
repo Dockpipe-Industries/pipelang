@@ -171,11 +171,13 @@ int execute(const Request& request, const fs::path& executable) {
     const auto start = std::chrono::steady_clock::now();
     auto lastEstate = start - std::chrono::seconds(1);
     std::uint64_t bytes = 0;
+    std::uint64_t peakBytes = 0;
     const auto oldInterrupt = std::signal(SIGINT, interrupt);
     const auto oldTerminate = std::signal(SIGTERM, interrupt);
     interrupted = 0;
     try {
         bytes = allocatedEstate(request.estate, request.estateLimit);
+        peakBytes = std::max(peakBytes, bytes);
         const auto monitor = [&] {
             require(!interrupted, "native workload cancelled");
             tree.sample();
@@ -184,6 +186,7 @@ int execute(const Request& request, const fs::path& executable) {
             const auto now = std::chrono::steady_clock::now();
             if (now - lastEstate >= std::chrono::milliseconds(200)) {
                 bytes = allocatedEstate(request.estate, request.estateLimit);
+                peakBytes = std::max(peakBytes, bytes);
                 lastEstate = now;
             }
         };
@@ -202,6 +205,7 @@ int execute(const Request& request, const fs::path& executable) {
     try {
         report["sampled_descendants_removed"] = tree.cleanup();
         bytes = allocatedEstate(request.estate, request.estateLimit);
+        peakBytes = std::max(peakBytes, bytes);
     } catch (const std::exception& error) {
         report["outcome"] = "failed";
         report["cleanup_error"] = error.what();
@@ -222,6 +226,7 @@ int execute(const Request& request, const fs::path& executable) {
     }
     report["aggregate_peak_bytes"] = tree.peak();
     report["allocated_bytes"] = bytes;
+    report["peak_allocated_bytes"] = peakBytes;
     report["elapsed_s"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     atomicWrite(receipt, canonical(report));
     std::cout << canonical(report);

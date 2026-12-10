@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
 #include "CInteropObject.hpp"
 
 #include "../CInteropCompiler.hpp"
@@ -55,7 +56,9 @@ std::string compileCInteropObject(const std::string& source, std::string_view en
         arguments.push_back("-I");
         arguments.push_back(directory.string());
     }
-    const auto result = tools::process(arguments, generated, std::chrono::seconds(30));
+    const auto result = profiling::measure(profiling::Phase::ObjectEmission, [&] {
+        return tools::process(arguments, generated, std::chrono::seconds(30));
+    });
     tools::require(result.exit == 0, "C header or object compilation failed: " + result.diagnostic);
     const auto object = tools::readFile(stage.object(), 2U << 20);
     tools::require(matchesObjectTarget(object, findTarget("linux-x64")),

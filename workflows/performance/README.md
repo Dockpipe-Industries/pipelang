@@ -3,18 +3,31 @@
 Use the same installed SDK and contained runner as native CI. The reporting
 workflow records compiler phase timings, elapsed time, peak memory under the
 host's measurement contract, and sizes of the files produced. An incomplete
-workload is reported explicitly. The workflow leaves the inputs, per-process
-profiles, and containment receipts available in the proof directory.
+workload is reported explicitly. In `PIPELANG_COMPILER_BENCHMARK_OUTPUT`,
+`job.json` records job containment and `benchmark/receipt.json` summarizes the
+results. The `benchmark/` directory also holds workload inputs, per-process
+profiles and per-trial containment receipts.
 
 ## Run a baseline
 
-First run the declared build using the checksum-locked DockPipe from
-`dockpipe.lock.json`. Set `PIPELANG_NATIVE_TOOLCHAIN_PROOF` to the build's
-absolute proof directory, `PIPELANG_COMPILER_BENCHMARK_OUTPUT` to a fresh
-absolute output directory outside the checkout, and
-`PIPELANG_COMPILER_BENCHMARK_REVISION` and
-`PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS` to the measured revision and host
-class. Invoke the reporting workflow with that same DockPipe.
+Run the declared build using the checksum-locked DockPipe from
+`dockpipe.lock.json`. Set `PIPELANG_NATIVE_TOOLCHAIN_PROOF` to a fresh absolute
+path outside the checkout before building to choose the proof directory.
+
+```sh
+"$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
+```
+
+If the variable is unset, the build creates a temporary proof directory.
+Take the parent of the SDK path printed on the `Native SDK:` line. On Unix,
+`bin/native-current` points to that proof directory. On Windows,
+`bin/native-current.json` records it.
+
+Set `PIPELANG_NATIVE_TOOLCHAIN_PROOF` to the completed build's absolute
+proof directory and `PIPELANG_COMPILER_BENCHMARK_OUTPUT` to a fresh absolute
+output directory outside the checkout. Set `PIPELANG_COMPILER_BENCHMARK_REVISION`
+and `PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS` to the measured revision and host
+class. Invoke the reporting workflow with the same DockPipe.
 
 ```sh
 "$DOCKPIPE_BIN" --workflow-file workflows/performance/config.yml
@@ -69,7 +82,8 @@ runner class. Set `PIPELANG_COMPILER_BENCHMARK_BUDGETS` to apply it while
 running the workflow. The budget file uses the schema below. The workload
 identity fields must match a completed result in the receipt. Elapsed-time
 budgets use the workload median. Disk, memory and artifact budgets use the
-largest measured sample. The numeric value below is an example.
+largest measured sample. Warmups stay in the receipt and are excluded from
+these budgets. The numeric value below is an example.
 
 ```json
 {

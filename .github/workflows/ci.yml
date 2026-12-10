@@ -320,8 +320,7 @@ jobs:
       github.repository == 'Dockpipe-Industries/pipelang' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
+    environment: dev-sdk-publish
     concurrency:
       group: pipelang-dev-sdk-${{ github.sha }}
       cancel-in-progress: false
@@ -347,9 +346,19 @@ jobs:
           bash workflows/release/assets/scripts/stage-dev-sdk.sh \
             "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/dev-sdk-input" "$RUNNER_TEMP/dev-sdk-release" \
             "$X64_ARCHIVE_SHA256" "$ARM64_ARCHIVE_SHA256"
+      - name: Create SDK publisher token
+        id: sdk-publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PIPELANG_SDK_PUBLISHER_CLIENT_ID }}
+          private-key: ${{ secrets.PIPELANG_SDK_PUBLISHER_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - name: Publish the qualified SDKs
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.sdk-publisher.outputs.token }}
         run: bash workflows/release/assets/scripts/publish-dev-sdk.sh "$RUNNER_TEMP/dev-sdk-release"
 
   compiler-performance-linux-x64:

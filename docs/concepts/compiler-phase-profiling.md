@@ -6,10 +6,14 @@ setting is inherited by child compiler processes. Each participating process
 writes one JSON receipt when it returns, including after a diagnosed failure.
 An unset or empty setting selects ordinary compilation.
 
-On Windows, use a directory whose path and ancestors are controlled by trusted
-principals. Keep the entire path stable until the compiler and its children
-exit. Windows resolves the receipt destination by pathname at publication time.
-The receipt's owner-only permissions protect its contents after creation.
+Use a receipt directory and ancestors controlled by trusted principals.
+Keep the path and directory entries under exclusive trusted control until
+the compiler and its children exit. On POSIX, create the directory with mode
+`0700`. Each compiler process pins its opened directory and publishes the
+staged receipt by filename within that directory.
+
+Windows resolves the receipt destination by pathname at publication time.
+Owner-only file permissions protect the receipt contents after creation.
 
 The compiler checks the selected directory before running the command. If it
 cannot publish a receipt after the command returns, the process exits with
@@ -21,7 +25,7 @@ failed even when its compiler output is usable.
 For example, run this model check inside the normal containment unit.
 
 ```sh
-mkdir "$trial/phases"
+mkdir -m 700 "$trial/phases"
 PIPELANG_COMPILER_PROFILE_DIR="$trial/phases" "$sdk/bin/pipelang-modelc" < "$trial/request.json"
 ```
 

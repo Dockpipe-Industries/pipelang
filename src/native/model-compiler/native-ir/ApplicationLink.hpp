@@ -12,19 +12,25 @@ struct MacApplicationTools {
     tools::fs::path sysroot;
     std::string sdkVersion;
     tools::fs::path dsymutil;
+    std::string deploymentTarget;
 };
 
 class ApplicationLink {
 public:
     ApplicationLink(const Target& target, const tools::fs::path& sdk, std::string digest,
                     const tools::fs::path& linker, const tools::fs::path& output, const tools::fs::path& symbols,
-                    MacApplicationTools mac, const tools::fs::path& resourceBudget = {});
+                    MacApplicationTools mac, const tools::fs::path& resourceBudget, bool linuxSharedRuntime);
     void publish(std::string_view object, const std::function<void()>& verifySources,
                  const NativeDependencySet* dependencies,
                  const std::set<std::string>& operations) const;
 
 private:
-    bool verifySdk() const;
+    struct SdkDetails {
+        bool hasLinuxMath = false;
+        std::string sharedRuntimeDigest;
+    };
+
+    SdkDetails verifySdk() const;
 
     Target target_;
     tools::fs::path sdk_;
@@ -33,7 +39,8 @@ private:
     tools::fs::path output_;
     tools::fs::path symbols_;
     MacApplicationTools mac_;
-    bool hasLinuxMath_ = false;
+    bool linuxSharedRuntime_;
+    SdkDetails sdkDetails_;
 };
 
 }

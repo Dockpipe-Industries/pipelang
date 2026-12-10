@@ -78,6 +78,7 @@ static int runCommand(int argc, char** argv)
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
+        const bool linuxSharedRuntime = arguments.flag("--linux-shared-runtime");
         const bool runtime = arguments.flag("--runtime") || executable;
         const bool sourceTrace = arguments.flag("--source-trace");
         const fs::path linkSdk = arguments.optional("--link-sdk");
@@ -88,7 +89,7 @@ static int runCommand(int argc, char** argv)
         const fs::path symbols = arguments.optional("--pdb");
         models::native_ir::MacApplicationTools mac{
             arguments.optional("--macos-sysroot"), arguments.optional("--macos-sdk-version"),
-            arguments.optional("--dsymutil")};
+            arguments.optional("--dsymutil"), arguments.optional("--macos-deployment-target")};
         const auto hostSymbol = arguments.optional("--host-symbol");
         const auto numericSymbols = arguments.repeated("--numeric-symbol");
         const auto hostConstructor = arguments.optional("--host-constructor");
@@ -122,6 +123,9 @@ static int runCommand(int argc, char** argv)
         } else {
             tools::require(!projectEntry.empty(), "--project-root requires --project-entry");
         }
+        tools::require(!linuxSharedRuntime || executable, "--linux-shared-runtime requires --executable");
+        tools::require(!linuxSharedRuntime || (dependencyManifest.empty() && dependencyDigest.empty()),
+            "Linux shared runtime does not admit external native dependency archives");
         std::optional<models::native_ir::NativeDependencySet> dependencies;
         if (!dependencyManifest.empty() || !dependencyDigest.empty()) {
             tools::require(executable && !dependencyManifest.empty() && !dependencyDigest.empty(),
@@ -130,12 +134,13 @@ static int runCommand(int argc, char** argv)
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
-            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath);
+            applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath,
+                                    linuxSharedRuntime);
         } else {
             tools::require(linkSdk.empty() && linkSdkDigest.empty() && linker.empty() && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
-            tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty(),
-                "--macos-sysroot, --macos-sdk-version and --dsymutil require --executable");
+            tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty() &&
+                mac.deploymentTarget.empty(), "macOS tool arguments require --executable");
             tools::require(output.extension() == target.extension,
                 "native object output for " + targetName + " must use " + std::string(target.extension));
         }

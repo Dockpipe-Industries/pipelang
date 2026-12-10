@@ -7,7 +7,15 @@ on:
         type: boolean
         default: false
       compiler_performance:
-        description: Record compiler check timings and SDK bundle sizes on hosted runners
+        description: Record compiler checks, SDK sizes and available native artifacts
+        type: boolean
+        default: false
+      compiler_compare_go:
+        description: Also compare native Linux ARM64 and x86-64 builds against Go, Rust, and C++
+        type: boolean
+        default: false
+      linux_shared_runtime:
+        description: Use the opt-in shared runtime for the Linux Go comparison
         type: boolean
         default: false
       upload_analyzer_fixture:
@@ -137,6 +145,7 @@ jobs:
     with:
       runner: ubuntu-24.04
       architecture: x86_64
+      shared-runtime: &shared-compiler-comparison ${{ github.event_name == 'workflow_dispatch' && inputs.compiler_compare_go && inputs.linux_shared_runtime }}
       json: true
       json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
   analyzer-code-scanning:
@@ -217,6 +226,7 @@ jobs:
     with:
       runner: ubuntu-24.04-arm
       architecture: aarch64
+      shared-runtime: *shared-compiler-comparison
       resource-profile: gnu-conservative-gc
       json: true
       json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
@@ -237,7 +247,7 @@ jobs:
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') &&
       !(github.event_name == 'workflow_dispatch' && !inputs.dockpipe_m6 &&
-      inputs.compiler_performance) }}
+      (inputs.compiler_performance || inputs.compiler_compare_go)) }}
     uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@78a046634b3c1f25b9b7ab407e922cc9a90788a6
     with:
       runner: macos-26
@@ -247,7 +257,8 @@ jobs:
   macos-arm64-hosted-performance:
     needs: change-scope
     if: >-
-      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) }}
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: macos-26
@@ -300,94 +311,57 @@ jobs:
           NATIVE_RESULT: ${{ needs.windows-x64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
-  compiler-performance:
-    name: Compiler performance (${{ matrix.runner }})
+  compiler-performance-linux-x64:
+    needs: linux-x64
     if: >-
-      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance &&
-      needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
-      needs.macos-arm64-hosted-performance.result == 'success' &&
-      needs.macos-x64.result == 'success' && needs.windows-x64.result == 'success' }}
-    needs: [linux-x64, linux-arm64, macos-arm64-hosted-performance, macos-x64, windows-x64]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            source: linux-x64
-          - runner: ubuntu-24.04-arm
-            source: linux-arm64
-          - runner: macos-26
-            source: macos-arm64-hosted-performance
-          - runner: macos-26-intel
-            source: macos-x64
-          - runner: windows-2022
-            source: windows-x64
-    env:
-      PIPELANG_CI_SDK_SHA256: ${{ needs[matrix.source].outputs.archive-sha256 }}
-      PIPELANG_COMPILER_BENCHMARK_REVISION: ${{ github.sha }}
-      PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS: ${{ matrix.runner }}
-    steps:
-      - name: Require native build bundle identity
-        shell: bash
-        env:
-          NATIVE_SDK_ARTIFACT_ID: ${{ needs[matrix.source].outputs.archive-id }}
-        run: |
-          if [[ ! "$NATIVE_SDK_ARTIFACT_ID" =~ ^[0-9]+$ ||
-                ! "$PIPELANG_CI_SDK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo '::error::Native build bundle ID or SHA-256 is missing or invalid. See the SDK producer job.'
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare Linux containment
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u)"
-          {
-            echo "XDG_RUNTIME_DIR=/run/user/$(id -u)"
-            echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus"
-          } >> "$GITHUB_ENV"
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="${{ runner.temp }}/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Download the exact native SDK bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs[matrix.source].outputs.archive-id }}
-          path: ${{ runner.temp }}
-      - name: Restore native SDK and measure compiler performance
-        env: &compiler-performance-paths
-          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
-          PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
-          PIPELANG_COMPILER_BENCHMARK_OUTPUT: ${{ runner.temp }}/compiler-performance
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          wc -c < "$PIPELANG_CI_SDK_ARCHIVE" > "$RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
-          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
-          "$DOCKPIPE_BIN" --workflow-file workflows/performance/config.yml
-      - name: Restore Windows SDK and measure compiler performance
-        env: *compiler-performance-paths
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          (Get-Item -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE).Length | Set-Content -LiteralPath "$env:RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
-          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
-          & $env:DOCKPIPE_BIN --workflow-file workflows/performance/config.yml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload compiler performance evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compiler-performance-${{ matrix.runner }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/compiler-performance/benchmark/receipt.json
-            ${{ runner.temp }}/compiler-performance/benchmark/**/phases/*.json
-            ${{ runner.temp }}/compiler-performance/job.json
-            ${{ runner.temp }}/ci-sdk-bundle-bytes.txt
-          retention-days: 14
-          if-no-files-found: warn
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.linux-x64.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: ubuntu-24.04
+      archive-id: ${{ needs.linux-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.linux-x64.outputs.archive-sha256 }}
+      run-comparison: ${{ inputs.compiler_compare_go }}
+      shared-runtime: *shared-compiler-comparison
+  compiler-performance-linux-arm64:
+    needs: linux-arm64
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.linux-arm64.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: ubuntu-24.04-arm
+      archive-id: ${{ needs.linux-arm64.outputs.archive-id }}
+      archive-sha256: ${{ needs.linux-arm64.outputs.archive-sha256 }}
+      run-comparison: ${{ inputs.compiler_compare_go }}
+      shared-runtime: *shared-compiler-comparison
+  compiler-performance-macos-arm64:
+    needs: macos-arm64-hosted-performance
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.macos-arm64-hosted-performance.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: macos-26
+      archive-id: ${{ needs.macos-arm64-hosted-performance.outputs.archive-id }}
+      archive-sha256: ${{ needs.macos-arm64-hosted-performance.outputs.archive-sha256 }}
+  compiler-performance-macos-x64:
+    needs: macos-x64
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.macos-x64.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: macos-26-intel
+      archive-id: ${{ needs.macos-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.macos-x64.outputs.archive-sha256 }}
+  compiler-performance-windows-x64:
+    needs: windows-x64
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.windows-x64.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: windows-2022
+      archive-id: ${{ needs.windows-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}

@@ -3613,6 +3613,8 @@ private:
     {
         for (std::size_t statementIndex = 0; statementIndex < body.size(); ++statementIndex) {
             const auto& statement = body[statementIndex];
+            const auto startBlock = block;
+            const auto startInstruction = function_.blocks[block].instructions.size();
             // Source statements do not carry byte-valued SSA temporaries into
             // the next statement. Values needed later are in slots or receivers.
             budgetStep(block, statement.offset, 1, true);
@@ -3635,7 +3637,9 @@ private:
                     localReceivers_.emplace(index, *allocation);
                 function_.slots.push_back({statement.name, initial.type, statement.offset});
                 bindings.insert_or_assign(statement.name, index);
-                function_.blocks[block].instructions.push_back({statement.offset, Store{index, initial, true}});
+                auto& instructions = function_.blocks[block].instructions;
+                const auto initializerSize = block == startBlock ? instructions.size() - startInstruction + 1 : 0;
+                instructions.push_back({statement.offset, Store{index, initial, true, initializerSize}});
             } else if (statement.kind == "assign") {
                 if ((function_.usesRuntime() || function_.construction()) && statement.target->resolution == "record") {
                     assignRecordField(statement, bindings, block);

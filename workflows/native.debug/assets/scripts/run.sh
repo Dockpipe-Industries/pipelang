@@ -86,8 +86,13 @@ mkdir "$proof/units"
 unit() {
     local name="$1"
     shift
+    local deadline=900
+    if [[ "${1:-}" == --deadline ]]; then
+        deadline=$2
+        shift 2
+    fi
     local prefix="$proof/units/$name"
-    if ! "$runner" unit --output "$prefix" --estate "$proof" --timeout 900 -- "$@" > "$prefix.launcher.log" 2>&1; then
+    if ! "$runner" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
         tail -c 8000 "$prefix.output" >&2
         tail -c 3000 "$prefix.launcher.log" >&2
         return 1
@@ -199,6 +204,9 @@ unit checked-integer-fold /bin/bash "$assets/scripts/verify-integer-fold.sh" \
     "$compiler" "$build/model-compiler/pipelang-modelc" "$build/native-app-runtime-compiler" \
     "$PIPELANG_NATIVE_DEBUG_LLC" "$PWD/sdk/pipeview/model/native/include" \
     "$build/libpipelang_native_app_runtime.a" "$proof/checked-integer-fold"
+unit compact-integer-initializers --deadline 30 /bin/bash "$assets/scripts/verify-compact-integer-initializers.sh" \
+    "$proof/runtime-sdk" "$build/native-app-runtime-compiler" "$PIPELANG_NATIVE_DEBUG_LLC" \
+    "$PWD/sdk/pipeview/model/native/include" "$PWD/sdk/pipeview/model/native/src" "$proof/compact-integer-initializers"
 unit floating-values /bin/bash "$assets/scripts/verify-floating-values.sh" \
     "$proof/runtime-sdk" "$build/model-compiler/pipelang-modelc" "$build/native-app-runtime-compiler" \
     "$PIPELANG_NATIVE_DEBUG_LLC" "$PWD/sdk/pipeview/model/native/include" "$proof/floating-values"

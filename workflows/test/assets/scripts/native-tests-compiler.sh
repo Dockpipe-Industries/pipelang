@@ -33,7 +33,11 @@ for fixture in ClassInheritance ClassModules; do
     unit "$fixture-verify" "$class_oracle" --verify "$proof/class-inheritance/$fixture.expected.json" "$proof/class-inheritance/$fixture.actual.json"
 done
 compile_compiler_fixture class-inheritance tests/native-models/class_inheritance_runtime.cpp "$proof/class-inheritance"
-compiler_test_unit 3 compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
+compiler_intelligence_deadline=3
+if [ "$compiler_platform" = linux/x86_64 ]; then
+    compiler_intelligence_deadline=2
+fi
+compiler_test_unit "$compiler_intelligence_deadline" compiler-intelligence "$build/model-compiler/pipelang-compiler-intelligence-tests"
 compiler_test_unit 2 source-formatting "$build/model-compiler/pipelang-source-formatting-tests"
 
 unit generic-member-generate "$build/model-compiler/pipelang-generic-member-compiler-tests" "$PWD" "$proof/generic-member"

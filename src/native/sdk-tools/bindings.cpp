@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "bindings.hpp"
 #include "ResourceBudgetReceipt.hpp"
 #include "../model-compiler/ScopedResourceBudget.hpp"
@@ -31,7 +32,9 @@ Json compile(const fs::path& tool, const Json& request, const std::string& proto
         command.push_back("--resource-budget-json");
         command.push_back(models::resourceBudget().json().dump());
     }
-    const auto result = process(command, payload, std::chrono::seconds(45), responseLimit);
+    const auto result = profiling::measure(profiling::Phase::CompilerSubprocess, [&] {
+        return process(command, payload, std::chrono::seconds(45), responseLimit);
+    });
     require(result.exit == 0 && result.diagnostic.empty(), "native compiler process failed or emitted diagnostics (exit " + std::to_string(result.exit) + "): " + result.diagnostic);
     auto response = parseJson(result.output, responseLimit);
     require(response.is_object() && response.contains("protocol") && response.at("protocol") == protocol &&

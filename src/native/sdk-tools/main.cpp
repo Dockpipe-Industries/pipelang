@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "bindings.hpp"
 #include "package.hpp"
 #include "source_set.hpp"
@@ -8,13 +9,15 @@
 #include "ResourceBudgetReceipt.hpp"
 #include <iostream>
 
-int main(int argc, char** argv) {
+static int runCommand(int argc, char** argv) {
     using namespace pipelang::tools;
     try {
+        pipelang::profiling::Span startup(pipelang::profiling::Phase::Startup);
         require(argc >= 2, "usage: pipelang-sdk-tool manifest|verify|bindings|model-bindings|project-docs|source-set-info|analyze [arguments]");
         const std::string command = argv[1];
         Arguments arguments(argc, argv, 2);
         const auto budgetScope = selectResourceBudget(arguments.optional("--resource-budget"));
+        startup.finish();
         if (command == "analyze") {
             const auto root = fs::absolute(arguments.take("--project-root")).lexically_normal();
             const auto repository = fs::absolute(arguments.optional("--repository-root", root.string())).lexically_normal();
@@ -173,4 +176,9 @@ int main(int argc, char** argv) {
         std::cerr << "pipelang-sdk-tool: " << error.what() << '\n';
         return 2;
     }
+}
+
+int main(int argc, char** argv)
+{
+    return pipelang::profiling::run("pipelang-sdk-tool", runCommand, argc, argv);
 }

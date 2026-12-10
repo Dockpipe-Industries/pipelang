@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "legacy.hpp"
 #include <charconv>
 #include <cmath>
@@ -230,6 +231,7 @@ private:
 };
 }
 Program parse(const std::string& source, const std::string& file) {
+    const profiling::Span phase(profiling::Phase::Parsing);
     admitUtf8(source, file);
     return Parser(source, file).program();
 }

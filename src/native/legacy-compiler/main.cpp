@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "legacy.hpp"
 
 #include <iostream>
@@ -24,7 +25,9 @@ int buildNativeExecutable(int argc, char** argv)
     auto remaining = arguments.rest();
     invocation.insert(invocation.end(), std::make_move_iterator(remaining.begin()),
                       std::make_move_iterator(remaining.end()));
-    const auto result = process(invocation, {}, std::chrono::seconds(120));
+    const auto result = pipelang::profiling::measure(pipelang::profiling::Phase::CompilerSubprocess, [&] {
+        return process(invocation, {}, std::chrono::seconds(120));
+    });
     std::cout << result.output;
     std::cerr << result.diagnostic;
     return result.exit;
@@ -33,7 +36,7 @@ int buildNativeExecutable(int argc, char** argv)
 }
 #endif
 
-int main(int argc, char** argv) {
+static int runCommand(int argc, char** argv) {
     try {
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
         if (argc >= 2 && std::string_view(argv[1]) == "build")
@@ -48,7 +51,8 @@ int main(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help"))
             std::cout << "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
-                         "  --resource-budget FILE selects an explicit compiler resource budget profile.\n";
+                         "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
+                         "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n";
 #endif
         return status;
     } catch (const pipelang::legacy::Diagnostic& error) {
@@ -58,4 +62,14 @@ int main(int argc, char** argv) {
         std::cerr << "pipelang-native: " << error.what() << '\n';
         return 2;
     }
+}
+
+int main(int argc, char** argv)
+{
+#ifdef PIPELANG_NATIVE_BUILD_COMMAND
+    constexpr const char* tool = "pipelang";
+#else
+    constexpr const char* tool = "pipelang-native";
+#endif
+    return pipelang::profiling::run(tool, runCommand, argc, argv);
 }

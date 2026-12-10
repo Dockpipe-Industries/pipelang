@@ -963,6 +963,33 @@ Before publishing a replacement, the native linker checks the existing dSYM
 against the newly generated bundle. Unexpected members stop publication and
 leave the existing executable and symbols intact.
 
+### Linux shared-runtime executables
+
+Linux x86-64 and ARM64 builds can select the host-ABI runtime with
+`--linux-shared-runtime`. Build the SDK with
+`PIPELANG_BUILD_LINUX_SHARED_RUNTIME=ON` through the usual DockPipe build
+workflow. Stage the link SDK with the matching GNU-compatible C++ toolchain.
+
+```sh
+bash workflows/native.debug/assets/scripts/stage-linux-shared-sdk.sh \
+    "$SDK" "$CXX" "$LINK_SDK"
+"$SDK/bin/pipelang" build --linux-shared-runtime --profile release \
+    --source App.pipe --entry Example.App.Run --output "$APP_DIRECTORY/app" \
+    --llc "$LLC" --linker "$LINKER" --link-sdk "$LINK_SDK" \
+    --link-sdk-sha256 "$(cat "$LINK_SDK/link-sdk.sha256")"
+```
+
+Deploy the executable and `libpipelang_native_app_runtime.so.19` together.
+The executable looks beside itself for that library. Its system libraries
+include glibc and libstdc++ from a compatible Linux host. The link SDK pins
+the glibc startup objects, libc and the PipeLang runtime. A shared runtime
+already present in the output directory may be reused when its bytes match
+the pin. Use a fresh output directory when deploying a different runtime.
+Linux reserves that runtime filename in both static and shared executable builds.
+For release deployment, pass `--strip-runtime` to the staging script to remove
+unneeded runtime symbols before pinning the link SDK. The application still
+contains the source debug information selected by its profile.
+
 The default hosted model profile checks the SDK’s portable
 binary32 environment at binding and invocation entry and after value-returning
 synchronous host calls. It reports an incompatible rounding or subnormal mode
@@ -1794,6 +1821,19 @@ three. The [verification and benchmark script](../../workflows/native.debug/asse
 accepts the candidate object compiler, reference model compiler, C++ host
 compiler record, LLVM `llc`, SDK include directory, runtime archive, a fresh
 output directory, and the baseline object compiler to enable measurements.
+
+#### Compact checked-integer initializer runs
+
+The standalone release compiler can emit adjacent checked-integer local
+initializers as a shared native loop over a read-only table. It keeps the
+statement boundary checks, evaluation charges, checked arithmetic, and
+successful stores in their original order. Runs use the loop when each
+initializer reads an integer slot and applies an arithmetic operator to
+a literal, and the lowered instructions match that evaluation sequence.
+
+Release line tables identify the beginning of the compact run. Debug
+and source-traced builds emit each initializer separately to keep line
+stepping and failure traces precise.
 
 #### DockPipe driver-claim matrix
 

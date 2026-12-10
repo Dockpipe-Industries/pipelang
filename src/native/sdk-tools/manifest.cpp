@@ -1,6 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "manifest.hpp"
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <future>
 
 namespace pipelang::tools {
 void exactHash(const std::string& value) {
@@ -16,10 +20,98 @@ std::string within(const fs::path& prefix, const fs::path& path) {
     require(fs::weakly_canonical(prefix / relative) == (prefix / relative).lexically_normal(), "SDK entry has symbolic ancestors");
     return relative;
 }
+Json fileRecord(const fs::path& path, const std::string& relative) {
+    return {{"path", relative}, {"sha256", fileHash(path)}, {"bytes", fs::file_size(path)}};
 }
-Json inventory(const fs::path& prefix, const Json& roots, const fs::path& excluded) {
+
+class InventoryRecords {
+public:
+    explicit InventoryRecords(ManifestHashing hashing) : hashing_(hashing) {}
+
+    void add(const fs::path& path, const std::string& relative) {
+        require(records_.size() < 4096 || records_.contains(relative), "SDK file inventory exceeds capacity");
+        if (hashing_ == ManifestHashing::Serial) {
+            records_[relative] = fileRecord(path, relative);
+            return;
+        }
+
+        records_.try_emplace(relative);
+        std::error_code error;
+        const auto bytes = fs::file_size(path, error);
+        pending_.push_back({path, relative, error ? 0 : bytes, {}, {}});
+        if (pending_.size() == batchSize)
+            finishPending();
+    }
+
+    void finishPending() {
+        if (pending_.empty())
+            return;
+        // Keep discovery order for diagnostics and overlapping inventory roots.
+        std::vector<PendingFile> files;
+        files.swap(pending_);
+        std::vector<PendingFile*> schedule;
+        for (auto& file : files)
+            schedule.push_back(&file);
+        std::sort(schedule.begin(), schedule.end(), [](const auto* left, const auto* right) {
+            return left->bytes > right->bytes;
+        });
+
+        std::atomic_size_t next{0};
+        const auto readFiles = [&] {
+            for (;;) {
+                const auto index = next.fetch_add(1, std::memory_order_relaxed);
+                if (index >= schedule.size())
+                    return;
+                auto& file = *schedule[index];
+                try {
+                    file.record = fileRecord(file.path, file.relative);
+                } catch (...) {
+                    file.error = std::current_exception();
+                }
+            }
+        };
+
+        std::array<std::future<void>, maxReaders - 1> helpers;
+        const auto count = std::min(helpers.size(), files.size() - 1);
+        for (std::size_t index = 0; index < count; ++index)
+            helpers[index] = std::async(readFiles);
+        readFiles();
+        for (std::size_t index = 0; index < count; ++index)
+            helpers[index].get();
+
+        for (auto& file : files) {
+            if (file.error)
+                std::rethrow_exception(file.error);
+            records_.at(file.relative) = std::move(file.record);
+        }
+    }
+
+    Json result() {
+        finishPending();
+        require(!records_.empty(), "SDK inventory cannot be empty");
+        Json result = Json::array();
+        for (auto& [name, record] : records_)
+            result.push_back(std::move(record));
+        return result;
+    }
+
+private:
+    struct PendingFile {
+        fs::path path;
+        std::string relative;
+        std::uintmax_t bytes;
+        Json record;
+        std::exception_ptr error;
+    };
+    static constexpr std::size_t maxReaders = 4;
+    static constexpr std::size_t batchSize = 16;
+    ManifestHashing hashing_;
+    std::map<std::string, Json> records_;
+    std::vector<PendingFile> pending_;
+};
+void collectInventory(const fs::path& prefix, const Json& roots, const fs::path& excluded,
+                      InventoryRecords& records) {
     require(roots.is_array() && !roots.empty() && roots.size() <= 16, "invalid SDK root inventory");
-    std::map<std::string, Json> records;
     std::set<std::string> selectedRoots;
     for (const auto& entry : roots) {
         const auto name = text(entry, "SDK root");
@@ -36,8 +128,7 @@ Json inventory(const fs::path& prefix, const Json& roots, const fs::path& exclud
             if (path == excluded)
                 return;
             const auto relative = within(prefix, path);
-            require(records.size() < 4096 || records.contains(relative), "SDK file inventory exceeds capacity");
-            records[relative] = {{"path", relative}, {"sha256", fileHash(path)}, {"bytes", fs::file_size(path)}};
+            records.add(path, relative);
         };
         if (fs::is_directory(root)) {
             for (const auto& path : fs::recursive_directory_iterator(root))
@@ -46,12 +137,26 @@ Json inventory(const fs::path& prefix, const Json& roots, const fs::path& exclud
             add(root);
         }
     }
-    Json result = Json::array();
-    for (const auto& [name, record] : records)
-        result.push_back(record);
-    require(!result.empty(), "SDK inventory cannot be empty");
-    return result;
 }
+
+Json collectRecords(const fs::path& prefix, const Json& roots, const fs::path& excluded,
+                    ManifestHashing hashing) {
+    InventoryRecords records(hashing);
+    try {
+        collectInventory(prefix, roots, excluded, records);
+    } catch (...) {
+        // Report an earlier file read failure before a later discovery or read failure.
+        records.finishPending();
+        throw;
+    }
+    return records.result();
+}
+}
+
+Json inventory(const fs::path& prefix, const Json& roots, const fs::path& excluded) {
+    return collectRecords(prefix, roots, excluded, ManifestHashing::Serial);
+}
+
 Json recordManifest(const fs::path& prefix, const fs::path& manifest, const Json& roots) {
     within(prefix, manifest);
     const Json value{{"protocol", "pipelang.native-model-sdk.v1"}, {"version", "0.1.0"},
@@ -61,7 +166,9 @@ Json recordManifest(const fs::path& prefix, const fs::path& manifest, const Json
     atomicWrite(manifest, bytes);
     return value;
 }
-Json verifyManifest(const fs::path& prefix, const fs::path& manifest, const std::string& expected) {
+Json verifyManifest(const fs::path& prefix, const fs::path& manifest, const std::string& expected,
+                    ManifestHashing hashing) {
+    const profiling::Span phase(profiling::Phase::SdkVerification);
     exactHash(expected);
     within(prefix, manifest);
     const auto bytes = readFile(manifest, 16U << 20);
@@ -80,7 +187,7 @@ Json verifyManifest(const fs::path& prefix, const fs::path& manifest, const std:
         require(file.at("bytes").is_number_unsigned() || (file.at("bytes").is_number_integer() && file.at("bytes").get<std::int64_t>() >= 0), "invalid SDK file size");
         require(names.insert(name).second, "duplicate SDK file identity");
     }
-    require(inventory(prefix, value.at("roots"), manifest) == files, "installed SDK content differs from its pinned manifest");
+    require(collectRecords(prefix, value.at("roots"), manifest, hashing) == files, "installed SDK content differs from its pinned manifest");
     return value;
 }
 }

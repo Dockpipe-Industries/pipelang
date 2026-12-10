@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../support/profiling/CompilerProfile.hpp"
 #include "SourceProject.hpp"
 #include "SourceProjectFragment.hpp"
 #include "../model-compiler/syntax.hpp"
@@ -117,6 +118,7 @@ struct IndexedSource {
 SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& sourceRoot,
                                   const fs::path& entry, const fs::path& sourceLibraries,
                                   const SourceLibrarySdk& sdk) {
+    const profiling::Span phase(profiling::Phase::ProjectDiscovery);
     admitPath(projectRoot, true);
     portablePath(sourceRoot.generic_string());
     portablePath(entry.generic_string());
@@ -441,6 +443,7 @@ Json SourceProject::information() const {
 }
 
 void SourceProject::verifyUnchanged() const {
+    const profiling::Span phase(profiling::Phase::InputVerification);
     const models::ScopedResourceBudget scope(budget_);
     const auto current = load(projectRoot_, sourceRoot_, entryPath_, sourceLibraries_, sdk_);
     require(current.dependencies_ == dependencies_ && current.receipt() == receipt(),

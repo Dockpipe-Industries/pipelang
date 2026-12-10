@@ -15,13 +15,14 @@ case "$trace" in
         ;;
 esac
 
-set -- -f -e trace=execve -s 4096 -o "$trace" "$@"
+set -- -f -e trace=execve -e signal=none -s 4096 -o "$trace" "$@"
 tracer_help=$(/usr/bin/strace --help)
 case "$tracer_help" in
     *--seccomp-bpf*)
         set -- --seccomp-bpf "$@"
         ;;
 esac
+# Record only execve evidence so unrelated runtime signals do not consume the audit budget.
 # Filtering avoids ptrace stops for unselected syscalls. The execve selection,
 # descendant tracing and audit remain identical. If the kernel refuses BPF,
 # strace itself retains ordinary tracing instead of dropping audit coverage.

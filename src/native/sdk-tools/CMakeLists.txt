@@ -9,7 +9,8 @@ if(WIN32)
 endif()
 set_target_properties(pipelang_tool_support PROPERTIES CXX_EXTENSIONS OFF)
 add_library(pipelang_sdk_tools STATIC manifest.cpp schema.cpp bindings.cpp CompositionPlanAdmission.cpp CompositionLifecycleAdmission.cpp CompiledProjectFiles.cpp source_set.cpp SourceProject.cpp ProjectDocumentation.cpp DocumentationOutput.cpp ResourceBudgetReceipt.cpp package.cpp)
-target_link_libraries(pipelang_sdk_tools PUBLIC pipelang_tool_support pipelang_model_compiler)
+find_package(Threads REQUIRED)
+target_link_libraries(pipelang_sdk_tools PUBLIC pipelang_tool_support pipelang_model_compiler PRIVATE Threads::Threads)
 add_executable(pipelang-sdk-tool main.cpp inventory.cpp ProjectAnalysis.cpp
     ../model-compiler/analysis/ManagedChildCleanup.cpp)
 target_include_directories(pipelang-sdk-tool PRIVATE ../support)
@@ -24,6 +25,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
         ../model-compiler/native-ir/ObjectMain.cpp
         ../model-compiler/native-ir/ScalarLowering.cpp
         ../model-compiler/native-ir/LlvmIrEmitter.cpp
+        ../model-compiler/native-ir/IntegerInitializerRuns.cpp
         ../model-compiler/native-ir/Target.cpp)
     target_include_directories(pipelang-objectc PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../../../sdk/pipeview/model/native/src"
@@ -58,7 +60,6 @@ foreach(target pipelang_tool_support pipelang_sdk_tools pipelang-sdk-tool)
 endforeach()
 option(PIPELANG_BUILD_SDK_TOOL_TESTS "Build native SDK admission/publication tests" OFF)
 if(PIPELANG_BUILD_SDK_TOOL_TESTS)
-    find_package(Threads REQUIRED)
     add_executable(pipelang-composition-sdk-tests ../../../tests/native-models/CompositionSdkTests.cpp)
     target_link_libraries(pipelang-composition-sdk-tests PRIVATE pipelang_sdk_tools)
     add_executable(pipelang-composition-planner-tests ../../../tests/native-models/CompositionPlannerTests.cpp)
@@ -123,7 +124,8 @@ if(PIPELANG_BUILD_SDK_TOOL_TESTS)
     endif()
     add_executable(pipelang-sdk-tool-tests ../../../tests/native-models/sdk_tools_tests.cpp ../../../tests/native-models/ProjectTests.cpp ../../../tests/native-models/DocumentationTests.cpp ../../../tests/native-models/NativeNumericExportTests.cpp ../../../tests/native-models/NativeNumericRecordFixture.cpp
         ../../../tests/native-models/NativeNumericResultFixture.cpp ../../../tests/native-models/NativeNumericArrayFixture.cpp ../../../tests/native-models/NativeNumericFloatingFixture.cpp ../../../tests/native-models/NativeNumericEnvironmentFixture.cpp ../../../tests/native-models/NativeNumericCountedArrayFixture.cpp ../../../tests/native-models/NativeNumericIntegerFixture.cpp ../../../tests/native-models/NativeObservationFixture.cpp ../../../tests/native-models/NativeActiveNumericFixture.cpp ../../../tests/native-models/NativeExponentFixture.cpp ../../../tests/native-models/NativeByteTextFixture.cpp ../../../tests/native-models/NativeNumericHeaderFixture.cpp ../../../tests/native-models/CompiledProjectTests.cpp ../../../tests/native-models/CompiledOwnerFixture.cpp ../../../tests/native-models/CompiledImplementationUnitTests.cpp ../../../tests/native-models/ProjectModuleTests.cpp ../../../tests/native-models/ProjectFacetFixture.cpp)
-    target_sources(pipelang-sdk-tool-tests PRIVATE ../../../tests/native-models/LinkedRuntimeFixture.cpp)
+    target_sources(pipelang-sdk-tool-tests PRIVATE ../../../tests/native-models/LinkedRuntimeFixture.cpp
+        ../../../tests/native-models/CompilerProfileTests.cpp)
     target_link_libraries(pipelang-sdk-tool-tests PRIVATE pipelang_sdk_tools)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(pipelang-sdk-tool-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

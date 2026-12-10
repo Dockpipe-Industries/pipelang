@@ -1,4 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../support/profiling/CompilerProfile.hpp"
+#include "IntegerInitializerRuns.hpp"
 #include "ScalarFunction.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "Target.hpp"
@@ -220,12 +222,13 @@ public:
                   std::size_t metadataStart, std::span<const ValueLayout> layouts,
                   std::span<const std::size_t> layoutMetadata, bool tracksSourceCallDepth, bool sourceTrace,
                   bool retainsObjectGraphs, bool allowsMultipleTasks, bool activeHostFloating, bool retainsScopedBytes,
-                  bool standalone)
+                  bool standalone, IntegerInitializerRuns& integerInitializers)
         : function_(function), target_(target), debug_(debug), metadataStart_(metadataStart),
           layouts_(layouts), layoutMetadata_(layoutMetadata), tracksSourceCallDepth_(tracksSourceCallDepth),
           retainsObjectGraphs_(retainsObjectGraphs), allowsMultipleTasks_(allowsMultipleTasks),
           activeHostFloating_(activeHostFloating), retainsScopedBytes_(retainsScopedBytes),
-          collectsSynchronousBytes_(standalone && function.usesRuntime() && !function.construction())
+          collectsSynchronousBytes_(standalone && function.usesRuntime() && !function.construction()),
+          integerInitializers_(integerInitializers)
     {
         if (sourceTrace && function_.usesRuntime()) {
             traceFunction_ = hostString("trace.function", function_.name, 0);
@@ -717,11 +720,68 @@ private:
             }
         }
 
-        for (const auto& instruction : block.instructions) {
+        emitInstructions(block.instructions);
+        std::visit([&](const auto& exit) { emitExit(exit, block.exitOffset); }, block.exit.value());
+    }
+
+    void emitInstructions(std::span<const Instruction> instructions)
+    {
+        // Keep individual statements visible to the debugger and source-trace
+        // hooks. Release can share code for repeated initializers in packed slots.
+        const bool canPackInitializers = !debug_ && traceFunction_.empty() && collectsSynchronousBytes_;
+        while (!instructions.empty()) {
+            if (canPackInitializers) {
+                const auto consumed = emitIntegerInitializerRun(instructions);
+                if (consumed != 0) {
+                    instructions = instructions.subspan(consumed);
+                    continue;
+                }
+            }
+
+            const auto& instruction = instructions.front();
             std::visit([&](const auto& operation) { emitInstruction(operation, instruction.offset); }, instruction.operation);
+            instructions = instructions.subspan(1);
+        }
+    }
+
+    std::size_t emitIntegerInitializerRun(std::span<const Instruction> instructions)
+    {
+        constexpr std::size_t minimumRun = 16;
+        if (instructions.size() < minimumRun * integerInitializerSize)
+            return 0;
+
+        std::vector<IntegerInitializer> initializers;
+        auto pending = instructions;
+        while (const auto initializer = integerInitializer(pending)) {
+            initializers.push_back(*initializer);
+            pending = pending.subspan(integerInitializerSize);
+        }
+        if (initializers.size() < minimumRun)
+            return 0;
+
+        constexpr auto maximumWord = std::numeric_limits<std::uint16_t>::max();
+        const auto words = slotStorageWords(function_, layouts_);
+        if (words > maximumWord)
+            return 0;
+
+        if (slotWords_.empty()) {
+            slotWords_.reserve(function_.slots.size());
+            std::size_t word = 0;
+            for (const auto& slot : function_.slots) {
+                slotWords_.push_back(word);
+                word += valueWords(slot.type, layouts_);
+            }
         }
 
-        std::visit([&](const auto& exit) { emitExit(exit, block.exitOffset); }, block.exit.value());
+        const auto table = integerInitializers_.emitTable(textGlobals_, initializers, slotWords_);
+        const auto sequence = runtimeCalls_++;
+        const auto continuation = function_.continuation();
+        output_ << "  %status" << sequence << " = call i32 @.pipe.run.integer.initializers(ptr %runtime, ptr "
+                << (continuation ? "%storage" : "%byteSlots") << ", ptr %runtimeInteger, ptr "
+                << (continuation ? "null" : "%byteSlots") << ", i64 " << (continuation ? 0 : words)
+                << ", ptr " << table << ", i64 " << initializers.size() << ')';
+        checkRuntimeStatus(sequence, instructions.front().offset);
+        return instructions.size() - pending.size();
     }
 
     template<class Operation>
@@ -1208,19 +1268,6 @@ private:
         output_ << '\n';
     }
 
-    static native_app_v19::IntegerOperation integerOperation(IntegerOperation operation)
-    {
-        using Abi = native_app_v19::IntegerOperation;
-        switch (operation) {
-        case IntegerOperation::Add: return Abi::Add;
-        case IntegerOperation::Subtract: return Abi::Subtract;
-        case IntegerOperation::Multiply: return Abi::Multiply;
-        case IntegerOperation::Divide: return Abi::Divide;
-        case IntegerOperation::Remainder: return Abi::Remainder;
-        }
-        throw std::logic_error("unrecognized native integer operation");
-    }
-
     void emitOperation(const CheckedInteger& operation, std::size_t offset)
     {
         if (operation.knownValue) {
@@ -1230,7 +1277,7 @@ private:
         const auto sequence = runtimeCalls_++;
         const auto* function = function_.usesRuntime() ? "integer(ptr %runtime" : "hosted_integer(ptr %arena";
         output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_" << function << ", i32 "
-                << static_cast<int>(integerOperation(operation.operation)) << ", i64 " << operandName(operation.left)
+                << static_cast<int>(nativeIntegerOperation(operation.operation)) << ", i64 " << operandName(operation.left)
                 << ", i64 " << operandName(operation.right) << ", ptr %runtimeInteger)";
         checkConstructionOperation(sequence, offset);
         output_ << "  " << registerName(operation.result) << " = load i64, ptr %runtimeInteger";
@@ -3125,6 +3172,8 @@ private:
     bool activeHostFloating_;
     bool retainsScopedBytes_;
     bool collectsSynchronousBytes_;
+    IntegerInitializerRuns& integerInitializers_;
+    std::vector<std::size_t> slotWords_;
     bool hasFaultTargets_ = false;
     bool hasHostedResultGuard_ = false;
     bool usesFloating_ = false;
@@ -3499,6 +3548,7 @@ HostedRecipeTables emitHostedComposition(std::ostream& output, const HostedEntry
 std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSource>& sources,
                        const Target& target, bool debug, bool sourceTrace, bool activeHostFloating)
 {
+    const profiling::Span phase(profiling::Phase::IrEmission);
     const auto& functions = program.functions;
     const auto triple = functions.back().usesRuntime() && !target.runtimeTriple.empty()
         ? target.runtimeTriple : target.triple;
@@ -4111,6 +4161,8 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
         }
     }
 
+    IntegerInitializerRuns::emitTableType(output);
+    IntegerInitializerRuns integerInitializers;
     std::vector<std::size_t> units;
     std::size_t metadata = 31;
     std::vector<std::size_t> layoutMetadata;
@@ -4132,10 +4184,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                              tracksSourceCallDepth, sourceTrace,
                              program.hosted && program.hosted->retainsObjectGraphs,
                              program.hosted && program.hosted->retainsObjectGraphs && program.hosted->allowsMultipleTasks,
-                             activeHostFloating, program.hosted && !program.hosted->recipes.empty(), !program.hosted);
+                             activeHostFloating, program.hosted && !program.hosted->recipes.empty(), !program.hosted,
+                             integerInitializers);
         output << emitter.emit() << '\n';
         metadata = emitter.nextMetadata();
     }
+    integerInitializers.emitLoop(output);
     if (program.numericExport)
         emitNumericExport(output, functions.back(), *program.numericExport, program.layouts);
     output << "!llvm.dbg.cu = !{";

@@ -151,6 +151,10 @@ source bytes, membership or imports reject publication. Existing pinned SDK/tool
 verification and atomic output-directory ownership rules still apply. JSON here is
 an internal transport/receipt, not an authored project or binding inventory.
 
+The native CMake executable and object helpers track project source edits directly.
+See the [incremental build qualification](../research/native-project-incremental-builds.md)
+for invalidation behavior, edit timings and cancellation results.
+
 The native tool's `project-info --project-root ROOT --source-root src --entry FILE`
 returns generated dependencies. `model-bindings` accepts the same project arguments.
 Both commands retain their pinned SDK prefix/manifest/hash requirements. The model

@@ -6,6 +6,8 @@ CMake target explicitly; consumers admit the executable's exact bytes before
 invoking it. The compiler uses the existing native lexer and pinned nlohmann JSON
 header. It emits typed C++ and a manifest, not a private application opcode list.
 
+The installed compiler can report [per-process phase timings](../../../docs/concepts/compiler-phase-profiling.md) for profiling trials.
+
 The opt-in [native project contract](../../../docs/concepts/pipelang-projects.md)
 discovers conventional source roots and resolves normal module imports without
 authored source/export JSON inventories. `public model Class` declares an existing

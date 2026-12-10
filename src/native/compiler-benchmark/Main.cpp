@@ -547,6 +547,13 @@ int main(int argc, char** argv) {
     try {
         if (argc == 3 && std::string_view(argv[1]) == "--run-command")
             return runCommand(argv[2]);
+        if (argc == 3 && std::string_view(argv[1]) == "--reserve-output") {
+            const fs::path output(argv[2]);
+            require(output.is_absolute() && output.has_filename(), "select a fresh absolute benchmark output");
+            fs::create_directories(output.parent_path());
+            require(fs::create_directory(output), "cannot reserve fresh benchmark output: " + output.string());
+            return 0;
+        }
         auto config = parseOptions(argc, argv);
         require(fs::create_directory(config.output), "cannot create fresh benchmark output");
         // Interleave languages on the same host to reduce systematic order effects.

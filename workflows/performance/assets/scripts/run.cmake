@@ -81,7 +81,11 @@ foreach(option llc linker link-sdk link-sdk-sha256 macos-sysroot macos-sdk-versi
     endif()
 endforeach()
 
-file(MAKE_DIRECTORY "${output}")
+# Claim the output before containment can publish any evidence there.
+execute_process(
+    COMMAND "${benchmark}" --reserve-output "${output}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
 execute_process(
     COMMAND "${runner}" job --output "${output}/job" --estate "${output}" --timeout 900 --
         "${benchmark}" ${arguments}

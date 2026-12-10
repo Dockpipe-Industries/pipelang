@@ -14,6 +14,9 @@
 #include <crt_externs.h>
 #include <spawn.h>
 #endif
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace pipelang::tools {
@@ -97,6 +100,33 @@ public:
             ::close(std::exchange(descriptors[index], -1));
     }
     std::array<int, 2> descriptors{-1, -1};
+};
+
+class ProcessExitNotification {
+public:
+    explicit ProcessExitNotification(pid_t child)
+    {
+#if defined(__linux__) && defined(SYS_pidfd_open)
+        // Older kernels and restricted processes retain the timed wait fallback.
+        descriptor_ = static_cast<int>(::syscall(SYS_pidfd_open, child, 0));
+#else
+        static_cast<void>(child);
+#endif
+    }
+
+    ~ProcessExitNotification() { close(); }
+    ProcessExitNotification(const ProcessExitNotification&) = delete;
+    ProcessExitNotification& operator=(const ProcessExitNotification&) = delete;
+
+    int descriptor() const { return descriptor_; }
+    void close()
+    {
+        if (descriptor_ >= 0)
+            ::close(std::exchange(descriptor_, -1));
+    }
+
+private:
+    int descriptor_ = -1;
 };
 }
 #endif
@@ -221,6 +251,7 @@ ProcessResult process(const std::vector<std::string>& arguments, std::string_vie
     source.close(0);
     output.close(1);
     diagnostic.close(1);
+    ProcessExitNotification childExit(child);
     const auto previousSignal = std::signal(SIGPIPE, SIG_IGN);
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     ProcessResult result;
@@ -241,10 +272,11 @@ ProcessResult process(const std::vector<std::string>& arguments, std::string_vie
             require(std::chrono::steady_clock::now() < deadline, "native process or protocol stream timed out");
             if (written == input.size())
                 source.close(1);
-            std::array<pollfd, 3> watched{{
+            std::array<pollfd, 4> watched{{
                 {source.descriptors[1], POLLOUT, 0},
                 {output.descriptors[0], POLLIN, 0},
-                {diagnostic.descriptors[0], POLLIN, 0}
+                {diagnostic.descriptors[0], POLLIN, 0},
+                {childExit.descriptor(), POLLIN, 0}
             }};
             const int polled = ::poll(watched.data(), watched.size(), 10);
             require(polled >= 0 || errno == EINTR, "cannot poll native process streams");
@@ -286,6 +318,8 @@ ProcessResult process(const std::vector<std::string>& arguments, std::string_vie
                 const auto waited = ::waitpid(child, &status, WNOHANG);
                 require(waited >= 0 || errno == EINTR, "cannot observe native process");
                 reaped = waited == child;
+                if (reaped)
+                    childExit.close();
             }
         }
         result.exit = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);

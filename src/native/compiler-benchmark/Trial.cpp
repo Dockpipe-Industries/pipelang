@@ -99,7 +99,8 @@ Json inventory(const fs::path& root, const fs::path& executable) {
             else if (extension == ".o" || extension == ".obj")
                 objectBytes += bytes;
             else if (extension == ".a" || extension == ".lib" || extension == ".so" ||
-                     extension == ".dylib" || extension == ".dll")
+                     extension == ".dylib" || extension == ".dll" ||
+                     path.filename() == "libpipelang_native_app_runtime.so.19")
                 libraryBytes += bytes;
             else if (extension == ".pdb" || extension == ".debug" || debugBundlePath(path))
                 debugBytes += bytes;

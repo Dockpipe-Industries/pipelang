@@ -51,12 +51,14 @@ struct Config {
     std::string linkDigest;
     fs::path macosSysroot;
     std::string macosSdkVersion;
+    std::string macosDeploymentTarget;
     fs::path dsymutil;
     std::map<Language, fs::path> comparisons;
     unsigned samples = 3;
     unsigned warmups = 1;
     unsigned timeout = 90;
     bool phases = true;
+    bool linuxSharedRuntime = false;
     Json receipt;
 };
 
@@ -153,6 +155,7 @@ Config parseOptions(int argc, char** argv) {
     config.warmups = boundedNumber(arguments.optional("--warmups", "1"), 0, 3);
     config.timeout = boundedNumber(arguments.optional("--timeout", "90"), 1, 240);
     config.phases = !arguments.flag("--no-phases");
+    config.linuxSharedRuntime = arguments.flag("--linux-shared-runtime");
     config.model = absoluteFile((config.sdk / "bin" / (std::string("pipelang-modelc") + executableSuffix)).string());
     config.pipe = absoluteFile((config.sdk / "bin" / (std::string("pipelang") + executableSuffix)).string());
     config.object = config.sdk / "share/pipelang-model/native-application" /
@@ -169,10 +172,14 @@ Config parseOptions(int argc, char** argv) {
         require(tools::fileHash(config.linkSdk / "link-sdk.json") == config.linkDigest,
             "link SDK descriptor checksum differs");
     }
+    if (config.linuxSharedRuntime)
+        require(std::string_view(operatingSystem) == "linux" && !config.linker.empty(),
+            "--linux-shared-runtime requires a Linux native linker and link SDK");
     const auto sysroot = arguments.optional("--macos-sysroot");
     if (!sysroot.empty())
         config.macosSysroot = absoluteDirectory(sysroot);
     config.macosSdkVersion = arguments.optional("--macos-sdk-version");
+    config.macosDeploymentTarget = arguments.optional("--macos-deployment-target");
     config.dsymutil = optionalFile(arguments.optional("--dsymutil"));
     if (std::string_view(operatingSystem) == "macos" && !config.linker.empty())
         require(!config.macosSysroot.empty() && !config.macosSdkVersion.empty() && !config.dsymutil.empty(),
@@ -233,9 +240,13 @@ Command pipeNative(const Config& config, const Fixture& fixture, const fs::path&
                    "--link-sdk", config.linkSdk.string(), "--link-sdk-sha256", config.linkDigest};
     else
         command = {config.object.string(), "--runtime"};
+    if (executable && config.linuxSharedRuntime)
+        command.emplace_back("--linux-shared-runtime");
     if (executable && !config.macosSysroot.empty()) {
         command.insert(command.end(), {"--macos-sysroot", config.macosSysroot.string(), "--macos-sdk-version",
             config.macosSdkVersion, "--dsymutil", config.dsymutil.string()});
+        if (!config.macosDeploymentTarget.empty())
+            command.insert(command.end(), {"--macos-deployment-target", config.macosDeploymentTarget});
     }
     if (executable && std::string_view(operatingSystem) == "windows")
         command.insert(command.end(), {"--pdb", (output.parent_path() / "app.pdb").string()});
@@ -315,7 +326,11 @@ std::vector<Recipe> recipes(const Config& config, Language language, const Fixtu
             hasObject ? pipeNative(config, fixture, source, "release", object, false) : Command{},
             hasObject ? "" : "pinned LLVM object emission unavailable on this lane"});
         const bool hasLinker = hasObject && !config.linker.empty();
-        result.push_back({"executable", "release", "fresh-build", "native compile and link, default release debug outputs", app,
+        const auto releaseProfile = config.linuxSharedRuntime ? "release-shared" : "release";
+        const auto releaseCoverage = config.linuxSharedRuntime
+            ? "native compile and link with the shared runtime, including both deployed files"
+            : "native compile and link, default release debug outputs";
+        result.push_back({"executable", releaseProfile, "fresh-build", releaseCoverage, app,
             hasLinker ? pipeNative(config, fixture, source, "release", app, true) : Command{},
             hasLinker ? "" : "pinned native linker and link SDK unavailable on this lane"});
         if (fixture.multipleFiles && !config.comparisons.empty()) {
@@ -327,7 +342,8 @@ std::vector<Recipe> recipes(const Config& config, Language language, const Fixtu
         }
         if (!config.comparisons.empty() && (fixture.id == "small" || fixture.multipleFiles)) {
             const auto debug = build / "debug" / (std::string("app") + executableSuffix);
-            result.push_back({"executable", "debug", "fresh-build", "native debug compile and link", debug,
+            const auto debugProfile = config.linuxSharedRuntime ? "debug-shared" : "debug";
+            result.push_back({"executable", debugProfile, "fresh-build", "native debug compile and link", debug,
                 hasLinker ? pipeNative(config, fixture, source, "debug", debug, true) : Command{},
                 hasLinker ? "" : "pinned native linker and link SDK unavailable on this lane"});
         }
@@ -450,7 +466,7 @@ void runFixture(Config& config, const Fixture& fixture, Language language, unsig
         const bool prime = recipe.phase == "dependencies";
         const bool executable = recipe.phase == "executable";
         const auto cache = root / (prime || warmDependencies || (go && reuse) ? "cache-warm" : "cache");
-        const auto profileCache = recipe.profile == "debug" ? root / "cache-debug" : cache;
+        const auto profileCache = recipe.profile.starts_with("debug") ? root / "cache-debug" : cache;
         auto environment = environmentFor(language, root, profileCache);
         if (edited != update) {
             writeFixture(fixture, language, source, update);
@@ -468,8 +484,11 @@ void runFixture(Config& config, const Fixture& fixture, Language language, unsig
                 fs::create_directories(recipe.artifact.parent_path());
                 // The output is part of the normal warm build path. The oracle will
                 // reject a stale executable when the edited input changes its result.
-                if (!reuse)
+                if (!reuse) {
                     fs::remove(recipe.artifact);
+                    if (executable && language == Language::pipe && config.linuxSharedRuntime)
+                        fs::remove(recipe.artifact.parent_path() / "libpipelang_native_app_runtime.so.19");
+                }
             }
             if (profile) {
                 const auto phasePath = directory / "phases";
@@ -490,7 +509,7 @@ void runFixture(Config& config, const Fixture& fixture, Language language, unsig
             }
             if (prime)
                 primeSucceeded = result.at("outcome") == "success";
-            if (executable && recipe.profile == "release" && !reuse)
+            if (executable && recipe.profile.starts_with("release") && !reuse)
                 cleanBuildSucceeded = result.at("outcome") == "success";
             if (go && recipe.cache == "empty-build-cache")
                 fs::remove_all(profileCache);

@@ -71,7 +71,7 @@ endif()
 
 set(arguments --sdk "${proof}/sdk" --runner "${runner}" --output "${output}/benchmark"
     --revision "${revision}" --runner-class "${runner_class}" --samples "${samples}")
-foreach(option llc linker link-sdk link-sdk-sha256 macos-sysroot macos-sdk-version dsymutil
+foreach(option llc linker link-sdk link-sdk-sha256 macos-sysroot macos-sdk-version macos-deployment-target dsymutil
         sdk-archive warmups timeout go go-sha256 rustc rustc-sha256 cxx cxx-sha256)
     string(TOUPPER "${option}" setting)
     string(REPLACE "-" "_" setting "${setting}")
@@ -80,6 +80,10 @@ foreach(option llc linker link-sdk link-sdk-sha256 macos-sysroot macos-sdk-versi
         list(APPEND arguments "--${option}" "${value}")
     endif()
 endforeach()
+
+if("$ENV{PIPELANG_COMPILER_BENCHMARK_LINUX_SHARED_RUNTIME}")
+    list(APPEND arguments --linux-shared-runtime)
+endif()
 
 # Claim the output before containment can publish any evidence there.
 execute_process(

@@ -19,6 +19,11 @@ case "$native_objects" in
     ON|OFF) ;;
     *) echo 'PIPELANG_BUILD_NATIVE_OBJECT_PROOF must be ON or OFF' >&2; exit 1 ;;
 esac
+native_shared_runtime=${PIPELANG_BUILD_LINUX_SHARED_RUNTIME:-OFF}
+case "$native_shared_runtime" in
+    ON|OFF) ;;
+    *) echo 'PIPELANG_BUILD_LINUX_SHARED_RUNTIME must be ON or OFF' >&2; exit 1 ;;
+esac
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 runner=${PIPELANG_NATIVE_RUNNER:-}
 if [ -z "$runner" ]; then
@@ -40,7 +45,7 @@ if [ "${1:-}" != --inside ]; then
             --estate "$PIPELANG_NATIVE_TOOLCHAIN_PROOF" --timeout 3600 -- \
             /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
             PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_RUNNER="$runner" \
-            PIPELANG_BUILD_NATIVE_OBJECT_PROOF="$native_objects" \
+            PIPELANG_BUILD_NATIVE_OBJECT_PROOF="$native_objects" PIPELANG_BUILD_LINUX_SHARED_RUNTIME="$native_shared_runtime" \
             PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" PIPELANG_NATIVE_TRACE_EXEC="${PIPELANG_NATIVE_TRACE_EXEC:-0}" \
             PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" sh "$0" --inside
     exit
@@ -78,7 +83,8 @@ unit_with_deadline() {
 set -- -S sdk/pipeview/model -B "$build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" \
     -DPIPELANG_BUILD_SDK_TOOL_TESTS=ON -DPIPELANG_BUILD_CLASS_INHERITANCE_TESTS=ON \
-    "-DPIPELANG_BUILD_NATIVE_OBJECT_PROOF=$native_objects"
+    "-DPIPELANG_BUILD_NATIVE_OBJECT_PROOF=$native_objects" \
+    "-DPIPELANG_BUILD_LINUX_SHARED_RUNTIME=$native_shared_runtime"
 unit configure "$PIPELANG_CMAKE" "$@"
 if [ "$PIPELANG_NATIVE_PLATFORM" = macos ] || [ "$(uname -m)" = aarch64 ]; then
     # Stage the expensive targets so cold hosted builds fit the same per-unit deadline.

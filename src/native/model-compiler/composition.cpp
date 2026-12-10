@@ -837,15 +837,20 @@ private:
             }
             rewriteExpression(statement.expression, parameters, values);
             rewriteExpression(statement.target, parameters, values);
-            auto bodyValues = values;
-            auto alternativeValues = values;
-            if (statement.kind == "foreach" || statement.kind == "parallel_foreach")
-                bodyValues.insert(statement.name);
-            if (statement.kind == "try" && !statement.name.empty())
-                alternativeValues.insert(statement.name);
-            rewriteStatements(statement.body, parameters, bodyValues);
-            rewriteStatements(statement.alternative, parameters, alternativeValues);
-            rewriteStatements(statement.cleanup, parameters, values);
+            if (!statement.body.empty()) {
+                auto bodyValues = values;
+                if (statement.kind == "foreach" || statement.kind == "parallel_foreach")
+                    bodyValues.insert(statement.name);
+                rewriteStatements(statement.body, parameters, std::move(bodyValues));
+            }
+            if (!statement.alternative.empty()) {
+                auto alternativeValues = values;
+                if (statement.kind == "try" && !statement.name.empty())
+                    alternativeValues.insert(statement.name);
+                rewriteStatements(statement.alternative, parameters, std::move(alternativeValues));
+            }
+            if (!statement.cleanup.empty())
+                rewriteStatements(statement.cleanup, parameters, values);
             if (statement.kind == "local")
                 values.insert(statement.name);
         }

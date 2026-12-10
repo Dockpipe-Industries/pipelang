@@ -2,7 +2,7 @@
 
 function(pipelang_add_native_executable target)
     cmake_parse_arguments(PARSE_ARGV 1 app "SOURCE_TRACE"
-        "SOURCE;SOURCE_SET;PROJECT_ROOT;PROJECT_ENTRY;SOURCE_ROOT;SOURCE_LIBRARIES;ENTRY;OUTPUT;TARGET;PROFILE;NATIVE_NUMERIC_ENVIRONMENT;OBJECT_COMPILER;PROJECT_TOOL;LLC;LINKER;LINK_SDK;LINK_SDK_SHA256;PDB;MACOS_SYSROOT;MACOS_SDK_VERSION;DSYMUTIL" "")
+        "SOURCE;SOURCE_SET;PROJECT_ROOT;PROJECT_ENTRY;SOURCE_ROOT;SOURCE_LIBRARIES;ENTRY;OUTPUT;TARGET;PROFILE;NATIVE_NUMERIC_ENVIRONMENT;OBJECT_COMPILER;PROJECT_TOOL;LLC;LINKER;LINK_SDK;LINK_SDK_SHA256;PDB;MACOS_SYSROOT;MACOS_SDK_VERSION;MACOS_DEPLOYMENT_TARGET;DSYMUTIL" "")
     _pipelang_add_native_artifact("${target}" executable pipelang_add_native_executable)
 endfunction()
 
@@ -90,7 +90,7 @@ function(_pipelang_add_native_artifact target kind caller)
         message(FATAL_ERROR "MODEL_EXPORTS requires MODEL")
     endif()
 
-    set(project_info)
+    set(project_configuration_inputs)
     if(app_SOURCE)
         if(app_PROJECT_ENTRY OR app_SOURCE_ROOT OR app_SOURCE_LIBRARIES OR
                 (kind STREQUAL "executable" AND app_PROJECT_TOOL))
@@ -182,9 +182,14 @@ function(_pipelang_add_native_artifact target kind caller)
         if(NOT project_protocol STREQUAL "pipelang.native-model-project-info.v1")
             message(FATAL_ERROR "PipeLang native project information protocol mismatch")
         endif()
+        if(app_SOURCE_LIBRARIES)
+            string(JSON references_digest GET "${project_info}" project source_libraries_sha256)
+            list(APPEND project_configuration_inputs "${references_digest}")
+        endif()
         string(JSON project_sdk_digest ERROR_VARIABLE project_sdk_digest_error
             GET "${project_info}" project source_library_sdk_sha256)
         if(NOT project_sdk_digest_error)
+            list(APPEND project_configuration_inputs "${project_sdk_digest}")
             list(APPEND source_arguments ${source_sdk_arguments})
         endif()
         string(JSON count LENGTH "${project_info}" dependencies)
@@ -209,7 +214,18 @@ function(_pipelang_add_native_artifact target kind caller)
                 endforeach()
             endif()
         endif()
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${project_dependencies})
+        # The native command indexes every source again before compiling. Only
+        # source membership and the pinned library selection can change its
+        # list of prerequisites. A descriptor change must be repinned in the
+        # references file or SDK manifest before it can select new inputs.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${app_PROJECT_TOOL}")
+        if(app_SOURCE_LIBRARIES)
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                "${libraries}" "${source_sdk_manifest}")
+        endif()
+        # Sources are build prerequisites. Their contents and import closure
+        # can already have been compiled since the previous configuration.
+        list(APPEND project_configuration_inputs ${project_dependencies})
         list(APPEND dependencies ${project_dependencies})
     endif()
 
@@ -270,7 +286,7 @@ function(_pipelang_add_native_artifact target kind caller)
     else()
         _pipelang_native_executable_command(command symbols symbol_directory dependencies)
     endif()
-    string(SHA256 input_identity "${project_info};${command}")
+    string(SHA256 input_identity "${project_configuration_inputs};${command}")
     set(input_stamp "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.pipelang-native-inputs")
     file(CONFIGURE OUTPUT "${input_stamp}" CONTENT "${input_identity}\n")
     # CMake can remove the first output when a generated command changes.
@@ -317,12 +333,15 @@ function(_pipelang_native_executable_command out_command out_symbols out_symbol_
         endforeach()
         list(APPEND options --macos-sysroot "${app_MACOS_SYSROOT}" --macos-sdk-version "${app_MACOS_SDK_VERSION}"
             --dsymutil "${app_DSYMUTIL}")
+        if(app_MACOS_DEPLOYMENT_TARGET)
+            list(APPEND options --macos-deployment-target "${app_MACOS_DEPLOYMENT_TARGET}")
+        endif()
         get_filename_component(executable_name "${output}" NAME)
         list(APPEND symbols "${output}.dSYM/Contents/Info.plist"
             "${output}.dSYM/Contents/Resources/DWARF/${executable_name}")
         list(APPEND dependencies "${app_DSYMUTIL}" "${app_MACOS_SYSROOT}/usr/lib/libSystem.tbd"
             "${app_MACOS_SYSROOT}/usr/lib/libc++.tbd")
-    elseif(app_MACOS_SYSROOT OR app_MACOS_SDK_VERSION OR app_DSYMUTIL)
+    elseif(app_MACOS_SYSROOT OR app_MACOS_SDK_VERSION OR app_MACOS_DEPLOYMENT_TARGET OR app_DSYMUTIL)
         message(FATAL_ERROR "macOS SDK arguments require a macOS native target")
     endif()
     set(command "${app_OBJECT_COMPILER}" ${source_arguments} --entry "${app_ENTRY}" --executable

@@ -274,3 +274,50 @@ jobs:
           NATIVE_RESULT: ${{ needs.windows-x64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
+
+  publish-dev-sdk:
+    name: Publish qualified Linux dev SDK
+    needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64]
+    if: >-
+      ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
+      github.repository == 'Dockpipe-Industries/pipelang' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: pipelang-dev-sdk-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download the qualified Linux x64 SDK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux-x64.outputs.archive-id }}
+          path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04
+      - name: Download the qualified Linux ARM64 SDK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux-arm64.outputs.archive-id }}
+          path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04-arm
+      - name: Package and publish the qualified SDKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X64_ARCHIVE_SHA256: ${{ needs.linux-x64.outputs.archive-sha256 }}
+          ARM64_ARCHIVE_SHA256: ${{ needs.linux-arm64.outputs.archive-sha256 }}
+        run: |
+          tag="sdk-dev-$GITHUB_SHA"
+          release="$RUNNER_TEMP/dev-sdk-release"
+          if gh release view "$tag" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)' | grep -qx true; then
+            echo "Dev SDK already published for $GITHUB_SHA"
+            exit 0
+          fi
+          bash workflows/release/assets/scripts/stage-dev-sdk.sh \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/dev-sdk-input" "$release" \
+            "$X64_ARCHIVE_SHA256" "$ARM64_ARCHIVE_SHA256"
+          gh release create "$tag" "$release"/* --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "PipeLang dev SDK ${GITHUB_SHA::12}" \
+            --notes "Qualified Linux SDKs from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+          gh release edit "$tag" --draft=false --latest=false

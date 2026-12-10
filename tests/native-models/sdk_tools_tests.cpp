@@ -2,6 +2,7 @@
 #include "../../src/native/sdk-tools/bindings.hpp"
 #include "../../src/native/sdk-tools/source_set.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
+#include "CompilerProfileTests.hpp"
 #include "ProjectTests.hpp"
 #include "DocumentationTests.hpp"
 #include "BuildTimestamp.h"
@@ -809,6 +810,8 @@ int main(int argc, char** argv) {
         projectContracts(argv[2], output / "projects");
         sdkCheck = "SDK project modules";
         projectModuleContracts(argv[2], output / "module-parts");
+        sdkCheck = "installed compiler phase receipts";
+        compilerProfileContracts(argv[2], output / "compiler-profile");
         sdkCheck = "SDK test receipt";
         atomicWrite(output / "acceptance.json", canonical({{"status", "passed"}, {"refusals", refusals},
             {"native_sdk_install_and_consume", true}, {"python_discovery_disabled", true}}));

@@ -7,12 +7,14 @@ if(NOT PIPELANG_JSON_SHA256 STREQUAL "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8
     message(FATAL_ERROR "Pinned nlohmann/json.hpp checksum mismatch")
 endif()
 
+add_subdirectory(../support/profiling compiler-profile)
 add_library(pipelang_model_compiler STATIC
     compiler.cpp composition.cpp CompositionGraph.cpp CompositionPlanner.cpp
     CInteropCompiler.cpp
     CompositionEmitter.cpp CompositionFactoryProfile.cpp ProjectModelFacets.cpp
     parser.cpp checker.cpp generator.cpp JsonCodecExpansion.cpp DocumentationGraph.cpp DocumentationMarkup.cpp SemanticAnalysis.cpp SourceFormatting.cpp AsyncFinallyLowering.cpp NativeNumericExports.cpp constants.cpp
     ResourceBudget.cpp ScopedResourceBudget.cpp ../lexer/lexer.cpp)
+target_link_libraries(pipelang_model_compiler PRIVATE pipelang_compiler_profile)
 target_compile_features(pipelang_model_compiler PUBLIC cxx_std_20)
 target_include_directories(pipelang_model_compiler PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../sdk/pipeview/model/native/include")
 add_executable(pipelang-modelc main.cpp)

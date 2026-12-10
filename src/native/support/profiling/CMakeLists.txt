@@ -1,0 +1,5 @@
+add_library(pipelang_compiler_profile STATIC CompilerProfile.cpp)
+target_compile_features(pipelang_compiler_profile PRIVATE cxx_std_17)
+if(WIN32)
+    target_link_libraries(pipelang_compiler_profile PRIVATE pipelang_tool_support psapi)
+endif()

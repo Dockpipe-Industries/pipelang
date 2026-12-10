@@ -1,6 +1,6 @@
 add_subdirectory(../third_party/yaml-cpp "${CMAKE_CURRENT_BINARY_DIR}/yaml-cpp")
 add_library(pipelang_legacy_compiler STATIC parser.cpp checker.cpp evaluate.cpp artifacts.cpp sources.cpp command.cpp materialize.cpp diagnostics.cpp operation.cpp ../lexer/lexer.cpp)
-target_link_libraries(pipelang_legacy_compiler PUBLIC pipelang_tool_support pipelang_yaml)
+target_link_libraries(pipelang_legacy_compiler PUBLIC pipelang_tool_support pipelang_yaml PRIVATE pipelang_compiler_profile)
 target_compile_features(pipelang_legacy_compiler PUBLIC cxx_std_20)
 set_target_properties(pipelang_legacy_compiler PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(pipelang-native main.cpp)

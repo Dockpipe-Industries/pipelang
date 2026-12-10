@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
       compiler_performance:
-        description: Record compiler phase timings and artifact sizes on the native matrix
+        description: Record compiler check timings and SDK bundle sizes on hosted runners
         type: boolean
         default: false
       upload_analyzer_fixture:
@@ -232,20 +232,42 @@ jobs:
   # Floating-point std::from_chars requires macOS 26's libc++ runtime.
   macos-arm64:
     needs: change-scope
-    if: *run-native
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
+      (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') &&
+      !(github.event_name == 'workflow_dispatch' && !inputs.dockpipe_m6 &&
+      inputs.compiler_performance) }}
     uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@78a046634b3c1f25b9b7ab407e922cc9a90788a6
     with:
       runner: macos-26
       architecture: arm64
+  # Performance uses a GitHub-hosted producer even when the dispatch
+  # also selects the pinned physical M6 qualification.
+  macos-arm64-hosted-performance:
+    needs: change-scope
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
+    uses: ./.github/workflows/ci-posix.yml
+    with:
+      runner: macos-26
+      architecture: arm64
+      hosted-only: true
   test-macos-arm64:
-    needs: macos-arm64
-    if: ${{ !cancelled() && needs.macos-arm64.result != 'skipped' }}
+    needs: [macos-arm64, macos-arm64-hosted-performance]
+    if: >-
+      ${{ !cancelled() && (needs.macos-arm64.result != 'skipped' ||
+      needs.macos-arm64-hosted-performance.result != 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require native build, tests and packaging
+        shell: bash
         env:
-          NATIVE_RESULT: ${{ needs.macos-arm64.result }}
-        run: test "$NATIVE_RESULT" = success
+          PINNED_RESULT: ${{ needs.macos-arm64.result }}
+          HOSTED_RESULT: ${{ needs.macos-arm64-hosted-performance.result }}
+        run: |
+          [[ "$PINNED_RESULT" == success || "$PINNED_RESULT" == skipped ]]
+          [[ "$HOSTED_RESULT" == success || "$HOSTED_RESULT" == skipped ]]
   macos-x64:
     needs: change-scope
     if: *run-native
@@ -280,8 +302,8 @@ jobs:
         run: *require-native-or-identical-tree
   compiler-performance:
     name: Compiler performance (${{ matrix.runner }})
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
-    needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compiler_performance }}
+    needs: [linux-x64, linux-arm64, macos-arm64-hosted-performance, macos-x64, windows-x64]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -293,7 +315,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             source: linux-arm64
           - runner: macos-26
-            source: macos-arm64
+            source: macos-arm64-hosted-performance
           - runner: macos-26-intel
             source: macos-x64
           - runner: windows-2022
@@ -303,6 +325,16 @@ jobs:
       PIPELANG_COMPILER_BENCHMARK_REVISION: ${{ github.sha }}
       PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS: ${{ matrix.runner }}
     steps:
+      - name: Require native build bundle identity
+        shell: bash
+        env:
+          NATIVE_SDK_ARTIFACT_ID: ${{ needs[matrix.source].outputs.archive-id }}
+        run: |
+          if [[ ! "$NATIVE_SDK_ARTIFACT_ID" =~ ^[0-9]+$ ||
+                ! "$PIPELANG_CI_SDK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Native build bundle ID or SHA-256 is missing or invalid. See the SDK producer job.'
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false

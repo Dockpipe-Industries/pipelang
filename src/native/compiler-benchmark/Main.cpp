@@ -215,8 +215,6 @@ Config parseOptions(int argc, char** argv) {
         config.comparisons[language] = path;
         toolchains[languageName(language)] = describeTool(path, versionFlag, digest);
     }
-    require(config.comparisons.empty() || config.comparisons.contains(Language::go),
-        "comparisons use Go as the primary reference; supply --go and --go-sha256");
     config.receipt = {{"schema", "pipelang.compiler-benchmark.v1"},
         {"revision", arguments.take("--revision")}, {"runner_class", arguments.take("--runner-class")},
         {"os", operatingSystem}, {"architecture", hostArchitecture()}, {"host", hostIdentity()},

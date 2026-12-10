@@ -31,17 +31,24 @@ and `PIPELANG_COMPILER_BENCHMARK_LINK_SDK_SHA256`. Use existing staged link SDK
 inputs for the host target. On macOS, also select the pinned sysroot, SDK
 version, and `dsymutil` with the `MACOS_SYSROOT`, `MACOS_SDK_VERSION`,
 and `DSYMUTIL` suffixes. For the optional cross-language comparison,
-provide an absolute tool path and its SHA-256 using the
+select any external tool by its absolute path and matching SHA-256. Use the
 `PIPELANG_COMPILER_BENCHMARK_GO`, `PIPELANG_COMPILER_BENCHMARK_RUSTC`, or
-`PIPELANG_COMPILER_BENCHMARK_CXX` variable and its matching `_SHA256` variable.
-Use Go as the primary comparator. Record linkage, profile, and cache
-conditions when interpreting its results.
+`PIPELANG_COMPILER_BENCHMARK_CXX` variable with its matching `_SHA256`
+variable. Rust and C++ can run independently. Use Go as the primary reference
+when it is selected. Record linkage, profile, and cache conditions when
+interpreting results.
 
-For hosted baselines, select **Record compiler phase timings and artifact
-sizes on the native matrix** when dispatching **Native PipeLang**. The
-performance jobs reuse the native build archives and run on Linux x86-64 and
-ARM64, Apple Silicon and Intel macOS, and Windows x86-64. Supply the external
-toolchains only for focused comparative runs.
+For hosted baselines, select **Record compiler check timings and SDK bundle
+sizes on hosted runners** when dispatching **Native PipeLang**. The
+performance jobs reuse the native build archives on Linux x86-64 and ARM64,
+Apple Silicon and Intel macOS, and Windows x86-64. The Apple Silicon
+benchmark uses a hosted SDK producer even when the dispatch also selects
+the physical M6 for qualification. The benchmark receipt records model-check
+phase timings, memory, and installed SDK bytes. The uploaded
+`ci-sdk-bundle-bytes.txt` records the size of the compressed CI transfer
+archive, which also includes workflow executables. Native object and
+executable workloads appear as unavailable until a host supplies the LLVM
+and link inputs described above.
 
 ## Review an optimization
 

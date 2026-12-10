@@ -227,7 +227,13 @@ int run(const char* tool, Command command, int argc, char** argv)
         measurement = &sample;
         const int exit = command(argc, argv);
         measurement = nullptr;
-        publish(directory, tool, sample, started, exit);
+        try {
+            publish(directory, tool, sample, started, exit);
+        } catch (const std::exception& error) {
+            std::cerr << tool << ": profile receipt publication failed after the command returned exit code "
+                      << exit << ". Any command output already written is retained. " << error.what() << '\n';
+            return 2;
+        }
         return exit;
     } catch (const std::exception& error) {
         measurement = nullptr;

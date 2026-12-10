@@ -6,6 +6,18 @@ setting is inherited by child compiler processes. Each participating process
 writes one JSON receipt when it returns, including after a diagnosed failure.
 An unset or empty setting selects ordinary compilation.
 
+On Windows, use a directory whose path and ancestors are controlled by trusted
+principals. Keep the entire path stable until the compiler and its children
+exit. Windows resolves the receipt destination by pathname at publication time.
+The receipt's owner-only permissions protect its contents after creation.
+
+The compiler checks the selected directory before running the command. If it
+cannot publish a receipt after the command returns, the process exits with
+status 2 and reports the completed command's exit code on stderr. A command
+that returned 0 may already have emitted its protocol response or published
+its executable. Those outputs are retained. Treat the profiling trial as
+failed even when its compiler output is usable.
+
 For example, run this model check inside the normal containment unit.
 
 ```sh

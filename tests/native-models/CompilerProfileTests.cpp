@@ -30,6 +30,21 @@ ProcessResult compile(const fs::path& modelCompiler, const std::string& request,
 #endif
 }
 
+#ifdef __linux__
+void verifyPublicationFailure(const fs::path& compiler, const std::string& request)
+{
+    const auto baseline = compile(compiler, request, {});
+    // procfs admits the directory handle but refuses creation, including for root.
+    const auto measured = compile(compiler, request, "/proc/self/fd");
+    const auto expectedDiagnostic = baseline.diagnostic +
+        "pipelang-modelc: profile receipt publication failed after the command returned exit code " +
+        std::to_string(baseline.exit) + ". Any command output already written is retained.";
+    require(measured.exit == 2 && measured.output == baseline.output &&
+            measured.diagnostic.starts_with(expectedDiagnostic),
+            "receipt publication failure lost the completed compiler outcome");
+}
+#endif
+
 void compare(const fs::path& modelCompiler, const fs::path& directory, const std::string& request,
              const std::string& outcome, const std::set<std::string>& requiredPhases)
 {
@@ -87,4 +102,8 @@ void compilerProfileContracts(const std::filesystem::path& sdk, const std::files
     invalid["modules"][0]["source"] = "module App; public Record Data {";
     compare(compiler, output / "diagnostic", invalid.dump(), "diagnostic", {"parsing", "binding"});
     compare(compiler, output / "failure", "{", "failure", {"input_verification"});
+#ifdef __linux__
+    verifyPublicationFailure(compiler, project.dump());
+    verifyPublicationFailure(compiler, "{");
+#endif
 }

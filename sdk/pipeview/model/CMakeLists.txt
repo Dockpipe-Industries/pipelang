@@ -25,6 +25,10 @@ add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/sdk-tools"
     "${CMAKE_CURRENT_BINARY_DIR}/sdk-tools")
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/containedexec"
     "${CMAKE_CURRENT_BINARY_DIR}/containedexec")
+if(PIPELANG_BUILD_SDK_TOOL_TESTS)
+    add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/compiler-benchmark"
+        "${CMAKE_CURRENT_BINARY_DIR}/compiler-benchmark")
+endif()
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/legacy-compiler"
     "${CMAKE_CURRENT_BINARY_DIR}/legacy-compiler")
 add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/src/native/lexer"

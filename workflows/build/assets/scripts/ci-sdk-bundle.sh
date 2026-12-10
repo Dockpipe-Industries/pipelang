@@ -12,6 +12,7 @@ case "${1:-}" in
         tar -czf "$PIPELANG_CI_SDK_ARCHIVE" sdk \
             build/containedexec/pipelang-contained \
             build/containedexec/pipelang-containment-probe \
+            build/compiler-benchmark/pipelang-compiler-benchmark \
             build/legacy-compiler/pipelang-diagnostic-tests \
             build/legacy-compiler/pipelang-legacy-compiler-tests \
             build/legacy-compiler/pipelang-materialize-tests \

@@ -321,7 +321,8 @@ std::vector<std::reference_wrapper<const Field>> fieldsAndConstants(const Declar
 
 class ModuleLinker {
 public:
-    Program run(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax, bool projectSyntax) {
+    Program run(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax,
+                bool projectSyntax, bool standaloneJsonCodecs) {
         DiagnosticOriginScope compilationOrigin(std::string{});
         const auto& budget = resourceBudget();
         const std::size_t sourceCountLimit = projectSyntax ? budget.sourceFragments : budget.modules;
@@ -530,7 +531,7 @@ public:
             }
         }
         if (projectSyntax)
-            addJsonCodecs(identity, declarationCount, sourceBytes, tokenCount, expressionCount);
+            addJsonCodecs(identity, declarationCount, sourceBytes, tokenCount, expressionCount, standaloneJsonCodecs);
         const auto inheritedNames = objectSyntax ? inheritedClassNames() : std::map<std::string, std::set<std::string>>{};
         Program linked;
         linked.module = entry;
@@ -567,6 +568,9 @@ public:
                     methodParameters.insert(method.typeParameters.begin(), method.typeParameters.end());
                     rewriteType(method.result, methodParameters, method.offset);
                     auto methodValues = values;
+                    if (!declaration.generatedJsonImports.empty() &&
+                        (method.name == "EncodeOwned" || method.name == "DecodeOwned"))
+                        methodValues.insert("Json"); // Keep the generated SDK intrinsic independent of imports.
                     for (auto& parameter : method.parameters) {
                         rewriteType(parameter.type, methodParameters, parameter.offset);
                         methodValues.insert(parameter.name);
@@ -601,7 +605,7 @@ public:
 
 private:
     void addJsonCodecs(std::size_t& identity, std::size_t& declarationCount, std::size_t& sourceBytes,
-                       std::size_t& tokenCount, std::size_t& expressionCount) {
+                       std::size_t& tokenCount, std::size_t& expressionCount, bool standalone) {
         const bool requested = std::any_of(programs_.begin(), programs_.end(), [](const auto& module) {
             const auto& declarations = module.second.declarations;
             return std::any_of(declarations.begin(), declarations.end(), [](const Declaration& declaration) {
@@ -643,7 +647,7 @@ private:
             if (budgetExceeded(declarationCount, 1, budget.declarations))
                 fail("declaration resource budget exceeded while generating JSON codec", record->offset, record->module);
 
-            auto expansion = expandJsonCodec(*record, resolveRecord, sourceBytes);
+            auto expansion = expandJsonCodec(*record, resolveRecord, sourceBytes, standalone);
             if (budgetExceeded(tokenCount, expansion.tokenCount, budget.tokens) ||
                 budgetExceeded(expressionCount, expansion.expressionCount, budget.expressions))
                 fail("token or expression resource budget exceeded while generating JSON codec", record->offset, record->module);
@@ -1746,9 +1750,10 @@ private:
 
 }
 
-Program linkModules(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax, bool projectSyntax) {
+Program linkModules(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax,
+                    bool projectSyntax, bool standaloneJsonCodecs) {
     const profiling::Span phase(profiling::Phase::Binding);
-    return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax);
+    return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax, standaloneJsonCodecs);
 }
 
 Declaration cloneDeclaration(const Declaration& declaration) {
@@ -1793,9 +1798,10 @@ CheckedProgram CheckedProgram::complete(Program program, bool enableObjects,
 
 CheckedProgram CheckedProgram::project(const std::vector<ModuleSource>& modules,
                                        const std::string& entry, bool activeHostNumericEnvironment,
+                                       bool standaloneJsonCodecs,
                                        const std::function<void(const Program&)>& observeLinked)
 {
-    auto program = linkModules(modules, entry, true, true);
+    auto program = linkModules(modules, entry, true, true, standaloneJsonCodecs);
     if (observeLinked)
         observeLinked(program);
     program.activeHostNumericEnvironment = activeHostNumericEnvironment;

@@ -16,7 +16,9 @@ interpreter or compiler syntax. `tests/json` is a generated-source consumer.
 ## Standalone native projects
 
 Add the installed `PipeLang.Json` source library to the project's checksum-pinned
-source references. An ordinary public static entry can acquire its own services
+source references. Use the [one-shot record methods](#one-shot-owned-records)
+for complete owned contracts. For explicit document access or streaming work,
+an ordinary public static entry can acquire its own services
 with `Json.CreateReader()` and `Json.CreateValueOutput(reader, maximumBytes)`.
 Pass those services to the generated codec's constructor. The normal
 `pipelang build` links the maintained implementation from the installed native
@@ -351,6 +353,60 @@ use the same checked wire keys. The named policies are `identity` and
 diagnoses colliding wire names, recursive schemas, and unsupported member
 types. Nested records use their own declared policy when selected explicitly
 and otherwise use the outer codec's policy. Dictionary keys are data.
+
+### One-shot owned records
+
+In an ordinary standalone executable built with `pipelang build`, call the
+generated codec's static `EncodeOwned` and `DecodeOwned` methods. Both return
+`Result<…,string>` with distinct failure and cancellation outcomes.
+
+```pipe
+module BrowserCodecExample;
+
+import PipeLang.Json;
+
+public Record BrowserTarget {
+    public string BrowserName;
+    public string? Profile;
+}
+
+public json(snake_case) Record SessionReference {
+    public string SessionId json("session");
+    public BrowserTarget Target;
+    public List<BrowserTarget> Alternatives;
+}
+
+public Class BrowserWire {
+    public static Result<ByteBuffer,string> WriteSession(SessionReference session, CancellationToken token) {
+        return SessionReferenceJsonCodec.EncodeOwned(session, 65536, false, token);
+    }
+
+    public static Result<SessionReference,string> ReadSession(ByteBuffer bytes, CancellationToken token) {
+        return SessionReferenceJsonCodec.DecodeOwned(bytes,
+            new JsonReadLimits { inputBytes = 65536 }, true, token);
+    }
+}
+```
+
+`EncodeOwned` takes a positive inclusive output limit up to 1 MiB and the
+unsigned-decimal integer flag. `DecodeOwned` takes the existing parse limits,
+including an inclusive input-byte limit, and a flag to reject unknown members.
+Required wire names, byte spelling, optional-field omission and all
+parser and writer policies match the explicit codec. Invalid service options
+and service exhaustion retain the standalone SDK's execution errors.
+
+The operation releases its reader and any output it acquired before returning.
+The decoded value and encoded bytes are owned by the caller. One-shot methods
+are available for record roots, including records with lists or dictionaries
+of owned values. A bare `List<BrowserTarget>` has no generated codec. A wire
+contract that requires a top-level array needs explicit document traversal and
+writing. Records with `JsonNode` anywhere in their shape use the explicit
+document-lifetime API below.
+
+The [installed-SDK witness](../../../workflows/native.debug/assets/standalone-json/OwnedCodec.pipe)
+builds a standalone executable with the same contract.
+
+### Explicit codec services
 
 Construct the codec with a `JsonReader` and a one-value `JsonValueOutput`.
 `Decode` takes a `ByteBuffer`, `JsonReadLimits`, an unknown-member rejection

@@ -15,6 +15,7 @@ public:
     static CheckedProgram project(const std::vector<ModuleSource>& modules,
                                   const std::string& entry,
                                   bool activeHostNumericEnvironment = false,
+                                  bool standaloneJsonCodecs = false,
                                   const std::function<void(const Program&)>& observeLinked = {});
 
     static CheckedProgram documentedProject(const std::vector<ModuleSource>& modules,

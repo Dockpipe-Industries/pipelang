@@ -583,7 +583,7 @@ CheckedProgram CheckedProgram::documentedProject(const std::vector<ModuleSource>
                                                 bool allowMissingDocumentation)
 {
     DocumentationGraph graph(modules, selectedTypes);
-    auto checked = project(modules, entry, false,
+    auto checked = project(modules, entry, false, true,
         [&](const Program& linked) { graph.indexLinked(linked); });
     graph.attachCheckedIdentities(checked.definition());
     try {

@@ -171,6 +171,12 @@ if [[ "$(uname -m)" == x86_64 ]]; then
     unit stage-standalone-json-sdk /usr/bin/cmake --install "$build" --prefix "$proof/standalone-json-sdk"
     unit native-standalone-json-envelope /bin/bash "$assets/scripts/verify-standalone-json-envelope.sh" \
         "$proof/standalone-json-sdk" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/standalone-json-envelope"
+    owned_json_manifest="$proof/standalone-json-sdk/share/pipelang-model/sdk-manifest.json"
+    owned_json_digest=$(sha256sum "$owned_json_manifest" | cut -d ' ' -f 1)
+    unit native-owned-json-codec /bin/bash "$assets/scripts/verify-owned-json-codec.sh" \
+        "$proof/standalone-json-sdk" "$owned_json_digest" "$proof/runtime-sdk" \
+        "$(<"$proof/runtime-sdk/link-sdk.sha256")" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/owned-json-codec" \
+        "$PIPELANG_NATIVE_DEBUG_GDB"
 fi
 unit native-cmake-executable /bin/bash "$assets/scripts/verify-cmake-native-executable.sh" \
     "$(<"$proof/cmake-sdk/package-directory")" "$proof/runtime-sdk" \

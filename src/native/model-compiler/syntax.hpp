@@ -145,8 +145,8 @@ inline constexpr unsigned jsonCodecTypeNestingLimit = authoredTypeNestingLimit +
 
 inline constexpr std::size_t authoredMemberLimit = 256;
 inline constexpr std::size_t jsonCodecShapeLimit = 512;
-// Two fields, a constructor, Decode and Encode, plus a read/write pair per shape.
-inline constexpr std::size_t jsonCodecMemberLimit = 5 + 2 * jsonCodecShapeLimit;
+// Two fields, a constructor, the codec methods and a read/write pair per shape.
+inline constexpr std::size_t jsonCodecMemberLimit = 7 + 2 * jsonCodecShapeLimit;
 
 struct Declaration {
     std::string kind;

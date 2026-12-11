@@ -1,0 +1,146 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module BrowserCodecExample;
+
+import PipeLang.Json;
+
+public Record BrowserTarget {
+    public string BrowserName;
+    public string? Profile;
+}
+
+public json(snake_case) Record SessionReference {
+    public string SessionId json("session");
+    public BrowserTarget Target;
+    public List<BrowserTarget> Alternatives;
+}
+
+public Class OwnedCodec {
+    public static int Run(int scenario, CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 4096 };
+        var input = ByteBuffer.FromUtf8("{\"sess\\u0069on\":\"caf\\u00e9\\n\",\"target\":{\"browser_name\":\"Chromium\"},\"alternatives\":[{\"browser_name\":\"Firefox\",\"profile\":\"test\"}]}");
+        var expected = "{\"session\":\"café\\n\",\"target\":{\"browser_name\":\"Chromium\"},\"alternatives\":[{\"browser_name\":\"Firefox\",\"profile\":\"test\"}]}";
+        if (scenario == 1) {
+            Expect(!token.IsCancellationRequested, "decode must begin with a live token");
+            var interrupted = SessionReferenceJsonCodec.DecodeOwned(input, limits, true, token);
+            Expect(interrupted.IsCancelled && interrupted.Error == "json.cancelled", "decode cancelled after opening its document");
+        }
+
+        var value = SessionReferenceJsonCodec.DecodeOwned(input, limits, true, CancellationToken.None);
+        Expect(value.IsSuccess, "decode complete session reference");
+        CheckValue(value.Value);
+
+        if (scenario == 1) {
+            for (int attempt = 0; attempt < 4; attempt = attempt + 1) {
+                var read = SessionReferenceJsonCodec.DecodeOwned(input, limits, true, token);
+                Expect(read.IsCancelled && read.Error == "json.cancelled", "pre-cancelled decode");
+                var write = SessionReferenceJsonCodec.EncodeOwned(value.Value, 4096, false, token);
+                Expect(write.IsCancelled && write.Error == "json.cancelled", "pre-cancelled encode");
+            }
+        }
+
+        var exactInput = new JsonReadLimits { inputBytes = input.Length };
+        var shortInput = new JsonReadLimits { inputBytes = input.Length - 1 };
+        var outputLength = ByteBuffer.FromUtf8(expected).Length;
+        VerifyServiceCleanup(value.Value, limits);
+        for (int attempt = 0; attempt < 4; attempt = attempt + 1) {
+            var encoded = SessionReferenceJsonCodec.EncodeOwned(value.Value, outputLength, false, CancellationToken.None);
+            Expect(encoded.IsSuccess && encoded.Value.DecodeUtf8() == expected, "inclusive output or compact wire format");
+            var decoded = SessionReferenceJsonCodec.DecodeOwned(input, exactInput, true, CancellationToken.None);
+            Expect(decoded.IsSuccess, "inclusive input limit");
+            CheckValue(decoded.Value);
+
+            var oversized = SessionReferenceJsonCodec.DecodeOwned(input, shortInput, true, CancellationToken.None);
+            ExpectFailure(oversized, "json.input_limit");
+            var shortOutput = SessionReferenceJsonCodec.EncodeOwned(value.Value, outputLength - 1, false, CancellationToken.None);
+            Expect(shortOutput.IsFailure && shortOutput.Error == "json.writer.byte_limit", "one byte over output limit");
+
+            ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(ByteBuffer.FromUtf8("{"), limits, true, CancellationToken.None),
+                "json.syntax");
+            ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(ByteBuffer.FromUtf8("{}"), limits, true, CancellationToken.None),
+                "json.codec.missing:$.session");
+        }
+
+        var wrongType = ByteBuffer.FromUtf8("{\"session\":42,\"target\":{},\"alternatives\":[]}");
+        ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(wrongType, limits, true, CancellationToken.None),
+            "json.codec.kind:$.session");
+        var catalog = ByteBuffer.FromUtf8("[" + expected + "]");
+        ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(catalog, limits, true, CancellationToken.None),
+            "json.codec.kind:$");
+        var extra = ByteBuffer.FromUtf8("{\"session\":\"caf\\u00e9\\n\",\"target\":{\"browser_name\":\"Chromium\",\"extra\":true},\"alternatives\":[{\"browser_name\":\"Firefox\",\"profile\":\"test\"}]}");
+        ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(extra, limits, true, CancellationToken.None),
+            "json.codec.unknown:$.target.extra");
+        var permissive = SessionReferenceJsonCodec.DecodeOwned(extra, limits, false, CancellationToken.None);
+        Expect(permissive.IsSuccess, "permissive nested unknown member");
+        CheckValue(permissive.Value);
+
+        VerifyExplicitCodec(input, extra, limits, expected);
+        var finalValue = SessionReferenceJsonCodec.DecodeOwned(input, limits, true, CancellationToken.None);
+        Expect(finalValue.IsSuccess, "decode after failure and cancellation");
+        var finalOutput = SessionReferenceJsonCodec.EncodeOwned(finalValue.Value, 4096, false, CancellationToken.None);
+        Expect(finalOutput.IsSuccess && finalOutput.Value.DecodeUtf8() == expected, "encode after failure and cancellation");
+        return 42;
+    }
+
+    private static void VerifyServiceCleanup(SessionReference value, JsonReadLimits limits) {
+        var malformed = ByteBuffer.FromUtf8("{");
+        for (int attempt = 0; attempt < 34; attempt = attempt + 1) {
+            ExpectFailure(SessionReferenceJsonCodec.DecodeOwned(malformed, limits, true, CancellationToken.None),
+                "json.syntax");
+            var shortOutput = SessionReferenceJsonCodec.EncodeOwned(value, 1, false, CancellationToken.None);
+            Expect(shortOutput.IsFailure && shortOutput.Error == "json.writer.byte_limit", "limited writer cleanup");
+
+            bool rejected = false;
+            try {
+                var unexpected = SessionReferenceJsonCodec.EncodeOwned(value, 0, false, CancellationToken.None);
+                Expect(unexpected.IsSuccess, "invalid output options must raise an execution error");
+            } catch (Error error) {
+                rejected = error.Message == "json.writer.options";
+            }
+            Expect(rejected, "invalid output options or reader leak after output acquisition failure");
+        }
+    }
+
+    private static void VerifyExplicitCodec(ByteBuffer input, ByteBuffer extra, JsonReadLimits limits, string expected) {
+        var reader = Json.CreateReader();
+        try {
+            var output = Json.CreateValueOutput(reader, 4096);
+            try {
+                var codec = new SessionReferenceJsonCodec(reader, output);
+                var decoded = codec.Decode(input, limits, true, CancellationToken.None);
+                Expect(decoded.IsSuccess, "explicit decode");
+                CheckValue(decoded.Value);
+                var encoded = codec.Encode(decoded.Value, false, CancellationToken.None);
+                Expect(encoded.IsSuccess && encoded.Value.DecodeUtf8() == expected, "explicit wire format");
+                ExpectFailure(codec.Decode(extra, limits, true, CancellationToken.None), "json.codec.unknown:$.target.extra");
+                var permissive = codec.Decode(extra, limits, false, CancellationToken.None);
+                Expect(permissive.IsSuccess, "explicit permissive decode");
+                CheckValue(permissive.Value);
+            } finally {
+                Json.ReleaseValueOutput(output);
+            }
+        } finally {
+            Json.ReleaseReader(reader);
+        }
+    }
+
+    private static void CheckValue(SessionReference value) {
+        Expect(value.SessionId == "café\n", "escaped wire name or Unicode value");
+        Expect(value.Target.BrowserName == "Chromium" && !value.Target.Profile.HasValue, "nested record or absent optional");
+        Expect(value.Alternatives.Count == 1, "list length");
+        var alternative = value.Alternatives.At(0);
+        Expect(alternative.BrowserName == "Firefox" && alternative.Profile.HasValue && alternative.Profile.Value == "test",
+            "list element or present optional");
+    }
+
+    private static void ExpectFailure(Result<SessionReference,string> result, string error) {
+        if (!result.IsFailure)
+            throw Error("expected " + error);
+        if (result.Error != error)
+            throw Error("expected " + error + ", got " + result.Error);
+    }
+
+    private static void Expect(bool condition, string message) {
+        if (!condition)
+            throw Error(message);
+    }
+}

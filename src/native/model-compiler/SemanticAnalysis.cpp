@@ -621,7 +621,7 @@ nlohmann::json analyzeProjectModules(const std::vector<ModuleSource>& modules, c
     nlohmann::json documentation;
     const auto checked = includeDocumentation
         ? CheckedProgram::documentedProject(modules, entry, {}, documentation, true)
-        : CheckedProgram::project(modules, entry);
+        : CheckedProgram::project(modules, entry, false, true);
     auto response = SemanticSymbols(modules).collect(checked.definition());
     response["protocol"] = "pipelang.native-model-analysis.v1";
     response["ok"] = true;

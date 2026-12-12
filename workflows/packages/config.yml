@@ -19,6 +19,9 @@ steps:
       --target linux-x64 --profile release --llc "${PACKAGE_LLC:?}" --linker /usr/bin/ld
       --link-sdk "$link" --link-sdk-sha256 "${PACKAGE_LINK_SHA256:?}"
       --output "${PACKAGE_OUTPUT:?}"'
+  - id: admission
+    kind: host
+    cmd: /bin/bash -eu -c '"${PACKAGE_OUTPUT:?}" test-admission'
   - id: resolution
     kind: host
     cmd: /bin/bash -eu -c '"${PACKAGE_OUTPUT:?}" test'

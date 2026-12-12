@@ -11,10 +11,15 @@ public Class Inventory {
         if (items.Count < 2 || items.Count > 129)
             return Result<string,string>.Failure("package.source_count");
 
+        string seen = "\n";
         for (int index = 0; index < items.Count - 1; index = index + 1) {
             string item = items.At(index);
             if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
                 return Result<string,string>.Failure("package.unsafe_entry");
+            string folded = Format.Fold(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<string,string>.Failure("package.duplicate_source");
+            seen = seen + folded + "\n";
         }
 
         string previous = "";

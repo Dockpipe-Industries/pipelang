@@ -31,7 +31,7 @@ public Class Admission {
                 return Result<void,string>.Failure("package.identity " + fields.At(0));
             if (index > 1)
                 references = references + ",";
-            references = references + "{\"root\":\"" + directory +
+            references = references + "{\"root\":\"" + Format.JsonPath(directory) +
                 "\",\"descriptor\":\"library.json\",\"sha256\":\"" + pin + "\"}";
         }
         return Host.Write(destination, references + "]}\n", token);

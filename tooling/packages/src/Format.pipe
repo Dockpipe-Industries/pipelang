@@ -28,6 +28,38 @@ public Class Format {
         return true;
     }
 
+    // Only call on admitted ASCII names. Keep original spellings in descriptors.
+    public static string Fold(string name) {
+        string folded = "";
+        int start = 0;
+        int length = string.Utf8Length(name);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(name, index, -1);
+            if (code >= 65 && code <= 90) {
+                folded = folded + string.Utf8Slice(name, start, index - start) +
+                    string.Utf8Slice("abcdefghijklmnopqrstuvwxyz", code - 65, 1);
+                start = index + 1;
+            }
+        }
+        return folded + string.Utf8Slice(name, start, length - start);
+    }
+
+    public static string JsonPath(string path) {
+        string encoded = "";
+        string digits = "0123456789abcdef";
+        int start = 0;
+        int length = string.Utf8Length(path);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(path, index, -1);
+            if (code < 32 || code == 34 || code == 92) {
+                encoded = encoded + string.Utf8Slice(path, start, index - start) + "\\u00" +
+                    string.Utf8Slice(digits, code / 16, 1) + string.Utf8Slice(digits, code % 16, 1);
+                start = index + 1;
+            }
+        }
+        return encoded + string.Utf8Slice(path, start, length - start);
+    }
+
     public static bool Hash(string value) {
         if (string.Utf8Length(value) != 64)
             return false;

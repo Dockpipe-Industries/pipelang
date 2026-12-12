@@ -9,7 +9,7 @@ public Class ResolutionTests {
     }
 
     private static Result<string,string> Resolve(string roots, string rows, CancellationToken token) {
-        string project = "local " + Pin + " " + roots + "\nCore owner\nApp owner\n";
+        string project = "local " + Pin + " " + roots + "\nCore owner\ncore owner\nApp owner\n";
         var resolver = new Resolver(project, "index-v1 local 1 1900000000\n" + rows);
         return resolver.Resolve("local", Pin, token);
     }
@@ -27,6 +27,11 @@ public Class ResolutionTests {
         var conflict = Resolve("App@1,Core@2", app + core + Release("Core@2", "-"), token);
         if (!conflict.IsFailure || conflict.Error != "package.conflict Core")
             return Result<void,string>.Failure("conflict was not diagnosed");
+        var duplicate = Resolve("Core@1,core@1", core + Release("core@1", "-"), token);
+        if (!duplicate.IsFailure || duplicate.Error != "package.duplicate_library core")
+            return Result<void,string>.Failure("case-insensitive library collision was admitted");
+        if (Format.JsonPath("/x\"y\\z\n") != "/x\\u0022y\\u005cz\\u000a")
+            return Result<void,string>.Failure("invalid JSON path escaping");
         var denied = Resolve("Private@1", Release("Private@1", "-"), token);
         if (!denied.IsFailure || denied.Error != "package.unavailable Private ")
             return Result<void,string>.Failure("unmapped namespace was admitted");

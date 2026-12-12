@@ -3,6 +3,8 @@ module Packages;
 
 public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count == 1 && arguments.At(0) == "test-admission")
+            return AdmissionTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test")
             return ResolutionTests.Run(token);
         if (arguments.Count == 6 && arguments.At(0) == "pack")
@@ -21,11 +23,7 @@ public Class App {
         string path = project + "/packages.lock";
         if (operation == "update") {
             string index = location + "/index";
-            string releases = try Host.Read(index, token);
-            string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify",
-                project + "/" + registry + ".pem", "-signature", index + ".sig", index], token);
-            if (try Host.Read(index, token) != releases)
-                return Result<void,string>.Failure("package.index_changed");
+            string releases = try Host.Verified(index, project + "/" + registry + ".pem", project, token);
             if (!string.StartsWith(releases, "index-v1 " + registry + " "))
                 return Result<void,string>.Failure("package.wrong_registry");
             var resolver = new Resolver(configuration, releases);

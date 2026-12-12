@@ -1,0 +1,43 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class App {
+    public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count == 1 && arguments.At(0) == "test-admission")
+            return AdmissionTests.Run(token);
+        if (arguments.Count == 1 && arguments.At(0) == "test")
+            return ResolutionTests.Run(token);
+        if (arguments.Count == 6 && arguments.At(0) == "pack")
+            return Admission.Generate(arguments.At(1), arguments.At(2), arguments.At(3), arguments.At(4), arguments.At(5), token);
+        if (arguments.Count != 5)
+            return Result<void,string>.Failure("expected operation project registry SDK-manifest location");
+
+        string operation = arguments.At(0);
+        string project = arguments.At(1);
+        string registry = arguments.At(2);
+        string sdk = try Host.Digest(arguments.At(3), token);
+        string location = arguments.At(4);
+        if (!Format.Safe(registry) || !string.StartsWith(project, "/") || !string.StartsWith(location, "/"))
+            return Result<void,string>.Failure("package.invalid_location");
+        string configuration = try Host.Read(project + "/packages", token);
+        string path = project + "/packages.lock";
+        if (operation == "update") {
+            string index = location + "/index";
+            string releases = try Host.Verified(index, project + "/" + registry + ".pem", project, token);
+            if (!string.StartsWith(releases, "index-v1 " + registry + " "))
+                return Result<void,string>.Failure("package.wrong_registry");
+            var resolver = new Resolver(configuration, releases);
+            string graph = try resolver.Resolve(registry, sdk, token);
+            return Host.Write(path, graph, token);
+        }
+
+        string pinned = try Host.Read(path, token);
+        var locked = new Resolver(configuration, pinned);
+        string expected = try locked.Resolve(registry, sdk, token);
+        if (expected != pinned)
+            return Result<void,string>.Failure("package.stale_lock");
+        if (operation == "verify")
+            return Admission.Verify(pinned, location, project + "/references.json", token);
+        return Result<void,string>.Failure("unknown package operation");
+    }
+}

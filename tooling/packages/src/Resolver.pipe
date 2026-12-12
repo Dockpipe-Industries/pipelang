@@ -1,0 +1,81 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Resolver {
+    private List<string> catalog;
+    private List<string> project;
+    private string active = "\n";
+    private string selected = "\n";
+    private string names = "\n";
+    private string sdk;
+
+    public Resolver(string configuration, string releases) {
+        project = Format.Fields(configuration, "\n");
+        catalog = Format.Fields(releases, "\n");
+    }
+
+    public Result<string,string> Resolve(string registry, string manifest, CancellationToken token) {
+        var header = Format.Fields(project.At(0), " ");
+        if (header.Count != 3 || header.At(0) != registry || header.At(1) != manifest ||
+            !Format.Safe(registry) || !Format.Hash(manifest))
+            return Result<string,string>.Failure("package.registry_or_sdk_mismatch");
+        sdk = manifest;
+        try Visit(header.At(2), 0, token);
+        return Result<string,string>.Success("lock-v1 " + project.At(0) + selected);
+    }
+
+    private Result<void,string> Visit(string requirements, int depth, CancellationToken token) {
+        if (depth > 8)
+            return Result<void,string>.Failure("package.depth");
+        var edges = Format.Fields(requirements, ",");
+        for (int index = 0; index < edges.Count; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("package.cancelled");
+            string identity = edges.At(index);
+            if (!Format.Identity(identity))
+                return Result<void,string>.Failure("package.exact_version_required");
+            string name = Format.Fields(identity, "@").At(0);
+            if (string.Utf8IndexOf(active, "\n" + name + "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.cycle " + identity);
+            if (string.Utf8IndexOf(selected, "\n" + identity + " ", 0) >= 0)
+                continue;
+            if (string.Utf8IndexOf(selected, "\n" + name + "@", 0) >= 0)
+                return Result<void,string>.Failure("package.conflict " + name);
+
+            string folded = Format.Fold(name);
+            if (string.Utf8IndexOf(names, "\n" + folded + "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.duplicate_library " + name);
+            names = names + folded + "\n";
+
+            string owner = try Unique(project, name + " ");
+            string row = try Unique(catalog, identity + " ");
+            var fields = Format.Fields(row, " ");
+            if (fields.Count != 6 || owner != name + " " + fields.At(1) ||
+                !Format.Safe(fields.At(1)) || fields.At(2) != sdk || !Format.Hash(fields.At(3)))
+                return Result<void,string>.Failure("package.publisher_or_sdk " + identity);
+
+            if (fields.At(4) != "-") {
+                string parents = active;
+                active = active + name + "\n";
+                try Visit(fields.At(4), depth + 1, token);
+                active = parents;
+            }
+            selected = selected + row + "\n";
+        }
+        return Result<void,string>.Success();
+    }
+
+    private Result<string,string> Unique(List<string> rows, string prefix) {
+        string match = "";
+        for (int index = 1; index < rows.Count; index = index + 1) {
+            if (string.StartsWith(rows.At(index), prefix)) {
+                if (match != "")
+                    return Result<string,string>.Failure("package.ambiguous " + prefix);
+                match = rows.At(index);
+            }
+        }
+        if (match == "")
+            return Result<string,string>.Failure("package.unavailable " + prefix);
+        return Result<string,string>.Success(match);
+    }
+}

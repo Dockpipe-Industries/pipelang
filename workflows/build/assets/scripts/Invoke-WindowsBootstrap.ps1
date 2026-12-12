@@ -86,7 +86,7 @@ function Quote-Argument([string] $Value) {
     return $result.ToString()
 }
 if ([IntPtr]::Size -ne 8) {
-    throw 'Windows bootstrap requires native x64 PowerShell'
+    throw 'Windows bootstrap requires 64-bit PowerShell'
 }
 if (![IO.Path]::IsPathRooted($Executable) -or !(Test-Path -LiteralPath $Executable -PathType Leaf)) {
     throw 'Bootstrap executable must be an existing absolute native tool'

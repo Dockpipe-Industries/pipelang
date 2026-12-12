@@ -42,5 +42,5 @@ Invoke-Unit 'relocated-extended' (Join-Path $build 'sdk-tools/pipelang-extended-
 Invoke-Unit 'relocated-sdk-verify' (Join-Path $relocated 'bin/pipelang-sdk-tool.exe') @('verify', '--prefix', $relocated,
     '--manifest', (Join-Path $relocated 'share/pipelang-model/sdk-manifest.json'), '--sha256', $expected)
 Write-JsonFile (Join-Path $proof 'workflow-acceptance.json') ([ordered]@{
-    status = 'passed'; platform = 'windows/amd64'; sdk_manifest_sha256 = $expected; relocated_sdk = $relocated
+    status = 'passed'; platform = $script:WindowsTarget; sdk_manifest_sha256 = $expected; relocated_sdk = $relocated
 })

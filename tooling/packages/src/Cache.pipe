@@ -18,7 +18,7 @@ public Class Cache {
         string references = "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[";
         for (int index = 1; index < rows.Count - 1; index = index + 1) {
             var row = Format.Fields(rows.At(index), " ");
-            string root = try Materialize(row, token);
+            string root = try Materialize(row, project + "/" + Format.Fields(rows.At(0), " ").At(1), token);
             if (index > 1)
                 references = references + ",";
             references = references + "{\"root\":\"" + root +
@@ -29,7 +29,7 @@ public Class Cache {
         return Host.Write(project + "/references.json", references + "]}\n", token);
     }
 
-    private Result<string,string> Materialize(List<string> row, CancellationToken token) {
+    private Result<string,string> Materialize(List<string> row, string trust, CancellationToken token) {
         string root = scope + "/sources-v1/" + row.At(3);
         var files = Format.Fields(row.At(5), ",");
         if (files.Count > 128)
@@ -50,6 +50,10 @@ public Class Cache {
                 if (origin == "-")
                     return Result<string,string>.Failure("package.offline_miss " + row.At(0) + " " + file.At(2));
                 string source = origin + "/blobs/" + file.At(2);
+                if (origin == "public-https") {
+                    source = trust + ".download";
+                    try Transport.Fetch(trust, "blobs/" + file.At(2), source, true, token);
+                }
                 var bytes = try File.ReadBytes(source, 1048576, token);
                 if (string.FromInt(bytes.Length) != file.At(1) || try Host.Digest(source, token) != file.At(2))
                     return Result<string,string>.Failure("package.origin_integrity");

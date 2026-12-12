@@ -3,16 +3,24 @@ module Packages;
 
 public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count == 4 && arguments.At(0) == "rehearse")
+            return RegistryTests.Run(arguments.At(1), arguments.At(2), arguments.At(3), token);
+        if (arguments.Count == 8 && arguments.At(0) == "promote")
+            return Registry.Promote(arguments, token);
         if (arguments.Count == 3 && arguments.At(0) == "evict-blob")
             return Storage.EvictBlob(arguments.At(1), arguments.At(2), token);
         if (arguments.Count == 1 && arguments.At(0) == "test")
             return ResolutionTests.Run(token);
         if (arguments.Count == 6 && arguments.At(0) == "pack")
             return Admission.Generate(arguments.At(1), arguments.At(2), arguments.At(3), arguments.At(4), arguments.At(5), token);
-        if (arguments.Count != 5 && arguments.Count != 6 && arguments.Count != 12)
+        if (arguments.Count == 0)
+            return Result<void,string>.Failure("expected package operation");
+        string operation = arguments.At(0);
+        if ((operation == "build" && arguments.Count != 12) ||
+            (operation == "install" && arguments.Count != 6) ||
+            (operation != "install" && operation != "build" && arguments.Count != 5))
             return Result<void,string>.Failure("expected operation project registry SDK-manifest location");
 
-        string operation = arguments.At(0);
         string project = arguments.At(1);
         string registry = arguments.At(2);
         string manifest = arguments.At(3);
@@ -20,19 +28,26 @@ public Class App {
             manifest = manifest + "/share/pipelang-model/sdk-manifest.json";
         string sdk = try Host.Digest(manifest, token);
         string location = arguments.At(4);
-        if (!Format.Safe(registry) || !string.StartsWith(project, "/") || !string.StartsWith(location, "/"))
+        if (string.Utf8IndexOf(location, "\"", 0) >= 0 || string.Utf8IndexOf(location, "\\", 0) >= 0)
             return Result<void,string>.Failure("package.invalid_location");
+        if (!Format.Safe(registry) || !string.StartsWith(project, "/") ||
+            (!string.StartsWith(location, "/") && !(operation == "update" && location == "public-https")))
+            return Result<void,string>.Failure("package.invalid_location");
+        if (operation == "install" || operation == "build") {
+            string source = arguments.At(5);
+            if (!string.StartsWith(source, "/") && source != "-" && source != "public-https" && source != "public-outage")
+                return Result<void,string>.Failure("package.invalid_origin");
+            if (arguments.At(5) == "public-outage") {
+                string mirror = try Host.Read(project + "/" + registry + ".public-mirror", token);
+                if (!string.StartsWith(mirror, "/"))
+                    return Result<void,string>.Failure("package.unapproved_mirror");
+                arguments.Set(5, mirror);
+            }
+        }
         string configuration = try Host.Read(project + "/packages", token);
         string path = project + "/packages.lock";
         if (operation == "update") {
-            string index = location + "/index";
-            string releases = try Host.Read(index, token);
-            string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify",
-                project + "/" + registry + ".pem", "-signature", index + ".sig", index], token);
-            if (try Host.Read(index, token) != releases)
-                return Result<void,string>.Failure("package.index_changed");
-            if (!string.StartsWith(releases, "index-v1 " + registry + " "))
-                return Result<void,string>.Failure("package.wrong_registry");
+            string releases = try Catalog.Read(project, registry, location, token);
             var resolver = new Resolver(configuration, releases);
             string graph = try resolver.Resolve(registry, sdk, token);
             return Host.Write(path, graph, token);

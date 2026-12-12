@@ -1,0 +1,132 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Registry {
+    public static Result<void,string> Promote(Array<string> args, CancellationToken token) {
+        string admin = args.At(1);
+        string registry = args.At(2);
+        string source = args.At(3);
+        string primary = args.At(4);
+        string mirror = args.At(5);
+        string identity = args.At(6);
+        if (!Format.Identity(identity) || !Format.Safe(registry) || primary == mirror)
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string name = Format.Fields(identity, "@").At(0);
+        string owner = try Host.Read(admin + "/" + name + ".owner", token);
+        if (!Format.Safe(owner))
+            return Result<void,string>.Failure("registry.owner");
+        string release = try Catalog.Verified(source + "/release", admin + "/" + owner + ".pem", admin, token);
+        var lines = Format.Fields(release, "\n");
+        var row = Format.Fields(lines.At(0), " ");
+        if (lines.Count != 2 || lines.At(1) != "" || row.Count != 6 || row.At(0) != identity ||
+            row.At(1) != owner || !Format.Hash(row.At(2)) || !Format.Hash(row.At(3)))
+            return Result<void,string>.Failure("registry.unauthorized");
+        string inventory = try Inventory.Scan(source + "/src", token);
+        if (inventory != row.At(5))
+            return Result<void,string>.Failure("registry.source_inventory");
+        string pin = try Host.Digest(source + "/library.json", token);
+        if (pin != row.At(3) || try Host.Read(source + "/library.json", token) != Format.Descriptor(identity, row.At(5)))
+            return Result<void,string>.Failure("registry.descriptor");
+
+        string prior = try Host.Read(admin + "/head", token);
+        int sequence = 0;
+        string retained = "";
+        if (prior != "-") {
+            if (!Format.Hash(prior))
+                return Result<void,string>.Failure("registry.invalid_head");
+            string current = try Catalog.Verified(primary + "/indexes/" + prior, admin + "/" + registry + ".pem", admin, token);
+            if (try Host.Digest(admin + "/catalog.snapshot", token) != prior)
+                return Result<void,string>.Failure("registry.head_changed");
+            var rows = Format.Fields(current, "\n");
+            var header = Format.Fields(rows.At(0), " ");
+            if (header.Count != 4 || header.At(1) != registry)
+                return Result<void,string>.Failure("registry.identity");
+            sequence = try Storage.Number(header.At(2));
+            for (int index = 1; index < rows.Count - 1; index = index + 1) {
+                string item = rows.At(index);
+                if (string.StartsWith(item, identity + " ")) {
+                    if (item != lines.At(0))
+                        return Result<void,string>.Failure("registry.version_replacement");
+                } else {
+                    retained = retained + item + "\n";
+                }
+            }
+        }
+
+        string mode = args.At(7);
+        if (mode == "publish" || mode == "stage") {
+            var withdrawn = Host.Read(admin + "/" + identity + ".withdrawn", token);
+            if (withdrawn.IsSuccess)
+                return Result<void,string>.Failure("registry.withdrawn");
+            retained = retained + release;
+        } else if (mode == "withdraw") {
+            try Host.Write(admin + "/" + identity + ".withdrawn", pin, token);
+        } else {
+            return Result<void,string>.Failure("registry.invalid_mode");
+        }
+
+        try Replicate(primary, source, row, release, token);
+        try Replicate(mirror, source, row, release, token);
+        int now = try Catalog.Clock(token);
+        string catalog = "index-v1 " + registry + " " + string.FromInt(sequence + 1) + " " +
+            string.FromInt(now + 3600) + "\n" + retained;
+        string staged = admin + "/candidate";
+        try Host.Write(staged, catalog, token);
+        string pointer = try Host.Digest(staged, token);
+        string signature = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", admin + "/signing.key",
+            "-out", staged + ".sig", staged], token);
+        var signedBytes = try File.ReadBytes(staged + ".sig", 4096, token);
+        try Stage(primary, pointer, catalog, signedBytes, admin, registry, token);
+        try Stage(mirror, pointer, catalog, signedBytes, admin, registry, token);
+        if (mode == "stage")
+            return Result<void,string>.Success();
+        try Host.Write(admin + "/head", pointer, token);
+        try Host.Write(mirror + "/current", pointer, token);
+        return Host.Write(primary + "/current", pointer, token);
+    }
+
+    private static Result<void,string> Stage(string origin, string digest, string index, ByteBuffer signature,
+        string admin, string registry, CancellationToken token) {
+        string path = origin + "/indexes/" + digest;
+        try Host.Write(path, index, token);
+        try File.WriteBytesAtomic(path + ".sig", signature, 4096, token);
+        string verified = try Catalog.Verified(path, admin + "/" + registry + ".pem", admin, token);
+        if (verified != index)
+            return Result<void,string>.Failure("registry.index_copy");
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Replicate(string origin, string source, List<string> row,
+        string release, CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-p", origin + "/indexes", origin + "/blobs",
+            origin + "/manifests"], token);
+        string manifest = origin + "/manifests/" + row.At(0);
+        var existing = Host.Read(manifest, token);
+        if (existing.IsSuccess && existing.Value != release)
+            return Result<void,string>.Failure("registry.version_replacement");
+        var files = Format.Fields(row.At(5), ",");
+        if (files.Count > 128)
+            return Result<void,string>.Failure("registry.file_count");
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Format.Fields(files.At(index), ":");
+            string path = source + "/src/" + file.At(0);
+            var bytes = try File.ReadBytes(path, 1048576, token);
+            if (file.At(1) != string.FromInt(bytes.Length) || try Host.Digest(path, token) != file.At(2))
+                return Result<void,string>.Failure("registry.input_changed");
+            string destination = origin + "/blobs/" + file.At(2);
+            try File.WriteBytesAtomic(destination, bytes, 1048576, token);
+            if (try Host.Digest(destination, token) != file.At(2))
+                return Result<void,string>.Failure("registry.blob_copy");
+        }
+        if (existing.IsFailure) {
+            string candidate = origin + "/.manifest-candidate";
+            try Host.Write(candidate, release, token);
+            string linked = try Host.Execute("ln", ["-T", candidate, manifest], token);
+            string discarded = try Host.Execute("unlink", [candidate], token);
+        }
+        if (try Host.Read(manifest, token) != release)
+            return Result<void,string>.Failure("registry.manifest_copy");
+        return Result<void,string>.Success();
+    }
+}

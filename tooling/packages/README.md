@@ -35,7 +35,8 @@ and LLVM 22.1.2. No stable release was available.
 
 ## Running the experiment
 
-Set PACKAGE_SDK to that installed prefix, PACKAGE_LINK_SDK and PACKAGE_LINK_SHA256
+Set PACKAGE_REHEARSAL to a fresh absolute directory outside the checkout for
+the disposable registry test (the workflow creates it). Set PACKAGE_SDK to that installed prefix, PACKAGE_LINK_SDK and PACKAGE_LINK_SHA256
 to the target link SDK and reviewed manifest digest, PACKAGE_LLC to LLVM llc
 and PACKAGE_OUTPUT to an absolute executable destination. Run the pinned DockPipe
 0.6.33 with DOCKPIPE_BIN absolute and --workflow-file workflows/packages/config.yml.
@@ -51,8 +52,10 @@ with the following arguments.
   PROJECT/packages begins with `REGISTRY SDK_SHA256 ROOTS` then one
   `NAME OWNER` per line. Each name binds to this one registry. No search or
   cross-registry fallback occurs. PROJECT/REGISTRY.pem is the pinned verification
-  key. ORIGIN/index starts with `index-v1 REGISTRY SEQUENCE EXPIRY` then concatenated
-  release lines. index.sig signs the exact bytes (OpenSSL dgst -sha256).
+  key. ORIGIN/current contains the SHA-256 of the active index without LF.
+  Initialize PROJECT/REGISTRY.floor with 0 on first trusted bootstrap.
+  ORIGIN/indexes/SHA256 starts with `index-v1 REGISTRY SEQUENCE EXPIRY` then concatenated
+  release lines. The adjacent .sig signs the exact bytes (OpenSSL dgst -sha256).
   A row contains identity, owner, SDK pin, descriptor pin, edges and ordered
   comma-separated path:size:sha256 triples. Use single spaces and LF.
 * `verify PROJECT REGISTRY SDK_MANIFEST ROOT` reconstructs the graph from the lock,
@@ -102,3 +105,66 @@ timeout interrupted a cold install and retry downloaded six remaining blobs.
 An active lease prevented eviction. A 512-byte budget, missing offline blob and
 corrupt restore failed. These are local observations for #221, #73 and PNP #23,
 not timing guarantees or proof of cooperative cancellation on both targets.
+
+## Registry ownership and recovery
+
+Use workflows/packages.publish/config.yml only with a disposable PACKAGE_REHEARSAL
+directory. Set PACKAGE_OUTPUT, PACKAGE_REGISTRY and PACKAGE_IDENTITY. The workflow
+takes a writer lease. PACKAGE_MODE defaults to stage. Publish and withdraw are
+explicit lowercase modes. The same layout can be exercised with the PipeLang
+rehearse command in workflows/packages/config.yml.
+
+1. The SDK owner runs pack under source/ and signs source/release to release.sig
+   using OpenSSL dgst -sha256 and their own key. The operator keeps admin/
+   outside both origins. Bootstrap admin/head with a single dash. Supply
+   NAME.owner (publisher identifier without LF), OWNER.pem, signing.key and
+   REGISTRY.pem. Use distinct key pairs. Registry operators independently
+   approve these bindings. Never ship the admin directory or fixture keys.
+2. Under the lease, verify the authorized publisher, inventory and immutable
+   version. Copy identical files to primary and mirror, check both copies and
+   verify the signed catalog on each. Each index embeds exact manifest rows.
+   The one-hour index expires independently of the immutable objects. Stage
+   leaves current alone. Publish advances admin/head and then the two pointers.
+   Pointer changes are atomic individually. Retry under the lease after a partial
+   failure. Identical publication may renew the sequence and expiration.
+3. Update records the largest verified sequence and index hash in REGISTRY.floor.
+   Protect this file against deletion or rollback. A fresh client needs a trusted
+   minimum from the operator for historical rollback protection. Withdraw removes
+   the row from discovery and tombstones the identity while retaining the locked
+   objects. Use a new version for corrections. Handle compromise separately under
+   [SECURITY](../../SECURITY.md). For rotation, distribute the next key and
+   sequence floor through the trusted configuration channel. Verify the previous
+   head with its old key before cutting over, re-sign an identical verified head
+   under the new key on isolated replacement origins, then publish a new sequence.
+   Switch clients and origins together. There is no automatic root-key rollover.
+4. To recover, freeze writers and compare the approved mirror with admin/head.
+   Restore indexes, signatures, manifests and blobs to another static origin.
+   Verify update against the retained floor and perform a fresh locked install
+   before changing routing. Retain the original trust identity. Never reset the
+   floor to make recovery succeed.
+
+For public static HTTPS use public-https in place of ORIGIN. Configure the
+trusted PROJECT/REGISTRY.public-origin and .public-mirror base URLs without
+trailing slashes or LF and a .ca PEM bundle. Only mark wholly public namespaces
+this way. The curl transport disables user configuration, proxies, redirects
+and URL globbing. Only locked blob requests can fail over after a connection
+or DNS failure, a timeout without HTTP response, or HTTP 502/503/504.
+Authorization, TLS, digest and signature errors fail closed. For local rehearsals
+only, public-outage selects a preapproved absolute mirror directory. Private
+registries use mounted paths with separate caches and no public configuration.
+
+The Linux x64 rehearsal used two loopback TLS origins with disposable certificates.
+Stopping the primary forced eight verified mirror reads into a new cache.
+Local tests also covered a changed signed version, corrupted source and index,
+interrupted staging, two serialized promotions, rollback, withdrawal, a copied
+recovery tree and rejection of an old signature after changing the client key.
+
+The Terraform draft under registry/terraform separates private staging and
+release storage. The public hostname is opt-in. Before any provisioning, review
+DNS, TLS, scoped release identity, retention, rollback history, limits, billing
+alerts and recovery ownership with Jamie. Pin the independent public GitHub
+destination and test byte parity through the actual hosting adapters separately.
+No live R2 or GitHub Releases upload is implemented by the rehearsal. Transfer
+registry administration to pipelang-packages when available. PNP #19 and
+PipeServe #34 still own their full SDK consumer receipts. Keep the #14 pilot
+out of the PipeServe SDK dependency graph.

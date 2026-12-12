@@ -1,0 +1,55 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Catalog {
+    public static Result<string,string> Verified(string path, string key, string workspace, CancellationToken token) {
+        string copyPath = workspace + "/catalog.snapshot";
+        string data = try Host.Read(path, token);
+        try Host.Write(copyPath, data, token);
+        string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", key,
+            "-signature", path + ".sig", copyPath], token);
+        return Result<string,string>.Success(data);
+    }
+
+    public static Result<int,string> Clock(CancellationToken token) {
+        string stamp = try Host.Execute("date", ["+%s"], token);
+        return Storage.Number(Format.Fields(stamp, "\n").At(0));
+    }
+
+    public static Result<string,string> Read(string project, string registry, string origin, CancellationToken token) {
+        string trust = project + "/" + registry;
+        string current = origin + "/current";
+        if (origin == "public-https") {
+            current = project + "/remote.current";
+            try Transport.Fetch(trust, "current", current, false, token);
+        }
+        string pointer = try Host.Read(current, token);
+        if (!Format.Hash(pointer))
+            return Result<string,string>.Failure("package.invalid_pointer");
+        string path = origin + "/indexes/" + pointer;
+        if (origin == "public-https") {
+            path = project + "/remote.index";
+            try Transport.Fetch(trust, "indexes/" + pointer, path, false, token);
+            try Transport.Fetch(trust, "indexes/" + pointer + ".sig", path + ".sig", false, token);
+        }
+        string index = try Verified(path, trust + ".pem", project, token);
+        if (try Host.Digest(project + "/catalog.snapshot", token) != pointer)
+            return Result<string,string>.Failure("package.index_digest");
+        var header = Format.Fields(Format.Fields(index, "\n").At(0), " ");
+        if (header.Count != 4 || header.At(0) != "index-v1" || header.At(1) != registry)
+            return Result<string,string>.Failure("package.wrong_registry");
+        int sequence = try Storage.Number(header.At(2));
+        int expires = try Storage.Number(header.At(3));
+        int now = try Clock(token);
+        if (expires <= now || expires - now > 86400)
+            return Result<string,string>.Failure("package.expired");
+
+        string floor = try Host.Read(trust + ".floor", token);
+        var previous = Format.Fields(Format.Fields(floor, "\n").At(0), " ");
+        int minimum = try Storage.Number(previous.At(0));
+        if (sequence < minimum || (sequence == minimum && (previous.Count != 2 || previous.At(1) != pointer)))
+            return Result<string,string>.Failure("package.rollback");
+        try Host.Write(trust + ".floor", header.At(2) + " " + pointer + "\n", token);
+        return Result<string,string>.Success(index);
+    }
+}

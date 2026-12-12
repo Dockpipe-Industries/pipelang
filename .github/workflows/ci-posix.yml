@@ -168,6 +168,12 @@ jobs:
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+      - name: Exercise installed native dependencies and TLS on Linux
+        if: runner.os == 'Linux' && matrix.shard == 'libraries-runtime'
+        timeout-minutes: 23
+        run: |
+          sudo apt-get install --yes --no-install-recommends llvm jq
+          "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
       - name: Verify editor requests against the installed SDK
         if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler'
         env:

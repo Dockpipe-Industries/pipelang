@@ -155,7 +155,7 @@ unit stage-native-cmake-package /bin/bash "$assets/scripts/stage-native-cmake-pa
 unit native-standalone-file-input /bin/bash "$assets/scripts/verify-standalone-file-input.sh" \
     "$build" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/standalone-file-input" \
     "$proof/cmake-sdk/$(<"$proof/cmake-sdk/bin-directory")/pipelang"
-if [[ "$(uname -m)" == x86_64 ]]; then
+if [[ "$(uname -s)" == Linux ]]; then
     unit stage-binding-source-sdk /usr/bin/cmake --install "$build" --prefix "$proof/cmake-sdk" \
         --component PipeLangSourceLibraries
     unit native-installed-binding /bin/bash "$assets/scripts/verify-installed-binding.sh" \

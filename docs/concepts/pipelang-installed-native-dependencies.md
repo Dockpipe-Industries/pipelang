@@ -1,6 +1,6 @@
 # Installed native dependencies
 
-On Linux x64, an ordinary direct-native executable can call a pinned static
+On Linux x64 and ARM64, an ordinary direct-native executable can call a pinned static
 native provider with `Native.Call`. Import the installed `PipeLang.Native` source
 library through a checksum-pinned source library reference. The signature is
 `Native.Call(string operation, NativePacket request, int maximumBytes, CancellationToken token)`
@@ -92,7 +92,7 @@ continues to support its distinct `extern C` grammar and resource scopes.
 
 ## Qualification
 
-The Linux x64 native debug workflow's `native-installed-binding` unit builds a
+The Linux x64 and ARM64 native debug workflow's `native-installed-binding` unit builds a
 fixture provider against the installed ABI header, then builds and runs
 source-only executables using the installed CLI. It checks binary and scalar
 round trips, reply ownership, typed failure, malformed lengths, foreign-thread

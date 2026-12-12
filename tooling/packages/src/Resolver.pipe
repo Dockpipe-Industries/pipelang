@@ -6,6 +6,7 @@ public Class Resolver {
     private List<string> project;
     private string active = "\n";
     private string selected = "\n";
+    private string names = "\n";
     private string sdk;
 
     public Resolver(string configuration, string releases) {
@@ -40,6 +41,11 @@ public Class Resolver {
                 continue;
             if (string.Utf8IndexOf(selected, "\n" + name + "@", 0) >= 0)
                 return Result<void,string>.Failure("package.conflict " + name);
+
+            string folded = Format.Fold(name);
+            if (string.Utf8IndexOf(names, "\n" + folded + "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.duplicate_library " + name);
+            names = names + folded + "\n";
 
             string owner = try Unique(project, name + " ");
             string row = try Unique(catalog, identity + " ");

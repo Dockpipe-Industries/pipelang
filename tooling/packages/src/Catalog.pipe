@@ -2,15 +2,6 @@
 module Packages;
 
 public Class Catalog {
-    public static Result<string,string> Verified(string path, string key, string workspace, CancellationToken token) {
-        string copyPath = workspace + "/catalog.snapshot";
-        string data = try Host.Read(path, token);
-        try Host.Write(copyPath, data, token);
-        string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", key,
-            "-signature", path + ".sig", copyPath], token);
-        return Result<string,string>.Success(data);
-    }
-
     public static Result<int,string> Clock(CancellationToken token) {
         string stamp = try Host.Execute("date", ["+%s"], token);
         return Storage.Number(Format.Fields(stamp, "\n").At(0));
@@ -32,7 +23,7 @@ public Class Catalog {
             try Transport.Fetch(trust, "indexes/" + pointer, path, false, token);
             try Transport.Fetch(trust, "indexes/" + pointer + ".sig", path + ".sig", false, token);
         }
-        string index = try Verified(path, trust + ".pem", project, token);
+        string index = try Host.Verified(path, trust + ".pem", project, token);
         if (try Host.Digest(project + "/catalog.snapshot", token) != pointer)
             return Result<string,string>.Failure("package.index_digest");
         var header = Format.Fields(Format.Fields(index, "\n").At(0), " ");

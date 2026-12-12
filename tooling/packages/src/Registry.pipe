@@ -16,7 +16,7 @@ public Class Registry {
         string owner = try Host.Read(admin + "/" + name + ".owner", token);
         if (!Format.Safe(owner))
             return Result<void,string>.Failure("registry.owner");
-        string release = try Catalog.Verified(source + "/release", admin + "/" + owner + ".pem", admin, token);
+        string release = try Host.Verified(source + "/release", admin + "/" + owner + ".pem", admin, token);
         var lines = Format.Fields(release, "\n");
         var row = Format.Fields(lines.At(0), " ");
         if (lines.Count != 2 || lines.At(1) != "" || row.Count != 6 || row.At(0) != identity ||
@@ -35,7 +35,7 @@ public Class Registry {
         if (prior != "-") {
             if (!Format.Hash(prior))
                 return Result<void,string>.Failure("registry.invalid_head");
-            string current = try Catalog.Verified(primary + "/indexes/" + prior, admin + "/" + registry + ".pem", admin, token);
+            string current = try Host.Verified(primary + "/indexes/" + prior, admin + "/" + registry + ".pem", admin, token);
             if (try Host.Digest(admin + "/catalog.snapshot", token) != prior)
                 return Result<void,string>.Failure("registry.head_changed");
             var rows = Format.Fields(current, "\n");
@@ -91,7 +91,7 @@ public Class Registry {
         string path = origin + "/indexes/" + digest;
         try Host.Write(path, index, token);
         try File.WriteBytesAtomic(path + ".sig", signature, 4096, token);
-        string verified = try Catalog.Verified(path, admin + "/" + registry + ".pem", admin, token);
+        string verified = try Host.Verified(path, admin + "/" + registry + ".pem", admin, token);
         if (verified != index)
             return Result<void,string>.Failure("registry.index_copy");
         return Result<void,string>.Success();

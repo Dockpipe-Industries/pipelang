@@ -1,0 +1,12 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public source Interface IProperty {
+    /// <summary>Return the stable, nonempty identity used to reproduce a failure.</summary>
+    pure string Id();
+
+    /// <summary>Check each input independently and deterministically. Honor the token,
+    /// return stable failure codes and messages, and propagate cancellation.
+    /// Exceptions propagate to the enclosing test boundary.</summary>
+    Result<void,TestFailure> Check(PropertyInput input, CancellationToken token);
+}

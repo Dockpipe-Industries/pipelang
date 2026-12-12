@@ -1,0 +1,32 @@
+module PipeLang.Testing.SelfTests;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+
+public Class ThresholdProperty : IProperty {
+    private bool corrected;
+
+    public ThresholdProperty(bool corrected) {
+        this.corrected = corrected;
+    }
+
+    public pure string Id() => "capacity.boundary";
+
+    /// <summary>Check both generated and shrunken inputs before exercising the boundary.</summary>
+    public Result<void,TestFailure> Check(PropertyInput input, CancellationToken token) {
+        int width = input.upper - input.lower;
+        if (input.shape == InputShape.Even) {
+            if (input.lower != input.upper || input.lower < 0 || input.upper > 30 || input.lower % 2 != 0)
+                throw Error("Invalid even input");
+            width = input.lower / 2;
+        } else if (input.lower < 0 || input.upper > 6 || width < 1) {
+            throw Error("Invalid interval");
+        }
+
+        if (!corrected && width == 1)
+            return Result<void,TestFailure>.Failure(TestFailure("capacity", "different failure"));
+        if (!corrected && width >= 3)
+            return Result<void,TestFailure>.Failure(TestFailure("capacity", "overflow"));
+
+        return Result<void,TestFailure>.Success();
+    }
+}

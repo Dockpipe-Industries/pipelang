@@ -26,6 +26,8 @@ if [ "${1:-}" != --inside ]; then
     if ! "$runner" job --output "$proof/job" --estate "$proof" --timeout 180 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_EDITOR_PROOF="$proof" PIPELANG_EDITOR_NODE="$node" \
+        PIPELANG_EDITOR_VSCE="${PIPELANG_EDITOR_VSCE:-}" PIPELANG_EDITOR_NVIM="${PIPELANG_EDITOR_NVIM:-}" \
+        PIPELANG_EDITOR_MANIFEST_SHA256="${PIPELANG_EDITOR_MANIFEST_SHA256:-}" \
         /bin/sh "$0" --inside; then
         for output in "$proof"/job.output "$proof"/units/*.output; do
             if [ -f "$output" ]; then
@@ -49,6 +51,11 @@ unit() {
 
 manifest="$sdk/share/pipelang-model/sdk-manifest.json"
 manifest_hash=$(sha256sum "$manifest")
+if [ -n "$PIPELANG_EDITOR_VSCE$PIPELANG_EDITOR_NVIM$PIPELANG_EDITOR_MANIFEST_SHA256" ]; then
+    : "${PIPELANG_EDITOR_MANIFEST_SHA256:?Pin the installed SDK manifest for candidate checks}"
+    test "${manifest_hash%% *}" = "$PIPELANG_EDITOR_MANIFEST_SHA256"
+    sha256sum "$manifest" "$sdk/bin/pipelang-modelc"
+fi
 unit 00-sdk "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "${manifest_hash%% *}"
 unit 01-node "$node" --version
 unit 02-extension "$node" "$editor/extension.test.js"
@@ -57,3 +64,16 @@ unit 04-language-client "$node" "$editor/language-client.test.js"
 unit 05-language-server "$node" "$editor/language-server.test.js"
 unit 06-installed-sdk /usr/bin/env PIPELANG_MODELC="$sdk/bin/pipelang-modelc" \
     PIPELANG_EDITOR_SDK="$sdk" "$node" "$editor/language-server.real.test.js"
+
+if [ -n "$PIPELANG_EDITOR_MANIFEST_SHA256" ]; then
+    test -f "${PIPELANG_EDITOR_VSCE:?Select the vsce entry script}"
+    test -x "${PIPELANG_EDITOR_NVIM:?Select the Neovim executable}"
+    scripts="$PWD/workflows/editor/assets/scripts"
+    unit 07-package /usr/bin/env PIPELANG_EDITOR_PROOF="$proof" PIPELANG_EDITOR_NODE="$node" \
+        PIPELANG_EDITOR_VSCE="$PIPELANG_EDITOR_VSCE" PIPELANG_EDITOR_SDK="$sdk" /bin/sh "$scripts/package.sh"
+    unit 08-neovim /usr/bin/env PIPELANG_EDITOR_PROOF="$proof" PIPELANG_EDITOR_NODE="$node" \
+        PIPELANG_MODELC="$sdk/bin/pipelang-modelc" \
+        XDG_STATE_HOME="$proof/state" XDG_CACHE_HOME="$proof/cache" \
+        "$PIPELANG_EDITOR_NVIM" --clean --headless -l "$scripts/neovim.lua"
+    (cd "$proof" && sha256sum -c candidate.sha256)
+fi

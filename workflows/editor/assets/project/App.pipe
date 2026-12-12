@@ -1,0 +1,6 @@
+module Example;
+import Shared;
+
+public model Class App {
+    public int Run() => Utility.Read();
+}

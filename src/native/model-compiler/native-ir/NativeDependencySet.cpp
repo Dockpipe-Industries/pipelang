@@ -122,7 +122,8 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     : target_(target), digest_(std::move(digest))
 {
     using namespace tools;
-    require(target.name == "linux-x64", "installed native dependencies require executable target linux-x64");
+    require(target.name == "linux-x64" || target.name == "linux-arm64",
+        "installed native dependencies require a Linux x64 or ARM64 executable target");
     require(manifest.is_absolute(), "--native-dependencies must be an absolute manifest path");
     regularFile(manifest);
     manifest_ = fs::canonical(manifest);

@@ -57,8 +57,8 @@ install(FILES cmake/VerifyProvider.cmake "${CMAKE_CURRENT_BINARY_DIR}/PipeLangTl
 
 option(PIPELANG_TLS_WITH_NATIVE_BINDING "Install the ordinary PipeLang native dependency archive" OFF)
 if(PIPELANG_TLS_WITH_NATIVE_BINDING)
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-        message(FATAL_ERROR "The TLS native binding requires Linux x64")
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+        message(FATAL_ERROR "The TLS native binding requires Linux x64 or ARM64")
     endif()
     if(NOT PIPELANG_TLS_WITH_BYTE_STREAMS)
         message(FATAL_ERROR "The TLS native binding requires the ByteStreams adapter")

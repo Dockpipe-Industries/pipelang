@@ -51,7 +51,7 @@ endforeach()
 string(CONFIGURE [=[
 {
   "abi": "pipelang.native-dependency.v1",
-  "target": "linux-x64",
+  "target": "@binding_target@",
   "nonblocking_operations": ["tls_abort"],
   "archives": [
     {

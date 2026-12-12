@@ -7,8 +7,27 @@ link_sdk=$2
 llc=$3
 cxx=$4
 proof=$5
-cli="$installed_sdk/$(<"$installed_sdk/bin-directory")/pipelang"
+bin_directory=bin
+if [[ -f "$installed_sdk/bin-directory" ]]; then
+    bin_directory=$(<"$installed_sdk/bin-directory")
+fi
+cli="$installed_sdk/$bin_directory/pipelang"
 assets=$(cd "$(dirname "$0")/../installed-binding" && pwd -P)
+
+# The ELF machine field encodes EM_AARCH64 or EM_X86_64 in little-endian order.
+case "$(uname -sm)" in
+    "Linux x86_64")
+        host_target=linux-x64
+        other_target=linux-arm64
+        other_machine='\267\000'
+        ;;
+    "Linux aarch64")
+        host_target=linux-arm64
+        other_target=linux-x64
+        other_machine='\076\000'
+        ;;
+    *) exit 2 ;;
+esac
 
 mkdir -p "$proof/consumer/src" "$proof/provider"
 cp "$assets/src/Entry.pipe" "$proof/consumer/src/"
@@ -53,7 +72,7 @@ MANIFEST
 }
 
 abi=pipelang.native-dependency.v1
-write_manifest "$abi" linux-x64 fixture
+write_manifest "$abi" "$host_target" fixture
 cp "$archive" "$proof/reference.a"
 cp "$manifest" "$proof/reference.json"
 source_lib="$installed_sdk/share/pipelang-model/libraries/native"
@@ -72,7 +91,7 @@ REFERENCES
 link_digest=$(<"$link_sdk/link-sdk.sha256")
 native_digest=$(digest "$manifest")
 base=(/usr/bin/env PATH=/no-compiler "$cli" build
-    --project-root "$proof/consumer" --project-entry Entry.pipe --source-libraries "$references" --profile release --target linux-x64
+    --project-root "$proof/consumer" --project-entry Entry.pipe --source-libraries "$references" --profile release --target "$host_target"
     --llc "$llc" --linker /usr/bin/ld --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
 dependency=(--native-dependencies "$manifest" --native-dependencies-sha256 "$native_digest")
 app="$proof/app"
@@ -123,7 +142,7 @@ expect_rejection wrong-provider 'missing native dependency export in libfixture_
 
 cp "$support_archive" "$proof/support-reference.a"
 /usr/bin/ar rcs "$support_archive" "$proof/fixture.o"
-write_manifest "$abi" linux-x64 fixture
+write_manifest "$abi" "$host_target" fixture
 expect_rejection undeclared-provider 'undeclared native dependency export in libfixture_support.a:' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 mv "$proof/support-reference.a" "$support_archive"
@@ -131,13 +150,13 @@ mv "$proof/support-reference.a" "$support_archive"
 cp "$proof/reference.json" "$manifest"
 expect_rejection manifest-drift 'native dependency manifest checksum mismatch' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$link_digest"
-write_manifest "$abi" linux-x64 other_operation
+write_manifest "$abi" "$host_target" other_operation
 expect_rejection missing-import 'missing installed native operation: fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
-write_manifest pipelang.native-dependency.v2 linux-x64 fixture
+write_manifest pipelang.native-dependency.v2 "$host_target" fixture
 expect_rejection bad-signature 'native dependency ABI signature mismatch' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
-write_manifest "$abi" linux-arm64 fixture
+write_manifest "$abi" "$other_target" fixture
 expect_rejection bad-target 'native dependency manifest target mismatch' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 cp "$proof/reference.json" "$manifest"
@@ -146,18 +165,18 @@ expect_rejection archive-drift 'native dependency archive checksum mismatch' "${
 
 # Retain a valid archive index and change only the member machine identity.
 cp "$proof/fixture.o" "$proof/wrong-target.o"
-printf '\267\000' | dd of="$proof/wrong-target.o" bs=1 seek=18 conv=notrunc status=none
+printf '%b' "$other_machine" | dd of="$proof/wrong-target.o" bs=1 seek=18 conv=notrunc status=none
 rm "$archive"
 /usr/bin/ar rcs "$archive" "$proof/wrong-target.o"
-write_manifest "$abi" linux-x64 fixture
-expect_rejection wrong-object 'contains an object that does not match linux-x64' \
+write_manifest "$abi" "$host_target" fixture
+expect_rejection wrong-object "contains an object that does not match $host_target" \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 
 # A same-name C function without its ABI signature is insufficient.
 /usr/bin/objcopy --strip-symbol=pipelang_dependency_signature_v1_fixture "$proof/fixture.o" "$proof/no-signature.o"
 rm "$archive"
 /usr/bin/ar rcs "$archive" "$proof/no-signature.o"
-write_manifest "$abi" linux-x64 fixture
+write_manifest "$abi" "$host_target" fixture
 expect_rejection missing-signature 'pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 
@@ -172,7 +191,7 @@ sed 's/v1_##operation = 1/v1_##operation = 2/' "$installed_sdk/include/pipelang/
     -c "$assets/Fixture.cpp" -o "$proof/wrong-marker.o"
 rm "$archive"
 /usr/bin/ar rcs "$archive" "$proof/wrong-marker.o"
-write_manifest "$abi" linux-x64 fixture
+write_manifest "$abi" "$host_target" fixture
 expect_rejection wrong-marker 'invalid linked native dependency ABI marker: pipelang_dependency_signature_v1_fixture' \
     --native-dependencies "$manifest" --native-dependencies-sha256 "$(digest "$manifest")"
 mv "$proof/support-reference.a" "$support_archive"

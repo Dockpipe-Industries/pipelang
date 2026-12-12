@@ -18,6 +18,6 @@ mkdir -p "$HOME" "$proof/profile/User"
 "$PIPELANG_EDITOR_CODE" --user-data-dir="$proof/profile" --extensions-dir="$proof/extensions" \
     --disable-extensions --disable-workspace-trust --disable-gpu --skip-welcome --skip-release-notes \
     --extensionDevelopmentPath="$proof/extension" \
-    --extensionTestsPath="$PWD/workflows/editor/assets/scripts/vscode.js" "$proof/project"
+    --extensionTestsPath="$proof/editor/extension-host.test.js" "$proof/project"
 test -s "$proof/vscode-result.json"
 cat "$proof/vscode-result.json"

@@ -1,14 +1,43 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const childProcess = require("child_process");
-const path = require("path");
-const { MessageReader, FrameTooLargeError, OutputQueueFullError, MAX_FRAME_BYTES, writeMessage } = require("./protocol");
+import type { CancellationToken, Disposable } from "vscode";
+import type { Settings } from "./analysis";
+import type { Notification, Results, RequestId } from "./messages";
+import childProcess = require("child_process");
+import path = require("path");
+import { MessageReader, FrameTooLargeError, OutputQueueFullError, MAX_FRAME_BYTES, writeMessage } from "./protocol";
 
+interface Pending {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timer: NodeJS.Timeout;
+  cancellation?: Disposable;
+}
+
+export interface Exit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
+/** Own one stdio server and its bounded set of cancellable requests. */
 class LanguageClient {
-  constructor(settings, onNotification, onError, spawn = childProcess.spawn) {
+  private nextId: number;
+  readonly pending: Map<RequestId, Pending>;
+  private disposed: boolean;
+  private initialized = false;
+  private shutdownId?: number;
+  private shutdownTimer?: NodeJS.Timeout;
+  private readonly process: childProcess.ChildProcessWithoutNullStreams;
+  readonly closed: Promise<Exit>;
+  readonly ready: Promise<void>;
+
+  constructor(settings: Partial<Settings>,
+    onNotification: (...notification: Notification) => void,
+    private readonly onError: (error: Error, terminal?: boolean) => void,
+    spawn: (command: string, args: string[], options: childProcess.SpawnOptionsWithoutStdio) =>
+      childProcess.ChildProcessWithoutNullStreams = childProcess.spawn) {
     this.nextId = 0;
     this.pending = new Map();
     this.disposed = false;
-    this.onError = onError;
     this.process = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, windowsHide: true, shell: false,
       stdio: ["pipe", "pipe", "pipe"]
@@ -37,7 +66,7 @@ class LanguageClient {
           request.reject(Object.assign(new Error(message.error.message), { code: message.error.code }));
         else request.resolve(message.result);
       } else {
-        onNotification(message.method, message.params);
+        onNotification(...[message.method, message.params] as Notification);
       }
     }, (error) => this.fail(error));
     this.process.stdout.on("data", (data) => reader.push(data));
@@ -63,7 +92,8 @@ class LanguageClient {
     });
   }
 
-  notify(method, params) {
+  /** Return false when the notification could not be queued. */
+  notify(method: string, params: object) {
     if (this.disposed)
       return false;
 
@@ -72,7 +102,7 @@ class LanguageClient {
       return true;
     } catch (error) {
       if (!(error instanceof FrameTooLargeError || error instanceof OutputQueueFullError))
-        this.fail(error);
+        this.fail(error instanceof Error ? error : new Error(String(error)));
       return false;
     }
   }
@@ -81,12 +111,13 @@ class LanguageClient {
     return this.process.stdin.writableLength > MAX_FRAME_BYTES * 2;
   }
 
+  /** Wait for pending writes to drain or the server pipe to close. */
   async waitForWritable() {
     const stream = this.process.stdin;
     if (this.disposed || stream.destroyed || !stream.writableNeedDrain)
       return;
 
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       const finish = () => {
         stream.removeListener("drain", finish);
         stream.removeListener("close", finish);
@@ -97,7 +128,10 @@ class LanguageClient {
     });
   }
 
-  request(method, params, token) {
+  /** Resolve cancellation as null and reject server or transport failures. */
+  request<K extends keyof Results>(method: K,
+    params: object,
+    token?: CancellationToken): Promise<Results[K] | null> {
     if (this.disposed || token?.isCancellationRequested)
       return Promise.resolve(null);
     if (this.pending.size >= 64)
@@ -118,7 +152,10 @@ class LanguageClient {
       };
       const timer = setTimeout(finish, 65000);
       const cancellation = token?.onCancellationRequested(finish);
-      this.pending.set(id, { resolve, reject, timer, cancellation });
+      this.pending.set(id, {
+        resolve: (value) => resolve(value as Results[K] | null),
+        reject, timer, cancellation
+      });
       try {
         writeMessage(this.process.stdin, { jsonrpc: "2.0", id, method, params });
       } catch (error) {
@@ -130,7 +167,7 @@ class LanguageClient {
     });
   }
 
-  fail(error) {
+  private fail(error: Error) {
     if (this.disposed)
       return;
 
@@ -138,6 +175,7 @@ class LanguageClient {
     this.onError(error, true);
   }
 
+  /** Wait for normal shutdown, forcing termination after 1.5 seconds. */
   dispose(graceful = true) {
     if (this.disposed)
       return this.closed;
@@ -165,4 +203,4 @@ class LanguageClient {
   }
 }
 
-module.exports = { LanguageClient };
+export { LanguageClient };

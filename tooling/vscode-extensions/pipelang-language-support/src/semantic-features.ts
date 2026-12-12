@@ -1,40 +1,42 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const { pathToFileURL } = require("url");
-const navigation = require("./semantic-navigation");
-const { fileIdentity, MAX_DOCUMENT_BYTES, MAX_FRAME_BYTES } = require("./protocol");
+import type * as M from "./analysis";
+import type * as L from "vscode-languageserver-types";
+import { pathToFileURL } from "url";
+import navigation = require("./semantic-navigation");
+import { fileIdentity, MAX_DOCUMENT_BYTES, MAX_FRAME_BYTES } from "./protocol";
 
 const TOKEN_TYPES = ["variable", "parameter", "property", "method", "type"];
 const TOKEN_MODIFIERS = ["declaration"];
 
-function contains(range, point) {
-  const compare = (left, right) => left.line - right.line || left.character - right.character;
+function contains(range: L.Range, point: L.Position) {
+  const compare = (left: L.Position, right: L.Position) => left.line - right.line || left.character - right.character;
   return compare(range.start, point) <= 0 && compare(point, range.end) < 0;
 }
 
-function selected(result, fileName, point) {
+function selected(result: M.Analysis, fileName: string, point: L.Position) {
   return result.symbols.filter((symbol) => symbol.range.file === fileName && contains(symbol.range, point));
 }
 
-function localBinding(result, fileName, point) {
+function localBinding(result: M.Analysis, fileName: string, point: L.Position) {
   return selected(result, fileName, point).find((symbol) => ["local", "parameter"].includes(symbol.kind) && symbol.definition);
 }
 
-function bindingOccurrences(result, binding) {
+function bindingOccurrences(result: M.Analysis, binding: M.CheckedSymbol) {
   return result.symbols.filter((symbol) => ["local", "parameter"].includes(symbol.kind)
-    && symbol.definition?.file === binding.definition.file
-    && symbol.definition?.start.line === binding.definition.start.line
-    && symbol.definition?.start.character === binding.definition.start.character);
+    && symbol.definition?.file === binding.definition!.file
+    && symbol.definition?.start.line === binding.definition!.start.line
+    && symbol.definition?.start.character === binding.definition!.start.character);
 }
 
-function location(symbol) {
+function location(symbol: M.Located) {
   return { uri: pathToFileURL(symbol.range.file).toString(), range: { start: symbol.range.start, end: symbol.range.end } };
 }
 
-function uniqueLocations(symbols) {
+function uniqueLocations(symbols: M.Located[]) {
   return [...new Map(symbols.map((symbol) => [JSON.stringify(location(symbol)), location(symbol)])).values()];
 }
 
-function canRenameMethod(result, method) {
+function canRenameMethod(result: M.Analysis, method?: M.Method | null): method is M.Method {
   if (!method?.rename_safe || result.documentationReferencesComplete === false ||
     result.uncheckedCallerModules?.has(method.module) ||
     !navigation.methodAliases(result, method).every((item) => item.rename_safe))
@@ -44,7 +46,10 @@ function canRenameMethod(result, method) {
     target.file === method.range.file && contains(method.range, target.start));
 }
 
-function references(result, fileName, point, includeDeclaration) {
+function references(result: M.Analysis,
+  fileName: string,
+  point: L.Position,
+  includeDeclaration: boolean) {
   const binding = localBinding(result, fileName, point);
   if (!binding) {
     const method = navigation.methodAt(result, fileName, point);
@@ -52,7 +57,7 @@ function references(result, fileName, point, includeDeclaration) {
       return [];
 
     const aliases = navigation.methodAliases(result, method).map((item) => item.id);
-    const occurrences = (result.calls || []).filter((call) => aliases.includes(call.definition?.id) || call.targets?.some((id) => aliases.includes(id)));
+    const occurrences: M.Located[] = (result.calls || []).filter((call) => (call.definition && aliases.includes(call.definition.id)) || call.targets?.some((id) => aliases.includes(id)));
     if (includeDeclaration)
       occurrences.push({ range: method.range });
     return uniqueLocations(occurrences);
@@ -61,7 +66,7 @@ function references(result, fileName, point, includeDeclaration) {
   return uniqueLocations(bindingOccurrences(result, binding).filter((symbol) => includeDeclaration || !symbol.isDeclaration));
 }
 
-function prepareRename(result, fileName, point) {
+function prepareRename(result: M.Analysis, fileName: string, point: L.Position) {
   const binding = localBinding(result, fileName, point);
   if (binding)
     return { range: { start: binding.range.start, end: binding.range.end }, placeholder: binding.name };
@@ -77,7 +82,11 @@ function prepareRename(result, fileName, point) {
   return { range: { start: range.start, end: range.end }, placeholder: method.name };
 }
 
-function rename(result, fileName, point, newName, documents) {
+function rename(result: M.Analysis,
+  fileName: string,
+  point: L.Position,
+  newName: string,
+  documents: ReadonlyMap<string, L.VersionedTextDocumentIdentifier>) {
   // This validates an identifier transport value; only compiler-provided binding
   // identities decide which authored tokens are edited.
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName))
@@ -87,7 +96,7 @@ function rename(result, fileName, point, newName, documents) {
   const method = binding ? null : navigation.methodAt(result, fileName, point);
   if (!binding && !canRenameMethod(result, method))
     return null;
-  const originalName = binding?.name || method.name;
+  const originalName = binding?.name || method!.name;
 
   // Refuse potential capture. The compiler can later expose a dedicated rename
   // admission query for less conservative capture analysis.
@@ -96,11 +105,11 @@ function rename(result, fileName, point, newName, documents) {
     throw new Error("Rename would conflict with an existing compiler-resolved symbol");
 
   const edits = references(result, fileName, point, true);
-  const grouped = new Map();
+  const grouped = new Map<string, L.TextEdit[]>();
   for (const edit of edits) {
     if (!grouped.has(edit.uri))
       grouped.set(edit.uri, []);
-    grouped.get(edit.uri).push({ range: edit.range, newText: newName });
+    grouped.get(edit.uri)!.push({ range: edit.range, newText: newName });
   }
   const versions = new Map([...documents.values()].map((document) => [fileIdentity(document.uri), document.version]));
   return { documentChanges: [...grouped].map(([uri, changes]) => ({
@@ -108,16 +117,17 @@ function rename(result, fileName, point, newName, documents) {
   })) };
 }
 
-function declarations(result) {
+function declarations(result: M.Analysis) {
   return [...result.symbols.filter((symbol) => symbol.isDeclaration),
     ...(result.types || []).map((type) => ({ ...type, isDeclaration: true }))];
 }
 
-function symbolKind(kind) {
-  return { method: 6, field: 8, Class: 5, Record: 23, Enum: 10, Interface: 11 }[kind] || 13;
+function symbolKind(kind: string): L.SymbolKind {
+  const kinds: Record<string, L.SymbolKind> = { method: 6, field: 8, Class: 5, Record: 23, Enum: 10, Interface: 11 };
+  return kinds[kind] || 13;
 }
 
-function documentSymbols(result, fileName) {
+function documentSymbols(result: M.Analysis, fileName: string) {
   const declared = declarations(result).filter((symbol) => symbol.range.file === fileName);
   return [...new Map(declared.map((symbol) => [JSON.stringify([symbol.name, symbol.range]), {
     name: symbol.name, detail: symbol.type,
@@ -127,7 +137,7 @@ function documentSymbols(result, fileName) {
   }])).values()];
 }
 
-function semanticTokens(result, fileName) {
+function semanticTokens(result: M.Analysis, fileName: string) {
   const ordered = result.symbols.filter((symbol) => symbol.range.file === fileName && symbol.range.start.line === symbol.range.end.line)
     .sort((left, right) => left.range.start.line - right.range.start.line || left.range.start.character - right.range.start.character);
   const data = [];
@@ -153,8 +163,8 @@ function semanticTokens(result, fileName) {
   return { data };
 }
 
-function inlayHints(result, fileName, requestedRange) {
-  const inferred = new Map();
+function inlayHints(result: M.Analysis, fileName: string, requestedRange?: L.Range) {
+  const inferred = new Map<string, { position: L.Position; types: Set<string> }>();
   for (const symbol of result.symbols) {
     if (symbol.kind !== "inferred-type" || symbol.range.file !== fileName)
       continue;
@@ -166,14 +176,14 @@ function inlayHints(result, fileName, requestedRange) {
       continue;
 
     const key = JSON.stringify(position);
-    const hint = inferred.get(key) || { position, types: new Set() };
+    const hint = inferred.get(key) || { position, types: new Set<string>() };
     hint.types.add(symbol.type);
     inferred.set(key, hint);
   }
 
-  const hints = [...inferred.values()].map((hint) => ({ position: hint.position,
+  const hints: { position: L.Position; label: string; kind: number; paddingLeft?: boolean; paddingRight?: boolean }[] = [...inferred.values()].map((hint) => ({ position: hint.position,
     label: `: ${[...hint.types].join(" | ")}`, kind: 1, paddingLeft: true }));
-  const parameters = new Map();
+  const parameters = new Map<string, { position: L.Position; names: Set<string> }>();
   for (const call of result.calls || []) {
     if (call.range.file !== fileName)
       continue;
@@ -184,7 +194,7 @@ function inlayHints(result, fileName, requestedRange) {
         continue;
 
       const key = JSON.stringify(argument.start);
-      const hint = parameters.get(key) || { position: argument.start, names: new Set() };
+      const hint = parameters.get(key) || { position: argument.start, names: new Set<string>() };
       hint.names.add(name);
       parameters.set(key, hint);
     }
@@ -197,8 +207,8 @@ function inlayHints(result, fileName, requestedRange) {
     left.position.character - right.position.character || left.kind - right.kind);
 }
 
-function foldingRanges(result, fileName) {
-  const ranges = new Map();
+function foldingRanges(result: M.Analysis, fileName: string) {
+  const ranges = new Map<string, L.FoldingRange>();
   for (const symbol of result.symbols) {
     if (!symbol.isDeclaration || symbol.kind !== "method" || symbol.range.file !== fileName || !symbol.scope)
       continue;
@@ -211,9 +221,9 @@ function foldingRanges(result, fileName) {
   return [...ranges.values()];
 }
 
-function applyChanges(text, changes) {
+function applyChanges(text: string, changes: { text: string; range?: L.Range }[]) {
   let decodedUnits = 0;
-  function offset(position) {
+  function offset(position: L.Position) {
     if (!Number.isSafeInteger(position?.line) || position.line < 0 || !Number.isSafeInteger(position.character)
       || position.character < 0)
       throw new Error("Invalid incremental document position");
@@ -262,5 +272,5 @@ function applyChanges(text, changes) {
   return text;
 }
 
-module.exports = { TOKEN_TYPES, TOKEN_MODIFIERS, selected, references, prepareRename, rename, declarations, symbolKind, documentSymbols,
+export { TOKEN_TYPES, TOKEN_MODIFIERS, selected, references, prepareRename, rename, declarations, symbolKind, documentSymbols,
   semanticTokens, inlayHints, foldingRanges, applyChanges };

@@ -1,24 +1,26 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const { pathToFileURL } = require("url");
-const { documentationMarkdown, documentationText } = require("./api-documentation");
+import type * as M from "./analysis";
+import type * as L from "vscode-languageserver-types";
+import { pathToFileURL } from "url";
+import { documentationMarkdown, documentationText } from "./api-documentation";
 
-function compare(left, right) {
+function compare(left: L.Position, right: L.Position) {
   return left.line - right.line || left.character - right.character;
 }
 
-function contains(range, point) {
+function contains(range: L.Range, point: L.Position) {
   return range && compare(range.start, point) <= 0 && compare(point, range.end) <= 0;
 }
 
-function containsToken(range, point) {
+function containsToken(range: L.Range, point: L.Position) {
   return range && compare(range.start, point) <= 0 && compare(point, range.end) < 0;
 }
 
-function location(range) {
+function location(range: M.FileRange) {
   return { uri: pathToFileURL(range.file).toString(), range: { start: range.start, end: range.end } };
 }
 
-function methodAt(result, fileName, point) {
+function methodAt(result: M.Analysis, fileName: string, point: L.Position) {
   const call = result.calls?.find((item) => item.range.file === fileName && contains(item.range, point));
   const symbol = result.symbols.find((item) => item.range.file === fileName && contains(item.range, point) && item.callable);
   const identity = call?.definition?.id || symbol?.callable;
@@ -26,13 +28,13 @@ function methodAt(result, fileName, point) {
     || result.methods?.find((item) => item.range.file === fileName && contains(item.range, point));
 }
 
-function methodAliases(result, method) {
+function methodAliases(result: M.Analysis, method: M.Method) {
   return (result.methods || []).filter((candidate) => candidate.source_id && method.source_id
     ? candidate.source_id === method.source_id
     : candidate.range.file === method.range.file && compare(candidate.range.start, method.range.start) === 0);
 }
 
-function typeDefinition(result, fileName, point) {
+function typeDefinition(result: M.Analysis, fileName: string, point: L.Position) {
   const symbol = result.symbols.find((item) => item.range.file === fileName && contains(item.range, point));
   if (symbol?.typeDefinition)
     return location(symbol.typeDefinition);
@@ -41,27 +43,27 @@ function typeDefinition(result, fileName, point) {
   return type ? location(type.range) : null;
 }
 
-function implementation(result, fileName, point) {
+function implementation(result: M.Analysis, fileName: string, point: L.Position) {
   const method = methodAt(result, fileName, point);
   return method ? (method.implementations || []).map((item) => location(item.range)) : [];
 }
 
-function documentationDefinition(result, fileName, point) {
+function documentationDefinition(result: M.Analysis, fileName: string, point: L.Position) {
   return result.documentationReferences?.find((item) =>
     item.range.file === fileName && containsToken(item.range, point))?.target;
 }
 
-function signatureLabel(signature, parameters) {
+function signatureLabel(signature: M.Signature, parameters: L.ParameterInformation[]) {
   const name = signature.qualified_name || signature.name;
   const declaration = `${name}(${parameters.map((item) => item.label).join(", ")})`;
   return signature.kind === "constructor" ? declaration : `${signature.return_type} ${declaration}`;
 }
 
-function signatureParameters(signature) {
+function signatureParameters(signature: M.Signature): L.ParameterInformation[] {
   return signature.parameters.map((parameter) => ({ label: `${parameter.type} ${parameter.name}` }));
 }
 
-function sameCheckedCall(left, right, label) {
+function sameCheckedCall(left: M.Call, right: M.Call, label: string) {
   if (left.callable === right.callable)
     return true;
 
@@ -72,7 +74,7 @@ function sameCheckedCall(left, right, label) {
     label === signatureLabel(right.signature, signatureParameters(right.signature));
 }
 
-function declarationLabel(declaration) {
+function declarationLabel(declaration: M.Declaration) {
   const { kind, owner, type } = declaration;
   if (kind === "method" || kind === "constructor") {
     const qualifiedName = kind === "constructor" ? owner : declaration.signature.split("(", 1)[0];
@@ -85,8 +87,8 @@ function declarationLabel(declaration) {
   return `(${kind}) ${type} ${declaration.signature}`;
 }
 
-function hover(result, fileName, point) {
-  const atPoint = (item) => item.range?.file === fileName && containsToken(item.range, point);
+function hover(result: M.Analysis, fileName: string, point: L.Position) {
+  const atPoint = (item: M.Located) => item.range?.file === fileName && containsToken(item.range, point);
   const calls = (result.calls || []).filter(atPoint);
   const methods = (result.methods || []).filter(atPoint);
   const symbols = result.symbols.filter((item) =>
@@ -98,7 +100,7 @@ function hover(result, fileName, point) {
 
   let range;
   let facts;
-  let documentation;
+  let documentation: M.Documentation | undefined;
   if (declaration && calls.length === 0) {
     range = declaration.range;
     facts = [declarationLabel(declaration)];
@@ -106,7 +108,7 @@ function hover(result, fileName, point) {
   } else if (callable.length) {
     range = callable[0].range;
     facts = callable.map((item) => {
-      const signature = item.signature || item;
+      const signature = "signature" in item ? item.signature : item;
       return `(${signature.kind || "method"}) ${signatureLabel(signature, signatureParameters(signature))}`;
     });
     documentation = callable[0].documentation;
@@ -137,10 +139,10 @@ function hover(result, fileName, point) {
   return { contents, range: { start: range.start, end: range.end } };
 }
 
-function signatureHelp(result, fileName, point) {
+function signatureHelp(result: M.Analysis, fileName: string, point: L.Position) {
   const calls = (result.calls || []).filter((item) => item.range.file === fileName
     && item.openParen && item.closeParen && compare(item.openParen, point) <= 0 && compare(point, item.closeParen) <= 0);
-  calls.sort((left, right) => compare(right.openParen, left.openParen));
+  calls.sort((left, right) => compare(right.openParen!, left.openParen!));
   const call = calls[0];
   if (!call?.signature)
     return null;
@@ -148,10 +150,10 @@ function signatureHelp(result, fileName, point) {
   const parameters = signatureParameters(call.signature);
   const label = signatureLabel(call.signature, parameters);
   // Closed generic bodies can project different overloads at one authored position.
-  if (calls.some((item) => compare(item.openParen, call.openParen) === 0 && !sameCheckedCall(call, item, label)))
+  if (calls.some((item) => compare(item.openParen!, call.openParen!) === 0 && !sameCheckedCall(call, item, label)))
     return null;
 
-  const signature = { label, parameters };
+  const signature: L.SignatureInformation = { label, parameters };
   if (call.documentation) {
     const body = documentationMarkdown(call.documentation, false);
     if (body)
@@ -171,7 +173,7 @@ function signatureHelp(result, fileName, point) {
   return { signatures: [signature], activeSignature: 0, activeParameter };
 }
 
-function hierarchyItem(method, result, analysisUri) {
+function hierarchyItem(method: M.Method, result: M.Analysis, analysisUri: string) {
   return { name: method.name, kind: method.constructor ? 9 : 6, detail: method.owner,
     uri: pathToFileURL(method.range.file).toString(),
     range: { start: method.extent?.start || method.range.start, end: method.extent?.end || method.range.end },
@@ -179,20 +181,27 @@ function hierarchyItem(method, result, analysisUri) {
     data: { id: method.id, ids: methodAliases(result, method).map((item) => item.id), analysisUri } };
 }
 
-function prepareCallHierarchy(result, fileName, point, analysisUri) {
+function prepareCallHierarchy(result: M.Analysis,
+  fileName: string,
+  point: L.Position,
+  analysisUri: string) {
   const method = methodAt(result, fileName, point);
   return method ? [hierarchyItem(method, result, analysisUri)] : [];
 }
 
-function callHierarchy(result, item, incoming, analysisUri) {
+function callHierarchy(result: M.Analysis,
+  item: { data?: { id?: string; ids?: string[] } },
+  incoming: boolean,
+  analysisUri: string) {
   const identities = item?.data?.ids || (item?.data?.id ? [item.data.id] : []);
   if (identities.length === 0)
     return [];
 
   const calls = (result.calls || []).filter((call) => incoming
-    ? call.targets?.some((id) => identities.includes(id)) || identities.includes(call.definition?.id)
+    ? call.targets?.some((id) => identities.includes(id)) || (call.definition && identities.includes(call.definition.id))
     : identities.includes(call.caller));
-  const grouped = new Map();
+  type Item = ReturnType<typeof hierarchyItem>;
+  const grouped = new Map<string, { from?: Item; to?: Item; fromRanges: L.Range[] }>();
   for (const call of calls) {
     const identities = incoming ? [call.caller] : [...new Set([...(call.targets || []), call.definition?.id].filter(Boolean))];
     for (const target of identities) {
@@ -201,7 +210,11 @@ function callHierarchy(result, item, incoming, analysisUri) {
         continue;
 
       const key = method.source_id || method.id;
-      const group = grouped.get(key) || { [incoming ? "from" : "to"]: hierarchyItem(method, result, analysisUri), fromRanges: [] };
+      let group = grouped.get(key);
+      if (!group) {
+        group = { fromRanges: [] };
+        group[incoming ? "from" : "to"] = hierarchyItem(method, result, analysisUri);
+      }
       const range = { start: call.range.start, end: call.range.end };
       if (!group.fromRanges.some((current) => JSON.stringify(current) === JSON.stringify(range)))
         group.fromRanges.push(range);
@@ -211,7 +224,7 @@ function callHierarchy(result, item, incoming, analysisUri) {
   return [...grouped.values()];
 }
 
-module.exports = {
+export {
   typeDefinition, implementation, documentationDefinition, hover, signatureHelp,
   prepareCallHierarchy, callHierarchy, methodAt, methodAliases
 };

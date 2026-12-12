@@ -7,9 +7,18 @@ help. In a trusted workspace, set `pipelang.modelCompilerPath` to the installed
 project and dependency sources. The server uses unsaved document text, cancels
 stale requests and respects the configured time and output limits.
 
-Run `npm test` in this directory for the extension and server tests. Use the
-[editor workflow](../../../workflows/editor/README.md) to verify editor requests
-with an installed SDK.
+## Development
+
+The extension, standalone server and tests live in `src/` and compile with
+strict TypeScript. From this directory, run `npm ci --ignore-scripts`, then
+`npm test`. Use `npm run compile` before launching an extension development
+host. The generated CommonJS files in this directory are ignored by Git.
+
+The [editor workflow](../../../workflows/editor/README.md) compiles a fresh
+copy in the proof directory and exercises the installed SDK. Its optional
+VSIX contains the runtime JavaScript and editor assets. The extension host
+loads `extension.js`. Other clients can run the extracted server with
+`node language-server.js --stdio`. Neither requires TypeScript at runtime.
 
 Dockpipe's workflow/package authoring extension is separately owned by Dockpipe.
 

@@ -1,11 +1,11 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
-const path = require("node:path");
-const { setTimeout: delay } = require("node:timers/promises");
-const vscode = require("vscode");
+import assert = require("node:assert/strict");
+import fs = require("node:fs/promises");
+import path = require("node:path");
+import { setTimeout as delay } from "node:timers/promises";
+import vscode = require("vscode");
 
-async function waitFor(description, predicate) {
+async function waitFor(description: string, predicate: () => boolean) {
   for (let attempt = 0; attempt < 200; ++attempt) {
     if (predicate())
       return;
@@ -14,10 +14,13 @@ async function waitFor(description, predicate) {
   assert.fail(`Timed out waiting for ${description}`);
 }
 
-async function run() {
+/** Exercise the extracted VSIX in a temporary VS Code extension host. */
+export async function run() {
   const proof = process.env.PIPELANG_EDITOR_PROOF;
+  assert(proof);
   const project = path.join(proof, "project");
   const extension = vscode.extensions.getExtension("dockpipe.pipelang-language-support");
+  assert(extension);
   assert.equal(extension.extensionPath, path.join(proof, "extension"));
   assert(vscode.workspace.isTrusted);
   await extension.activate();
@@ -29,7 +32,7 @@ async function run() {
   const diagnostics = () => vscode.languages.getDiagnostics(document.uri);
 
   async function checkDefinition() {
-    const locations = await vscode.commands.executeCommand(
+    const locations = await vscode.commands.executeCommand<vscode.Location[]>(
       "vscode.executeDefinitionProvider", document.uri, new vscode.Position(4, 33)
     );
     assert.equal(locations.length, 1);
@@ -37,7 +40,7 @@ async function run() {
     assert(locations[0].range.start.isEqual(new vscode.Position(3, 27)));
   }
 
-  async function replace(previous, replacement) {
+  async function replace(previous: string, replacement: string) {
     const start = document.lineAt(4).text.indexOf(previous);
     assert(start >= 0);
     const range = new vscode.Range(4, start, 4, start + previous.length);
@@ -52,14 +55,12 @@ async function run() {
   await waitFor("type error", () => diagnostics().some((item) =>
     item.range.start.line === 4 && item.severity === vscode.DiagnosticSeverity.Error));
   await replace('"wrong"', "Utility.Read()");
-  await waitFor("diagnostic clearance", () => diagnostics().length === 0);
   await checkDefinition();
+  await waitFor("diagnostic clearance", () => diagnostics().length === 0);
 
-  const candidate = require(path.join(extension.extensionPath, "extension.js"));
+  const candidate: typeof import("./extension") = require(path.join(extension.extensionPath, "extension.js"));
   const exits = await candidate.deactivate();
   assert.deepEqual(exits, [{ code: 0, signal: null }]);
   const result = { vscode: vscode.version, extension: extension.packageJSON.version, exits };
   await fs.writeFile(path.join(proof, "vscode-result.json"), JSON.stringify(result) + "\n");
 }
-
-module.exports = { run };

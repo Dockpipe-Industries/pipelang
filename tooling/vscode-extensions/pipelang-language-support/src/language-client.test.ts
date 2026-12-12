@@ -1,21 +1,22 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const assert = require("assert");
-const { EventEmitter } = require("events");
-const { PassThrough } = require("stream");
-const { LanguageClient } = require("./language-client");
-const { MAX_FRAME_BYTES, MessageReader, writeMessage } = require("./protocol");
+import assert = require("assert");
+import { EventEmitter } from "events";
+import { PassThrough } from "stream";
+import { LanguageClient } from "./language-client";
+import { MAX_FRAME_BYTES, MessageReader, writeMessage } from "./protocol";
 
 async function testUnresponsiveShutdown() {
-  const child = new EventEmitter();
-  child.stdout = new PassThrough();
+  const child = new EventEmitter() as import("child_process").ChildProcessWithoutNullStreams;
+  const output = new PassThrough();
+  child.stdout = output;
   child.stderr = new PassThrough();
   child.stdin = new PassThrough();
   child.kill = (signal) => child.emit("close", null, signal);
-  const methods = [];
+  const methods: (string | undefined)[] = [];
   const reader = new MessageReader((message) => {
     methods.push(message.method);
     if (message.method === "initialize")
-      writeMessage(child.stdout, { jsonrpc: "2.0", id: message.id, result: { capabilities: {} } });
+      writeMessage(output, { jsonrpc: "2.0", id: message.id, result: { capabilities: {} } });
   }, assert.fail);
   child.stdin.on("data", (data) => reader.push(data));
   const client = new LanguageClient({}, () => {}, assert.fail, () => child);
@@ -28,18 +29,18 @@ async function testUnresponsiveShutdown() {
 }
 
 async function testFailedStartup() {
-  const process = new EventEmitter();
+  const process = new EventEmitter() as import('child_process').ChildProcessWithoutNullStreams;
   process.stdout = new PassThrough();
   process.stderr = new PassThrough();
   process.stdin = new PassThrough();
-  process.kill = () => {};
+  process.kill = () => true;
   const client = new LanguageClient({}, () => {}, () => {}, () => process);
   process.emit("exit", 1);
   await assert.rejects(client.ready, /did not acknowledge initialization/);
 }
 
 (async () => {
-  const errors = [];
+  const errors: Error[] = [];
   const client = new LanguageClient({}, () => {}, (error) => errors.push(error));
   try {
     await testFailedStartup();
@@ -49,9 +50,9 @@ async function testFailedStartup() {
     assert.strictEqual(client.notify("textDocument/didOpen", { text: "x".repeat(MAX_FRAME_BYTES) }), false);
     assert.deepStrictEqual(await client.request("workspace/symbol", { query: "" }), []);
     assert.strictEqual(await client.request("textDocument/hover", { textDocument: { uri: "file:///missing.pipe" }, position: { line: 0, character: 0 } }), null);
-    let cancel;
-    const token = { isCancellationRequested: false, onCancellationRequested(callback) {
-      cancel = callback;
+    let cancel!: () => void;
+    const token = { isCancellationRequested: false, onCancellationRequested(callback: (event: unknown) => void) {
+      cancel = () => callback(undefined);
       return { dispose() {} };
     } };
     const pending = client.request("workspace/symbol", { query: "missing" }, token);

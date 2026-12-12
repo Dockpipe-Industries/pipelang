@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Admission {
+    public static Result<void,string> Generate(string directory, string identity, string publisher,
+        string sdk, string edges, CancellationToken token) {
+        if (!Format.Identity(identity) || !Format.Safe(publisher) || !Format.Hash(sdk))
+            return Result<void,string>.Failure("package.invalid_release");
+        string inventory = try Inventory.Scan(directory + "/src", token);
+        string descriptor = directory + "/library.json";
+        try Host.Write(descriptor, Format.Descriptor(identity, inventory), token);
+        string pin = try Host.Digest(descriptor, token);
+        string row = identity + " " + publisher + " " + sdk + " " + pin + " " + edges + " " + inventory;
+        return Host.Write(directory + "/release", row + "\n", token);
+    }
+
+    public static Result<void,string> Verify(string graph, string root, string destination, CancellationToken token) {
+        var rows = Format.Fields(graph, "\n");
+        string references = "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[";
+        for (int index = 1; index < rows.Count - 1; index = index + 1) {
+            var fields = Format.Fields(rows.At(index), " ");
+            string directory = root + "/" + fields.At(0);
+            string pin = try Host.Digest(directory + "/library.json", token);
+            if (pin != fields.At(3))
+                return Result<void,string>.Failure("package.descriptor " + fields.At(0));
+            string inventory = try Inventory.Scan(directory + "/src", token);
+            if (inventory != fields.At(5))
+                return Result<void,string>.Failure("package.inventory " + fields.At(0));
+            string descriptor = try Host.Read(directory + "/library.json", token);
+            if (descriptor != Format.Descriptor(fields.At(0), inventory))
+                return Result<void,string>.Failure("package.identity " + fields.At(0));
+            if (index > 1)
+                references = references + ",";
+            references = references + "{\"root\":\"" + Format.JsonPath(directory) +
+                "\",\"descriptor\":\"library.json\",\"sha256\":\"" + pin + "\"}";
+        }
+        return Host.Write(destination, references + "]}\n", token);
+    }
+}

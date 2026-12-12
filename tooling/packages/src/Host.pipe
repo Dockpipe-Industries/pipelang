@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+import PipeLang.Processes;
+
+public Class Host {
+    public static Result<string,string> Execute(string tool, Array<string> arguments, CancellationToken token) {
+        var result = Process.Run("/usr/bin/" + tool, arguments, "/", 10000, 65536, 4096, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<string,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 ||
+            result.cleanupError != 0 || result.stdoutTruncated)
+            return Result<string,string>.Failure("package.tool_failed " + tool);
+        return Result<string,string>.Success(result.stdout.DecodeUtf8());
+    }
+
+    public static Result<string,string> Digest(string path, CancellationToken token) {
+        string output = try Execute("sha256sum", ["--zero", "--", path], token);
+        return Result<string,string>.Success(string.Utf8Slice(output, 0, 64));
+    }
+
+    // The project is private to one writer. Verify the exact copy returned to the resolver.
+    public static Result<string,string> Verified(string path, string key, string workspace, CancellationToken token) {
+        string copyPath = workspace + "/catalog.snapshot";
+        string data = try Read(path, token);
+        try Write(copyPath, data, token);
+        string verified = try Execute("openssl", ["dgst", "-sha256", "-verify", key,
+            "-signature", path + ".sig", copyPath], token);
+        return Result<string,string>.Success(data);
+    }
+
+    public static Result<string,string> Read(string path, CancellationToken token) {
+        var bytes = try File.ReadBytes(path, 65536, token);
+        return Result<string,string>.Success(bytes.DecodeUtf8());
+    }
+
+    public static Result<void,string> Write(string path, string data, CancellationToken token) {
+        return File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(data), 65536, token);
+    }
+}

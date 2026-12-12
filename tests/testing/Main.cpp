@@ -5,6 +5,7 @@
 
 int main() {
     try {
+        using Properties = pipelang_testing::source::PipeLang::Testing::SelfTests::PropertyContracts;
         using Model = pipelang_testing::source::PipeLang::Testing::SelfTests::SelfTests;
         using Outcome = pipelang_testing::source::PipeLang::Testing::TestOutcome;
         using Phase = pipelang_testing::source::PipeLang::Testing::TestPhase;
@@ -34,6 +35,12 @@ int main() {
             throw std::runtime_error("structured primary and cleanup failure changed");
         pipelang::model::CancellationSource cancellation;
         cancellation.cancel();
+        Properties properties;
+        const auto generated = properties.Run({});
+        const auto stopped = properties.Run(cancellation.token());
+        if (!generated.is_success() || !generated.value() || !stopped.is_success() || !stopped.value())
+            throw std::runtime_error("property generation, shrinking, reproduction or cancellation failed");
+
         const auto cancelled = model.Run(cancellation.token());
         if (!cancelled.is_success() || cancelled.value().count() != 5)
             throw std::runtime_error("cancelled suite did not retain its case identities");

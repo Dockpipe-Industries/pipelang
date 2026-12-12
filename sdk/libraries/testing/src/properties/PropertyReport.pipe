@@ -1,0 +1,7 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Record PropertyReport {
+    public int evaluations;
+    public PropertyWitness? witness;
+}

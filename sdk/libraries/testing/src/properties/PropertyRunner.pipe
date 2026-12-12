@@ -1,0 +1,110 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Class PropertyRunner {
+    // Intervals are ordered by upper endpoint, then lower endpoint.
+    private pure PropertyInput Decode(InputShape shape, int rank) {
+        if (shape == InputShape.Even)
+            return PropertyInput(shape, rank * 2, rank * 2);
+
+        int upper = 1;
+        while (rank >= upper) {
+            rank = rank - upper;
+            upper = upper + 1;
+        }
+        return PropertyInput(shape, rank, upper);
+    }
+
+    private Result<void,TestFailure> Evaluate(IProperty property,
+        PropertyInput input,
+        CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,TestFailure>.Cancelled(TestFailure("property.cancelled", "Before check"));
+
+        Result<void,TestFailure> result = property.Check(input, token);
+        if (!result.IsCancelled && token.IsCancellationRequested)
+            return Result<void,TestFailure>.Cancelled(TestFailure("property.cancelled", "During check"));
+
+        return result;
+    }
+
+    // Ascending exhaustive search makes the first matching rank minimal even
+    // for non-monotone predicates. A different failure cannot replace it.
+    private Result<PropertyReport,TestFailure> Minimize(IProperty property,
+        PropertyPlan plan,
+        int index,
+        int rank,
+        TestFailure failure,
+        CancellationToken token) {
+        PropertyInput original = Decode(plan.shape, rank);
+        PropertyInput minimized = original;
+        int evaluations = index + 1;
+        int candidate = 0;
+        while (candidate < rank) {
+            PropertyInput input = Decode(plan.shape, candidate);
+            Result<void,TestFailure> result = Evaluate(property, input, token);
+            if (result.IsCancelled)
+                return Result<PropertyReport,TestFailure>.Cancelled(result.Error);
+
+            evaluations = evaluations + 1;
+            if (result.IsFailure && result.Error.code == failure.code && result.Error.message == failure.message) {
+                minimized = input;
+                break;
+            }
+            candidate = candidate + 1;
+        }
+
+        PropertyWitness witness = PropertyWitness(property.Id(), plan, index, original, minimized, failure);
+        return Result<PropertyReport,TestFailure>.Success(PropertyReport(evaluations, witness));
+    }
+
+    /// Run a bounded deterministic campaign. A counterexample is a successful
+    /// observation. Invalid plans fail and cancellation discards partial work.
+    public Result<PropertyReport,TestFailure> Run(IProperty property,
+        PropertyPlan plan,
+        CancellationToken token) {
+        if (property.Id() == "" || plan.version != 1 || plan.seed < 0 || plan.seed > 65535 ||
+            plan.cases < 1 || plan.cases > 32 ||
+            (plan.shape != InputShape.Even && plan.shape != InputShape.Interval))
+            return Result<PropertyReport,TestFailure>.Failure(TestFailure("property.invalid", "Invalid identity or plan"));
+
+        int size = 16;
+        if (plan.shape == InputShape.Interval)
+            size = 21;
+
+        int state = plan.seed;
+        int index = 0;
+        while (index < plan.cases) {
+            state = (state * 25173 + 13849) % 65536;
+            int rank = state % size;
+            Result<void,TestFailure> result = Evaluate(property, Decode(plan.shape, rank), token);
+            if (result.IsCancelled)
+                return Result<PropertyReport,TestFailure>.Cancelled(result.Error);
+            if (result.IsFailure)
+                return Minimize(property, plan, index, rank, result.Error, token);
+
+            index = index + 1;
+        }
+        return Result<PropertyReport,TestFailure>.Success(PropertyReport(index, null));
+    }
+
+    /// Regenerate the entire prefix and require the same original, minimum
+    /// and assertion. Reject stale or edited failure evidence.
+    public Result<void,TestFailure> Reproduce(IProperty property,
+        PropertyWitness expected,
+        CancellationToken token) {
+        if (property.Id() != expected.id)
+            return Result<void,TestFailure>.Failure(TestFailure("property.identity", "Different property"));
+
+        PropertyReport report = try Run(property, expected.plan, token);
+        if (!report.witness.HasValue)
+            return Result<void,TestFailure>.Failure(TestFailure("property.passed", "Failure disappeared"));
+
+        PropertyWitness actual = report.witness.Value;
+        if (actual.caseIndex != expected.caseIndex || actual.original != expected.original ||
+            actual.minimized != expected.minimized || actual.failure != expected.failure)
+            return Result<void,TestFailure>.Failure(TestFailure("property.changed", "Failure changed"));
+
+        return Result<void,TestFailure>.Success();
+    }
+}

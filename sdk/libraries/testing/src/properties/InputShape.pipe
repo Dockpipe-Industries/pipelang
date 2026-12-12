@@ -1,0 +1,4 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Enum InputShape { Even, Interval }

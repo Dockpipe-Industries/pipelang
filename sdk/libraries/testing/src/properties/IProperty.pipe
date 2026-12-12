@@ -1,0 +1,7 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public source Interface IProperty {
+    pure string Id();
+    Result<void,TestFailure> Check(PropertyInput input, CancellationToken token);
+}

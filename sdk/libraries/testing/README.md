@@ -136,3 +136,40 @@ native observation/fake-clock ports.
 External-effect adapters, property creation/shrinking, seeds, replay and schedule
 exploration remain separate follow-up contracts; this module does not claim those
 F31/C7 capabilities.
+
+## Seeded properties
+
+Import `PipeLang.Testing.Properties` alongside the base module. Implement
+`IProperty` with a stable nonempty ID and a deterministic, independent check
+that honors its method-scoped token. Return a stable TestFailure for an
+assertion. Give distinct defects distinct codes or messages. Exceptions
+propagate to the enclosing test boundary.
+
+Pass `PropertyPlan(1, 42, InputShape.Interval, 32)` to `PropertyRunner.Run`.
+Version 1 admits seeds 0–65535 and 1–32 draws with replacement. Before each
+draw advance state from the seed by `(25173 * state + 13849) % 65536`.
+Reduce modulo the domain size to select a zero-based rank. This small stream
+provides repeatability and makes no statistical or coverage guarantee.
+
+| Shape | Domain and ascending rank |
+| --- | --- |
+| Even | 16 even integers 0 through 30, stored in both endpoints |
+| Interval | 21 half-open integer ranges with 0 ≤ lower < upper ≤ 6, ordered by upper then lower |
+
+A successful report counts checks and holds an optional witness. No witness
+means the requested draws passed. On the first failure, search lower ranks
+from zero for the first identical code and message. This gives the smallest
+rank with that failure, even for discontinuous predicates. At most 20 extra
+checks are needed, for 52 total. Invalid plans fail before evaluation.
+Cancellation before or during a check aborts without a partial minimum.
+The host's ordinary work, memory and time limits still apply to each hook.
+
+Keep the typed witness as a regression input. `Reproduce` reruns the plan,
+checking the identity, zero-based case index, original and minimized values
+and failure. See `tests/testing/src/PropertyContracts.pipe` for literal
+witnesses. With seed 42 the faulty capacity check shrinks 22 to 6 and
+[0,4) to [0,3). The corrected control completes all 32 draws per shape.
+Run the installed consumer through the test workflow with
+`PIPELANG_NATIVE_TEST_SHARD=libraries-runtime` and
+`PIPELANG_NATIVE_FIXTURE_SELECTION=testing_library`.
+Coverage-guided corpus discovery is tracked separately in #101.

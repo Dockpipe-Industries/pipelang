@@ -75,6 +75,34 @@
     {
       "path": "async/TestSteps.pipe",
       "sha256": "6d2aca6c18acfb9650929a80f493cb937cb6d47081a9f50e6809ed41ea83c043"
+    },
+    {
+      "path": "properties/IProperty.pipe",
+      "sha256": "f80a7467e5dcdb03ed8e1a44f2e92bd0fd3811b1b19c91a4b97990d032f4ace8"
+    },
+    {
+      "path": "properties/InputShape.pipe",
+      "sha256": "8681fad6f15332da9f4b27af545219462af730397f9b81f417e3aad77f74d6c7"
+    },
+    {
+      "path": "properties/PropertyInput.pipe",
+      "sha256": "e71bfb5af185e8e98f4530bfeb9c268273ae5f8a1e58b2678ac4aa6a96a0691f"
+    },
+    {
+      "path": "properties/PropertyPlan.pipe",
+      "sha256": "aad128aaff2ce1542502f6b527fe9767bf0b6abc9736e54b8c8516ebba3d4509"
+    },
+    {
+      "path": "properties/PropertyReport.pipe",
+      "sha256": "f8de36a7c58e1cb858511d028d42c6b1ed891909cabbb88d55ea5fa20b753b87"
+    },
+    {
+      "path": "properties/PropertyRunner.pipe",
+      "sha256": "4864a6ca7178a8542b67843133233bdee1044e62e83dfb0d765da06537d7735f"
+    },
+    {
+      "path": "properties/PropertyWitness.pipe",
+      "sha256": "df330b6237bd7fee5eecd05475558f0ed3b0e9d0b75ae85020b4bd5e1a050520"
     }
   ]
 }

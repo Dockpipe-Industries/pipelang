@@ -11,6 +11,24 @@ mkdir "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
+# Check the installed compiler itself before assigning a platform label.
+verify_compiler() {
+    local platform=$1
+    local binary="$2/sdk/bin/pipelang-modelc"
+    if [[ "$platform" == windows-* ]]; then
+        binary+=.exe
+    fi
+    local format
+    format=$(LC_ALL=C file -b "$binary")
+    case "$platform:$format" in
+        linux-x64:ELF*64-bit*x86-64*|linux-arm64:ELF*64-bit*aarch64*) return ;;
+        macos-x64:Mach-O*64-bit*x86_64*|macos-arm64:Mach-O*64-bit*arm64*) return ;;
+        windows-x64:PE32+*x86-64*|windows-arm64:PE32+*Aarch64*|windows-arm64:PE32+*ARM64*) return ;;
+    esac
+    echo "Unexpected compiler for $platform: $format" >&2
+    return 1
+}
+
 stage() {
     local platform=$1
     local runner=$2
@@ -23,21 +41,27 @@ stage() {
     mkdir "$prefix"
     tar -xzf "$archive" -C "$prefix" -- sdk
     test -f "$prefix/sdk/share/pipelang-model/sdk-manifest.json"
+    verify_compiler "$platform" "$prefix"
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$prefix" -cf - sdk |
         gzip -n > "$output/$asset"
     local archive_digest manifest_digest
     archive_digest=$(sha256sum "$output/$asset" | cut -d' ' -f1)
     manifest_digest=$(sha256sum "$prefix/sdk/share/pipelang-model/sdk-manifest.json" | cut -d' ' -f1)
-    local glibc=""
+    local requirements='{}'
     if [[ "$platform" == linux-* ]]; then
-        glibc=$(readelf --version-info "$prefix"/sdk/bin/* |
-            grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
-        [[ "$glibc" =~ ^GLIBC_[0-9]+\.[0-9]+$ ]]
+        local versions="$scratch/$platform.versions"
+        readelf --version-info "$prefix"/sdk/bin/* |
+            grep -oE '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -Vu > "$versions"
+        requirements=$(jq -Rn '
+            [inputs | split("_") | {key: .[0], value: .[1]}] | from_entries |
+            {minimum_glibc: .GLIBC, minimum_glibcxx: .GLIBCXX, minimum_cxxabi: .CXXABI} |
+            with_entries(select(.value != null))' < "$versions")
+        jq -e '.minimum_glibc' <<< "$requirements" >/dev/null
     fi
-    jq -n --arg glibc "${glibc#GLIBC_}" --arg platform "$platform" --arg runner "$runner" --arg asset "$asset" \
+    jq -n --argjson requirements "$requirements" --arg platform "$platform" --arg runner "$runner" --arg asset "$asset" \
         --arg sha256 "$archive_digest" --arg manifest_sha256 "$manifest_digest" \
         '{key: $platform, value: ({runner: $runner, asset: $asset, sha256: $sha256, manifest_sha256: $manifest_sha256}
-            + (if $glibc == "" then {} else {minimum_glibc: $glibc} end))}'
+            + $requirements)}'
 }
 
 stage linux-x64 ubuntu-24.04 "$LINUX_X64_SHA256" > "$scratch/linux-x64.json"

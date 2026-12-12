@@ -117,5 +117,5 @@ Invoke-Unit 'sdk-verify-after' $tool @('verify', '--prefix', $sdk, '--manifest',
 Write-JsonFile (Join-Path $proof 'workflow-acceptance.json') ([ordered]@{
     status = 'passed'; platform = $script:WindowsTarget; suites = $executedSuites; runtime_selection = $executedRuntimeSelection
     fixture_selection = $fixtureSelection
-    sanitizer = 'address,undefined'; leak_sanitizer = $false; sdk_manifest_sha256 = $expected
+    sanitizer = $script:Sanitizers; leak_sanitizer = $false; sdk_manifest_sha256 = $expected
 })

@@ -352,8 +352,25 @@ jobs:
       - name: Download the qualified macos-arm64 SDK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.macos-arm64.outputs.archive-id }}
-          path: ${{ runner.temp }}/dev-sdk-input/macos-26
+          # The trusted M6 workflow exports no caller outputs. Only download
+          # this run's macOS ARM64 bundles and verify GitHub's artifact digest.
+          pattern: native-sdk-macos-26-[0-9]*
+          digest-mismatch: error
+          path: ${{ runner.temp }}/m6-bundles
+      - name: Select the latest successful M6 build across partial reruns
+        id: m6
+        run: |
+          set -euo pipefail
+          for ((attempt = GITHUB_RUN_ATTEMPT; attempt >= 1; attempt--)); do
+            bundle="$RUNNER_TEMP/m6-bundles/native-sdk-macos-26-$attempt/native-sdk.tar.gz"
+            if [[ -f "$bundle" ]]; then
+              install -D -m 0644 "$bundle" "$RUNNER_TEMP/dev-sdk-input/macos-26/native-sdk.tar.gz"
+              sha256sum "$bundle" | awk '{print "digest=" $1}' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "Missing macOS ARM64 SDK from this workflow run" >&2
+          exit 1
       - name: Download the qualified windows-x64 SDK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -369,7 +386,7 @@ jobs:
           LINUX_X64_SHA256: ${{ needs.linux-x64.outputs.archive-sha256 }}
           LINUX_ARM64_SHA256: ${{ needs.linux-arm64.outputs.archive-sha256 }}
           MACOS_X64_SHA256: ${{ needs.macos-x64.outputs.archive-sha256 }}
-          MACOS_ARM64_SHA256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
+          MACOS_ARM64_SHA256: ${{ steps.m6.outputs.digest }}
           WINDOWS_X64_SHA256: ${{ needs.windows-x64.outputs.archive-sha256 }}
           WINDOWS_ARM64_SHA256: ${{ needs.windows-arm64.outputs.archive-sha256 }}
         run: |

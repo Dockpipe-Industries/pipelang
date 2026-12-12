@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "FixtureSanitizers.hpp"
 #include "CompiledProjectTests.hpp"
 #include "BuildTimestamp.h"
 #include "CompiledImplementationUnitTests.hpp"
@@ -275,7 +276,7 @@ void verifyCompiledProjectPolicy(const std::filesystem::path& build, bool saniti
                     "producer policy missing from " + file + ": " + required);
         }
         if (sanitizer) {
-            for (const auto& required : {"-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+            for (const auto& required : {"-O1", "-g", pipelang::tests::fixtureSanitizers, "-fno-omit-frame-pointer"})
                 require(command.find(required) != std::string::npos,
                         "sanitizer policy missing from " + file + ": " + required);
         }

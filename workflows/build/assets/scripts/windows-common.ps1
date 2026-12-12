@@ -7,11 +7,14 @@ $script:PowerShell = Join-Path $PSHOME 'powershell.exe'
 # launches this workflow through Windows x64 emulation.
 switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
     'Arm64' {
+        # LLVM-MinGW only ships UBSan for Windows ARM64.
+        $script:Sanitizers = 'undefined'
         $script:WindowsTarget = 'windows/arm64'
         $script:CompilerArchitecture = 'aarch64'
         $script:ToolchainFile = 'windows-toolchain-arm64.json'
     }
     'X64' {
+        $script:Sanitizers = 'address,undefined'
         $script:WindowsTarget = 'windows/amd64'
         $script:CompilerArchitecture = 'x86_64'
         $script:ToolchainFile = 'windows-toolchain.json'
@@ -348,7 +351,7 @@ function Compile-Fixture(
     Invoke-CxxUnit "$Name-build" $Tools ($base + @('-O2', '-static', '-o', $normal))
     Invoke-Unit "$Name-run" $normal @() -Timeout $NormalTestTimeout
     $sanitized = Join-Path $runtime 'test-sanitized.exe'
-    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-o', $sanitized))
+    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', "-fsanitize=$script:Sanitizers", '-fno-omit-frame-pointer', '-o', $sanitized))
     # Dynamic sanitizer/runtime DLLs stay beside this isolated test executable.
     # They are not copied into the installed SDK or placed on the producer PATH.
     foreach ($library in Get-ChildItem -LiteralPath $Tools.runtime -Filter '*.dll' -File) {

@@ -78,7 +78,7 @@
     },
     {
       "path": "properties/IProperty.pipe",
-      "sha256": "b5427e8b4f462edd973aa65d733683903b394640d633670a812fbd9eff84177b"
+      "sha256": "cdd110eaf0d1feabc0dcc408522e6f4310d4d05636249db9bad80dc2f34cc23b"
     },
     {
       "path": "properties/InputShape.pipe",
@@ -98,7 +98,7 @@
     },
     {
       "path": "properties/PropertyRunner.pipe",
-      "sha256": "4864a6ca7178a8542b67843133233bdee1044e62e83dfb0d765da06537d7735f"
+      "sha256": "fb5c914e6dabf00225ee1112e92f725f3eb78e8f0ec09013d7e2b1bab80d0f42"
     },
     {
       "path": "properties/PropertyWitness.pipe",

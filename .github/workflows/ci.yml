@@ -254,6 +254,8 @@ jobs:
     with:
       runner: macos-26
       architecture: arm64
+      # Build publishable SDKs on fresh runners isolated from M6 PR jobs.
+      hosted-only: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
   # Performance uses a GitHub-hosted producer even when the dispatch
   # also selects the pinned physical M6 qualification.
   macos-arm64-hosted-performance:

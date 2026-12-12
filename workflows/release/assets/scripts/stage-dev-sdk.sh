@@ -50,7 +50,8 @@ stage() {
     local requirements='{}'
     if [[ "$platform" == linux-* ]]; then
         local versions="$scratch/$platform.versions"
-        readelf --version-info "$prefix"/sdk/bin/* |
+        readelf --version-info "$prefix"/sdk/bin/* \
+            "$prefix/sdk/share/pipelang-model/native-application/pipelang-objectc" |
             grep -oE '(GLIBC|GLIBCXX|CXXABI)_[0-9.]+' | sort -Vu > "$versions"
         requirements=$(jq -Rn '
             [inputs | split("_") | {key: .[0], value: .[1]}] | from_entries |

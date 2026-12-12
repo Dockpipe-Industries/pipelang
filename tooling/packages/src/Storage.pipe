@@ -2,6 +2,16 @@
 module Packages;
 
 public Class Storage {
+    // Call under the cache lease with a validated literal filename. File.ReadBytes
+    // reports file.open_failed for both absent entries and access errors.
+    public static Result<bool,string> Exists(string directory, string name, CancellationToken token) {
+        string kind = try Host.Execute("find", [directory, "-mindepth", "1", "-maxdepth", "1",
+            "-name", name, "-printf", "%y"], token);
+        if (kind != "" && kind != "f")
+            return Result<bool,string>.Failure("package.invalid_cache_entry");
+        return Result<bool,string>.Success(kind == "f");
+    }
+
     public static Result<int,string> Number(string value) {
         int size = string.Utf8Length(value);
         if (size == 0 || size > 10)
@@ -18,9 +28,13 @@ public Class Storage {
 
     public static Result<void,string> Reserve(string scope, int bytes, CancellationToken token) {
         int budget = 67108864;
-        var configuration = Host.Read(scope + "/limit", token);
-        if (configuration.IsSuccess)
-            budget = try Number(Format.Fields(configuration.Value, "\n").At(0));
+        if (try Exists(scope, "limit", token)) {
+            string configuration = try Host.Read(scope + "/limit", token);
+            var lines = Format.Fields(configuration, "\n");
+            if (lines.Count > 2 || (lines.Count == 2 && lines.At(1) != ""))
+                return Result<void,string>.Failure("package.invalid_number");
+            budget = try Number(lines.At(0));
+        }
         string usage = try Host.Execute("du", ["-sb", scope], token);
         int used = try Number(Format.Fields(usage, "\t").At(0));
         if (budget - used < bytes)

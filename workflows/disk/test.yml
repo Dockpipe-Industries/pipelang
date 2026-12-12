@@ -1,0 +1,8 @@
+name: pipelang-disk-tests
+description: Exercise the disk limits at the boundary and one byte over.
+docker_preflight: false
+steps:
+  - id: boundaries
+    kind: host
+    cwd: repo
+    cmd: bash workflows/disk/assets/scripts/check-test.sh

@@ -98,3 +98,32 @@ The final stream sample included 5,509,120 bytes of qualification data.
 Each pass retains a new fixture and its receipts. No-op builds retained
 69,632 object bytes throughout. The headless return peak included 176,128
 temporary bytes which disappeared by the final scan.
+
+## CI budgets
+
+Set `PIPELANG_DISK_CHECK=on` for the default Linux x86-64 release build.
+The POSIX build and package jobs keep the existing contained workload and
+publish the records in the job summary, including partial samples when the
+runner can still execute the reporting step. If a command fails, measurement
+returns that failure before budget evaluation. A killed runner may upload
+nothing. The budget check rejects incomplete and unsuccessful series. It
+prints the observed total, limit and all category contributions at a breach.
+The thresholds apply to totals. A category breakdown alone cannot establish
+which component changed without a comparable baseline.
+
+Run `"$DOCKPIPE_BIN" --workflow-file workflows/disk/test.yml` to check equality
+and one byte over each limit. The source of truth is
+[limits.tsv](assets/scripts/limits.tsv). The initial Linux x86-64 limits use
+whole MiB rounded up with room for compiler and filesystem variation.
+
+| Profile | Peak MiB | Retained MiB | Basis |
+| --- | ---: | ---: | --- |
+| Headless | 2 | 1.5 | Two five-phase runs peaked at 1,089,536 and 1,110,016 bytes. Both retained 929,792. |
+| Byte stream | 9 | 8 | Both runs reached 6,008,832 bytes including five independent transfer fixtures. |
+| Native | 768 | 704 | Prior #197 clean toolchain job reached 438,439,936 bytes before sibling bootstrap and installed probes. Allow for both probe suites, temporary files and toolchain drift. |
+| Package | 448 | 416 | Matched #208 pilot reached 313,540,608 bytes peak and retained over 855 samples. That includes a 25,477,120-byte package and 245,170,176 bytes of qualification output. |
+
+These are initial guardrails for the declared profiles. Recheck against
+hosted measurements after toolchain changes. Shared-runtime comparisons,
+other architectures and operating systems retain their current workflows
+and caps. Keep timing and containment thresholds independent.

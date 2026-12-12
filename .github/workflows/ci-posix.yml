@@ -95,8 +95,37 @@ jobs:
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}
         run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
+          if [[ $(uname -sm) == 'Linux x86_64' && $PIPELANG_BUILD_LINUX_SHARED_RUNTIME == OFF ]]; then
+            export PIPELANG_DISK_CHECK=on
+            "$DOCKPIPE_BIN" --workflow-file workflows/disk/test.yml
+            for profile in native headless byte-stream; do
+              export PIPELANG_DISK_PROFILE="$profile" PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-$profile"
+              "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
+              if [[ $profile == native ]]; then
+                export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_DISK_ROOT/proof"
+                echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$PIPELANG_NATIVE_TOOLCHAIN_PROOF" >> "$GITHUB_ENV"
+              fi
+            done
+          else
+            "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
+          fi
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - &disk_report
+        name: Publish available build disk measurements
+        if: always() && runner.os == 'Linux' && inputs.architecture == 'x86_64' && !inputs.shared-runtime
+        run: |
+          {
+            echo '### Allocated build bytes'
+            echo '```'
+            for root in "$RUNNER_TEMP"/disk-{native,headless,byte-stream,package}; do
+              for file in identity sdk.sha256 measurements partial; do
+                if [[ -f "$root/$file" ]]; then
+                  cat "$root/$file"
+                fi
+              done
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Qualify native PipeLang analysis
         if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
         env:
@@ -109,11 +138,11 @@ jobs:
           "$DOCKPIPE_BIN" --workflow-file workflows/test/analyzer.config.yml
       - name: Report native build and test timings
         env:
-          PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
           PIPELANG_NATIVE_TIMINGS_REPORT: ${{ runner.temp }}/native-build-timings.csv
           PIPELANG_NATIVE_TIMINGS_PLATFORM: ${{ runner.os }}-${{ inputs.architecture }}
           PIPELANG_NATIVE_TIMINGS_SHARD: toolchain-build
         run: |
+          export PIPELANG_NATIVE_TIMINGS_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
           "$DOCKPIPE_BIN" --workflow-file workflows/test/native-timings.config.yml
           echo 'Native build timings BEGIN'
           cat "$PIPELANG_NATIVE_TIMINGS_REPORT"
@@ -224,5 +253,13 @@ jobs:
           "$containment/pipelang-containment-probe" --suite "$containment/pipelang-contained" \
             "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
       - name: Package and test relocation through DockPipe
+        env:
+          SHARED_RUNTIME: ${{ inputs.shared-runtime }}
         run: |
-          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          if [[ $(uname -sm) == 'Linux x86_64' && $SHARED_RUNTIME == false ]]; then
+            export PIPELANG_DISK_CHECK=on PIPELANG_DISK_PROFILE=package PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-package"
+            "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
+          else
+            "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+          fi
+      - *disk_report

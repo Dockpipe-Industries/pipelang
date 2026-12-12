@@ -111,3 +111,8 @@ else
         measure "$phase" "${command[@]}" "$phase"
     done
 fi
+
+if [[ ${PIPELANG_DISK_CHECK:-off} == on ]]; then
+    [[ $(uname -m) == x86_64 && ${PIPELANG_BUILD_LINUX_SHARED_RUNTIME:-OFF} == OFF ]]
+    awk -v profile="$profile" -f "$scripts/check.awk" "$scripts/limits.tsv" "$root/measurements"
+fi

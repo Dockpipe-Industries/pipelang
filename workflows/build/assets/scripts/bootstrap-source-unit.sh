@@ -12,7 +12,25 @@ test "$(cat "$group/memory.high")" = 734003200
 test "$(cat "$group/memory.swap.max")" = 0
 test "$(cat "$group/pids.max")" = 128
 coordinator=$$
-trap 'exit 143' TERM INT
+compiler_group=''
+stop_bootstrap() {
+    trap '' TERM INT
+    if [ -n "$compiler_group" ]; then
+        /bin/kill -KILL -- "-$compiler_group" 2>/dev/null || kill -KILL "$compiler_group" 2>/dev/null || true
+        wait "$compiler_group" || true
+    fi
+    exit 143
+}
+
+# A shell can defer TERM throughout a foreground command. An explicit wait
+# is interruptible, so the monitor can stop CMake and its compiler children.
+run_cmake() {
+    /usr/bin/setsid /usr/bin/cmake "$@" &
+    compiler_group=$!
+    wait "$compiler_group"
+    compiler_group=''
+}
+trap stop_bootstrap TERM INT
 (
     while test -d "$group"; do
         # The contained runner is still being built. Bound its private scratch
@@ -37,5 +55,5 @@ trap 'exit 143' TERM INT
 ) &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
-/usr/bin/cmake -S "$root/src/native/bootstrap" -B "$output/build" -DCMAKE_BUILD_TYPE=Release
-/usr/bin/cmake --build "$output/build" --parallel 1
+run_cmake -S "$root/src/native/bootstrap" -B "$output/build" -DCMAKE_BUILD_TYPE=Release
+run_cmake --build "$output/build" --parallel 1

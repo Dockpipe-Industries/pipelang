@@ -72,16 +72,18 @@ measure() {
     worker=$!
     while kill -0 "$worker" 2>/dev/null; do
         if ! current=$(snapshot); then
-            wait "$worker" || true
             echo "Disk sampling failed during $profile $phase" >&2
-            return 2
+            cancel_measurement 2
         fi
         samples=$((samples + 1))
         if (( ${current%% *} > peak )); then
             peak=${current%% *}
             largest=$current
-            echo "partial $profile $phase $largest" > "$root/pending"
-            mv "$root/pending" "$root/partial"
+            if ! echo "partial $profile $phase $largest" > "$root/pending" ||
+                ! mv -T "$root/pending" "$root/partial"; then
+                echo "Could not publish the in-flight measurement for $profile $phase" >&2
+                cancel_measurement 2
+            fi
         fi
         sleep 0.2
     done

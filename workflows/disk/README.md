@@ -30,8 +30,9 @@ set `PIPELANG_DISK_SCENARIO=interrupted` with another fresh root. Expect a
 nonzero workflow, a timeout in the compiler launcher, and
 `proof/interrupted.marker`. A failed configure does not satisfy this test.
 
-On TERM, INT or HUP the sampler requests termination of the child process
-group and waits for its leader. A stopped sampler does not prove that
+On TERM, INT, HUP, a scan failure or an in-flight receipt error, the sampler
+requests termination of the child process group and waits for its leader.
+A stopped sampler does not prove that
 detached systemd units have stopped. Before discarding a cancelled run,
 independently verify that its job and unit services have ended using the
 receipts and user service manager. Preserve the root if termination cannot
@@ -56,9 +57,14 @@ be confirmed. Never infer cleanup permission from a partial measurement.
   The latest in-flight high water mark survives in `partial` on hard stops.
   Only final rows with exit zero count as passing. Keep containment job and
   unit receipts alongside these totals. The contained jobs and units enforce
-  the existing 8 GiB limit across the entire private run root, including
-  scratch, cache, measurement files and the copied consumer input. The
-  source bootstrap monitors the same root until the runner is available.
+  the existing 8 GiB limit on regular-file blocks under the private run root,
+  including scratch, cache, measurement files and the copied consumer input.
+  The runner excludes directory blocks, so the measured total can exceed
+  that limit. The source bootstrap monitors the same root with `du` until
+  the runner is available. The optional pinned seed archive is copied and
+  extracted before containment. The input size and digest do not bound
+  extracted allocation. Seed extraction is excluded from the enforcement
+  guarantee. Use the default source bootstrap for bounded measurements.
 * This measures private generated storage. External tool caches, system
   services, open unlinked files and host free space are outside that boundary.
   Report shared verified package inputs once per cache separately under #221.

@@ -2,9 +2,17 @@
 set -eu
 
 proof=$PIPELANG_EDITOR_PROOF
-editor="$PWD/tooling/vscode-extensions/pipelang-language-support"
+editor="$proof/editor"
 cp -R workflows/editor/assets/project "$proof/project"
 cd "$editor"
+# Package only the already checked build. Do not run npm inside the contained VSIX unit.
+"$PIPELANG_EDITOR_NODE" -e '
+    const fs = require("node:fs");
+    const manifest = require("./package.json");
+    delete manifest.scripts;
+    delete manifest.devDependencies;
+    fs.writeFileSync("package.json", JSON.stringify(manifest, null, 2) + "\n");
+'
 "$PIPELANG_EDITOR_NODE" "$PIPELANG_EDITOR_VSCE" --version
 "$PIPELANG_EDITOR_NODE" "$PIPELANG_EDITOR_VSCE" package --no-dependencies --out "$proof/candidate.vsix"
 cd "$proof"

@@ -1,22 +1,25 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const { pathToFileURL } = require("url");
+import type * as M from "./analysis";
+import type * as L from "vscode-languageserver-types";
+import { pathToFileURL } from "url";
 
 const DOCUMENTATION_PROTOCOL = "pipelang.documentation-graph.v1";
 
-function normalizeDocumentationGraph(graph, sourceRange) {
-  const declarations = [];
-  const aliases = new Map();
-  const references = [];
+function normalizeDocumentationGraph(graph: M.Graph | undefined,
+  sourceRange: (path: string, offset: number, length: number) => M.FileRange | undefined) {
+  const declarations: M.Declaration[] = [];
+  const aliases = new Map<string, M.Documentation>();
+  const references: { range: M.FileRange; target: M.FileRange }[] = [];
   if (graph?.protocol !== DOCUMENTATION_PROTOCOL)
     return { declarations, aliases, references };
 
-  const byId = new Map();
+  const byId = new Map<string, M.Declaration>();
   for (const row of graph.symbols) {
     const range = sourceRange(row.path, row.name_offset, row.name_length);
     if (!range)
       continue;
 
-    const documentation = { parameters: Object.create(null), typeParameters: Object.create(null), references: [] };
+    const documentation: M.Documentation = { parameters: Object.create(null), typeParameters: Object.create(null), references: [] };
     for (const section of row.documentation) {
       if (section.kind === "param")
         documentation.parameters[section.name] = section.text;
@@ -53,15 +56,15 @@ function normalizeDocumentationGraph(graph, sourceRange) {
   return { declarations, aliases, references };
 }
 
-function escapeMarkdown(text) {
+function escapeMarkdown(text: string) {
   return text.replace(/[\\`*_{}\[\]()<>#+\-.!|~&]/g, "\\$&");
 }
 
-function documentationText(text) {
+function documentationText(text: string): L.MarkupContent {
   return { kind: "markdown", value: escapeMarkdown(text) };
 }
 
-function referenceLink(reference) {
+function referenceLink(reference: M.Documentation['references'][number]) {
   const uri = pathToFileURL(reference.target.file);
   const { line, character } = reference.target.start;
   uri.hash = `L${line + 1},${character + 1}`;
@@ -69,7 +72,7 @@ function referenceLink(reference) {
   return `[${escapeMarkdown(reference.label)}](${href})`;
 }
 
-function documentationMarkdown(documentation, includeParameters) {
+function documentationMarkdown(documentation: M.Documentation, includeParameters: boolean) {
   const paragraphs = [];
   if (documentation.summary)
     paragraphs.push(escapeMarkdown(documentation.summary));
@@ -91,4 +94,4 @@ function documentationMarkdown(documentation, includeParameters) {
   return paragraphs.join("\n\n");
 }
 
-module.exports = { DOCUMENTATION_PROTOCOL, normalizeDocumentationGraph, documentationMarkdown, documentationText };
+export { DOCUMENTATION_PROTOCOL, normalizeDocumentationGraph, documentationMarkdown, documentationText };

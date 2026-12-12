@@ -1,5 +1,16 @@
 # Installed SDK editor checks
 
+Install the locked development tools from the repository root before
+running the workflow. CI uses the same install with lifecycle scripts disabled.
+
+```sh
+npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
+```
+
+The TypeScript unit emits the extension, server and tests into a fresh
+`editor/` directory under the proof. Compilation errors stop qualification.
+The tests and VSIX use that output even if a local development build exists.
+
 After the native DockPipe build on Linux, set
 `PIPELANG_NATIVE_TOOLCHAIN_PROOF` to the completed build proof,
 `PIPELANG_EDITOR_NODE` to an absolute Node executable, and

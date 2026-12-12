@@ -8,7 +8,8 @@ proof=$PIPELANG_EDITOR_PROOF
 node=$PIPELANG_EDITOR_NODE
 sdk="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
 runner="$sdk/bin/pipelang-contained"
-editor="$PWD/tooling/vscode-extensions/pipelang-language-support"
+source="$PWD/tooling/vscode-extensions/pipelang-language-support"
+editor="$proof/editor"
 
 for selected in "$proof" "$node" "$sdk"; do
     case "$selected" in
@@ -59,6 +60,12 @@ if [ -n "$PIPELANG_EDITOR_VSCE$PIPELANG_EDITOR_NVIM$PIPELANG_EDITOR_CODE$PIPELAN
 fi
 unit 00-sdk "$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "${manifest_hash%% *}"
 unit 01-node "$node" --version
+mkdir "$editor"
+(
+    cd "$source"
+    cp -R package.json README.md LICENSE CHANGELOG.md images snippets syntaxes docs language-configuration.json "$editor/"
+)
+unit 01-typescript "$node" "$source/node_modules/typescript/bin/tsc" --project "$source/tsconfig.json" --outDir "$editor"
 unit 02-extension "$node" "$editor/extension.test.js"
 unit 03-extension-lifecycle "$node" "$editor/extension-lifecycle.test.js"
 unit 04-language-client "$node" "$editor/language-client.test.js"

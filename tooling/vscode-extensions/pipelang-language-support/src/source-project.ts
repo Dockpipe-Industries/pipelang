@@ -1,14 +1,16 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const fs = require("fs/promises");
-const { createReadStream } = require("fs");
-const path = require("path");
+import type { Source } from "./analysis";
+import type { Position } from "vscode-languageserver-types";
+import fs = require("fs/promises");
+import { createReadStream } from "fs";
+import path = require("path");
 
 const MAX_SOURCE_BYTES = 3 * 1024 * 1024;
 const MAX_FILES = 4096;
 const MAX_ENTRIES = 32768;
 const MAX_DEPTH = 32;
 
-async function readSourceBytes(fileName, maximumBytes, signal) {
+async function readSourceBytes(fileName: string, maximumBytes: number, signal?: AbortSignal) {
   const metadata = await fs.lstat(fileName);
   if (!metadata.isFile() || metadata.isSymbolicLink())
     throw new Error("PipeLang source must be a regular file");
@@ -17,7 +19,8 @@ async function readSourceBytes(fileName, maximumBytes, signal) {
 
   const chunks = [];
   let used = 0;
-  for await (const chunk of createReadStream(fileName, { highWaterMark: 65536, signal })) {
+  const options = { highWaterMark: 65536, signal };
+  for await (const chunk of createReadStream(fileName, options)) {
     used += chunk.length;
     if (used > maximumBytes)
       throw new Error("PipeLang editor source byte limit exceeded");
@@ -26,11 +29,14 @@ async function readSourceBytes(fileName, maximumBytes, signal) {
   return Buffer.concat(chunks);
 }
 
-async function collectSources(document, roots, overlays = [], signal) {
-  const sources = new Map();
+async function collectSources(document: Source,
+  roots: string[],
+  overlays: Source[] = [],
+  signal?: AbortSignal) {
+  const sources = new Map<string, { source: string; path: string }>();
   let entries = 0;
   let bytes = 0;
-  function admit(identity, fileName, text) {
+  function admit(identity: string, fileName: string, text: string) {
     if (sources.has(identity))
       return;
     if (sources.size >= MAX_FILES)
@@ -43,7 +49,7 @@ async function collectSources(document, roots, overlays = [], signal) {
     sources.set(identity, { source: text, path: fileName });
   }
 
-  const live = new Map();
+  const live = new Map<string, Source>();
   for (const item of [...overlays, document]) {
     signal?.throwIfAborted();
     const identity = await fs.realpath(item.fileName).catch((error) => {
@@ -54,7 +60,7 @@ async function collectSources(document, roots, overlays = [], signal) {
     });
     live.set(identity, item);
   }
-  async function visit(directory, depth) {
+  async function visit(directory: string, depth: number) {
     if (signal?.aborted)
       throw new Error("PipeLang source discovery cancelled");
     if (depth > MAX_DEPTH)
@@ -80,7 +86,7 @@ async function collectSources(document, roots, overlays = [], signal) {
           if (!metadata.isFile() || metadata.isSymbolicLink())
             throw new Error("PipeLang source must be a regular file");
 
-          const item = live.get(fileName);
+          const item = live.get(fileName)!;
           admit(fileName, item.fileName, item.text);
         } else {
           const contents = await readSourceBytes(fileName, MAX_SOURCE_BYTES - bytes, signal);
@@ -109,14 +115,14 @@ async function collectSources(document, roots, overlays = [], signal) {
   return [...sources.values()].sort((left, right) => left.path.localeCompare(right.path));
 }
 
-function createSourceIndex(source) {
+function createSourceIndex(source: string) {
   const bytes = Buffer.from(source, "utf8");
   const checkpoints = [{ offset: 0, line: 0, character: 0 }];
   let offset = 0;
   let line = 0;
   let character = 0;
   for (let index = 0; index < source.length;) {
-    const codepoint = source.codePointAt(index);
+    const codepoint = source.codePointAt(index)!;
     const width = codepoint > 0xffff ? 2 : 1;
     let byteCount;
     if (codepoint < 0x80)
@@ -140,11 +146,11 @@ function createSourceIndex(source) {
       checkpoints.push({ offset, line, character });
   }
 
-  const positions = new Map();
-  function positionAt(byteOffset) {
+  const positions = new Map<number, Position>();
+  function positionAt(byteOffset: number) {
     const target = Math.min(bytes.length, Math.max(0, byteOffset));
     if (positions.has(target))
-      return positions.get(target);
+      return positions.get(target)!;
 
     let low = 0;
     let high = checkpoints.length;
@@ -162,20 +168,20 @@ function createSourceIndex(source) {
     positions.set(target, position);
     return position;
   }
-  return { position: positionAt, range: (start, length = 1) => ({ start: positionAt(start), end: positionAt(start + Math.max(0, length)) }) };
+  return { position: positionAt, range: (start: number, length = 1) => ({ start: positionAt(start), end: positionAt(start + Math.max(0, length)) }) };
 }
 
-function sourcePosition(source, byteOffset) {
+function sourcePosition(source: string, byteOffset: number) {
   const prefix = Buffer.from(source, "utf8").subarray(0, Math.max(0, byteOffset)).toString("utf8");
   const lines = prefix.split("\n");
   return { line: lines.length - 1, character: lines[lines.length - 1].length };
 }
 
-function sourceRange(source, offset, length = 1) {
+function sourceRange(source: string, offset: number, length = 1) {
   return { start: sourcePosition(source, offset), end: sourcePosition(source, offset + Math.max(0, length)) };
 }
 
-function sourceOffset(source, position) {
+function sourceOffset(source: string, position: Position) {
   if (!Number.isSafeInteger(position?.line) || position.line < 0 || !Number.isSafeInteger(position.character) || position.character < 0)
     throw new Error("Invalid UTF-16 source position");
 
@@ -197,4 +203,4 @@ function sourceOffset(source, position) {
   return Buffer.byteLength(source.slice(0, start + position.character), "utf8");
 }
 
-module.exports = { collectSources, readSourceBytes, sourcePosition, sourceRange, sourceOffset, createSourceIndex };
+export { collectSources, readSourceBytes, sourcePosition, sourceRange, sourceOffset, createSourceIndex };

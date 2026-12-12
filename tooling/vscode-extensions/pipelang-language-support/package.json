@@ -116,6 +116,10 @@
     }
   },
   "scripts": {
+    "compile": "tsc --project tsconfig.json",
+    "vscode:prepublish": "npm run compile",
+    "pretest": "npm run compile",
+    "pretest:compiler": "npm run compile",
     "test": "node extension.test.js && node extension-lifecycle.test.js && node language-server.test.js && node language-client.test.js",
     "test:compiler": "node language-server.real.test.js"
   },
@@ -124,5 +128,11 @@
       "supported": "limited",
       "description": "Syntax highlighting and snippets are available. Compiler processes run only in trusted workspaces."
     }
+  },
+  "devDependencies": {
+    "@types/node": "18.19.130",
+    "@types/vscode": "1.85.0",
+    "typescript": "5.9.3",
+    "vscode-languageserver-types": "3.17.5"
   }
 }

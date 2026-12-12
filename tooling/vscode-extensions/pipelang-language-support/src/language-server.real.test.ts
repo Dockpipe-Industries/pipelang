@@ -1,13 +1,32 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 // Run inside the owning native containment lane with PIPELANG_MODELC set.
-const assert = require("assert");
-const fs = require("fs/promises");
-const path = require("path");
-const os = require("os");
-const { spawn } = require("child_process");
-const { createHash } = require("crypto");
-const { pathToFileURL } = require("url");
-const { MessageReader, writeMessage } = require("./protocol");
+import type { Envelope, Results, RequestId } from "./messages";
+import type { Diagnostic } from "vscode-languageserver-types";
+import assert = require("assert");
+import fs = require("fs/promises");
+import path = require("path");
+import os = require("os");
+import { spawn } from "child_process";
+import { createHash } from "crypto";
+import { pathToFileURL } from "url";
+import { MessageReader, writeMessage } from "./protocol";
+
+interface LibraryManifest {
+  version: string;
+  source_root: string;
+  sources: { path: string; sha256: string }[];
+}
+
+function assertLibrary(value: unknown): asserts value is LibraryManifest {
+  assert(value && typeof value === "object");
+  assert("version" in value && typeof value.version === "string");
+  assert("source_root" in value && typeof value.source_root === "string");
+  assert("sources" in value && Array.isArray(value.sources));
+  for (const source of value.sources) {
+    assert(typeof source.path === "string");
+    assert(typeof source.sha256 === "string");
+  }
+}
 
 async function main() {
   const compiler = process.env.PIPELANG_MODELC;
@@ -17,10 +36,11 @@ async function main() {
   if (installedSdk) {
     assert(path.isAbsolute(installedSdk), "PIPELANG_EDITOR_SDK must select an absolute installed SDK");
     const testingLibrary = path.join(installedSdk, "share", "pipelang-model", "libraries", "testing");
-    const manifest = await fs.readFile(path.join(testingLibrary, "library.json"));
+    const manifest = await fs.readFile(path.join(testingLibrary, "library.json"), "utf8");
     assert.strictEqual(createHash("sha256").update(manifest).digest("hex"),
       "c293c56368ec4640f780a6e1e4817c5ef4da1c63a3094480221308bdba69a120");
     const library = JSON.parse(manifest);
+    assertLibrary(library);
     assert.strictEqual(library.version, "0.1.0");
     const librarySource = path.join(testingLibrary, library.source_root);
     for (const source of library.sources) {
@@ -34,12 +54,12 @@ async function main() {
   sourceRoots.push(directory);
   const child = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill(), 60000);
-  const pending = new Map();
-  const notifications = [];
+  const pending = new Map<RequestId, { resolve(value: unknown): void; reject(error: Error): void }>();
+  const notifications: (Envelope & { params: { version?: number; uri: string; diagnostics: Diagnostic[] } })[] = [];
   let nextId = 0;
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
-  const reader = new MessageReader((message) => {
+  const reader = new MessageReader<typeof notifications[number]>((message) => {
     if (message.id !== undefined) {
       const waiter = pending.get(message.id);
       pending.delete(message.id);
@@ -53,15 +73,17 @@ async function main() {
   child.on("exit", (code) => {
     for (const waiter of pending.values()) waiter.reject(new Error(`Language server exited ${code}: ${stderr}`));
   });
-  const send = (method, params) => writeMessage(child.stdin, { jsonrpc: "2.0", method, params });
-  const request = (method, params) => {
+  const send = (method: string, params?: object) => writeMessage(child.stdin, { jsonrpc: "2.0", method, params });
+  const request = <K extends keyof Results>(method: K, params: object | null) => {
     const id = ++nextId;
-    const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    const result = new Promise<Results[K]>((resolve, reject) => {
+      pending.set(id, { resolve: (value) => resolve(value as Results[K]), reject });
+    });
     writeMessage(child.stdin, { jsonrpc: "2.0", id, method, params });
     return { id, result };
   };
-  const call = (method, params) => request(method, params).result;
-  const point = (text, marker, delta = 0) => {
+  const call = <K extends keyof Results>(method: K, params: object | null) => request(method, params).result;
+  const point = (text: string, marker: string, delta = 0) => {
     const offset = text.indexOf(marker);
     assert(offset >= 0, `Missing fixture marker ${marker}`);
     const lines = text.slice(0, offset + delta).split("\n");
@@ -141,7 +163,7 @@ public Class AsyncApp {
     assert.strictEqual(initialized.capabilities.textDocumentSync.change, 2);
     send("initialized", {});
     send("textDocument/didOpen", { textDocument: { uri, version: 1, languageId: "pipelang", text: source } });
-    const params = (marker, delta = 0) => ({ textDocument: { uri }, position: point(source, marker, delta) });
+    const params = (marker: string, delta = 0) => ({ textDocument: { uri }, position: point(source, marker, delta) });
     const inferred = await call("textDocument/hover", params("var count"));
     assert(inferred, JSON.stringify(notifications));
     assert.strictEqual(inferred.contents.value, "int var");
@@ -335,7 +357,7 @@ public Class AsyncApp {
     send("textDocument/didChange", { textDocument: { uri, version: 3 }, contentChanges: [{ text: source }] });
     const cancelled = request("textDocument/hover", params("var count"));
     send("$/cancelRequest", { id: cancelled.id });
-    await assert.rejects(cancelled.result, (error) => error.code === -32800);
+    await assert.rejects(cancelled.result, (error: { code: number }) => error.code === -32800);
     assert.strictEqual((await call("textDocument/hover", params("var count"))).contents.value, "int var");
     await call("shutdown", null);
     const exited = new Promise((resolve) => child.on("exit", resolve));

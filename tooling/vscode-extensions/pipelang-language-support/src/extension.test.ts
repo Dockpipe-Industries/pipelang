@@ -1,77 +1,65 @@
-const assert = require("assert");
-const fs = require("fs");
-const Module = require("module");
-const path = require("path");
+import assert = require("assert");
+import fs = require("fs");
+import { loader, fakeCompiler } from "./test-support";
+import type { ExecFileOptions } from "child_process";
+import path = require("path");
 
 class Position {
-  constructor(line, character) {
-    this.line = line;
-    this.character = character;
+  constructor(public line: number, public character: number) {
   }
 }
 
 class Range {
-  constructor(start, end, endLine, endCharacter) {
+  start: Position;
+  end: Position;
+
+  constructor(start: Position | number, end: Position | number, endLine?: number, endCharacter?: number) {
     if (typeof start === "number") {
-      this.start = new Position(start, end);
-      this.end = new Position(endLine, endCharacter);
+      this.start = new Position(start, end as number);
+      this.end = new Position(endLine!, endCharacter!);
     } else {
       this.start = start;
-      this.end = end;
+      this.end = end as Position;
     }
   }
 }
 
 class CompletionItem {
-  constructor(label, kind) {
-    this.label = label;
-    this.kind = kind;
+  constructor(public label: string, public kind: number) {
   }
 }
 
 class MarkdownString {
-  constructor(value = "") {
-    this.value = value;
+  constructor(public value = "") {
   }
 
-  appendMarkdown(value) {
+  appendMarkdown(value: string) {
     this.value += value;
   }
 }
 
 class Hover {
-  constructor(contents, range) {
-    this.contents = contents;
-    this.range = range;
+  constructor(public contents: MarkdownString, public range: Range) {
   }
 }
 
 class Diagnostic {
-  constructor(range, message, severity) {
-    this.range = range;
-    this.message = message;
-    this.severity = severity;
+  constructor(public range: Range, public message: string, public severity: number) {
   }
 }
 
 class Location {
-  constructor(uri, range) {
-    this.uri = uri;
-    this.range = range;
+  constructor(public uri: unknown, public range: Range) {
   }
 }
 
 class DiagnosticRelatedInformation {
-  constructor(location, message) {
-    this.location = location;
-    this.message = message;
+  constructor(public location: Location, public message: string) {
   }
 }
 
 class SemanticTokensLegend {
-  constructor(tokenTypes, tokenModifiers) {
-    this.tokenTypes = tokenTypes;
-    this.tokenModifiers = tokenModifiers;
+  constructor(public tokenTypes: string[], public tokenModifiers: string[]) {
   }
 }
 
@@ -87,16 +75,16 @@ const vscode = {
   Location,
   DiagnosticRelatedInformation,
   SemanticTokensLegend,
-  Uri: { file: (fileName) => ({ fsPath: fileName }) }
+  Uri: { file: (fileName: string) => ({ fsPath: fileName }) }
 };
 
-const originalLoad = Module._load;
-Module._load = function load(request, parent, isMain) {
+const originalLoad = loader._load;
+loader._load = function load(request, parent, isMain) {
   if (request === "vscode") return vscode;
   return originalLoad.call(this, request, parent, isMain);
 };
-const helpers = require("./extension").__test;
-Module._load = originalLoad;
+const helpers: typeof import("./extension").__test = require("./extension").__test;
+loader._load = originalLoad;
 
 const diagnostics = helpers.pipeLangEditorDiagnostics(
   { fileName: "/tmp/demo.pipe" },
@@ -137,8 +125,8 @@ assert.strictEqual(diagnostics[0].source, "PipeLang");
 assert.strictEqual(diagnostics[0].range.start.line, 1);
 assert.strictEqual(diagnostics[0].range.start.character, 3);
 assert.strictEqual(diagnostics[0].range.end.character, 4);
-assert.strictEqual(diagnostics[0].relatedInformation.length, 1);
-assert.strictEqual(diagnostics[0].relatedInformation[0].location.uri.fsPath, "/tmp/other.pipe");
+assert.strictEqual(diagnostics[0].relatedInformation!.length, 1);
+assert.strictEqual(diagnostics[0].relatedInformation![0].location.uri.fsPath, "/tmp/other.pipe");
 
 assert(helpers.PIPELANG_COMPLETION_KEYWORDS.includes("Result"));
 assert(helpers.PIPELANG_COMPLETION_KEYWORDS.includes("ArithmeticError"));
@@ -243,7 +231,7 @@ assert(operatorPattern.includes(">="));
 assert(operatorPattern.includes("."));
 assert(operatorPattern.includes("=="));
 assert(operatorPattern.includes("!="));
-const pipeLangSnippets = JSON.parse(fs.readFileSync(path.join(__dirname, "snippets", "pipelang.json"), "utf8"));
+const pipeLangSnippets: Record<string, { prefix: string; body: string[]; description: string }> = JSON.parse(fs.readFileSync(path.join(__dirname, "snippets", "pipelang.json"), "utf8"));
 assert.strictEqual(pipeLangSnippets["PipeLang Record Field Projection"].prefix, "pipe-record-field");
 assert(pipeLangSnippets["PipeLang Record Field Projection"].description.includes("v0.10.0"));
 assert.strictEqual(pipeLangSnippets["PipeLang Record Construction"].prefix, "pipe-record-new");
@@ -828,13 +816,13 @@ async function testCompilerRequestContract() {
   const document = { fileName: path.join(__dirname, "unsaved.pipe"), getText: () => "public Class Example {}" };
   const controller = new AbortController();
   const options = { timeoutMs: 10000, maxOutputBytes: 4194304, signal: controller.signal };
-  let request;
-  let input;
-  const execute = (binary, arguments_, settings, callback) => {
+  let request!: { binary: string; arguments_: string[]; settings: ExecFileOptions };
+  let input: string | undefined;
+  const execute = fakeCompiler((binary, arguments_, settings, callback) => {
     request = { binary, arguments_, settings };
     queueMicrotask(() => callback({ code: 1 }, JSON.stringify({ schema: 1, diagnostics: [{ code: "PL0001" }] })));
     return { stdin: { on() {}, end(text) { input = text; } } };
-  };
+  });
   const diagnostics = await helpers.runPipeLangCheck(document, "pipelang-selected", options, execute);
   assert.deepStrictEqual(diagnostics, [{ code: "PL0001" }]);
   assert.deepStrictEqual(request.arguments_, ["check", "--in", document.fileName, "--format", "json", "--stdin"]);
@@ -846,10 +834,10 @@ async function testCompilerRequestContract() {
   assert.strictEqual(input, document.getText());
 
   for (const error of [{ killed: true }, { name: "AbortError" }, { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" }]) {
-    const failed = (_binary, _arguments, _settings, callback) => {
+    const failed = fakeCompiler((_binary, _arguments, _settings, callback) => {
       queueMicrotask(() => callback(error, '{"schema":1,"diagnostics":[]}'));
       return { stdin: { on() {}, end() {} } };
-    };
+    });
     assert.strictEqual(await helpers.runPipeLangCheck(document, "pipelang-selected", options, failed), null);
   }
   await helpers.runPipeLangCheck(document, "pipelang-selected", { timeoutMs: "bad", maxOutputBytes: -1 }, execute);

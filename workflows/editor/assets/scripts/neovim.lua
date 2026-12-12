@@ -56,8 +56,10 @@ wait_for("type error", function()
     return #vim.diagnostic.get(buffer, { lnum = 4, severity = vim.diagnostic.severity.ERROR }) > 0
 end)
 edit('"wrong"', "Utility.Read()")
-wait_for("diagnostic clearance", function() return #vim.diagnostic.get(buffer) == 0 end)
+-- Invalidation can clear the old version before the repaired analysis runs.
+-- The definition response follows publication for the checked snapshot.
 check_definition()
+wait_for("diagnostic clearance after repair", function() return #vim.diagnostic.get(buffer) == 0 end)
 client:stop()
 wait_for("server exit", function() return exit_status ~= nil end)
 assert(vim.deep_equal(exit_status, { 0, 0 }), vim.inspect(exit_status))

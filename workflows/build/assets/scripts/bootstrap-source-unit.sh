@@ -15,6 +15,19 @@ coordinator=$$
 trap 'exit 143' TERM INT
 (
     while test -d "$group"; do
+        # The contained runner is still being built. Bound its private scratch
+        # alongside bootstrap output until the runner can enforce the estate.
+        if [ -n "${3:-}" ]; then
+            # A compiler may unlink a temporary file during a scan.
+            if ! usage=$(du -s -B1 -- "$3" 2>/dev/null); then
+                usage=$(du -s -B1 -- "$3") || usage=8589934592
+            fi
+            if [ "${usage%%[[:space:]]*}" -ge 8589934592 ]; then
+                echo 'Bootstrap disk usage unavailable or at the 8 GiB cap' >&2
+                kill -TERM "$coordinator"
+                exit 1
+            fi
+        fi
         if test "$(cat "$group/memory.current")" -ge 838860800; then
             kill -TERM "$coordinator"
             exit 1

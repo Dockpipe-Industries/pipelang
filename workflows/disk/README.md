@@ -17,15 +17,25 @@ done
 ```
 
 The native and package profiles invoke the declared build and local relocation
-workflows once per fresh root. The normal ignored build pointers still update
-on success. The installed headless model and byte-stream consumers use sequential
-contained CMake builds. Each fixture has its own throwaway Git repository.
+workflows once per fresh root. Measurement leaves checkout pointers unchanged,
+including on success. Pass the measured proof explicitly to subsequent jobs.
+The installed headless model and byte-stream consumers use sequential
+contained CMake builds. Headless pins the selected SDK's CMake package and
+checks its cached directory before each build. Each fixture has its own
+throwaway Git repository.
 Start clean, repeat twice in place, switch to a changed input, then return
 to the base branch. Keep the generated build tree across these five phases.
 Both versions run their assertions. To interrupt a clean consumer compile,
 set `PIPELANG_DISK_SCENARIO=interrupted` with another fresh root. Expect a
 nonzero workflow, a timeout in the compiler launcher, and
 `proof/interrupted.marker`. A failed configure does not satisfy this test.
+
+On TERM, INT or HUP the sampler requests termination of the child process
+group and waits for its leader. A stopped sampler does not prove that
+detached systemd units have stopped. Before discarding a cancelled run,
+independently verify that its job and unit services have ended using the
+receipts and user service manager. Preserve the root if termination cannot
+be confirmed. Never infer cleanup permission from a partial measurement.
 
 ## Reading the records
 
@@ -45,7 +55,10 @@ nonzero workflow, a timeout in the compiler launcher, and
   one final scan after the child exits. Short-lived files can escape a scan.
   The latest in-flight high water mark survives in `partial` on hard stops.
   Only final rows with exit zero count as passing. Keep containment job and
-  unit receipts alongside these totals. Their estate boundary is narrower.
+  unit receipts alongside these totals. The contained jobs and units enforce
+  the existing 8 GiB limit across the entire private run root, including
+  scratch, cache, measurement files and the copied consumer input. The
+  source bootstrap monitors the same root until the runner is available.
 * This measures private generated storage. External tool caches, system
   services, open unlinked files and host free space are outside that boundary.
   Report shared verified package inputs once per cache separately under #221.

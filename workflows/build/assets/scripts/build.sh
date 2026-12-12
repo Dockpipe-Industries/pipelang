@@ -20,6 +20,10 @@ if ! "$build/containedexec/pipelang-containment-probe" --suite "$build/contained
     tail -c 8000 "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment.log" >&2
     exit 1
 fi
+if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+    printf 'Private measurement SDK: %s/sdk\n' "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+    exit 0
+fi
 mkdir -p bin
 # A successful build is the only operation allowed to replace this pointer.
 test ! -e bin/native-current || test -L bin/native-current

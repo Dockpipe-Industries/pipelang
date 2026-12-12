@@ -13,18 +13,25 @@ if [[ ${4:-} == inside ]]; then
     unit() {
         local name=$1
         shift
-        "$runner" unit --output "$proof/units/$phase-$name" --estate "$proof" --timeout 90 -- \
+        "$runner" unit --output "$proof/units/$phase-$name" --estate "$root" --timeout 90 -- \
             /usr/bin/env TMPDIR="$root/temp" XDG_CACHE_HOME="$root/cache" "$@"
     }
     if [[ $phase == clean || $phase == interrupted ]]; then
-        options=(-DCMAKE_PREFIX_PATH="$sdk" -DCMAKE_BUILD_TYPE=Release)
+        options=(-DCMAKE_BUILD_TYPE=Release)
         if [[ $profile == byte-stream ]]; then
             options+=("-DPIPELANG_STREAM_TEST_SDK=$sdk")
+        else
+            package=$sdk/lib/cmake/PipeLangModel
+            test -f "$package/PipeLangModelConfig.cmake"
+            options+=("-DPipeLangModel_DIR:PATH=$package")
         fi
         if [[ $phase == interrupted ]]; then
             options+=("-DCMAKE_CXX_COMPILER_LAUNCHER=/bin/bash;$PWD/workflows/disk/assets/scripts/interrupt.sh;$proof")
         fi
         unit configure /usr/bin/cmake -S "$source" -B "$build" "${options[@]}"
+    fi
+    if [[ $profile == headless ]]; then
+        grep -Fxq "PipeLangModel_DIR:PATH=$sdk/lib/cmake/PipeLangModel" "$build/CMakeCache.txt"
     fi
     unit compile /usr/bin/cmake --build "$build" --parallel 1
     if [[ $profile == headless ]]; then
@@ -68,6 +75,6 @@ case "$phase" in
     switch) git -C "$source" switch -q alternate ;;
     return) git -C "$source" switch -q base ;;
 esac
-"$runner" job --output "$proof/$phase" --estate "$proof" --timeout 420 -- \
+"$runner" job --output "$proof/$phase" --estate "$root" --timeout 420 -- \
     /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
     /bin/bash "$0" "$root" "$profile" "$phase" inside > "$proof/$phase.launcher.log"

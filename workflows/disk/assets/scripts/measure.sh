@@ -46,13 +46,30 @@ snapshot() {
     ) | awk -f "$scripts/inventory.awk"
 }
 
+# The child owns a separate process group. Forward a stop to the whole
+# workflow and reap its leader before returning. Never seal a cancelled run.
+cancel_measurement() {
+    local result=$1
+    trap '' INT TERM HUP
+    if [[ -n $worker ]]; then
+        kill -TERM -- "-$worker" 2>/dev/null || kill -TERM "$worker" 2>/dev/null || true
+        wait "$worker" || true
+    fi
+    echo "Measurement cancelled. Confirm all contained units stopped before discarding $root." >&2
+    exit "$result"
+}
+
 measure() {
     local phase=$1 status=0 samples=0 peak=0 current largest revision
+    local worker=''
     shift
     revision=$(git rev-parse HEAD)
     echo "profile=$profile scenario=$phase run=$root revision=$revision host=$(uname -m)" | tee -a "$root/identity"
-    "$@" &
-    local worker=$!
+    trap 'cancel_measurement 130' INT
+    trap 'cancel_measurement 143' TERM
+    trap 'cancel_measurement 129' HUP
+    setsid "$@" &
+    worker=$!
     while kill -0 "$worker" 2>/dev/null; do
         if ! current=$(snapshot); then
             wait "$worker" || true
@@ -69,6 +86,8 @@ measure() {
         sleep 0.2
     done
     wait "$worker" || status=$?
+    worker=''
+    trap - INT TERM HUP
     current=$(snapshot)
     if (( ${current%% *} >= peak )); then
         largest=$current

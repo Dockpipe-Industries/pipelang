@@ -14,6 +14,10 @@ esac
 case "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/" in
     "$PWD/"*) echo 'Native proof must be outside sources' >&2; exit 1 ;;
 esac
+estate=${PIPELANG_DISK_SCRATCH:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF}
+if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+    test "$estate/proof" = "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+fi
 native_objects=${PIPELANG_BUILD_NATIVE_OBJECT_PROOF:-ON}
 case "$native_objects" in
     ON|OFF) ;;
@@ -42,7 +46,7 @@ test "$actual_hash" = "$PIPELANG_NATIVE_RUNNER_SHA256"
 if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
     run_native_job "$runner" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/job" \
-            --estate "$PIPELANG_NATIVE_TOOLCHAIN_PROOF" --timeout 3600 -- \
+            --estate "$estate" --timeout 3600 -- \
             /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
             PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
             PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_RUNNER="$runner" \
@@ -75,7 +79,7 @@ unit_with_deadline() {
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_NATIVE_TRACE_EXEC:-0}" = 1 ]; then
         set -- /bin/sh "$platform_directory/trace-executions.sh" "$prefix.exec" "$@"
     fi
-    if "$runner" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
+    if "$runner" unit --output "$prefix" --estate "$estate" --timeout "$deadline" -- "$@" > "$prefix.launcher.log" 2>&1; then
         echo "$name: passed"
         return
     fi

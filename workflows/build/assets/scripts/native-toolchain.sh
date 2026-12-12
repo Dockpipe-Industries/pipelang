@@ -44,6 +44,7 @@ if [ "${1:-}" != --inside ]; then
     run_native_job "$runner" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/job" \
             --estate "$PIPELANG_NATIVE_TOOLCHAIN_PROOF" --timeout 3600 -- \
             /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
+            PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
             PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_RUNNER="$runner" \
             PIPELANG_BUILD_NATIVE_OBJECT_PROOF="$native_objects" PIPELANG_BUILD_LINUX_SHARED_RUNTIME="$native_shared_runtime" \
             PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" PIPELANG_NATIVE_TRACE_EXEC="${PIPELANG_NATIVE_TRACE_EXEC:-0}" \
@@ -68,6 +69,9 @@ unit_with_deadline() {
     name=$1
     shift
     prefix="$proof/units/$name"
+    if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+        set -- /usr/bin/env TMPDIR="$PIPELANG_DISK_SCRATCH/temp" XDG_CACHE_HOME="$PIPELANG_DISK_SCRATCH/cache" "$@"
+    fi
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_NATIVE_TRACE_EXEC:-0}" = 1 ]; then
         set -- /bin/sh "$platform_directory/trace-executions.sh" "$prefix.exec" "$@"
     fi

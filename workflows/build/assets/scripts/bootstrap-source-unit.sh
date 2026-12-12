@@ -3,6 +3,9 @@
 set -eu
 root=$1
 output=$2
+if [ -n "${3:-}" ]; then
+    export TMPDIR="$3/temp" XDG_CACHE_HOME="$3/cache"
+fi
 group="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
 test "$(cat "$group/memory.max")" = 1073741824
 test "$(cat "$group/memory.high")" = 734003200

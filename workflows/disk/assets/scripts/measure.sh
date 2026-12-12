@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+scripts=$PWD/workflows/disk/assets/scripts
+profile=${PIPELANG_DISK_PROFILE:?Choose native, package, headless or byte-stream}
+root=${PIPELANG_DISK_ROOT:?Select a fresh absolute directory outside the checkout}
+scenario=${PIPELANG_DISK_SCENARIO:-series}
+[[ $(uname -s) == Linux && $root == /* && $(realpath -m -- "$root") == "$root" ]]
+[[ $root != "$PWD" && $root != "$PWD/"* ]]
+[[ $scenario == series || $scenario == interrupted ]]
+umask 077
+mkdir -- "$root"
+mkdir "$root/temp" "$root/cache"
+export TMPDIR="$root/temp" XDG_CACHE_HOME="$root/cache"
+unset PIPELANG_NATIVE_BUILD_DIRECTORY PIPELANG_NATIVE_BOOTSTRAP_DIRECTORY
+export PIPELANG_DISK_SCRATCH="$root"
+case "$profile" in
+    native)
+        export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$root/proof"
+        command=("$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml)
+        ;;
+    package)
+        : "${PIPELANG_NATIVE_TOOLCHAIN_PROOF:?Select the native toolchain proof}"
+        export PIPELANG_NATIVE_PACKAGE_PROOF="$root/proof"
+        command=("$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml)
+        ;;
+    headless|byte-stream)
+        mkdir "$root/proof"
+        command=(bash "$scripts/consumer.sh" "$root" "$profile")
+        ;;
+    *) echo "Unknown profile" >&2; exit 2 ;;
+esac
+if [[ $profile != native ]]; then
+    manifest=${PIPELANG_NATIVE_TOOLCHAIN_PROOF:?Select the installed SDK proof}/sdk/share/pipelang-model/sdk-manifest.json
+    sha256sum "$manifest" > "$root/sdk.sha256"
+fi
+
+snapshot() {
+    (
+        cd "$root"
+        for directory in proof proof-bootstrap temp cache; do
+            if [[ -d $directory ]]; then
+                find "$directory" -ignore_readdir_race -printf '%D:%i %b %p\0'
+            fi
+        done
+    ) | awk -f "$scripts/inventory.awk"
+}
+
+measure() {
+    local phase=$1 status=0 samples=0 peak=0 current largest revision
+    shift
+    revision=$(git rev-parse HEAD)
+    echo "profile=$profile scenario=$phase run=$root revision=$revision host=$(uname -m)" | tee -a "$root/identity"
+    "$@" &
+    local worker=$!
+    while kill -0 "$worker" 2>/dev/null; do
+        if ! current=$(snapshot); then
+            wait "$worker" || true
+            echo "Disk sampling failed during $profile $phase" >&2
+            return 2
+        fi
+        samples=$((samples + 1))
+        if (( ${current%% *} > peak )); then
+            peak=${current%% *}
+            largest=$current
+            echo "partial $profile $phase $largest" > "$root/pending"
+            mv "$root/pending" "$root/partial"
+        fi
+        sleep 0.2
+    done
+    wait "$worker" || status=$?
+    current=$(snapshot)
+    if (( ${current%% *} >= peak )); then
+        largest=$current
+    fi
+    {
+        echo "peak $profile $phase $largest samples=$((samples + 1)) exit=$status"
+        echo "retained $profile $phase $current exit=$status"
+    } | tee -a "$root/measurements"
+    return "$status"
+}
+
+if [[ $profile == native || $profile == package ]]; then
+    [[ $scenario == series ]]
+    measure clean "${command[@]}"
+elif [[ $scenario == interrupted ]]; then
+    measure interrupted "${command[@]}" interrupted
+else
+    for phase in clean repeat repeat2 switch return; do
+        measure "$phase" "${command[@]}" "$phase"
+    done
+fi

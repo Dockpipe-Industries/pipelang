@@ -8,7 +8,7 @@ mkdir "$bootstrap"
     -p KillMode=control-group -p TimeoutStopSec=2 \
     --working-directory="$PWD" --setenv="PATH=$PATH" \
     /usr/bin/sh "$script_directory/trace-executions.sh" "$bootstrap/build.exec" \
-    /usr/bin/sh "$script_directory/bootstrap-source-unit.sh" "$PWD" "$bootstrap" \
+    /usr/bin/sh "$script_directory/bootstrap-source-unit.sh" "$PWD" "$bootstrap" "${PIPELANG_DISK_SCRATCH:-}" \
     > "$bootstrap/build.log" 2>&1
 runner="$bootstrap/build/containedexec/pipelang-contained"
 "$bootstrap/build/containedexec/pipelang-containment-probe" --suite "$runner" "$bootstrap/containment" \

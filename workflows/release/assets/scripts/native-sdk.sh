@@ -22,6 +22,7 @@ if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_PACKAGE_PROOF"
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$PIPELANG_NATIVE_PACKAGE_PROOF" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
+        PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
         PIPELANG_NATIVE_PACKAGE_PROOF="$PIPELANG_NATIVE_PACKAGE_PROOF" PIPELANG_NATIVE_BUILD_DIRECTORY="$build" \
         PIPELANG_NATIVE_RUNNER="$runner" PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
@@ -44,6 +45,9 @@ unit() {
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
+    if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+        set -- /usr/bin/env TMPDIR="$PIPELANG_DISK_SCRATCH/temp" XDG_CACHE_HOME="$PIPELANG_DISK_SCRATCH/cache" "$@"
+    fi
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
         set -- /usr/bin/strace -f -e trace=execve -s 4096 -o "$prefix.exec" "$@"
     fi

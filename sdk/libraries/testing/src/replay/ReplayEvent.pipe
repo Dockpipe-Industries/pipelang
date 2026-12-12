@@ -1,0 +1,6 @@
+module PipeLang.Testing.Replay;
+
+public Record ReplayEvent {
+    public int actor;
+    public ReplayEffect effect;
+}

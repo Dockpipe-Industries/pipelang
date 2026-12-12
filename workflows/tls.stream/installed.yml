@@ -1,0 +1,8 @@
+name: pipelang-installed-tls
+description: Verify installed Linux native dependencies and TLS handoff on x64 and ARM64
+docker_preflight: false
+steps:
+  - id: installed-tls
+    kind: host
+    cwd: repo
+    cmd: bash workflows/tls.stream/assets/scripts/installed.sh

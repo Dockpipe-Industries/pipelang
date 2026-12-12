@@ -1,0 +1,6 @@
+module PipeLang.Testing.Replay;
+
+public Record ReplayReport {
+    public ReplayTrace observed;
+    public ReplayDifference? difference;
+}

@@ -1,0 +1,8 @@
+name: pipelang-disk-qualification
+description: Verify cleanup and rebuilding in disposable Linux SDK consumer roots.
+docker_preflight: false
+steps:
+  - id: qualify
+    kind: host
+    cwd: repo
+    cmd: bash workflows/disk/assets/scripts/qualify.sh

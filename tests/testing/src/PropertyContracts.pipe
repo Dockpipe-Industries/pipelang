@@ -1,0 +1,45 @@
+module PipeLang.Testing.SelfTests;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+
+public model Class PropertyContracts {
+    private bool Verify(PropertyInput original,
+        PropertyInput minimum,
+        CancellationToken token) {
+        PropertyRunner runner = new PropertyRunner();
+        ThresholdProperty faulty = new ThresholdProperty(false);
+        ThresholdProperty fixedCase = new ThresholdProperty(true);
+        PropertyPlan plan = PropertyPlan(1, 42, original.shape, 32);
+        PropertyWitness expected = PropertyWitness("capacity.boundary", plan, 0, original, minimum,
+            TestFailure("capacity", "overflow"));
+
+        Result<PropertyReport,TestFailure> observed = runner.Run(faulty, plan, token);
+        if (!observed.IsSuccess || observed.Value.evaluations != 5 || !observed.Value.witness.HasValue)
+            return false;
+        if (observed.Value.witness.Value != expected || !runner.Reproduce(faulty, expected, token).IsSuccess)
+            return false;
+
+        Result<PropertyReport,TestFailure> control = runner.Run(fixedCase, plan, token);
+        if (!control.IsSuccess || control.Value.evaluations != 32 || control.Value.witness.HasValue)
+            return false;
+
+        return runner.Reproduce(fixedCase, expected, token).IsFailure;
+    }
+
+    /// <summary>Check fixed version-one vectors and refusal before any generation.</summary>
+    public bool Run(CancellationToken token) {
+        PropertyRunner runner = new PropertyRunner();
+        ThresholdProperty property = new ThresholdProperty(false);
+        PropertyPlan plan = PropertyPlan(1, 42, InputShape.Even, 1);
+        if (token.IsCancellationRequested)
+            return runner.Run(property, plan, token).IsCancelled;
+
+        if (!runner.Run(property, PropertyPlan(2, 42, InputShape.Even, 1), token).IsFailure ||
+            !runner.Run(property, PropertyPlan(1, -1, InputShape.Even, 1), token).IsFailure ||
+            !runner.Run(property, PropertyPlan(1, 42, InputShape.Even, 33), token).IsFailure)
+            return false;
+
+        return Verify(PropertyInput(InputShape.Even, 22, 22), PropertyInput(InputShape.Even, 6, 6), token) &&
+            Verify(PropertyInput(InputShape.Interval, 0, 4), PropertyInput(InputShape.Interval, 0, 3), token);
+    }
+}

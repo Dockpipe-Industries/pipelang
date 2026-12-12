@@ -1,0 +1,15 @@
+name: packages-publish
+description: Rehearse authorized promotion to two disposable local registry trees.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: promote
+    kind: host
+    cmd: >-
+      /bin/bash -eu -c '
+      root="${PACKAGE_REHEARSAL:?}";
+      /usr/bin/flock -w 30 "$root/admin/lease"
+      "${PACKAGE_OUTPUT:?}" promote "$root/admin" "${PACKAGE_REGISTRY:?}"
+      "$root/source" "$root/primary" "$root/mirror"
+      "${PACKAGE_IDENTITY:?}" "${PACKAGE_MODE:-stage}"'

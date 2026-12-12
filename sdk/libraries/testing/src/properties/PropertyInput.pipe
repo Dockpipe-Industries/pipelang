@@ -1,0 +1,8 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Record PropertyInput {
+    public InputShape shape;
+    public int lower;
+    public int upper;
+}

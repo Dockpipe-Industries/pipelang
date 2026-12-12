@@ -1,0 +1,6 @@
+# Linux x86-64 default release profile, allocated bytes
+# profile peak retained
+native 805306368 738197504
+package 469762048 436207616
+headless 2097152 1572864
+byte-stream 9437184 8388608

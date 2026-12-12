@@ -1,0 +1,9 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Record PropertyPlan {
+    public int version;
+    public int seed;
+    public InputShape shape;
+    public int cases;
+}

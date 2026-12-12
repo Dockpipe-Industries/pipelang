@@ -10,7 +10,11 @@ archive="$PIPELANG_TLS_OPENSSL_ARCHIVE"
 runner="$PIPELANG_TLS_NATIVE_RUNNER"
 proof="$PIPELANG_TLS_PROVIDER_PROOF"
 [[ "$proof" == /* && "$proof/" != "$PWD/"* && "$archive" == /* && "$runner" == /* ]]
-[[ "$(uname -sm)" == "Linux x86_64" ]]
+case "$(uname -sm)" in
+    "Linux x86_64") configuration=linux-x86_64 ;;
+    "Linux aarch64") configuration=linux-aarch64 ;;
+    *) exit 2 ;;
+esac
 printf '%s  %s\n' "$PIPELANG_TLS_RUNNER_SHA256" "$runner" | sha256sum --check --status
 printf '%s  %s\n' 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 "$archive" \
     | sha256sum --check --status
@@ -33,7 +37,7 @@ unit() {
 
 unit extract /usr/bin/tar -xf "$archive" --strip-components=1 -C "$proof/source"
 cd "$proof/source"
-unit configure /usr/bin/env CC=/usr/bin/gcc /usr/bin/perl ./Configure linux-x86_64 \
+unit configure /usr/bin/env CC=/usr/bin/gcc /usr/bin/perl ./Configure "$configuration" \
     no-shared no-pinshared no-dso no-sock no-quic no-engine no-tests \
     "--prefix=$proof/install" --libdir=lib
 unit build /usr/bin/make -j1 build_libs

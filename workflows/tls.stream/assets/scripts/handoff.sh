@@ -39,7 +39,12 @@ case "$provider" in
         ;;
     *) printf "Unknown TLS provider: %s\n" "$provider" >&2; exit 2 ;;
 esac
-[[ "$proof" == /* && "$proof/" != "$PWD/"* && "$(uname -sm)" == "Linux x86_64" ]]
+[[ "$proof" == /* && "$proof/" != "$PWD/"* ]]
+case "$(uname -sm)" in
+    "Linux x86_64") target=linux-x64 ;;
+    "Linux aarch64") target=linux-arm64 ;;
+    *) exit 2 ;;
+esac
 printf '%s  %s\n' "$PIPELANG_TLS_RUNNER_SHA256" "$runner" | sha256sum --check --status
 
 if [[ "${1:-}" != --inside ]]; then
@@ -102,13 +107,13 @@ if [[ "$provider" == openssl ]]; then
     test "$(digest "$proof/provider/libcrypto.a")" == "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
 
     jq -n \
-        --arg native "$(digest "$proof/provider/libpipelang_tls_native.a")" \
+        --arg target "$target" --arg native "$(digest "$proof/provider/libpipelang_tls_native.a")" \
         --arg tls "$(digest "$proof/provider/libpipelang_tls.a")" \
         --arg streams "$(digest "$proof/provider/libpipelang_tls_byte_streams.a")" \
         --arg shared "$(digest "$proof/provider/libpipelang_byte_streams.a")" \
         --arg ssl "$PIPELANG_TLS_OPENSSL_SSL_SHA256" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" '{
             abi: "pipelang.native-dependency.v1",
-            target: "linux-x64",
+            target: $target,
             nonblocking_operations: ["tls_abort"],
             archives: [
                 {path: "libpipelang_tls_native.a", sha256: $native,
@@ -171,12 +176,16 @@ cp "$assets/handoff/Entry.pipe" "$proof/project/src/Entry.pipe"
 printf '%s\n' /usr/bin/c++ > "$proof/cxx"
 unit link-sdk /bin/bash "$PWD/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
     "$runtime/pipelang-objectc" "$runtime/libpipelang_native_app_runtime.a" "$proof/link-sdk" "$proof/cxx" "$tool"
+if [[ "$provider" == openssl ]]; then
+    unit installed-binding /bin/bash "$PWD/workflows/native.debug/assets/scripts/verify-installed-binding.sh" \
+        "$sdk" "$proof/link-sdk" "$PIPELANG_TLS_LLC" /usr/bin/c++ "$proof/installed-binding"
+fi
 compile() {
     local name="$1" project="$2" entry="$3" output="$4" dependencies="$5"
     unit "$name" /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
         --project-root "$project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
         --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$PIPELANG_TLS_SDK_SHA256" \
-        --entry "$entry" --profile release --target linux-x64 --llc "$PIPELANG_TLS_LLC" \
+        --entry "$entry" --profile release --target "$target" --llc "$PIPELANG_TLS_LLC" \
         --linker "$linker" --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
         --native-dependencies "$dependencies" --native-dependencies-sha256 "$(digest "$dependencies")" --output "$output"
 }
@@ -206,7 +215,7 @@ cp "$assets/handoff/RejectTypedAsyncHost.pipe" "$typed_project/src/Entry.pipe"
 if unit reject-typed-async-host "$runtime/pipelang-objectc" \
     --project-root "$typed_project" --project-entry Entry.pipe \
     --entry NativeProof.TlsHandoff.RejectTypedAsyncHost.Run --host-symbol reject_typed_async_host \
-    --target linux-x64 --llc "$PIPELANG_TLS_LLC" --output "$proof/rejected.o"; then
+    --target "$target" --llc "$PIPELANG_TLS_LLC" --output "$proof/rejected.o"; then
     echo 'A typed async method compiled as a native hosted root' >&2
     exit 1
 fi

@@ -1,0 +1,41 @@
+module PipeLang.Testing.SelfTests;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+import PipeLang.Testing.Replay;
+
+public Class QueueMachine : IReplayMachine {
+    private ProbeCancellationControl control;
+    private int cancelAt;
+    private int depth = 0;
+    public int calls = 0;
+
+    public QueueMachine(ProbeCancellationControl control, int cancelAt) {
+        this.control = control;
+        this.cancelAt = cancelAt;
+    }
+
+    /// <summary>One producer or consumer turn. Failed requests leave depth unchanged.</summary>
+    public Result<ReplayEffect,TestFailure> Step(PropertyInput input,
+        int actor,
+        CancellationToken token) {
+        if (input != PropertyInput(InputShape.Interval, 0, 3))
+            return Result<ReplayEffect,TestFailure>.Failure(TestFailure("queue.input", "Unexpected capacity"));
+
+        calls = calls + 1;
+        if (calls == cancelAt) {
+            Result<void,string> stopped = control.RequestCancellation(0);
+            if (!stopped.IsSuccess || !token.IsCancellationRequested)
+                throw Error("Cancellation port failed");
+        }
+
+        int next = depth + 1;
+        if (actor == 1)
+            next = depth - 1;
+
+        bool rejected = next < 0 || next > input.upper - input.lower;
+        if (!rejected)
+            depth = next;
+
+        return Result<ReplayEffect,TestFailure>.Success(ReplayEffect(depth, rejected));
+    }
+}

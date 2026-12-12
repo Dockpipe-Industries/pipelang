@@ -21,7 +21,7 @@ public Class Cache {
             string root = try Materialize(row, token);
             if (index > 1)
                 references = references + ",";
-            references = references + "{\"root\":\"" + root +
+            references = references + "{\"root\":\"" + Format.JsonPath(root) +
                 "\",\"descriptor\":\"library.json\",\"sha256\":\"" + row.At(3) + "\"}";
         }
         string receipt = "downloads=" + string.FromInt(downloads) + "\nbytes=" + string.FromInt(fetched) + "\n";
@@ -38,10 +38,12 @@ public Class Cache {
         string seen = "\n";
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
-            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)) ||
-                string.Utf8IndexOf(seen, "\n" + file.At(0) + "\n", 0) >= 0)
+            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
                 return Result<string,string>.Failure("package.unsafe_inventory");
-            seen = seen + file.At(0) + "\n";
+            string folded = Format.Fold(file.At(0));
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<string,string>.Failure("package.duplicate_source");
+            seen = seen + folded + "\n";
             string blob = scope + "/blobs/" + file.At(2);
             var cached = File.ReadBytes(blob, 1048576, token);
             if (cached.IsCancelled)
@@ -51,10 +53,12 @@ public Class Cache {
                     return Result<string,string>.Failure("package.offline_miss " + row.At(0) + " " + file.At(2));
                 string source = origin + "/blobs/" + file.At(2);
                 var bytes = try File.ReadBytes(source, 1048576, token);
-                if (string.FromInt(bytes.Length) != file.At(1) || try Host.Digest(source, token) != file.At(2))
-                    return Result<string,string>.Failure("package.origin_integrity");
                 try Storage.Reserve(scope, bytes.Length + 4096, token);
-                try File.WriteBytesAtomic(blob, bytes, 1048576, token);
+                string staged = scope + "/blobs/.incoming";
+                try File.WriteBytesAtomic(staged, bytes, 1048576, token);
+                if (string.FromInt(bytes.Length) != file.At(1) || try Host.Digest(staged, token) != file.At(2))
+                    return Result<string,string>.Failure("package.origin_integrity");
+                string published = try Host.Execute("mv", ["-T", staged, blob], token);
                 downloads = downloads + 1;
                 fetched = fetched + bytes.Length;
             }

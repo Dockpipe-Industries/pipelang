@@ -25,9 +25,13 @@ pipelang_add_model(testing_async_model
 
 option(PIPELANG_TESTING_SANITIZERS "Instrument source async tests, implementations and native fixtures" OFF)
 if(PIPELANG_TESTING_SANITIZERS)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
     target_compile_options(testing_async_model INTERFACE
-        -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(testing_async_model INTERFACE -fsanitize=address,undefined)
+        -O1 -g -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+    target_link_options(testing_async_model INTERFACE -fsanitize=${fixture_sanitizers})
 elseif(WIN32)
     target_link_options(testing_async_model INTERFACE -static)
 endif()

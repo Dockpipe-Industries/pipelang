@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "FixtureSanitizers.hpp"
 #include "CompiledOwnerFixture.hpp"
 #include "../../src/native/support/support.hpp"
 
@@ -115,11 +116,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/producer-policy.hpp\"")
 endif()
 if(OWNER_SANITIZERS)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         message(FATAL_ERROR "Owner sanitizer fixture requires GNU or Clang")
     endif()
-    target_compile_options(owner_model INTERFACE -O1 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(owner_model INTERFACE -fsanitize=address,undefined)
+    target_compile_options(owner_model INTERFACE -O1 -g1 -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+    target_link_options(owner_model INTERFACE -fsanitize=${fixture_sanitizers})
 endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set_property(TARGET owner_model_implementation native_counter PROPERTY EXPORT_COMPILE_COMMANDS ON)
@@ -159,8 +164,12 @@ endif()
 add_executable(owner_consumer main.cpp)
 target_link_libraries(owner_consumer PRIVATE Fixture::Counter)
 if(OWNER_SANITIZERS)
-    target_compile_options(owner_consumer PRIVATE -O1 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(owner_consumer PRIVATE -fsanitize=address,undefined)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
+    target_compile_options(owner_consumer PRIVATE -O1 -g1 -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+    target_link_options(owner_consumer PRIVATE -fsanitize=${fixture_sanitizers})
 endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set_property(TARGET owner_consumer PROPERTY EXPORT_COMPILE_COMMANDS ON)
@@ -202,7 +211,7 @@ void verifyProducerPolicy(const fs::path& build, bool sanitizer) {
             require(command.find(required) != std::string::npos,
                     "compiled owner lost producer policy: " + std::string(required));
         if (sanitizer) {
-            for (const auto* required : {"-O1", "-g1", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+            for (const auto* required : {"-O1", "-g1", pipelang::tests::fixtureSanitizers, "-fno-omit-frame-pointer"})
                 require(command.find(required) != std::string::npos,
                         "compiled owner lost sanitizer policy: " + std::string(required));
         }
@@ -275,7 +284,7 @@ void prepareCompiledOwnerFixture(const std::filesystem::path& sdk,
             consumerCommands.find(build.generic_string()) == std::string::npos,
             "installed native consumer retained private compiler or producer include paths");
     if (sanitizer) {
-        for (const auto* required : {"-O1", "-g1", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+        for (const auto* required : {"-O1", "-g1", pipelang::tests::fixtureSanitizers, "-fno-omit-frame-pointer"})
             require(consumerCommands.find(required) != std::string::npos,
                     "installed consumer lost matching sanitizer policy: " + std::string(required));
     }

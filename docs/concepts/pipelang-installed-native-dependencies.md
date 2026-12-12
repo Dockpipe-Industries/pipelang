@@ -93,9 +93,10 @@ continues to support its distinct `extern C` grammar and resource scopes.
 ## Qualification
 
 On Linux x64 and ARM64, run `$DOCKPIPE_BIN --workflow-file workflows/tls.stream/installed.yml`
-with an installed SDK under `PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk` and a fresh
-`RUNNER_TEMP`. Its OpenSSL handoff runs the installed binding verifier. The
-x64 native debug workflow also runs this verifier. It builds a
+with an installed SDK under `PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk`. Set
+`RUNNER_TEMP` to the absolute path of a fresh directory outside the checkout.
+The OpenSSL handoff and the x64 native debug workflow both run the installed
+binding verifier. It builds a
 fixture provider against the installed ABI header, then builds and runs
 source-only executables using the installed CLI. It checks binary and scalar
 round trips, reply ownership, typed failure, malformed lengths, foreign-thread

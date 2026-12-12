@@ -142,6 +142,11 @@ rehearse command in workflows/packages/config.yml.
    Switch clients and origins together. There is no automatic root-key rollover.
 4. To recover, freeze writers and compare the approved mirror with admin/head.
    Restore indexes, signatures, manifests and blobs to another static origin.
+   If the restored index has expired, hold the writer lease and republish an
+   unchanged active release from its signed source to the replacement trees.
+   This signs a fresh generation with a higher sequence and a new one-hour
+   expiry. Confirm both current pointers match admin/head. Keep the retained
+   client floor throughout recovery.
    Verify update against the retained floor and perform a fresh locked install
    before changing routing. Retain the original trust identity. Never reset the
    floor to make recovery succeed.

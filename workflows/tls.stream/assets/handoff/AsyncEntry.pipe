@@ -79,8 +79,20 @@ public Class AsyncEntry {
 
     private static async Task<Result<int,string>> Server(
             string mode, TlsCredentials credentials, string fingerprint, CancellationToken token) {
+        // The accept cancellation probe targets the first suspension.
+        if (mode != "accept-cancel") {
+            var prepared = await Tls.PrepareServerAsync(credentials, TlsKeyExchange.Compatible, token);
+            if (mode == "mismatch" || mode == "malformed") {
+                if (!prepared.IsFailure || prepared.Error.code != "tls.invalid_credentials" || Tcp.OpenCount().count != 0)
+                    throw Error("invalid credentials reached readiness");
+                return Result<int,string>.Success(0);
+            }
+            if (!prepared.IsSuccess)
+                throw Error("server preparation failed");
+        }
+
         int timeout = 6000;
-        if (mode == "accept-timeout" || mode == "handshake-timeout" || mode == "read-timeout")
+        if (mode == "accept-timeout")
             timeout = 1500;
         int deadline = Tcp.DeadlineAfter(timeout).deadline;
         var listener = Tcp.Listen(2130706433, 0, deadline, token);
@@ -102,7 +114,15 @@ public Class AsyncEntry {
             if (accepted.outcome != TcpOutcome.Success)
                 throw Error("accept failed");
 
-            var upgraded = await Tls.AcceptAsync(accepted.handle, credentials, TlsKeyExchange.Compatible, token);
+            int handshakeMs = 6000;
+            int requestMs = 6000;
+            if (mode == "handshake-timeout")
+                handshakeMs = 1500;
+            if (mode == "read-timeout")
+                requestMs = 1500;
+
+            var upgraded = await Tls.AcceptBoundedAsync(accepted.handle, credentials,
+                TlsKeyExchange.Compatible, handshakeMs, requestMs, token);
             if (!upgraded.IsSuccess) {
                 if (!upgraded.Error.tcpTicketConsumed) {
                     var closed = Tcp.Close(accepted.handle);
@@ -134,7 +154,13 @@ public Class AsyncEntry {
                     !invalidWrite.IsFailure || invalidWrite.Error.code != "tls.invalid_argument")
                     throw Error("TLS did not enforce I/O bounds");
 
-                if (mode == "read-timeout" || mode == "read-cancel") {
+                if (mode == "close-timeout") {
+                    // One millisecond after the monotonic epoch is already expired.
+                    var expired = await Tls.CloseUntilAsync(session, 1, token);
+                    if (!expired.IsFailure || expired.Error.code != "tls.timed_out" || !expired.Error.sessionRetired)
+                        throw Error("expired shutdown failed to retire the session");
+                    retired = true;
+                } else if (mode == "read-timeout" || mode == "read-cancel") {
                     if (mode == "read-cancel") {
                         var reading = Native.CallNonblocking("tls_witness_listening",
                             NativePacket(1, ByteBuffer.Empty()), 0, token);
@@ -150,7 +176,7 @@ public Class AsyncEntry {
                     var sent = await Send(session, Dispatch(received.Value), token);
                     if (!sent.IsSuccess)
                         throw Error("response dispatch failed");
-                    var closed = await Tls.CloseAsync(session, token);
+                    var closed = await Tls.CloseUntilAsync(session, Tcp.DeadlineAfter(1000).deadline, token);
                     retired = closed.IsSuccess || closed.Error.sessionRetired;
                     if (!closed.IsSuccess)
                         throw Error("graceful close failed " + closed.Error.code);
@@ -222,7 +248,12 @@ public Class AsyncEntry {
         var trust = try File.ReadBytes("trusted.pem", 262144, token);
         if (port == 0) {
             var certificate = try File.ReadBytes("server.pem", 262144, token);
-            var key = try File.ReadBytes("server.key", 262144, token);
+            string keyPath = "server.key";
+            if (mode.DecodeUtf8() == "mismatch")
+                keyPath = "client.key";
+            if (mode.DecodeUtf8() == "malformed")
+                keyPath = "mode";
+            var key = try File.ReadBytes(keyPath, 262144, token);
             var fingerprint = try File.ReadBytes("client.sha256", 65, token);
             var served = await Server(mode.DecodeUtf8(), TlsCredentials(trust, certificate, key), fingerprint.DecodeUtf8(), token);
             return served;

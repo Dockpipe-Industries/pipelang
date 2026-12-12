@@ -34,6 +34,13 @@ public:
     static constexpr std::size_t MaxCredentialBytes = 256 * 1024;
     static constexpr std::size_t MaxChunkBytes = 64 * 1024;
 
+    /// Validate server credentials with this provider without opening a transport.
+    /// No credential views or provider handles survive the call.
+    static Status prepareServer(const Credentials& credentials,
+        KeyExchange policy,
+        bool serverOnly,
+        const Operation& operation);
+
     // The call consumes the transport on every outcome. The credential views
     // are borrowed for this call. accept requires a verified client certificate.
     static OpenResult connect(std::unique_ptr<OwnedDuplex>, const Credentials&,
@@ -63,7 +70,7 @@ private:
     TlsStream(std::unique_ptr<Session>, NegotiatedPeer);
     static OpenResult open(std::unique_ptr<OwnedDuplex>, const Credentials&,
                            std::string_view serverIp, Role, KeyExchange,
-                           const Operation&);
+                           const Operation&, bool prepareOnly = false);
     IoResult transfer(std::span<std::byte>, std::span<const std::byte>, const Operation&);
 
     std::unique_ptr<Session> session_;
@@ -74,5 +81,14 @@ struct OpenResult {
     Status status;
     std::unique_ptr<TlsStream> stream;
 };
+
+inline Status TlsStream::prepareServer(const Credentials& credentials,
+    KeyExchange policy,
+    bool serverOnly,
+    const Operation& operation)
+{
+    const auto role = serverOnly ? Role::ServerOnly : Role::MutualServer;
+    return open(nullptr, credentials, {}, role, policy, operation, true).status;
+}
 
 }

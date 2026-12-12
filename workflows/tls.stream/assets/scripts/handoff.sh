@@ -117,7 +117,7 @@ if [[ "$provider" == openssl ]]; then
             nonblocking_operations: ["tls_abort"],
             archives: [
                 {path: "libpipelang_tls_native.a", sha256: $native,
-                    operations: ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]},
+                    operations: ["tls_prepare_server", "tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]},
                 {path: "libpipelang_tls.a", sha256: $tls, operations: []},
                 {path: "libpipelang_tls_byte_streams.a", sha256: $streams, operations: []},
                 {path: "libpipelang_byte_streams.a", sha256: $shared, operations: []},
@@ -193,7 +193,7 @@ compile() {
 mkdir -p "$proof/async-project/src"
 cp "$assets/handoff/AsyncEntry.pipe" "$proof/async-project/src/Entry.pipe"
 compile compile-async "$proof/async-project" NativeProof.TlsHandoff.AsyncEntry.Run "$proof/async-peers" "$async_dependency"
-for scenario in exchange unauthenticated accept-timeout accept-cancel handshake-timeout handshake-cancel read-timeout read-cancel; do
+for scenario in mismatch malformed close-timeout exchange unauthenticated accept-timeout accept-cancel handshake-timeout handshake-cancel read-timeout read-cancel; do
     unit "async-$scenario" /bin/bash "$assets/scripts/async-handoff-peers.sh" "$proof/async-peers" "$credentials" "$scenario"
 done
 

@@ -1,0 +1,53 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Inventory {
+    public static Result<string,string> Scan(string root, CancellationToken token) {
+        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
+        int length = string.Utf8Length(entries);
+        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
+            return Result<string,string>.Failure("package.empty_inventory");
+        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
+        if (items.Count < 2 || items.Count > 129)
+            return Result<string,string>.Failure("package.source_count");
+
+        for (int index = 0; index < items.Count - 1; index = index + 1) {
+            string item = items.At(index);
+            if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
+                return Result<string,string>.Failure("package.unsafe_entry");
+        }
+
+        string previous = "";
+        string inventory = "";
+        for (int position = 1; position < items.Count; position = position + 1) {
+            string selected = "";
+            for (int index = 0; index < items.Count - 1; index = index + 1) {
+                string item = items.At(index);
+                string name = string.Utf8Slice(item, 2, string.Utf8Length(item) - 2);
+                if (Before(previous, name) && (selected == "" || Before(name, selected)))
+                    selected = name;
+            }
+            if (selected == "")
+                return Result<string,string>.Failure("package.duplicate_source");
+
+            string path = root + "/" + selected;
+            var bytes = try File.ReadBytes(path, 1048576, token);
+            string digest = try Host.Digest(path, token);
+            if (position > 1)
+                inventory = inventory + ",";
+            inventory = inventory + selected + ":" + string.FromInt(bytes.Length) + ":" + digest;
+            previous = selected;
+        }
+        return Result<string,string>.Success(inventory);
+    }
+
+    private static bool Before(string left, string right) {
+        for (int index = 0; index < string.Utf8Length(left); index = index + 1) {
+            int first = string.ByteAtOr(left, index, -1);
+            int second = string.ByteAtOr(right, index, -1);
+            if (first != second)
+                return first < second;
+        }
+        return string.Utf8Length(left) < string.Utf8Length(right);
+    }
+}

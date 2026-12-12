@@ -1,0 +1,65 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Format {
+    public static List<string> Fields(string text, string separator) {
+        var fields = List<string>.Empty();
+        int start = 0;
+        int end = string.Utf8IndexOf(text, separator, start);
+        while (end >= 0) {
+            fields.Add(string.Utf8Slice(text, start, end - start));
+            start = end + 1;
+            end = string.Utf8IndexOf(text, separator, start);
+        }
+        fields.Add(string.Utf8Slice(text, start, string.Utf8Length(text) - start));
+        return fields;
+    }
+
+    public static bool Safe(string value) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || size > 128 || string.StartsWith(value, ".") || string.StartsWith(value, "-"))
+            return false;
+        for (int index = 0; index < size; index = index + 1) {
+            int next = string.ByteAtOr(value, index, -1);
+            if ((next < 48 || next > 57) && (next < 65 || next > 90) &&
+                (next < 97 || next > 122) && next != 46 && next != 95 && next != 45)
+                return false;
+        }
+        return true;
+    }
+
+    public static bool Hash(string value) {
+        if (string.Utf8Length(value) != 64)
+            return false;
+        for (int index = 0; index < 64; index = index + 1) {
+            int next = string.ByteAtOr(value, index, -1);
+            if ((next < 48 || next > 57) && (next < 97 || next > 102))
+                return false;
+        }
+        return true;
+    }
+
+    public static bool Identity(string value) {
+        var pair = Fields(value, "@");
+        return pair.Count == 2 && Safe(pair.At(0)) && Safe(pair.At(1));
+    }
+
+    public static bool Source(string path) {
+        int length = string.Utf8Length(path);
+        return Safe(path) && length > 5 && string.Utf8Slice(path, length - 5, 5) == ".pipe";
+    }
+
+    public static string Descriptor(string identity, string inventory) {
+        var parts = Fields(identity, "@");
+        string result = "{\"protocol\":\"pipelang.source-library.v1\",\"name\":\"" + parts.At(0) +
+            "\",\"version\":\"" + parts.At(1) + "\",\"source_root\":\"src\",\"sources\":[";
+        var files = Fields(inventory, ",");
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Fields(files.At(index), ":");
+            if (index > 0)
+                result = result + ",";
+            result = result + "{\"path\":\"" + file.At(0) + "\",\"sha256\":\"" + file.At(2) + "\"}";
+        }
+        return result + "]}\n";
+    }
+}

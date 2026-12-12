@@ -1,0 +1,97 @@
+module PipeLang.Testing.Replay;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+
+public Class ReplayRunner {
+    private pure bool Admitted(int actor) => actor == 0 || actor == 1;
+
+    private Result<ReplayReport,TestFailure> Invalid() {
+        return Result<ReplayReport,TestFailure>.Failure(TestFailure("replay.invalid", "Invalid schedule or trace"));
+    }
+
+    private Result<ReplayReport,TestFailure> Cancelled() {
+        return Result<ReplayReport,TestFailure>.Cancelled(TestFailure("replay.cancelled", "Replay interrupted"));
+    }
+
+    private Result<ReplayReport,TestFailure> Execute(IReplayMachine machine,
+        PropertyWitness witness,
+        List<int> choices,
+        List<ReplayEvent> expected,
+        bool compare,
+        CancellationToken token) {
+        if (choices.Count > 32 || expected.Count > 32)
+            return Invalid();
+        foreach (int actor in choices) {
+            if (!Admitted(actor))
+                return Invalid();
+        }
+        foreach (ReplayEvent item in expected) {
+            if (!Admitted(item.actor))
+                return Invalid();
+        }
+        if (token.IsCancellationRequested)
+            return Cancelled();
+
+        List<ReplayEvent> events = List<ReplayEvent>.Empty();
+        ReplayDifference? difference = null;
+        foreach (int actor in choices) {
+            if (token.IsCancellationRequested)
+                return Cancelled();
+
+            ReplayEffect effect = try machine.Step(witness.minimized, actor, token);
+            if (token.IsCancellationRequested)
+                return Cancelled();
+
+            int index = events.Count;
+            ReplayEvent observed = ReplayEvent(actor, effect);
+            events.Add(observed);
+            if (compare && index >= expected.Count) {
+                difference = ReplayDifference(index, null, observed);
+                break;
+            }
+            if (compare && expected.At(index) != observed) {
+                difference = ReplayDifference(index, expected.At(index), observed);
+                break;
+            }
+        }
+
+        if (compare && !difference.HasValue && events.Count < expected.Count)
+            difference = ReplayDifference(events.Count, expected.At(events.Count), null);
+
+        ReplayTrace trace = ReplayTrace(witness, events);
+        return Result<ReplayReport,TestFailure>.Success(ReplayReport(trace, difference));
+    }
+
+    /// Execute a bounded schedule against a fresh machine and retain each
+    /// completed effect. Cancellation or step errors discard partial evidence.
+    public Result<ReplayTrace,TestFailure> Capture(IReplayMachine machine,
+        PropertyWitness witness,
+        List<int> choices,
+        CancellationToken token) {
+        ReplayReport report = try Execute(machine, witness, choices, List<ReplayEvent>.Empty(), false, token);
+        return Result<ReplayTrace,TestFailure>.Success(report.observed);
+    }
+
+    /// Drive a fresh machine with the recorded actor choices.
+    public Result<ReplayReport,TestFailure> Replay(IReplayMachine machine,
+        ReplayTrace trace,
+        CancellationToken token) {
+        if (trace.events.Count > 32)
+            return Invalid();
+
+        List<int> choices = List<int>.Empty();
+        foreach (ReplayEvent item in trace.events)
+            choices.Add(item.actor);
+
+        return Compare(machine, trace, choices, token);
+    }
+
+    /// Compare another schedule against a capture. Stop at the first changed,
+    /// missing or extra event. A difference is evidence, not a transport error.
+    public Result<ReplayReport,TestFailure> Compare(IReplayMachine machine,
+        ReplayTrace trace,
+        List<int> choices,
+        CancellationToken token) {
+        return Execute(machine, trace.witness, choices, trace.events, true, token);
+    }
+}

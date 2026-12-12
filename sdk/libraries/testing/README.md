@@ -133,7 +133,7 @@ stable for their lifetime. `tests/testing-async` demonstrates an external instal
 consumer with source-owned lifecycle/parameter/cancellation assertions and narrow
 native observation/fake-clock ports.
 
-External-effect adapters, property creation/shrinking, seeds, replay and schedule
+External-effect adapters and general schedule
 exploration remain separate follow-up contracts; this module does not claim those
 F31/C7 capabilities.
 
@@ -173,3 +173,38 @@ Run the installed consumer through the test workflow with
 `PIPELANG_NATIVE_TEST_SHARD=libraries-runtime` and
 `PIPELANG_NATIVE_FIXTURE_SELECTION=testing_library`.
 Coverage-guided corpus discovery is tracked separately in #101.
+
+## Scripted two-actor replay
+
+Import `PipeLang.Testing.Replay` and `PipeLang.Testing.Properties` alongside
+the base module. Use a trusted typed witness verified with `Reproduce`.
+The caller owns that verification, the fixture version and fresh initial
+state for each invocation. Keep the captured trace unchanged.
+
+1. Implement `IReplayMachine.Step` for one deterministic turn given the
+   minimized input, actor 0 or 1, and the current token. Return the observed
+   integer value and domain failure flag. A failed domain operation is an
+   event. A failed or cancelled Result interrupts the run.
+2. Call `Capture` with the witness and ordered choices. The trace retains
+   the witness and each actor and effect in order. The final event gives
+   the final observed outcome. An empty schedule has no outcome.
+3. Call `Replay` on a fresh machine to drive the recorded choices, or
+   `Compare` to try an alternative schedule. Inspect the optional difference
+   even on success. It gives the first zero-based index and both events.
+   Missing and extra turns omit the observed or expected event respectively.
+   The observed prefix includes the first differing turn and stops there.
+
+Both lists admit 0–32 entries. Invalid actors and overflow fail before
+dispatch. The runner polls before and after each turn. Hooks must cooperate
+with cancellation. No partial trace is returned on interruption. Discard the
+machine after use because earlier turns may have changed its state.
+
+The installed probe consumer in `tests/testing/src/ReplayContracts.pipe`
+uses [0,3) as a queue capacity of three. Actor 0 enqueues and actor 1
+dequeues. Depth starts at zero. A full or empty refusal preserves depth.
+Four producer turns yield depths 1, 2, 3, 3 with a final refusal. Changing
+the second turn to a consumer yields depth 0 and divergence at index 1.
+
+Only these explicit serial turns and source effects are observed. No native
+task scheduling, suspension timing, clock, external I/O or cancellation
+timing is reconstructed. #98 owns live capture and #96 debugger export.

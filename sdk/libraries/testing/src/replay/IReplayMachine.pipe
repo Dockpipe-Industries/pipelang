@@ -1,0 +1,9 @@
+module PipeLang.Testing.Replay;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+
+public source Interface IReplayMachine {
+    Result<ReplayEffect,TestFailure> Step(PropertyInput input,
+        int actor,
+        CancellationToken token);
+}

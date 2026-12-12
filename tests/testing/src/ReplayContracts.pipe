@@ -1,0 +1,106 @@
+module PipeLang.Testing.SelfTests;
+import PipeLang.Testing;
+import PipeLang.Testing.Properties;
+import PipeLang.Testing.Replay;
+
+public model Class ReplayContracts {
+    private ProbeCancellationControl control;
+
+    public ReplayContracts(ProbeCancellationControl control) {
+        this.control = control;
+    }
+
+    private bool Differences(ReplayTrace trace, CancellationToken token) {
+        ReplayRunner runner = new ReplayRunner();
+        List<ReplayEvent> altered = List<ReplayEvent>.Empty();
+        altered.Add(trace.events.At(0));
+        altered.Add(ReplayEvent(0, ReplayEffect(2, true)));
+        altered.Add(trace.events.At(2));
+        ReplayTrace stale = ReplayTrace(trace.witness, altered);
+        Result<ReplayReport,TestFailure> drift = runner.Replay(new QueueMachine(control, 0), stale, token);
+        if (!drift.IsSuccess || drift.Value.observed.events.Count != 2 ||
+            drift.Value.difference.Value != ReplayDifference(1, altered.At(1), trace.events.At(1)))
+            return false;
+
+        QueueMachine machine = new QueueMachine(control, 0);
+        List<int> choices = List<int>.Empty();
+        choices.Add(0);
+        choices.Add(1);
+        choices.Add(1);
+        Result<ReplayReport,TestFailure> changed = runner.Compare(machine, trace, choices, token);
+        ReplayEvent expected = ReplayEvent(0, ReplayEffect(2, false));
+        ReplayEvent observed = ReplayEvent(1, ReplayEffect(0, false));
+        if (!changed.IsSuccess || machine.calls != 2 ||
+            changed.Value.difference.Value != ReplayDifference(1, expected, observed))
+            return false;
+
+        List<int> prefix = List<int>.Empty();
+        prefix.Add(0);
+        Result<ReplayReport,TestFailure> missing = runner.Compare(new QueueMachine(control, 0), trace, prefix, token);
+        if (!missing.IsSuccess || missing.Value.difference.Value != ReplayDifference(1, expected, null))
+            return false;
+
+        while (prefix.Count < 4)
+            prefix.Add(0);
+        prefix.Add(1);
+        Result<ReplayReport,TestFailure> extra = runner.Compare(new QueueMachine(control, 0), trace, prefix, token);
+        ReplayEvent last = ReplayEvent(1, ReplayEffect(2, false));
+        return extra.IsSuccess && extra.Value.difference.Value == ReplayDifference(4, null, last);
+    }
+
+    private bool Bounds(ReplayTrace trace, CancellationToken token) {
+        ReplayRunner runner = new ReplayRunner();
+        QueueMachine machine = new QueueMachine(control, 0);
+        List<int> choices = List<int>.Empty();
+        List<ReplayEvent> events = List<ReplayEvent>.Empty();
+        while (choices.Count < 32) {
+            choices.Add(0);
+            events.Add(trace.events.At(0));
+        }
+        if (!runner.Capture(machine, trace.witness, choices, token).IsSuccess || machine.calls != 32)
+            return false;
+
+        choices.Add(0);
+        events.Add(trace.events.At(0));
+        ReplayTrace overlong = ReplayTrace(trace.witness, events);
+        if (!runner.Replay(machine, overlong, token).IsFailure ||
+            !runner.Capture(machine, trace.witness, choices, token).IsFailure)
+            return false;
+
+        List<int> invalid = List<int>.Empty();
+        invalid.Add(0);
+        invalid.Add(2);
+        return runner.Compare(machine, trace, invalid, token).IsFailure && machine.calls == 32;
+    }
+
+    /// Recreate the property witness, capture a queue overflow and replay it
+    /// with independent state. The final turn tests real token interruption.
+    public bool Run(CancellationToken token, CancellationToken probe) {
+        PropertyRunner properties = new PropertyRunner();
+        PropertyPlan plan = PropertyPlan(1, 42, InputShape.Interval, 32);
+        ThresholdProperty property = new ThresholdProperty(false);
+        PropertyWitness witness = properties.Run(property, plan, token).Value.witness.Value;
+        if (!properties.Reproduce(property, witness, token).IsSuccess)
+            return false;
+
+        ReplayRunner runner = new ReplayRunner();
+        List<int> choices = List<int>.Empty();
+        while (choices.Count < 4)
+            choices.Add(0);
+        ReplayTrace trace = runner.Capture(new QueueMachine(control, 0), witness, choices, token).Value;
+        if (trace.events.Count != 4 || trace.events.At(3) != ReplayEvent(0, ReplayEffect(3, true)))
+            return false;
+
+        Result<ReplayReport,TestFailure> replay = runner.Replay(new QueueMachine(control, 0), trace, token);
+        if (!replay.IsSuccess || replay.Value.difference.HasValue || replay.Value.observed.events.Count != 4)
+            return false;
+        if (!Differences(trace, token) || !Bounds(trace, token))
+            return false;
+
+        QueueMachine interrupted = new QueueMachine(control, 2);
+        if (!runner.Replay(interrupted, trace, probe).IsCancelled || interrupted.calls != 2)
+            return false;
+
+        return runner.Replay(interrupted, trace, probe).IsCancelled && interrupted.calls == 2;
+    }
+}

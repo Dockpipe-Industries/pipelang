@@ -64,6 +64,14 @@ void writeFailure(const OptionalFailure& failure) {
 
 int main() {
     try {
+        auto replayControl = std::make_shared<CancellationControl>();
+        tests::ReplayContracts replay(replayControl);
+        const auto replayed = replay.Run({}, replayControl->token(0));
+        if (!replayed.is_success())
+            throw std::runtime_error(replayed.error());
+        if (!replayed.value())
+            throw std::runtime_error("bounded replay contract failed");
+
         auto control = std::make_shared<CancellationControl>();
         tests::ProbeSuite suite(control);
         const auto evaluated = suite.Run({}, control->token(0), control->token(1),

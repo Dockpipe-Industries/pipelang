@@ -19,7 +19,7 @@ async function main() {
     const testingLibrary = path.join(installedSdk, "share", "pipelang-model", "libraries", "testing");
     const manifest = await fs.readFile(path.join(testingLibrary, "library.json"));
     assert.strictEqual(createHash("sha256").update(manifest).digest("hex"),
-      "b6588b9c5896dd41465c0bf915579ee812f0ec650a5b1a6a6b4ecbf816331b54");
+      "427bc3af5bdb5ec2ba6a59aabf23b70ccf33132aab3e510342231778cfba9572");
     const library = JSON.parse(manifest);
     assert.strictEqual(library.version, "0.1.0");
     const librarySource = path.join(testingLibrary, library.source_root);

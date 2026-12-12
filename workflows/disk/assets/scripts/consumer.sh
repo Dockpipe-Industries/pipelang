@@ -16,7 +16,7 @@ if [[ ${4:-} == inside ]]; then
         "$runner" unit --output "$proof/units/$phase-$name" --estate "$root" --timeout 90 -- \
             /usr/bin/env TMPDIR="$root/temp" XDG_CACHE_HOME="$root/cache" "$@"
     }
-    if [[ $phase == clean || $phase == interrupted ]]; then
+    if [[ $phase == clean || $phase == interrupted || $phase == rebuild ]]; then
         options=(-DCMAKE_BUILD_TYPE=Release)
         if [[ $profile == byte-stream ]]; then
             options+=("-DPIPELANG_STREAM_TEST_SDK=$sdk")

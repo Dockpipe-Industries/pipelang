@@ -10,6 +10,8 @@ scenario=${PIPELANG_DISK_SCENARIO:-series}
 [[ $scenario == series || $scenario == interrupted ]]
 umask 077
 mkdir -- "$root"
+exec 9< "$root"
+flock -n 9
 mkdir "$root/temp" "$root/cache"
 export TMPDIR="$root/temp" XDG_CACHE_HOME="$root/cache"
 unset PIPELANG_NATIVE_BUILD_DIRECTORY PIPELANG_NATIVE_BOOTSTRAP_DIRECTORY
@@ -98,9 +100,16 @@ measure() {
         echo "peak $profile $phase $largest samples=$((samples + 1)) exit=$status"
         echo "retained $profile $phase $current exit=$status"
     } | tee -a "$root/measurements"
-    return "$status"
+    if (( status != 0 )); then
+        if [[ $phase == interrupted && -f $root/proof/interrupted.marker ]]; then
+            seal || echo 'Could not record ownership of the interrupted build' >&2
+        fi
+        return "$status"
+    fi
 }
 
+# shellcheck source=workflows/disk/assets/scripts/ownership.sh
+source "$scripts/ownership.sh"
 if [[ $profile == native || $profile == package ]]; then
     [[ $scenario == series ]]
     measure clean "${command[@]}"
@@ -110,6 +119,10 @@ else
     for phase in clean repeat repeat2 switch return; do
         measure "$phase" "${command[@]}" "$phase"
     done
+fi
+
+if [[ $profile != package ]]; then
+    seal
 fi
 
 if [[ ${PIPELANG_DISK_CHECK:-off} == on ]]; then

@@ -127,3 +127,54 @@ These are initial guardrails for the declared profiles. Recheck against
 hosted measurements after toolchain changes. Shared-runtime comparisons,
 other architectures and operating systems retain their current workflows
 and caps. Keep timing and containment thresholds independent.
+
+## Preview and reclaim
+
+Only use this on a private root you created with the measurement workflow.
+Keep exclusive control of its contents and ancestors. Do not supply downloaded
+proof trees, mount over paths, run other writers or edit the inventory.
+The local digest checks for changes. It cannot authenticate a malicious
+writer who can also replace that digest.
+
+```sh
+export PIPELANG_DISK_ROOT="$parent/headless"
+"$DOCKPIPE_BIN" --workflow-file workflows/disk/cleanup.yml
+PIPELANG_DISK_CLEANUP=apply "$DOCKPIPE_BIN" --workflow-file workflows/disk/cleanup.yml
+```
+
+Preview is the default. It lists relative allocation in 512-byte blocks per
+file and total eligible bytes. Apply reports the change in allocated bytes
+under `proof/build`. A second apply should show zero. Filesystem snapshots,
+compression or open handles can affect actual free space. The test compares
+the private tree on the same filesystem before and after cleanup.
+
+* The workflow creates the root exclusively, locks it, and records its path,
+  device and inode identities, entry types and content hashes after a successful
+  build or controlled compiler interruption. A hard kill before sealing leaves
+  evidence for inspection and cannot authorize cleanup.
+* Only generated regular files below the dedicated consumer `proof/build`
+  directory are candidates. Native cleanup selects only CMake object files.
+  It leaves the installed SDK, tools, packages, receipts, source and external
+  caches alone. Package runs do not issue cleanup inventories. Keep explicit
+  evidence and releases outside the disposable build directory. To retain
+  everything, create `$PIPELANG_DISK_ROOT/retain`.
+* The workflow refuses redirected roots, symlinks or multiply linked files
+  inside the build tree, changed inventory and concurrent workflow ownership.
+  Cleanup leaves directory structure intact. After applying, the remaining
+  tree is sealed again. Subsequent manual builds invalidate that seal.
+* Run `PIPELANG_DISK_ROOT="$parent/acceptance" "$DOCKPIPE_BIN" --workflow-file workflows/disk/qualify.yml`
+  with the installed proof selected. This creates four disposable consumers,
+  checks budgets on complete series, exercises refusal cases, compares estimates,
+  checks idempotence, and configures, builds and executes again in place.
+
+Linux x86-64 qualification using the matched #208 SDK with manifest SHA-256
+`cb65648c2dd6cff833130cb603c33196f2fb73aabb75a90c3e3c23ae38556929`
+gave the following allocated bytes. The interrupted rows retain a partial
+build after an actual compiler timeout. All four rebuilds passed.
+
+| Consumer | Before cleanup | Preview | Reclaimed | Second apply |
+| --- | ---: | ---: | ---: | ---: |
+| Headless, five phases | 929792 | 565248 | 565248 | 0 |
+| Headless, interrupted | 434176 | 323584 | 323584 | 0 |
+| Byte stream, five phases | 6008832 | 397312 | 397312 | 0 |
+| Byte stream, interrupted | 307200 | 208896 | 208896 | 0 |

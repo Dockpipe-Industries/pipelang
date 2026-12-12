@@ -98,14 +98,11 @@ jobs:
           if [[ $(uname -sm) == 'Linux x86_64' && $PIPELANG_BUILD_LINUX_SHARED_RUNTIME == OFF ]]; then
             export PIPELANG_DISK_CHECK=on
             "$DOCKPIPE_BIN" --workflow-file workflows/disk/test.yml
-            for profile in native headless byte-stream; do
-              export PIPELANG_DISK_PROFILE="$profile" PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-$profile"
-              "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
-              if [[ $profile == native ]]; then
-                export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_DISK_ROOT/proof"
-                echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$PIPELANG_NATIVE_TOOLCHAIN_PROOF" >> "$GITHUB_ENV"
-              fi
-            done
+            export PIPELANG_DISK_PROFILE=native PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-native"
+            "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
+            export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_DISK_ROOT/proof"
+            echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$PIPELANG_NATIVE_TOOLCHAIN_PROOF" >> "$GITHUB_ENV"
+            PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-consumers" "$DOCKPIPE_BIN" --workflow-file workflows/disk/qualify.yml
           else
             "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           fi
@@ -117,8 +114,8 @@ jobs:
           {
             echo '### Allocated build bytes'
             echo '```'
-            for root in "$RUNNER_TEMP"/disk-{native,headless,byte-stream,package}; do
-              for file in identity sdk.sha256 measurements partial; do
+            for root in "$RUNNER_TEMP"/disk-{native,package} "$RUNNER_TEMP"/disk-consumers/*; do
+              for file in identity sdk.sha256 measurements partial cleanup-result; do
                 if [[ -f "$root/$file" ]]; then
                   cat "$root/$file"
                 fi

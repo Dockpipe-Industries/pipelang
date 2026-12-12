@@ -28,3 +28,9 @@ steps:
   - id: resolution
     kind: host
     cmd: /bin/bash -eu -c '"${PACKAGE_OUTPUT:?}" test'
+  - id: disposable-registry
+    kind: host
+    cmd: >-
+      /bin/bash -eu -c '
+      "${PACKAGE_OUTPUT:?}" rehearse "${PACKAGE_REHEARSAL:?}" "$PACKAGE_OUTPUT"
+      "${PACKAGE_SDK:?}/share/pipelang-model/sdk-manifest.json"'

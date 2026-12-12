@@ -1,0 +1,85 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+import PipeLang.Processes;
+
+public Class RegistryTests {
+    public static Result<void,string> Run(string root, string tool, string manifest, CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-m", "700", root], token);
+        string admin = root + "/admin";
+        string source = root + "/source";
+        string project = root + "/project";
+        string primary = root + "/primary";
+        string mirror = root + "/mirror";
+        string directories = try Host.Execute("mkdir", ["-p", admin, source + "/src", project], token);
+        string sdk = try Host.Digest(manifest, token);
+        try Host.Write(source + "/src/Api.pipe", "module Example;\npublic Class Api {}\n", token);
+        try Admission.Generate(source, "Example@1.0.0", "team", sdk, "-", token);
+        try Host.Write(admin + "/Example.owner", "team", token);
+        try Host.Write(admin + "/head", "-", token);
+        try GenerateKey(admin + "/signing.key", admin + "/local.pem", token);
+        try GenerateKey(admin + "/publisher.key", admin + "/team.pem", token);
+        string signature = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", admin + "/publisher.key",
+            "-out", source + "/release.sig", source + "/release"], token);
+        string key = try Host.Read(admin + "/local.pem", token);
+        try Host.Write(project + "/local.pem", key, token);
+        try Host.Write(project + "/local.floor", "0", token);
+        try Host.Write(project + "/packages", "local " + sdk + " Example@1.0.0\nExample team\n", token);
+
+        Array<string> promote = ["promote", admin, "local", source, primary, mirror, "Example@1.0.0", "publish"];
+        Array<string> update = ["update", project, "local", manifest, primary];
+        Array<string> install = ["install", project, "local", manifest, root + "/cache", primary];
+        try Expect(tool, promote, root, "", token);
+        try Expect(tool, update, root, "", token);
+        try Expect(tool, install, root, "", token);
+        string pin = try Host.Digest(source + "/src/Api.pipe", token);
+        var changed = ByteBuffer.FromUtf8("module Example;\npublic Class Bad {}\n");
+        var rejected = Registry.PublishBlob(admin, primary, changed, string.FromInt(changed.Length), pin, token);
+        if (!rejected.IsFailure || rejected.Error != "registry.input_changed" ||
+            try Host.Digest(primary + "/blobs/" + pin, token) != pin)
+            return Result<void,string>.Failure("invalid bytes replaced a verified blob");
+
+        string first = try Host.Read(primary + "/current", token);
+        promote.Set(7, "stage");
+        try Expect(tool, promote, root, "", token);
+        if (try Host.Read(primary + "/current", token) != first)
+            return Result<void,string>.Failure("staging moved live pointer");
+        install.Set(5, "-");
+        try Expect(tool, install, root, "", token);
+        if (try Host.Read(project + "/install.receipt", token) != "downloads=0\nbytes=0\n")
+            return Result<void,string>.Failure("unexpected offline downloads");
+        install.Set(4, root + "/empty");
+        try Expect(tool, install, root, "package.offline_miss", token);
+        try Host.Write(project + "/local.public-mirror", mirror, token);
+        install.Set(5, "public-outage");
+        try Expect(tool, install, root, "", token);
+
+        promote.Set(7, "withdraw");
+        try Expect(tool, promote, root, "", token);
+        try Expect(tool, update, root, "package.unavailable", token);
+        try Host.Write(primary + "/current", first, token);
+        try Expect(tool, update, root, "package.rollback", token);
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> GenerateKey(string path, string output, CancellationToken token) {
+        string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt",
+            "ec_paramgen_curve:P-256", "-out", path], token);
+        string exported = try Host.Execute("openssl", ["pkey", "-in", path, "-pubout", "-out", output], token);
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Expect(string tool, Array<string> args, string root, string error,
+        CancellationToken token) {
+        var result = Process.Run(tool, args, root, 15000, 4096, 4096, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.cleanupError != 0)
+            return Result<void,string>.Failure("registry test did not exit");
+        if (error == "" && result.exitCode == 0)
+            return Result<void,string>.Success();
+        if (error != "" && result.exitCode != 0 && string.StartsWith(result.stderr.DecodeUtf8(), error))
+            return Result<void,string>.Success();
+        return Result<void,string>.Failure(args.At(0) + " expected " + error + " received " + result.stderr.DecodeUtf8());
+    }
+}

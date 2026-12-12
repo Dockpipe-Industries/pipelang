@@ -1,0 +1,24 @@
+name: packages
+description: Build the standalone source package tool with the installed Linux x64 SDK.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: compile
+    kind: host
+    cwd: repo
+    cmd: >-
+      /bin/bash -eu -c '
+      sdk="${PACKAGE_SDK:?}";
+      link="${PACKAGE_LINK_SDK:?}";
+      "$sdk/bin/pipelang" build
+      --project-root "$PWD/tooling/packages" --project-entry Entry.pipe
+      --entry Packages.App.Run --source-libraries "$PWD/tooling/packages/processes.json"
+      --sdk-prefix "$sdk" --sdk-manifest "$sdk/share/pipelang-model/sdk-manifest.json"
+      --sdk-manifest-sha256 64a4838cbc22104274860b59b5fed5776af2959d76ea61ea0c7f7198c6f99720
+      --target linux-x64 --profile release --llc "${PACKAGE_LLC:?}" --linker /usr/bin/ld
+      --link-sdk "$link" --link-sdk-sha256 "${PACKAGE_LINK_SHA256:?}"
+      --output "${PACKAGE_OUTPUT:?}"'
+  - id: resolution
+    kind: host
+    cmd: /bin/bash -eu -c '"${PACKAGE_OUTPUT:?}" test'

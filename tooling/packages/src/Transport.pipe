@@ -1,0 +1,44 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+import PipeLang.Processes;
+
+public Class Transport {
+    public static Result<void,string> Fetch(string trust, string objectPath, string output, bool lockedBlob,
+        CancellationToken token) {
+        string primary = try Host.Read(trust + ".public-origin", token);
+        var response = Download(primary, objectPath, trust + ".ca", token);
+        if (lockedBlob && response.IsFailure && response.Error == "package.unavailable_origin") {
+            string mirror = try Host.Read(trust + ".public-mirror", token);
+            response = Download(mirror, objectPath, trust + ".ca", token);
+        }
+        if (response.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (response.IsFailure)
+            return Result<void,string>.Failure(response.Error);
+        return File.WriteBytesAtomic(output, response.Value, 1048576, token);
+    }
+
+    private static Result<ByteBuffer,string> Download(string origin, string objectPath, string certificates,
+        CancellationToken token) {
+        if (!string.StartsWith(origin, "https://") || string.Utf8IndexOf(origin, "@", 0) >= 0 ||
+            string.Utf8IndexOf(origin, "?", 0) >= 0 || string.Utf8IndexOf(origin, "#", 0) >= 0)
+            return Result<ByteBuffer,string>.Failure("package.invalid_public_origin");
+        Array<string> args = ["--disable", "--silent", "--globoff", "--proto", "=https",
+            "--noproxy", "*", "--max-time", "8", "--max-filesize", "1048576",
+            "--cacert", certificates, "--write-out", "%{stderr}%{http_code}", "--url", origin + "/" + objectPath];
+        var request = Process.Run("/usr/bin/curl", args, "/", 10000, 1048576, 64, token);
+        if (request.outcome == ProcessOutcome.Cancelled)
+            return Result<ByteBuffer,string>.Cancelled("package.cancelled");
+        if (request.outcome != ProcessOutcome.Exited || request.cleanupError != 0 ||
+            request.stdoutTruncated || request.stderrTruncated)
+            return Result<ByteBuffer,string>.Failure("package.transport");
+        string status = request.stderr.DecodeUtf8();
+        if (request.exitCode == 6 || request.exitCode == 7 || (request.exitCode == 28 && status == "000") ||
+            (request.exitCode == 0 && (status == "502" || status == "503" || status == "504")))
+            return Result<ByteBuffer,string>.Failure("package.unavailable_origin");
+        if (request.exitCode != 0 || status != "200")
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+        return Result<ByteBuffer,string>.Success(request.stdout);
+    }
+}

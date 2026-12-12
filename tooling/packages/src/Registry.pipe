@@ -56,8 +56,7 @@ public Class Registry {
 
         string mode = args.At(7);
         if (mode == "publish" || mode == "stage") {
-            var withdrawn = Host.Read(admin + "/" + identity + ".withdrawn", token);
-            if (withdrawn.IsSuccess)
+            if (try Storage.Exists(admin, identity + ".withdrawn", token))
                 return Result<void,string>.Failure("registry.withdrawn");
             retained = retained + release;
         } else if (mode == "withdraw") {
@@ -120,8 +119,8 @@ public Class Registry {
         string created = try Host.Execute("mkdir", ["-p", origin + "/indexes", origin + "/blobs",
             origin + "/manifests"], token);
         string manifest = origin + "/manifests/" + row.At(0);
-        var existing = Host.Read(manifest, token);
-        if (existing.IsSuccess && existing.Value != release)
+        bool existing = try Storage.Exists(origin + "/manifests", row.At(0), token);
+        if (existing && try Host.Read(manifest, token) != release)
             return Result<void,string>.Failure("registry.version_replacement");
         var files = Format.Fields(row.At(5), ",");
         if (files.Count > 128)
@@ -132,7 +131,7 @@ public Class Registry {
             var bytes = try File.ReadBytes(path, 1048576, token);
             try PublishBlob(admin, origin, bytes, file.At(1), file.At(2), token);
         }
-        if (existing.IsFailure) {
+        if (!existing) {
             string candidate = origin + "/.manifest-candidate";
             try Host.Write(candidate, release, token);
             string linked = try Host.Execute("ln", ["-T", candidate, manifest], token);

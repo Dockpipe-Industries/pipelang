@@ -102,7 +102,11 @@ measure() {
     } | tee -a "$root/measurements"
     if (( status != 0 )); then
         if [[ $phase == interrupted && -f $root/proof/interrupted.marker ]]; then
-            seal || echo 'Could not record ownership of the interrupted build' >&2
+            if interrupted_job_stopped; then
+                seal || echo 'Could not record ownership of the interrupted build' >&2
+            else
+                echo 'Containment teardown unconfirmed. Cleanup disabled.' >&2
+            fi
         fi
         return "$status"
     fi
@@ -121,7 +125,9 @@ else
     done
 fi
 
-if [[ $profile != package ]]; then
+if [[ $profile == native && ${PIPELANG_BUILD_LINUX_SHARED_RUNTIME:-OFF} == ON ]]; then
+    echo 'Shared runtime uses library symlinks. Measurement complete without cleanup authorization.'
+elif [[ $profile != package ]]; then
     seal
 fi
 

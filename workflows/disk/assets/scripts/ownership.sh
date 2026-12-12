@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 : "${root:?Missing measurement root}" "${profile:?Missing build profile}"
 # Sourced only for a private, exclusively locked run directory.
+# The compiler timeout alone cannot establish that the job released the tree.
+interrupted_job_stopped() {
+    local job=$root/proof/interrupted.json
+    local unit=$root/proof/units/interrupted-compile.json
+    [[ -f $job && ! -L $job && -f $unit && ! -L $unit ]] || return 1
+    jq -se --arg root "$root" --arg profile "$profile" '
+        length == 2 and
+        all(.[]; .protocol == "pipelang.contained-execution.v1" and
+                 .tree_removed == true and .outcome == "failed") and
+        .[0].command[-4:] == [$root, $profile, "interrupted", "inside"] and
+        .[1].command[-4:] == ["--build", ($root + "/proof/build"), "--parallel", "1"]
+    ' "$job" "$unit" > /dev/null
+}
+
 # Keep every directory. Remove regular generated files only.
 eligible() {
     local filters=(-type f -links 1)

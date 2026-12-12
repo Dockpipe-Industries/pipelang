@@ -19,17 +19,21 @@ expect_refusal() {
     fi
 }
 
+# Record both budget verdicts before any cleanup can change the evidence.
+for profile in headless byte-stream; do
+    PIPELANG_DISK_PROFILE=$profile PIPELANG_DISK_ROOT="$parent/$profile-series" \
+        PIPELANG_DISK_SCENARIO=series "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
+done
+
 for profile in headless byte-stream; do
     for scenario in series interrupted; do
         root=$parent/$profile-$scenario
         export PIPELANG_DISK_PROFILE=$profile PIPELANG_DISK_ROOT=$root PIPELANG_DISK_SCENARIO=$scenario
-        status=0
-        "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml || status=$?
         if [[ $scenario == interrupted ]]; then
+            status=0
+            "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml || status=$?
             [[ $status != 0 && -f $root/proof/interrupted.marker ]]
             grep -q 'Error 124' "$root/proof/units/interrupted-compile.output"
-        else
-            [[ $status == 0 ]]
         fi
 
         build=$root/proof/build

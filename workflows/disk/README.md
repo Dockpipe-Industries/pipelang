@@ -150,12 +150,15 @@ the private tree on the same filesystem before and after cleanup.
 
 * The workflow creates the root exclusively, locks it, and records its path,
   device and inode identities, entry types and content hashes after a successful
-  build or controlled compiler interruption. A hard kill before sealing leaves
+  build or controlled compiler interruption. Interrupted cleanup requires
+  `jq` to verify that both the job and compile unit for this run reported
+  successful teardown. A hard kill before sealing leaves
   evidence for inspection and cannot authorize cleanup.
 * Only generated regular files below the dedicated consumer `proof/build`
   directory are candidates. Native cleanup selects only CMake object files.
   It leaves the installed SDK, tools, packages, receipts, source and external
-  caches alone. Package runs do not issue cleanup inventories. Keep explicit
+  caches alone. Package and Linux shared-runtime runs do not issue cleanup
+  inventories. The latter contain versioned library symlinks. Keep explicit
   evidence and releases outside the disposable build directory. To retain
   everything, create `$PIPELANG_DISK_ROOT/retain`.
 * The workflow refuses redirected roots, symlinks or multiply linked files

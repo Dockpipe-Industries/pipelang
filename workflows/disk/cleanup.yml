@@ -1,0 +1,8 @@
+name: pipelang-disk-cleanup
+description: Preview or reclaim sealed PipeLang build outputs on Linux.
+docker_preflight: false
+steps:
+  - id: cleanup
+    kind: host
+    cwd: repo
+    cmd: bash workflows/disk/assets/scripts/cleanup.sh

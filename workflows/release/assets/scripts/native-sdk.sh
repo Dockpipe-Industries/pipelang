@@ -11,6 +11,10 @@ fi
 : "${PIPELANG_NATIVE_RUNNER:?Select the independently qualified absolute C++ runner}"
 : "${PIPELANG_NATIVE_RUNNER_SHA256:?Pin the independently qualified runner SHA256}"
 runner=$PIPELANG_NATIVE_RUNNER
+estate=${PIPELANG_DISK_SCRATCH:-$PIPELANG_NATIVE_PACKAGE_PROOF}
+if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+    test "$estate/proof" = "$PIPELANG_NATIVE_PACKAGE_PROOF"
+fi
 test "$(sha256sum "$runner" | cut -d' ' -f1)" = "$PIPELANG_NATIVE_RUNNER_SHA256"
 case "$PIPELANG_NATIVE_PACKAGE_PROOF/" in
     "$PWD/"*) echo 'Package proof must be outside sources' >&2; exit 1 ;;
@@ -20,8 +24,9 @@ esac
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_PACKAGE_PROOF"
-    run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$PIPELANG_NATIVE_PACKAGE_PROOF" --timeout 3600 -- \
+    run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
+        PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
         PIPELANG_NATIVE_PACKAGE_PROOF="$PIPELANG_NATIVE_PACKAGE_PROOF" PIPELANG_NATIVE_BUILD_DIRECTORY="$build" \
         PIPELANG_NATIVE_RUNNER="$runner" PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
@@ -44,10 +49,13 @@ unit() {
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
+    if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
+        set -- /usr/bin/env TMPDIR="$PIPELANG_DISK_SCRATCH/temp" XDG_CACHE_HOME="$PIPELANG_DISK_SCRATCH/cache" "$@"
+    fi
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
         set -- /usr/bin/strace -f -e trace=execve -s 4096 -o "$prefix.exec" "$@"
     fi
-    if "$runner" unit --output "$prefix" --estate "$proof" --timeout 900 -- \
+    if "$runner" unit --output "$prefix" --estate "$estate" --timeout 900 -- \
         "$@" > "$prefix.launcher.log" 2>&1; then
         echo "$unit_name: passed"
         return
@@ -75,6 +83,6 @@ unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --
 for trace in "$proof"/units/*.exec; do
     test -f "$trace" || continue
     audit_name=$(basename "$trace" .exec)
-    "$runner" unit --output "$proof/units/$audit_name-exec-audit" --estate "$proof" --timeout 60 -- \
+    "$runner" unit --output "$proof/units/$audit_name-exec-audit" --estate "$estate" --timeout 60 -- \
         "$tool" audit-exec --trace "$trace" --output "$trace.audit.json" > "$proof/units/$audit_name-exec-audit.launcher.log" 2>&1
 done

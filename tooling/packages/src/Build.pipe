@@ -1,0 +1,61 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+import PipeLang.Processes;
+
+public Class Build {
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string project = args.At(1);
+        string sdk = args.At(3);
+        string link = args.At(6);
+        string llc = args.At(7);
+        string target = args.At(8);
+        string entry = args.At(9);
+        string method = args.At(10);
+        string profile = args.At(11);
+        if (!Format.Source(entry) || !Format.Safe(method) || !Format.Safe(target) || !Format.Safe(profile))
+            return Result<void,string>.Failure("package.invalid_build");
+        string compiler = sdk + "/bin/pipelang";
+        string manifest = sdk + "/share/pipelang-model/sdk-manifest.json";
+        string sdkPin = try Host.Digest(manifest, token);
+        string linkPin = try Host.Digest(link + "/link-sdk.json", token);
+        string graph = try Host.Digest(project + "/packages.lock", token);
+        string inventory = try Inventory.Scan(project + "/src", token);
+        string compilerPin = try Host.Digest(compiler, token);
+        string llvmPin = try Host.Digest(llc, token);
+        string linkerPin = try Host.Digest("/usr/bin/ld", token);
+        string inputs = "native-static-v1 linux-gnu " + target + " " + profile + " " + entry + " " + method +
+            "\n" + sdkPin + "\n" + linkPin + "\n" + compilerPin + "\n" + llvmPin + "\n" + linkerPin +
+            "\n" + graph + "\n" + inventory + "\n";
+        try Host.Write(project + "/build.inputs", inputs, token);
+        string key = try Host.Digest(project + "/build.inputs", token);
+        string store = args.At(4) + "/" + args.At(2) + "/compiled";
+        string created = try Host.Execute("mkdir", ["-p", store], token);
+        string output = store + "/" + key;
+        if (try Storage.Exists(store, key + ".sha256", token)) {
+            string expected = try Host.Read(output + ".sha256", token);
+            if (!(try Storage.Exists(store, key, token)) || try Host.Digest(output, token) != expected)
+                return Result<void,string>.Failure("package.corrupt_output");
+            return Host.Write(project + "/build.receipt", "hit " + output + "\n", token);
+        }
+
+        string staging = store + "/" + key + ".tmp";
+        Array<string> arguments = [
+            "build", "--project-root", project, "--project-entry", entry, "--entry", method,
+            "--source-libraries", project + "/references.json", "--sdk-prefix", sdk,
+            "--sdk-manifest", manifest, "--sdk-manifest-sha256", sdkPin, "--target", target,
+            "--profile", profile, "--llc", llc, "--linker", "/usr/bin/ld",
+            "--link-sdk", link, "--link-sdk-sha256", linkPin, "--output", staging
+        ];
+        var result = Process.Run(compiler, arguments, project, 60000, 4096, 4096, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 || result.cleanupError != 0)
+            return Result<void,string>.Failure("package.build_failed " + result.stderr.DecodeUtf8());
+        try Storage.Reserve(args.At(4) + "/" + args.At(2), 4096, token);
+        string digest = try Host.Digest(staging, token);
+        string published = try Host.Execute("mv", ["-T", staging, output], token);
+        try Host.Write(output + ".sha256", digest, token);
+        return Host.Write(project + "/build.receipt", "built " + output + "\n", token);
+    }
+}

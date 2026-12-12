@@ -3,19 +3,26 @@ module Packages;
 
 public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count == 3 && arguments.At(0) == "evict-blob")
+            return Storage.EvictBlob(arguments.At(1), arguments.At(2), token);
+        if (arguments.Count == 1 && arguments.At(0) == "test-cache")
+            return CacheTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test-admission")
             return AdmissionTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test")
             return ResolutionTests.Run(token);
         if (arguments.Count == 6 && arguments.At(0) == "pack")
             return Admission.Generate(arguments.At(1), arguments.At(2), arguments.At(3), arguments.At(4), arguments.At(5), token);
-        if (arguments.Count != 5)
+        if (arguments.Count != 5 && arguments.Count != 6 && arguments.Count != 12)
             return Result<void,string>.Failure("expected operation project registry SDK-manifest location");
 
         string operation = arguments.At(0);
         string project = arguments.At(1);
         string registry = arguments.At(2);
-        string sdk = try Host.Digest(arguments.At(3), token);
+        string manifest = arguments.At(3);
+        if (operation == "build")
+            manifest = manifest + "/share/pipelang-model/sdk-manifest.json";
+        string sdk = try Host.Digest(manifest, token);
         string location = arguments.At(4);
         if (!Format.Safe(registry) || !string.StartsWith(project, "/") || !string.StartsWith(location, "/"))
             return Result<void,string>.Failure("package.invalid_location");
@@ -36,6 +43,16 @@ public Class App {
         string expected = try locked.Resolve(registry, sdk, token);
         if (expected != pinned)
             return Result<void,string>.Failure("package.stale_lock");
+        if (operation == "build" && arguments.Count == 12) {
+            try Host.Write(project + "/build.receipt", "", token);
+            var installed = new Cache(location + "/" + registry, arguments.At(5));
+            try installed.Install(pinned, project, token);
+            return Build.Run(arguments, token);
+        }
+        if (operation == "install" && arguments.Count == 6) {
+            var cache = new Cache(location + "/" + registry, arguments.At(5));
+            return cache.Install(pinned, project, token);
+        }
         if (operation == "verify")
             return Admission.Verify(pinned, location, project + "/references.json", token);
         return Result<void,string>.Failure("unknown package operation");

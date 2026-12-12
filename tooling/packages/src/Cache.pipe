@@ -1,0 +1,96 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Cache {
+    private string scope;
+    private string origin;
+    private int fetched;
+    private int downloads;
+
+    public Cache(string directory, string source) {
+        scope = directory;
+        origin = source;
+    }
+
+    public Result<void,string> Install(string graph, string project, CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-p", "-m", "700", scope + "/blobs", scope + "/sources-v1"], token);
+        var rows = Format.Fields(graph, "\n");
+        string references = "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[";
+        for (int index = 1; index < rows.Count - 1; index = index + 1) {
+            var row = Format.Fields(rows.At(index), " ");
+            string root = try Materialize(row, token);
+            if (index > 1)
+                references = references + ",";
+            references = references + "{\"root\":\"" + Format.JsonPath(root) +
+                "\",\"descriptor\":\"library.json\",\"sha256\":\"" + row.At(3) + "\"}";
+        }
+        string receipt = "downloads=" + string.FromInt(downloads) + "\nbytes=" + string.FromInt(fetched) + "\n";
+        try Host.Write(project + "/install.receipt", receipt, token);
+        return Host.Write(project + "/references.json", references + "]}\n", token);
+    }
+
+    private Result<string,string> Materialize(List<string> row, CancellationToken token) {
+        string root = scope + "/sources-v1/" + row.At(3);
+        var files = Format.Fields(row.At(5), ",");
+        if (files.Count > 128)
+            return Result<string,string>.Failure("package.source_count");
+        string directory = try Host.Execute("mkdir", ["-p", root + "/src"], token);
+        string seen = "\n";
+        string previousName = "";
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Format.Fields(files.At(index), ":");
+            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
+                return Result<string,string>.Failure("package.unsafe_inventory");
+            if (!Inventory.Before(previousName, file.At(0)))
+                return Result<string,string>.Failure("package.unsorted_inventory");
+            previousName = file.At(0);
+            string folded = Format.Fold(file.At(0));
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<string,string>.Failure("package.duplicate_source");
+            seen = seen + folded + "\n";
+        }
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Format.Fields(files.At(index), ":");
+            string blob = scope + "/blobs/" + file.At(2);
+            if (!(try Storage.Exists(scope + "/blobs", file.At(2), token))) {
+                if (origin == "-")
+                    return Result<string,string>.Failure("package.offline_miss " + row.At(0) + " " + file.At(2));
+                string source = origin + "/blobs/" + file.At(2);
+                var bytes = try File.ReadBytes(source, 1048576, token);
+                try Storage.Reserve(scope, bytes.Length + 4096, token);
+                string staged = scope + "/blobs/.incoming";
+                try File.WriteBytesAtomic(staged, bytes, 1048576, token);
+                if (string.FromInt(bytes.Length) != file.At(1) || try Host.Digest(staged, token) != file.At(2))
+                    return Result<string,string>.Failure("package.origin_integrity");
+                string published = try Host.Execute("mv", ["-T", staged, blob], token);
+                downloads = downloads + 1;
+                fetched = fetched + bytes.Length;
+            }
+            var content = try File.ReadBytes(blob, 1048576, token);
+            if (string.FromInt(content.Length) != file.At(1) || try Host.Digest(blob, token) != file.At(2))
+                return Result<string,string>.Failure("package.corrupt_blob " + file.At(2));
+            string path = root + "/src/" + file.At(0);
+            if (!(try Storage.Exists(root + "/src", file.At(0), token))) {
+                try Storage.Reserve(scope, content.Length + 4096, token);
+                try File.WriteBytesAtomic(path, content, 1048576, token);
+            }
+            var current = try File.ReadBytes(path, 1048576, token);
+            if (current != content)
+                return Result<string,string>.Failure("package.corrupt_source");
+        }
+
+        string descriptor = root + "/library.json";
+        string canonical = Format.Descriptor(row.At(0), row.At(5));
+        if (!(try Storage.Exists(root, "library.json", token))) {
+            try Storage.Reserve(scope, string.Utf8Length(canonical) + 4096, token);
+            try Host.Write(descriptor, canonical, token);
+        }
+        string actual = try Host.Read(descriptor, token);
+        if (actual != canonical || try Host.Digest(descriptor, token) != row.At(3))
+            return Result<string,string>.Failure("package.corrupt_descriptor");
+        string members = try Host.Execute("find", [root + "/src", "-mindepth", "1", "-printf", "%y"], token);
+        if (string.Utf8Length(members) != files.Count || string.Utf8IndexOf(members, "l", 0) >= 0)
+            return Result<string,string>.Failure("package.unexpected_entry");
+        return Result<string,string>.Success(root);
+    }
+}

@@ -66,8 +66,8 @@ public Class Registry {
             return Result<void,string>.Failure("registry.invalid_mode");
         }
 
-        try Replicate(primary, source, row, release, token);
-        try Replicate(mirror, source, row, release, token);
+        try Replicate(admin, primary, source, row, release, token);
+        try Replicate(admin, mirror, source, row, release, token);
         int now = try Catalog.Clock(token);
         string catalog = "index-v1 " + registry + " " + string.FromInt(sequence + 1) + " " +
             string.FromInt(now + 3600) + "\n" + retained;
@@ -97,7 +97,25 @@ public Class Registry {
         return Result<void,string>.Success();
     }
 
-    private static Result<void,string> Replicate(string origin, string source, List<string> row,
+    // The writer lease protects staging. Never replace an admitted blob with unchecked bytes.
+    public static Result<void,string> PublishBlob(string admin, string origin, ByteBuffer bytes, string size,
+        string digest, CancellationToken token) {
+        if (size != string.FromInt(bytes.Length))
+            return Result<void,string>.Failure("registry.input_changed");
+        string staged = admin + "/blob.snapshot";
+        try File.WriteBytesAtomic(staged, bytes, 1048576, token);
+        if (try Host.Digest(staged, token) != digest) {
+            string discarded = try Host.Execute("unlink", [staged], token);
+            return Result<void,string>.Failure("registry.input_changed");
+        }
+        string destination = origin + "/blobs/" + digest;
+        try File.WriteBytesAtomic(destination, bytes, 1048576, token);
+        if (try Host.Digest(destination, token) != digest)
+            return Result<void,string>.Failure("registry.blob_copy");
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Replicate(string admin, string origin, string source, List<string> row,
         string release, CancellationToken token) {
         string created = try Host.Execute("mkdir", ["-p", origin + "/indexes", origin + "/blobs",
             origin + "/manifests"], token);
@@ -112,12 +130,7 @@ public Class Registry {
             var file = Format.Fields(files.At(index), ":");
             string path = source + "/src/" + file.At(0);
             var bytes = try File.ReadBytes(path, 1048576, token);
-            if (file.At(1) != string.FromInt(bytes.Length) || try Host.Digest(path, token) != file.At(2))
-                return Result<void,string>.Failure("registry.input_changed");
-            string destination = origin + "/blobs/" + file.At(2);
-            try File.WriteBytesAtomic(destination, bytes, 1048576, token);
-            if (try Host.Digest(destination, token) != file.At(2))
-                return Result<void,string>.Failure("registry.blob_copy");
+            try PublishBlob(admin, origin, bytes, file.At(1), file.At(2), token);
         }
         if (existing.IsFailure) {
             string candidate = origin + "/.manifest-candidate";

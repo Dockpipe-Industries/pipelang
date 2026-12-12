@@ -1,8 +1,54 @@
-// @ts-check
-const vscode = require("vscode");
-const childProcess = require("child_process");
-const path = require("path");
-const { fileIdentity, MAX_DOCUMENT_BYTES } = require("./protocol");
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+import type * as L from "vscode-languageserver-types";
+import type { Settings } from "./analysis";
+import type { LanguageClient as Client, Exit } from "./language-client";
+import type { Results, QueryOptions, HierarchyItem, WorkspaceEdit } from "./messages";
+import vscode = require("vscode");
+import childProcess = require("child_process");
+import path = require("path");
+import { fileIdentity, MAX_DOCUMENT_BYTES } from "./protocol";
+
+interface CompilerPosition {
+  line?: number;
+  column?: number;
+  utf16_column?: number;
+}
+
+interface CompilerRange {
+  file: string;
+  start: CompilerPosition;
+  end: CompilerPosition;
+}
+
+interface CompilerDiagnostic {
+  severity: string;
+  code: string;
+  category?: string;
+  message: string;
+  primary: CompilerRange;
+  related?: { range: CompilerRange; message: string }[];
+}
+
+interface Configuration {
+  key: string;
+  folder?: string;
+  settings: Settings;
+}
+
+interface Session extends Configuration {
+  client: Client;
+  initialization: Promise<void>;
+  versions: Map<string, number>;
+  fullVersions: Map<string, number>;
+  documents: Set<string>;
+  openSnapshots: Set<string>;
+  pendingCloses: Set<string>;
+  pendingSnapshots: Set<string>;
+  watchers: vscode.FileSystemWatcher[];
+  pendingFileChange?: { uri: string; type: number };
+  drain?: Promise<void>;
+  started: boolean;
+}
 
 const PIPELANG_COMPLETION_KEYWORDS = [
   "public",
@@ -66,7 +112,7 @@ const PIPELANG_COMPLETION_KEYWORDS = [
   "false"
 ];
 
-function pipeLangDiagnosticSeverity(severity) {
+function pipeLangDiagnosticSeverity(severity: string) {
   switch (severity) {
     case "warning": return vscode.DiagnosticSeverity.Warning;
     case "error":
@@ -74,21 +120,21 @@ function pipeLangDiagnosticSeverity(severity) {
   }
 }
 
-function pipeLangPosition(position) {
+function pipeLangPosition(position?: CompilerPosition) {
   const line = Math.max(0, Number(position?.line || 1) - 1);
   const column = Math.max(0, Number(position?.utf16_column || position?.column || 1) - 1);
   return new vscode.Position(line, column);
 }
 
-function pipeLangRange(range) {
+function pipeLangRange(range: CompilerRange) {
   return new vscode.Range(pipeLangPosition(range?.start), pipeLangPosition(range?.end));
 }
 
-function editorDocumentation(documentation) {
+function editorDocumentation(documentation?: L.MarkupContent) {
   return documentation?.kind === "markdown" ? new vscode.MarkdownString(documentation.value) : documentation?.value;
 }
 
-function pipeLangEditorDiagnostics(document, diagnostics) {
+function pipeLangEditorDiagnostics(document: { fileName: string }, diagnostics: CompilerDiagnostic[]) {
   const documentPath = path.normalize(document.fileName);
   return diagnostics
     .filter((item) => path.normalize(String(item?.primary?.file || "")) === documentPath)
@@ -109,15 +155,19 @@ function pipeLangEditorDiagnostics(document, diagnostics) {
 }
 
 
-function runPipeLangCheck(document, binary, options, execute = childProcess.execFile) {
+/** Run the standalone checker with bounded output. Cancellation or invalid output clears feedback. */
+function runPipeLangCheck(document: Pick<vscode.TextDocument, "fileName" | "getText">,
+  binary: unknown,
+  options: { timeoutMs: unknown; maxOutputBytes: unknown; signal?: AbortSignal },
+  execute = childProcess.execFile): Promise<CompilerDiagnostic[] | null> {
   return new Promise((resolve) => {
     if (typeof binary !== "string" || !binary || binary.includes("\0")) {
       resolve(null);
       return;
     }
-    const timeoutMs = Number.isSafeInteger(options.timeoutMs) && options.timeoutMs >= 100
+    const timeoutMs = typeof options.timeoutMs === "number" && Number.isSafeInteger(options.timeoutMs) && options.timeoutMs >= 100
       ? options.timeoutMs : 10000;
-    const maxOutputBytes = Number.isSafeInteger(options.maxOutputBytes) && options.maxOutputBytes >= 1024
+    const maxOutputBytes = typeof options.maxOutputBytes === "number" && Number.isSafeInteger(options.maxOutputBytes) && options.maxOutputBytes >= 1024
       ? options.maxOutputBytes : 4194304;
     const child = execute(binary,
       ["check", "--in", document.fileName, "--format", "json", "--stdin"],
@@ -129,21 +179,21 @@ function runPipeLangCheck(document, binary, options, execute = childProcess.exec
           return;
         }
         try {
-          const payload = JSON.parse(stdout);
+          const payload: { schema: number; diagnostics: CompilerDiagnostic[] } = JSON.parse(stdout);
           resolve(payload && payload.schema === 1 && Array.isArray(payload.diagnostics) ? payload.diagnostics : null);
         } catch {
           resolve(null);
         }
       });
-    child.stdin.on("error", () => {});
-    child.stdin.end(document.getText(), "utf8");
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(document.getText(), "utf8");
   });
 }
 
-function modelSettings(document) {
+function modelSettings(document: vscode.TextDocument): Settings | null {
   const configuration = vscode.workspace.getConfiguration("pipelang", document.uri);
   const executablePath = configuration.get("modelCompilerPath", "");
-  const sourceRoots = configuration.get("sourceRoots", []);
+  const sourceRoots = configuration.get<string[]>("sourceRoots", []);
   if (!executablePath && !(Array.isArray(sourceRoots) && sourceRoots.length > 0))
     return null;
 
@@ -154,18 +204,19 @@ function modelSettings(document) {
   };
 }
 
-function activateModelEditor(context) {
-  const { LanguageClient } = require("./language-client");
+function activateModelEditor(context: vscode.ExtensionContext) {
+  const { LanguageClient } = require("./language-client") as typeof import("./language-client");
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
-  const sessions = new Map();
-  const retryAfter = new Map();
-  const documentSessions = new Map();
-  const documents = new Map();
+  const sessions = new Map<string, Session>();
+  const stoppingByFolder = new Map<string | undefined, Set<Promise<Exit>>>();
+  const retryAfter = new Map<string, number>();
+  const documentSessions = new Map<string, Session>();
+  const documents = new Map<string, vscode.TextDocument>();
   const selector = { language: "pipelang", scheme: "file" };
-  const isSupported = (document) => document?.languageId === "pipelang" && document.uri.scheme === "file";
-  const editorRange = (value) => new vscode.Range(value.start.line, value.start.character, value.end.line, value.end.character);
-  const symbolKinds = {
+  const isSupported = (document: vscode.TextDocument) => document?.languageId === "pipelang" && document.uri.scheme === "file";
+  const editorRange = (value: L.Range) => new vscode.Range(value.start.line, value.start.character, value.end.line, value.end.character);
+  const symbolKinds: Record<number, vscode.SymbolKind> = {
     5: vscode.SymbolKind.Class,
     6: vscode.SymbolKind.Method,
     8: vscode.SymbolKind.Field,
@@ -173,10 +224,10 @@ function activateModelEditor(context) {
     11: vscode.SymbolKind.Interface,
     23: vscode.SymbolKind.Struct
   };
-  const editorSymbolKind = (kind) => symbolKinds[kind] ?? vscode.SymbolKind.Variable;
+  const editorSymbolKind = (kind: number) => symbolKinds[kind] ?? vscode.SymbolKind.Variable;
 
 
-  function publish(params) {
+  function publish(params: { uri: string; version?: number; diagnostics: L.Diagnostic[] }) {
     const document = documents.get(params.uri);
     if (!document || (params.version !== undefined && document.version !== params.version)) return;
 
@@ -191,7 +242,7 @@ function activateModelEditor(context) {
     }));
   }
 
-  function closeSnapshot(session, uri) {
+  function closeSnapshot(session: Session, uri: string) {
     session.fullVersions.delete(uri);
     session.versions.delete(uri);
     if (!session.openSnapshots.has(uri))
@@ -206,7 +257,7 @@ function activateModelEditor(context) {
     }
   }
 
-  function scheduleSynchronization(session) {
+  function scheduleSynchronization(session: Session) {
     if (session.drain)
       return;
 
@@ -241,7 +292,7 @@ function activateModelEditor(context) {
     }).catch((error) => loseSession(session, error));
   }
 
-  function notifyFileChange(session, uri, type) {
+  function notifyFileChange(session: Session, uri: string, type: number) {
     const change = { uri, type };
     if (!session.started || session.client.writeBackpressured) {
       // The server invalidates its checked projects for any watched-file event.
@@ -253,7 +304,9 @@ function activateModelEditor(context) {
     session.client.notify("workspace/didChangeWatchedFiles", { changes: [change] });
   }
 
-  function synchronize(session, document, changes) {
+  function synchronize(session: Session,
+    document: vscode.TextDocument,
+    changes?: readonly vscode.TextDocumentContentChangeEvent[]) {
     if (!session.started)
       return;
 
@@ -299,11 +352,8 @@ function activateModelEditor(context) {
     }
   }
 
-  function startSession(key, settings) {
-    const session = { key, settings, versions: new Map(), fullVersions: new Map(),
-      documents: new Set(), openSnapshots: new Set(), pendingCloses: new Set(),
-      pendingSnapshots: new Set(), watchers: [], started: false };
-    session.client = new LanguageClient(settings, (method, params) => {
+  function startSession({ key, settings, folder }: Configuration) {
+    const client = new LanguageClient(settings, (...[method, params]) => {
       if (sessions.get(key) !== session)
         return;
 
@@ -324,6 +374,18 @@ function activateModelEditor(context) {
       else
         output.appendLine(error.message);
     });
+    const session: Session = {
+      key, settings, folder, client,
+      initialization: client.ready,
+      versions: new Map(),
+      fullVersions: new Map(),
+      documents: new Set(),
+      openSnapshots: new Set(),
+      pendingCloses: new Set(),
+      pendingSnapshots: new Set(),
+      watchers: [],
+      started: false
+    };
     sessions.set(key, session);
     const roots = Array.isArray(settings.sourceRoots) ? settings.sourceRoots : [];
     for (const root of new Set(roots.filter((root) => typeof root === "string" && path.isAbsolute(root)))) {
@@ -354,7 +416,7 @@ function activateModelEditor(context) {
     return session;
   }
 
-  function loseSession(session, error) {
+  function loseSession(session: Session, error: Error) {
     if (sessions.get(session.key) !== session)
       return;
 
@@ -362,28 +424,42 @@ function activateModelEditor(context) {
     retryAfter.set(session.key, Date.now() + 1000);
     for (const uri of session.documents) {
       documentSessions.delete(uri);
-      diagnostics.delete(documents.get(uri).uri);
+      diagnostics.delete(documents.get(uri)!.uri);
     }
     disposeSession(session);
     output.appendLine(error.message);
   }
 
-  function disposeSession(session) {
+  function disposeSession(session: Session) {
     for (const watcher of session.watchers)
       watcher.dispose();
-    session.client.dispose();
+    const closed = Promise.resolve(session.client.dispose());
+    const stopping = stoppingByFolder.get(session.folder) || new Set<Promise<Exit>>();
+    stoppingByFolder.set(session.folder, stopping);
+    stopping.add(closed);
+    closed.then(() => {
+      stopping.delete(closed);
+      if (stopping.size)
+        return;
+
+      stoppingByFolder.delete(session.folder);
+      for (const [uri, document] of documents) {
+        if (!documentSessions.has(uri) && modelConfiguration(document)?.folder === session.folder)
+          open(document);
+      }
+    });
   }
 
-  function modelConfiguration(document) {
+  function modelConfiguration(document: vscode.TextDocument) {
     const settings = modelSettings(document);
     if (!settings)
       return null;
 
-    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    return { key: JSON.stringify([folder?.uri.toString(), settings]), settings };
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.toString();
+    return { key: JSON.stringify([folder, settings]), settings, folder };
   }
 
-  function open(document) {
+  function open(document: vscode.TextDocument) {
     if (!isSupported(document) || !vscode.workspace.isTrusted)
       return;
 
@@ -391,7 +467,7 @@ function activateModelEditor(context) {
     if (!configuration)
       return;
 
-    const { key, settings } = configuration;
+    const { key, folder } = configuration;
     let session = sessions.get(key);
     const uri = document.uri.toString();
     documents.set(uri, document);
@@ -399,7 +475,13 @@ function activateModelEditor(context) {
       if (Date.now() < (retryAfter.get(key) || 0))
         return;
 
-      session = startSession(key, settings);
+      // A settings change alters the session key. Wait on the stable folder
+      // identity and reopen only documents still present when retirement ends.
+      const stopping = stoppingByFolder.get(folder);
+      if (stopping)
+        return stopping;
+
+      session = startSession(configuration);
       for (const [openUri, candidate] of documents) {
         if (modelConfiguration(candidate)?.key === key) {
           documentSessions.set(openUri, session);
@@ -427,15 +509,22 @@ function activateModelEditor(context) {
     vscode.workspace.textDocuments.forEach(open);
   }
 
-  async function query(method, document, position, token, parameters = {}) {
+  async function query<K extends keyof Results>(method: K,
+    document: vscode.TextDocument,
+    position: vscode.Position | null,
+    token?: vscode.CancellationToken,
+    parameters: QueryOptions = {}): Promise<Results[K] | null> {
     const uri = document.uri.toString();
-    if (!documentSessions.has(uri))
-      open(document);
+    const version = document.version;
+    if (!documentSessions.has(uri)) {
+      const stopping = open(document);
+      if (stopping)
+        await Promise.all(stopping);
+    }
     const session = documentSessions.get(uri);
     if (!session)
       return null;
 
-    const version = document.version;
     await session.initialization;
     const unchanged = () => documentSessions.get(uri) === session && documents.get(uri) === document &&
       document.version === version && !token?.isCancellationRequested;
@@ -454,7 +543,7 @@ function activateModelEditor(context) {
         position: position ? { line: position.line, character: position.character } : undefined, ...parameters }, token);
       return isCurrent() ? result : null;
     } catch (error) {
-      if (error.code === -32800 || error.code === -32801)
+      if (error instanceof Error && "code" in error && (error.code === -32800 || error.code === -32801))
         return null;
       throw error;
     }
@@ -598,7 +687,7 @@ function activateModelEditor(context) {
     vscode.languages.registerDocumentSymbolProvider(selector, {
       async provideDocumentSymbols(document, token) {
         const result = await query("textDocument/documentSymbol", document, null, token);
-        return (result || []).map((item) => new vscode.DocumentSymbol(item.name, item.detail,
+        return (result || []).map((item) => new vscode.DocumentSymbol(item.name, item.detail ?? "",
           editorSymbolKind(item.kind),
           editorRange(item.range), editorRange(item.selectionRange)));
       }
@@ -649,7 +738,7 @@ function activateModelEditor(context) {
     })
   );
 
-  const editorEdit = (result) => {
+  const editorEdit = (result: WorkspaceEdit) => {
     const edit = new vscode.WorkspaceEdit();
     for (const change of result.documentChanges || [])
       edit.set(vscode.Uri.parse(change.textDocument.uri), change.edits.map((item) => new vscode.TextEdit(editorRange(item.range), item.newText)));
@@ -657,7 +746,7 @@ function activateModelEditor(context) {
   };
   const applyCheckedEdit = "pipelang.applyCheckedEdit";
   context.subscriptions.push(
-    vscode.commands.registerCommand(applyCheckedEdit, async (result, snapshot, range) => {
+    vscode.commands.registerCommand(applyCheckedEdit, async (result: WorkspaceEdit, snapshot: string, range: L.Range) => {
       if (result.documentChanges.length !== 1)
         return false;
 
@@ -665,7 +754,7 @@ function activateModelEditor(context) {
       const document = documents.get(uri);
       const isCurrent = () => document && documents.get(uri) === document &&
         document.version === version && document.getText() === snapshot;
-      if (!isCurrent())
+      if (!document || !isCurrent())
         return false;
 
       const actions = await query("textDocument/codeAction", document, null, undefined, { range });
@@ -705,17 +794,19 @@ function activateModelEditor(context) {
     }, { providedCodeActionKinds: [vscode.CodeActionKind.RefactorRewrite] })
   );
 
-  const hierarchyMetadata = new WeakMap();
-  function hierarchyItem(item) {
+  const hierarchyMetadata = new WeakMap<vscode.CallHierarchyItem, HierarchyItem>();
+  function hierarchyItem(item: HierarchyItem) {
     const value = new vscode.CallHierarchyItem(item.kind === 9 ? vscode.SymbolKind.Constructor : vscode.SymbolKind.Method,
       item.name, item.detail || "", vscode.Uri.parse(item.uri), editorRange(item.range), editorRange(item.selectionRange));
     hierarchyMetadata.set(value, item);
     return value;
   }
-  async function hierarchyQuery(method, item, token) {
+  async function hierarchyQuery<K extends "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls">(method: K,
+    item: vscode.CallHierarchyItem,
+    token: vscode.CancellationToken): Promise<Results[K]> {
     const metadata = hierarchyMetadata.get(item);
     const uri = metadata?.data?.analysisUri;
-    const session = documentSessions.get(uri);
+    const session = uri && documentSessions.get(uri);
     if (!session)
       return [];
 
@@ -771,21 +862,28 @@ function activateModelEditor(context) {
   );
 
   vscode.workspace.textDocuments.forEach(open);
+  return () => {
+    disposeSessions();
+    const pending = [];
+    for (const stopping of stoppingByFolder.values())
+      pending.push(...stopping);
+    return Promise.all(pending);
+  };
 }
 
-function activateStandaloneDiagnostics(context) {
+function activateStandaloneDiagnostics(context: vscode.ExtensionContext) {
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang-standalone");
-  const timers = new Map();
-  const requests = new Map();
-  const keyFor = (document) => document.uri.toString();
-  const cancel = (key) => {
+  const timers = new Map<string, NodeJS.Timeout>();
+  const requests = new Map<string, AbortController>();
+  const keyFor = (document: vscode.TextDocument) => document.uri.toString();
+  const cancel = (key: string) => {
     clearTimeout(timers.get(key));
     timers.delete(key);
     const request = requests.get(key);
     if (request) request.abort();
     requests.delete(key);
   };
-  const refresh = async (document) => {
+  const refresh = async (document: vscode.TextDocument) => {
     const key = keyFor(document);
     timers.delete(key);
     const configuration = vscode.workspace.getConfiguration("pipelang", document.uri);
@@ -804,7 +902,7 @@ function activateStandaloneDiagnostics(context) {
     if (result) diagnostics.set(document.uri, pipeLangEditorDiagnostics(document, result));
     else diagnostics.delete(document.uri);
   };
-  const schedule = (document) => {
+  const schedule = (document: vscode.TextDocument) => {
     if (!vscode.workspace.isTrusted || !document || document.languageId !== "pipelang" ||
       document.uri.scheme !== "file" || modelSettings(document)) return;
     const key = keyFor(document);
@@ -831,13 +929,20 @@ function activateStandaloneDiagnostics(context) {
   for (const document of vscode.workspace.textDocuments) schedule(document);
 }
 
-function activate(context) {
+let stopModelEditor: ReturnType<typeof activateModelEditor> | undefined;
+
+/** Register diagnostics and language features for the extension host. */
+function activate(context: vscode.ExtensionContext) {
   activateStandaloneDiagnostics(context);
-  activateModelEditor(context);
+  stopModelEditor = activateModelEditor(context);
 }
 
-function deactivate() {}
+/** Wait for every retiring server before the host unloads this extension. */
+function deactivate() {
+  return stopModelEditor?.();
+}
 
-module.exports = { activate, deactivate, __test: {
+export { activate, deactivate };
+export const __test = {
   PIPELANG_COMPLETION_KEYWORDS, pipeLangPosition, pipeLangRange, pipeLangEditorDiagnostics, runPipeLangCheck
-} };
+};

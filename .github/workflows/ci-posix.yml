@@ -206,6 +206,7 @@ jobs:
           PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
         run: |
           export PIPELANG_EDITOR_NODE="$(command -v node)"
+          npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
           "$DOCKPIPE_BIN" --workflow-file workflows/editor/config.yml
       - name: Report native test timings
         if: always()

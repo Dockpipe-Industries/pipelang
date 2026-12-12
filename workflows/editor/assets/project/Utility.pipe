@@ -1,0 +1,5 @@
+module Shared;
+
+public Class Utility {
+    public static pure int Read() => 7;
+}

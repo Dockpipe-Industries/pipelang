@@ -1,13 +1,16 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 // Standard LSP over stdio. All semantic information comes from the compiler.
-const path = require("path");
-const { fileURLToPath, pathToFileURL } = require("url");
-const { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } = require("./protocol");
-const { compile, normalizeAnalysis, formatDocument } = require("./compiler-service");
-const { readSourceBytes } = require("./source-project");
+import type * as M from "./analysis";
+import type * as L from "vscode-languageserver-types";
+import type { Envelope, Request, RequestId, Notification } from "./messages";
+import path = require("path");
+import { fileURLToPath, pathToFileURL } from "url";
+import { MessageReader, writeMessage, MAX_DOCUMENT_BYTES } from "./protocol";
+import { compile, normalizeAnalysis, formatDocument } from "./compiler-service";
+import { readSourceBytes } from "./source-project";
 
-const features = require("./semantic-features");
-const navigation = require("./semantic-navigation");
+import features = require("./semantic-features");
+import navigation = require("./semantic-navigation");
 
 const MAX_OPEN_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENTS = 64;
@@ -15,83 +18,129 @@ const MAX_PENDING_REQUESTS = 64;
 const MAX_DISCOVERY_RETRIES = 3;
 const DOCUMENT_LIMIT_MESSAGE = "PipeLang document exceeds the compiler/editor resource limit (1 MiB per document, 16 MiB total, 64 open documents).";
 
-function compare(left, right) {
+function compare(left: L.Position, right: L.Position) {
   return left.line - right.line || left.character - right.character;
 }
 
-function contains(value, point) {
+function contains(value: L.Range, point: L.Position) {
   return value && compare(value.start, point) <= 0 && compare(point, value.end) < 0;
 }
 
-function hasSemanticErrors(result) {
+function hasSemanticErrors(result: M.Analysis | null) {
   return !result || (result.semanticDiagnostics || result.diagnostics).some((item) => item.severity !== 2);
 }
 
 
-function settingsFrom(value = {}) {
+function settingsFrom(value: Partial<M.Settings> = {}): M.Settings {
   value = value ?? {};
   return {
     executablePath: typeof value.executablePath === "string" && value.executablePath && !value.executablePath.includes("\0")
       ? value.executablePath : (process.platform === "win32" ? "pipelang-modelc.exe" : "pipelang-modelc"),
-    timeoutMs: Number.isSafeInteger(value.timeoutMs) && value.timeoutMs >= 100 && value.timeoutMs <= 60000 ? value.timeoutMs : 10000,
+    timeoutMs: typeof value.timeoutMs === "number" && Number.isSafeInteger(value.timeoutMs) && value.timeoutMs >= 100 && value.timeoutMs <= 60000 ? value.timeoutMs : 10000,
     sourceRoots: Array.isArray(value.sourceRoots) ? value.sourceRoots.filter((root) => typeof root === "string") : [],
-    maxOutputBytes: Number.isSafeInteger(value.maxOutputBytes) && value.maxOutputBytes >= 1024 && value.maxOutputBytes <= 4194304
+    maxOutputBytes: typeof value.maxOutputBytes === "number" && Number.isSafeInteger(value.maxOutputBytes) && value.maxOutputBytes >= 1024 && value.maxOutputBytes <= 4194304
       ? value.maxOutputBytes : 4194304
   };
 }
 
-class LanguageServer {
-  constructor(send, analyze = compile) {
-    this.send = send;
-    this.analyze = analyze;
-    this.documents = new Map();
-    this.desynchronized = new Map();
-    this.pending = new Map();
-    this.analysisWaiters = 0;
-    this.settings = settingsFrom();
-    this.initialized = false;
-    this.shutdown = false;
-    this.queued = new Map();
-    this.active = false;
-    this.revision = 0;
-  }
+interface OpenDocument extends M.Source, L.VersionedTextDocumentIdentifier {
+  timer?: NodeJS.Timeout;
+  controller?: AbortController;
+  overlays: M.Source[];
+  result?: M.Analysis;
+  analysis?: Promise<M.Analysis | null>;
+  discoveryRetries?: number;
+}
 
-  respond(id, result) {
+interface Pending {
+  uri?: string;
+  controller?: AbortController;
+}
+
+interface Work {
+  signal: AbortSignal;
+  run(): Promise<void>;
+  resolve(value: null): void;
+  cancel(): void;
+}
+
+type Analyze = (document: OpenDocument, settings: M.Settings, signal: AbortSignal) => Promise<M.Analysis>;
+
+/** Manage versioned snapshots and serialize compiler work for one connection. */
+class LanguageServer {
+  readonly documents = new Map<string, OpenDocument>();
+  readonly desynchronized = new Map<string, number>();
+  readonly pending = new Map<RequestId, Pending>();
+  analysisWaiters = 0;
+  private settings = settingsFrom();
+  private initialized = false;
+  shutdown = false;
+  readonly queued = new Map<string | Pending, Work>();
+  private active = false;
+  private revision = 0;
+
+  constructor(private readonly send: (message: Envelope) => void,
+    private readonly analyze: Analyze = compile) {}
+
+  respond(id: RequestId | undefined, result: unknown) {
     this.send({ jsonrpc: "2.0", id, result });
   }
 
-  error(id, code, message) {
+  error(id: RequestId | undefined, code: number, message: string) {
     this.send({ jsonrpc: "2.0", id, error: { code, message } });
   }
 
-  notify(method, params) {
+  notify(...[method, params]: Notification) {
     this.send({ jsonrpc: "2.0", method, params });
   }
 
-  scheduleAnalysis(document, signal, operation, key = document.uri) {
+  /** Queue work behind the active compiler. Cancellation resolves the queued work as null. */
+  scheduleAnalysis(document: OpenDocument,
+    signal: AbortSignal,
+    operation?: undefined,
+    key?: Pending): Promise<M.Analysis | null>;
+  scheduleAnalysis(document: OpenDocument,
+    signal: AbortSignal,
+    operation: (signal: AbortSignal) => Promise<L.TextEdit[]>,
+    key?: Pending): Promise<L.TextEdit[] | null>;
+  scheduleAnalysis(document: OpenDocument,
+    signal: AbortSignal,
+    operation?: (signal: AbortSignal) => Promise<L.TextEdit[]>,
+    key: string | Pending = document.uri): Promise<M.Analysis | L.TextEdit[] | null> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) {
         resolve(null);
         return;
       }
 
-      const work = { document, signal, operation, resolve, reject, cancel: () => {
-        if (this.queued.get(key) === work) {
-          this.queued.delete(key);
-          resolve(null);
+      const work: Work = {
+        signal,
+        resolve,
+        run: async () => {
+          try {
+            resolve(operation ? await operation(signal) : await this.analyze(document, this.settings, signal));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        cancel: () => {
+          if (this.queued.get(key) === work) {
+            this.queued.delete(key);
+            resolve(null);
+          }
         }
-      } };
+      };
       signal.addEventListener("abort", work.cancel, { once: true });
       this.queued.set(key, work);
       this.runNext();
     });
   }
 
-  runNext() {
+  private runNext() {
     if (this.active || this.queued.size === 0)
       return;
 
-    const [uri, work] = this.queued.entries().next().value;
+    const [uri, work] = this.queued.entries().next().value!;
     this.queued.delete(uri);
     work.signal.removeEventListener("abort", work.cancel);
     if (work.signal.aborted) {
@@ -102,14 +151,13 @@ class LanguageServer {
 
     // One compiler process per server keeps aggregate CPU/memory bounded.
     this.active = true;
-    Promise.resolve().then(() => work.operation ? work.operation(work.signal) : this.analyze(work.document, this.settings, work.signal))
-      .then(work.resolve, work.reject).finally(() => {
-        this.active = false;
-        this.runNext();
-      });
+    Promise.resolve().then(work.run).finally(() => {
+      this.active = false;
+      this.runNext();
+    });
   }
 
-  retire(document) {
+  private retire(document: OpenDocument) {
     clearTimeout(document.timer);
     document.controller?.abort();
     delete document.discoveryRetries;
@@ -128,7 +176,9 @@ class LanguageServer {
     }
   }
 
-  update(item, text, { retry = false, rejectionMessage = DOCUMENT_LIMIT_MESSAGE } = {}) {
+  private update(item: L.VersionedTextDocumentIdentifier,
+    text: string | undefined,
+    { retry = false, rejectionMessage = DOCUMENT_LIMIT_MESSAGE } = {}) {
     const previous = this.documents.get(item.uri);
     const knownVersion = previous?.version ?? this.desynchronized.get(item.uri);
     const outOfOrder = knownVersion !== undefined && (item.version < knownVersion ||
@@ -165,18 +215,18 @@ class LanguageServer {
       return;
     }
 
-    const document = { uri: item.uri, fileName, text, version: item.version };
+    const document: OpenDocument = { uri: item.uri, fileName, text, version: item.version, overlays: [] };
     this.desynchronized.delete(item.uri);
     this.documents.set(item.uri, document);
     this.scheduleDiagnostics(document);
   }
 
-  scheduleDiagnostics(document) {
+  private scheduleDiagnostics(document: OpenDocument) {
     clearTimeout(document.timer);
     document.timer = setTimeout(() => { void this.analysis(document); }, 150);
   }
 
-  projectDiagnostics(document, result) {
+  private projectDiagnostics(document: OpenDocument, result: M.Analysis) {
     const fileName = path.normalize(document.fileName);
     const own = result.diagnostics.filter((item) => path.normalize(item.file || "") === fileName);
     if (own.length || !hasSemanticErrors(result))
@@ -185,7 +235,7 @@ class LanguageServer {
     const openFiles = new Set([...this.documents.values()].map((item) => path.normalize(item.fileName)));
     const dependency = (result.semanticDiagnostics || result.diagnostics).find((item) =>
       item.severity !== 2 && item.file && !openFiles.has(path.normalize(item.file)));
-    if (!dependency)
+    if (!dependency?.file)
       return own;
 
     const start = { line: 0, character: 0 };
@@ -195,7 +245,7 @@ class LanguageServer {
         location: { uri: pathToFileURL(dependency.file).href, range: dependency.range } }] }];
   }
 
-  analysis(document) {
+  analysis(document: OpenDocument) {
     if (document.analysis)
       return document.analysis;
 
@@ -233,7 +283,7 @@ class LanguageServer {
     return attempt;
   }
 
-  async awaitAnalysis(document) {
+  private async awaitAnalysis(document: OpenDocument) {
     ++this.analysisWaiters;
     try {
       return await this.analysis(document);
@@ -242,9 +292,9 @@ class LanguageServer {
     }
   }
 
-  async format(message) {
-    const { id, params } = message;
-    const uri = params?.textDocument?.uri;
+  private async format(message: Request & { id: RequestId }) {
+    const { id, params = {} } = message;
+    const uri = params.textDocument?.uri ?? "";
     const document = this.documents.get(uri);
     if (!document) {
       this.respond(id, []);
@@ -270,16 +320,16 @@ class LanguageServer {
       if (this.pending.get(id) !== request)
         return;
       this.pending.delete(id);
-      this.error(id, -32803, error.message);
+      this.error(id, -32803, error instanceof Error ? error.message : String(error));
     }
   }
 
-  async query(message) {
-    const { id, method, params } = message;
-    let uri = params?.textDocument?.uri || params?.item?.data?.analysisUri || params?.item?.uri;
+  private async query(message: Request & { id: RequestId }) {
+    const { id, method, params = {} } = message;
+    let uri = params?.textDocument?.uri || params?.item?.data?.analysisUri || params?.item?.uri || "";
     let document = this.documents.get(uri);
     if (!document && !params?.item?.data?.analysisUri && params?.item?.data?.id) {
-      document = [...this.documents.values()].find((item) => item.result?.methods?.some((method) => method.id === params.item.data.id));
+      document = [...this.documents.values()].find((item) => item.result?.methods?.some((method) => method.id === params.item?.data.id));
       if (document)
         uri = document.uri;
     }
@@ -293,7 +343,7 @@ class LanguageServer {
       return;
     }
 
-    const request = { uri };
+    const request: Pending = { uri };
     this.pending.set(id, request);
     const result = await this.awaitAnalysis(document);
     if (this.pending.get(id) !== request)
@@ -306,13 +356,13 @@ class LanguageServer {
     }
 
     if (method === "callHierarchy/incomingCalls" || method === "callHierarchy/outgoingCalls") {
-      this.respond(id, navigation.callHierarchy(result, params.item, method === "callHierarchy/incomingCalls", uri));
+      this.respond(id, navigation.callHierarchy(result, params.item!, method === "callHierarchy/incomingCalls", uri));
       return;
     }
 
     if (method === "textDocument/codeAction") {
       const actions = [];
-      const inferred = new Map();
+      const inferred = new Map<string, M.CheckedSymbol[]>();
       for (const symbol of result.symbols) {
         if (symbol.kind !== "inferred-type" || symbol.range.file !== document.fileName)
           continue;
@@ -322,7 +372,7 @@ class LanguageServer {
         const key = JSON.stringify(symbol.range);
         if (!inferred.has(key))
           inferred.set(key, []);
-        inferred.get(key).push(symbol);
+        inferred.get(key)!.push(symbol);
       }
       if (inferred.size !== 1) {
         this.respond(id, []);
@@ -340,13 +390,13 @@ class LanguageServer {
           overlays: document.overlays.map((item) => item.fileName === document.fileName ? { ...item, text } : item) };
         this.pending.set(id, request);
         request.controller = new AbortController();
-        const cancel = () => request.controller.abort();
-        document.controller.signal.addEventListener("abort", cancel, { once: true });
+        const cancel = () => request.controller?.abort();
+        document.controller!.signal.addEventListener("abort", cancel, { once: true });
         let checked;
         try {
           checked = await this.scheduleAnalysis(candidate, request.controller.signal, undefined, request);
         } finally {
-          document.controller.signal.removeEventListener("abort", cancel);
+          document.controller!.signal.removeEventListener("abort", cancel);
         }
         if (this.pending.get(id) !== request)
           return;
@@ -411,7 +461,7 @@ class LanguageServer {
       return;
     }
     if (method === "textDocument/rename") {
-      const edit = features.rename(result, document.fileName, point, params.newName, this.documents);
+      const edit = features.rename(result, document.fileName, point, params.newName ?? "", this.documents);
       if (!edit) {
         this.respond(id, null);
         return;
@@ -430,13 +480,13 @@ class LanguageServer {
         const changes = [...change.edits].sort((left, right) => compare(right.range.start, left.range.start));
         prospective.set(fileName, features.applyChanges(original, changes.map((item) => ({ range: item.range, text: item.newText }))));
       }
-      const text = prospective.get(document.fileName);
+      const text = prospective.get(document.fileName)!;
       const candidate = { ...document, uri: uri + "#rename-" + id, text,
         overlays: [...prospective].map(([fileName, source]) => ({ fileName, text: source })) };
       this.pending.set(id, request);
       request.controller = new AbortController();
-      const cancel = () => request.controller.abort();
-      const documentSignal = document.controller.signal;
+      const cancel = () => request.controller?.abort();
+      const documentSignal = document.controller!.signal;
       documentSignal.addEventListener("abort", cancel, { once: true });
       let validEdit;
       let sourcesMatch = true;
@@ -483,7 +533,7 @@ class LanguageServer {
 
     const symbols = result.symbols.filter((item) => !item.range?.file || path.normalize(item.range.file) === path.normalize(document.fileName));
     if (method === "textDocument/completion") {
-      const unique = new Map();
+      const unique = new Map<string, L.CompletionItem>();
       for (const symbol of symbols) {
         if (!symbol.isDeclaration || (symbol.scope && !contains(symbol.scope, point)))
           continue;
@@ -509,7 +559,7 @@ class LanguageServer {
     this.respond(id, navigation.hover(result, document.fileName, point));
   }
 
-  async workspaceSymbols(id, query) {
+  private async workspaceSymbols(id: RequestId, query: string) {
     if (this.pending.size >= MAX_PENDING_REQUESTS || this.analysisWaiters >= MAX_PENDING_REQUESTS) {
       this.error(id, -32000, "PipeLang pending request limit exceeded");
       return;
@@ -518,7 +568,7 @@ class LanguageServer {
     const request = {};
     const revision = this.revision;
     this.pending.set(id, request);
-    const symbols = new Map();
+    const symbols = new Map<string, L.SymbolInformation>();
     for (const document of this.documents.values()) {
       const result = await this.awaitAnalysis(document);
       if (this.pending.get(id) !== request)
@@ -532,7 +582,7 @@ class LanguageServer {
         if (!["method", "field", "Class", "Record", "Enum", "Interface"].includes(symbol.kind))
           continue;
 
-        const value = { name: symbol.name, kind: features.symbolKind(symbol.kind),
+        const value: L.SymbolInformation = { name: symbol.name, kind: features.symbolKind(symbol.kind),
           location: { uri: pathToFileURL(symbol.range.file).toString(), range: { start: symbol.range.start, end: symbol.range.end } } };
         symbols.set(JSON.stringify(value), value);
       }
@@ -545,8 +595,9 @@ class LanguageServer {
     this.respond(id, [...symbols.values()]);
   }
 
-  handle(message) {
-    const { id, method, params } = message;
+  /** Dispatch one decoded JSON-RPC message and reject stale document work on edits. */
+  handle(message: Request) {
+    const { id, method, params = {} } = message;
     if (method === "initialize") {
       if (this.initialized) {
         this.error(id, -32600, "Server is already initialized");
@@ -593,7 +644,10 @@ class LanguageServer {
         this.respond(id, null);
         break;
       case "$/cancelRequest": {
-        const request = this.pending.get(params?.id);
+        if (params.id === undefined)
+          break;
+
+        const request = this.pending.get(params.id);
         if (request) {
           this.pending.delete(params.id);
           request.controller?.abort();
@@ -602,22 +656,30 @@ class LanguageServer {
         break;
       }
       case "textDocument/didOpen":
-        this.update(params.textDocument, params.textDocument.text, { retry: true });
-        break;
       case "textDocument/didChange": {
-        const document = this.documents.get(params.textDocument.uri);
+        const item = params.textDocument;
+        if (!item || typeof item.version !== "number")
+          break;
+
+        const identifier = { uri: item.uri, version: item.version };
+        if (method === "textDocument/didOpen") {
+          this.update(identifier, item.text, { retry: true });
+          break;
+        }
+
+        const document = this.documents.get(item.uri);
         const changes = params.contentChanges || [];
         if (!document) {
-          if (this.desynchronized.has(params.textDocument.uri) && changes.length === 1 &&
+          if (this.desynchronized.has(item.uri) && changes.length === 1 &&
             !changes[0].range && typeof changes[0].text === "string")
-            this.update(params.textDocument, changes[0].text);
+            this.update(identifier, changes[0].text);
           break;
         }
 
         try {
-          this.update(params.textDocument, features.applyChanges(document.text, changes));
+          this.update(identifier, features.applyChanges(document.text, changes));
         } catch (error) {
-          this.update(params.textDocument, undefined, { rejectionMessage: error.message });
+          this.update(identifier, undefined, { rejectionMessage: error instanceof Error ? error.message : String(error) });
         }
         break;
       }
@@ -631,6 +693,9 @@ class LanguageServer {
         }
         break;
       case "textDocument/didClose": {
+        if (!params.textDocument)
+          break;
+
         ++this.revision;
         const document = this.documents.get(params.textDocument.uri);
         if (document)
@@ -648,7 +713,7 @@ class LanguageServer {
       case "textDocument/formatting":
       case "textDocument/rangeFormatting":
         if (id !== undefined)
-          void this.format(message);
+          void this.format({ ...message, id });
         break;
       case "workspace/symbol":
         if (id !== undefined) void this.workspaceSymbols(id, String(params?.query || "")).catch((error) => { this.pending.delete(id); this.error(id, -32603, error.message); });
@@ -671,7 +736,7 @@ class LanguageServer {
       case "textDocument/hover":
       case "textDocument/definition":
       case "textDocument/completion":
-        if (id !== undefined) void this.query(message).catch((error) => { this.pending.delete(id); this.error(id, -32603, error.message); });
+        if (id !== undefined) void this.query({ ...message, id }).catch((error) => { this.pending.delete(id); this.error(id, -32603, error.message); });
         break;
       default:
         if (id !== undefined)
@@ -679,6 +744,7 @@ class LanguageServer {
     }
   }
 
+  /** Cancel outstanding work and release all document snapshots. */
   dispose() {
     for (const document of this.documents.values())
       this.retire(document);
@@ -689,7 +755,7 @@ class LanguageServer {
 
 if (require.main === module) {
   const server = new LanguageServer((message) => writeMessage(process.stdout, message));
-  const reader = new MessageReader((message) => {
+  const reader = new MessageReader<Request>((message) => {
     if (message.method === "exit") {
       server.dispose();
       process.exit(server.shutdown ? 0 : 1);
@@ -698,7 +764,7 @@ if (require.main === module) {
       server.handle(message);
     } catch (error) {
       if (message.id !== undefined)
-        server.error(message.id, -32602, error.message);
+        server.error(message.id, -32602, error instanceof Error ? error.message : String(error));
     }
   }, (error) => {
     process.stderr.write(`PipeLang LSP transport: ${error.message}\n`);
@@ -711,4 +777,4 @@ if (require.main === module) {
   process.stdout.on("error", () => { server.dispose(); process.stdin.destroy(); });
 }
 
-module.exports = { LanguageServer, compile, settingsFrom, normalizeAnalysis, contains };
+export { LanguageServer, compile, settingsFrom, normalizeAnalysis, contains };

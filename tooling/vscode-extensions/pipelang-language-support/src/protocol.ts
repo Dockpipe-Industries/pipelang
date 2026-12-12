@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-const path = require("path");
-const { fileURLToPath } = require("url");
+import type { Envelope } from "./messages";
+import path = require("path");
+import { fileURLToPath } from "url";
 
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 1024 * 1024;
@@ -9,21 +10,23 @@ const MAX_HEADER_BYTES = 8192;
 class FrameTooLargeError extends Error {}
 class OutputQueueFullError extends Error {}
 
-function fileIdentity(uri) {
+/** Normalize an editor URI for comparison with checked paths on disk. */
+function fileIdentity(uri: { toString(): string }) {
   return path.normalize(fileURLToPath(uri.toString()));
 }
 
-class MessageReader {
-  constructor(onMessage, onError, maximumBytes = MAX_FRAME_BYTES) {
-    this.onMessage = onMessage;
-    this.onError = onError;
-    this.maximumBytes = maximumBytes;
-    this.buffer = Buffer.alloc(0);
-    this.length = null;
-    this.failed = false;
-  }
+/** Read bounded LSP frames. A malformed frame permanently stops this reader. */
+class MessageReader<T extends Envelope = Envelope> {
+  private buffer: Buffer = Buffer.alloc(0);
+  private length: number | null = null;
+  private failed = false;
 
-  push(chunk) {
+  constructor(private readonly onMessage: (message: T) => void,
+    private readonly onError: (error: Error) => void,
+    private readonly maximumBytes = MAX_FRAME_BYTES) {}
+
+  /** Consume a partial frame or multiple frames in arrival order. */
+  push(chunk: Buffer) {
     if (this.failed)
       return;
 
@@ -40,11 +43,11 @@ class MessageReader {
     } catch (error) {
       this.failed = true;
       this.buffer = Buffer.alloc(0);
-      this.onError(error);
+      this.onError(error instanceof Error ? error : new Error(String(error)));
     }
   }
 
-  drain() {
+  private drain() {
     while (true) {
       if (this.length === null) {
         const boundary = this.buffer.indexOf("\r\n\r\n");
@@ -82,7 +85,8 @@ class MessageReader {
   }
 }
 
-function writeMessage(stream, message) {
+/** Send one JSON-RPC frame, rejecting oversized payloads and full output queues. */
+function writeMessage(stream: NodeJS.WritableStream & { writableLength: number }, message: Envelope) {
   const body = Buffer.from(JSON.stringify(message), "utf8");
   if (body.length > MAX_FRAME_BYTES)
     throw new FrameTooLargeError("LSP output exceeds its byte limit");
@@ -93,5 +97,5 @@ function writeMessage(stream, message) {
   stream.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
 }
 
-module.exports = { MessageReader, writeMessage, fileIdentity, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES,
+export { MessageReader, writeMessage, fileIdentity, MAX_FRAME_BYTES, MAX_DOCUMENT_BYTES,
   FrameTooLargeError, OutputQueueFullError };

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "target": "windows/arm64",
+  "scope": "Native workflow build tools; independent of the producer CLI checksum pin",
+  "tools": [
+    {
+      "name": "llvm",
+      "version": "20260616",
+      "archive": "llvm-mingw-20260616-ucrt-aarch64.zip",
+      "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20260616/llvm-mingw-20260616-ucrt-aarch64.zip",
+      "sha256": "312593669435bd0bfc1a43ac3fba23c8b27e0610bade88b2738e5a01702a99ba",
+      "size_bytes": 181877750,
+      "executable": "llvm-mingw-20260616-ucrt-aarch64/bin/aarch64-w64-mingw32-clang++.exe"
+    },
+    {
+      "name": "cmake",
+      "version": "3.31.6",
+      "archive": "cmake-3.31.6-windows-arm64.zip",
+      "url": "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-arm64.zip",
+      "sha256": "fa648fd417f44e6cb08928964a480ade0d18df421f9b623639dba22f9b301e4e",
+      "size_bytes": 45483423,
+      "executable": "cmake-3.31.6-windows-arm64/bin/cmake.exe"
+    },
+    {
+      "name": "ninja",
+      "version": "1.12.1",
+      "archive": "ninja-winarm64-1.12.1.zip",
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-winarm64.zip",
+      "sha256": "79c96a50e0deafec212cfa85aa57c6b74003f52d9d1673ddcd1eab1c958c5900",
+      "size_bytes": 254317,
+      "executable": "ninja.exe"
+    }
+  ]
+}

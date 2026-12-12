@@ -3,9 +3,28 @@ Set-StrictMode -Version Latest
 $script:SourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $script:PowerShell = Join-Path $PSHOME 'powershell.exe'
 
+# Select the SDK for the operating system even when the pinned DockPipe CLI
+# launches this workflow through Windows x64 emulation.
+switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+    'Arm64' {
+        # LLVM-MinGW only ships UBSan for Windows ARM64.
+        $script:Sanitizers = 'undefined'
+        $script:WindowsTarget = 'windows/arm64'
+        $script:CompilerArchitecture = 'aarch64'
+        $script:ToolchainFile = 'windows-toolchain-arm64.json'
+    }
+    'X64' {
+        $script:Sanitizers = 'address,undefined'
+        $script:WindowsTarget = 'windows/amd64'
+        $script:CompilerArchitecture = 'x86_64'
+        $script:ToolchainFile = 'windows-toolchain.json'
+    }
+    default { throw 'Unsupported Windows SDK architecture' }
+}
+
 function Require-WindowsHost {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or [IntPtr]::Size -ne 8) {
-        throw 'The Windows native workflow requires native x64 Windows PowerShell'
+        throw 'The Windows native workflow requires 64-bit Windows PowerShell'
     }
 }
 function Get-RequiredEnvironment([string] $Name) {
@@ -97,9 +116,9 @@ function New-ProofDirectory([string] $Path) {
     [void] [IO.Directory]::CreateDirectory($Path)
 }
 function Get-WindowsTools([string] $Directory) {
-    $pinsPath = Join-Path $PSScriptRoot 'windows-toolchain.json'
+    $pinsPath = Join-Path $PSScriptRoot $script:ToolchainFile
     $pins = Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json
-    if ($pins.schema -ne 1 -or $pins.target -ne 'windows/amd64') {
+    if ($pins.schema -ne 1 -or $pins.target -ne $script:WindowsTarget) {
         throw 'Unrecognized native Windows toolchain pin'
     }
     [void] [IO.Directory]::CreateDirectory($Directory)
@@ -156,19 +175,19 @@ function Get-WindowsTools([string] $Directory) {
             root = $destination
         }
     }
-    $compilerRoot = Join-Path $selected.llvm.root 'llvm-mingw-20260616-ucrt-x86_64'
+    $compilerRoot = Join-Path $selected.llvm.root "llvm-mingw-20260616-ucrt-$script:CompilerArchitecture"
     return [ordered]@{
         pin_sha256 = Get-Sha256 $pinsPath
         cmake = $selected.cmake.executable
         ninja = $selected.ninja.executable
         cxx = $selected.llvm.executable
-        rc = Join-Path $compilerRoot 'bin/x86_64-w64-mingw32-windres.exe'
-        runtime = Join-Path $compilerRoot 'x86_64-w64-mingw32/bin'
+        rc = Join-Path $compilerRoot "bin/$script:CompilerArchitecture-w64-mingw32-windres.exe"
+        runtime = Join-Path $compilerRoot "$script:CompilerArchitecture-w64-mingw32/bin"
         identities = $selected
     }
 }
 function Set-WindowsTools($Tools) {
-    $pinsPath = Join-Path $PSScriptRoot 'windows-toolchain.json'
+    $pinsPath = Join-Path $PSScriptRoot $script:ToolchainFile
     if ((Get-Sha256 $pinsPath) -ne $Tools.pin_sha256) {
         throw 'Windows native toolchain pins changed after build'
     }
@@ -184,7 +203,7 @@ function Set-WindowsTools($Tools) {
     # not supply generator/compiler cache arguments themselves.
     $env:CMAKE_GENERATOR = 'Ninja'
     $env:CXX = '"' + $Tools.cxx.Replace('\', '/') + '"'
-    $cc = Join-Path ([IO.Path]::GetDirectoryName($Tools.cxx)) 'x86_64-w64-mingw32-clang.exe'
+    $cc = Join-Path ([IO.Path]::GetDirectoryName($Tools.cxx)) "$script:CompilerArchitecture-w64-mingw32-clang.exe"
     if (!(Test-Path -LiteralPath $cc -PathType Leaf)) {
         throw "Pinned native C compiler is missing: $cc"
     }
@@ -332,7 +351,7 @@ function Compile-Fixture(
     Invoke-CxxUnit "$Name-build" $Tools ($base + @('-O2', '-static', '-o', $normal))
     Invoke-Unit "$Name-run" $normal @() -Timeout $NormalTestTimeout
     $sanitized = Join-Path $runtime 'test-sanitized.exe'
-    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-o', $sanitized))
+    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', "-fsanitize=$script:Sanitizers", '-fno-omit-frame-pointer', '-o', $sanitized))
     # Dynamic sanitizer/runtime DLLs stay beside this isolated test executable.
     # They are not copied into the installed SDK or placed on the producer PATH.
     foreach ($library in Get-ChildItem -LiteralPath $Tools.runtime -Filter '*.dll' -File) {

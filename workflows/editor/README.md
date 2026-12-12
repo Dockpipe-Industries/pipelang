@@ -28,3 +28,20 @@ over stdio. It checks the exact definition before and after introducing and
 repairing an unsaved type error, then waits for normal server exit. The
 workflow checks the candidate, server and source hashes again after the run.
 Keep the job and unit outputs with the candidate. Nothing is published.
+
+## Paired extension qualification
+
+Add `PIPELANG_EDITOR_CODE` pointing at the VS Code desktop executable
+(tested with `/usr/share/code/code`, version 1.150.0) and supply an X display
+such as Xvfb. The optional final unit uses a fresh profile, home and extensions
+directory under the proof. It starts the extension host in development mode
+against the unmodified VSIX extraction. Only the disposable test process
+disables the workspace trust prompt for the repository-owned fixture.
+
+The test opens the same App.pipe, requests the Utility.Read definition via
+VS Code, edits the buffer through TextEditor, observes diagnostics appear and
+clear, and repeats navigation. It invokes the loaded extension's deactivation
+hook and requires a single normal server exit. A forced termination fails the
+test. See `vscode-result.json`, `candidate.sha256`, `job.output` and
+`units/*.output` in the proof. This checks local packaging and execution,
+without installing the VSIX into a user profile or testing Marketplace delivery.

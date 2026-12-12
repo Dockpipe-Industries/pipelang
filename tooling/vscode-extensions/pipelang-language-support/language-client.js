@@ -14,6 +14,17 @@ class LanguageClient {
       stdio: ["pipe", "pipe", "pipe"]
     });
     const reader = new MessageReader((message) => {
+      if (this.disposed) {
+        if (this.shutdownId !== undefined && message.id === this.shutdownId) {
+          this.shutdownId = undefined;
+          if (message.result !== null || message.error)
+            this.process.kill();
+          else
+            writeMessage(this.process.stdin, { jsonrpc: "2.0", method: "exit" });
+        }
+        return;
+      }
+
       if (message.id !== undefined) {
         const request = this.pending.get(message.id);
         if (!request)
@@ -32,6 +43,12 @@ class LanguageClient {
     this.process.stdout.on("data", (data) => reader.push(data));
     this.process.stderr.on("data", (data) => onError(new Error(data.toString("utf8").slice(0, 8192))));
     this.process.on("error", (error) => this.fail(error));
+    this.closed = new Promise((resolve) => {
+      this.process.once("close", (code, signal) => {
+        clearTimeout(this.shutdownTimer);
+        resolve({ code, signal });
+      });
+    });
     this.process.on("exit", () => {
       if (!this.disposed)
         this.fail(new Error("PipeLang language server exited"));
@@ -42,6 +59,7 @@ class LanguageClient {
         throw new Error("PipeLang language server did not acknowledge initialization");
 
       this.notify("initialized", {});
+      this.initialized = true;
     });
   }
 
@@ -116,13 +134,13 @@ class LanguageClient {
     if (this.disposed)
       return;
 
-    this.dispose();
+    this.dispose(false);
     this.onError(error, true);
   }
 
-  dispose() {
+  dispose(graceful = true) {
     if (this.disposed)
-      return;
+      return this.closed;
 
     this.disposed = true;
     for (const request of this.pending.values()) {
@@ -131,7 +149,19 @@ class LanguageClient {
       request.resolve(null);
     }
     this.pending.clear();
-    this.process.kill();
+    if (!graceful || !this.initialized) {
+      this.process.kill();
+      return this.closed;
+    }
+
+    this.shutdownId = ++this.nextId;
+    this.shutdownTimer = setTimeout(() => this.process.kill("SIGKILL"), 1500);
+    try {
+      writeMessage(this.process.stdin, { jsonrpc: "2.0", id: this.shutdownId, method: "shutdown" });
+    } catch {
+      this.process.kill();
+    }
+    return this.closed;
   }
 }
 

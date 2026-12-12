@@ -28,6 +28,7 @@ if [ "${1:-}" != --inside ]; then
         PIPELANG_EDITOR_PROOF="$proof" PIPELANG_EDITOR_NODE="$node" \
         PIPELANG_EDITOR_VSCE="${PIPELANG_EDITOR_VSCE:-}" PIPELANG_EDITOR_NVIM="${PIPELANG_EDITOR_NVIM:-}" \
         PIPELANG_EDITOR_MANIFEST_SHA256="${PIPELANG_EDITOR_MANIFEST_SHA256:-}" \
+        PIPELANG_EDITOR_CODE="${PIPELANG_EDITOR_CODE:-}" DISPLAY="${DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" \
         /bin/sh "$0" --inside; then
         for output in "$proof"/job.output "$proof"/units/*.output; do
             if [ -f "$output" ]; then
@@ -51,7 +52,7 @@ unit() {
 
 manifest="$sdk/share/pipelang-model/sdk-manifest.json"
 manifest_hash=$(sha256sum "$manifest")
-if [ -n "$PIPELANG_EDITOR_VSCE$PIPELANG_EDITOR_NVIM$PIPELANG_EDITOR_MANIFEST_SHA256" ]; then
+if [ -n "$PIPELANG_EDITOR_VSCE$PIPELANG_EDITOR_NVIM$PIPELANG_EDITOR_CODE$PIPELANG_EDITOR_MANIFEST_SHA256" ]; then
     : "${PIPELANG_EDITOR_MANIFEST_SHA256:?Pin the installed SDK manifest for candidate checks}"
     test "${manifest_hash%% *}" = "$PIPELANG_EDITOR_MANIFEST_SHA256"
     sha256sum "$manifest" "$sdk/bin/pipelang-modelc"
@@ -75,5 +76,12 @@ if [ -n "$PIPELANG_EDITOR_MANIFEST_SHA256" ]; then
         PIPELANG_MODELC="$sdk/bin/pipelang-modelc" \
         XDG_STATE_HOME="$proof/state" XDG_CACHE_HOME="$proof/cache" \
         "$PIPELANG_EDITOR_NVIM" --clean --headless -l "$scripts/neovim.lua"
+    if [ -n "$PIPELANG_EDITOR_CODE" ]; then
+        unit 09-vscode /usr/bin/env PIPELANG_EDITOR_PROOF="$proof" PIPELANG_MODELC="$sdk/bin/pipelang-modelc" \
+            PIPELANG_EDITOR_CODE="$PIPELANG_EDITOR_CODE" PIPELANG_EDITOR_NODE="$node" \
+            DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" HOME="$proof/home" \
+            XDG_CONFIG_HOME="$proof/config" XDG_CACHE_HOME="$proof/cache" XDG_STATE_HOME="$proof/state" \
+            /bin/sh "$scripts/vscode.sh"
+    fi
     (cd "$proof" && sha256sum -c candidate.sha256)
 fi

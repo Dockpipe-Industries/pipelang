@@ -159,6 +159,7 @@ function activateModelEditor(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
   const sessions = new Map();
+  const stopping = new Set();
   const retryAfter = new Map();
   const documentSessions = new Map();
   const documents = new Map();
@@ -371,7 +372,9 @@ function activateModelEditor(context) {
   function disposeSession(session) {
     for (const watcher of session.watchers)
       watcher.dispose();
-    session.client.dispose();
+    const closed = Promise.resolve(session.client.dispose());
+    stopping.add(closed);
+    closed.then(() => stopping.delete(closed));
   }
 
   function modelConfiguration(document) {
@@ -771,6 +774,10 @@ function activateModelEditor(context) {
   );
 
   vscode.workspace.textDocuments.forEach(open);
+  return () => {
+    disposeSessions();
+    return Promise.all(stopping);
+  };
 }
 
 function activateStandaloneDiagnostics(context) {
@@ -831,12 +838,16 @@ function activateStandaloneDiagnostics(context) {
   for (const document of vscode.workspace.textDocuments) schedule(document);
 }
 
+let stopModelEditor;
+
 function activate(context) {
   activateStandaloneDiagnostics(context);
-  activateModelEditor(context);
+  stopModelEditor = activateModelEditor(context);
 }
 
-function deactivate() {}
+function deactivate() {
+  return stopModelEditor?.();
+}
 
 module.exports = { activate, deactivate, __test: {
   PIPELANG_COMPLETION_KEYWORDS, pipeLangPosition, pipeLangRange, pipeLangEditorDiagnostics, runPipeLangCheck

@@ -36,19 +36,23 @@ public Class Cache {
             return Result<string,string>.Failure("package.source_count");
         string directory = try Host.Execute("mkdir", ["-p", root + "/src"], token);
         string seen = "\n";
+        string previousName = "";
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
             if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
                 return Result<string,string>.Failure("package.unsafe_inventory");
+            if (!Inventory.Before(previousName, file.At(0)))
+                return Result<string,string>.Failure("package.unsorted_inventory");
+            previousName = file.At(0);
             string folded = Format.Fold(file.At(0));
             if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
                 return Result<string,string>.Failure("package.duplicate_source");
             seen = seen + folded + "\n";
+        }
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Format.Fields(files.At(index), ":");
             string blob = scope + "/blobs/" + file.At(2);
-            var cached = File.ReadBytes(blob, 1048576, token);
-            if (cached.IsCancelled)
-                return Result<string,string>.Cancelled("package.cancelled");
-            if (cached.IsFailure) {
+            if (!(try Storage.Exists(scope + "/blobs", file.At(2), token))) {
                 if (origin == "-")
                     return Result<string,string>.Failure("package.offline_miss " + row.At(0) + " " + file.At(2));
                 string source = origin + "/blobs/" + file.At(2);
@@ -66,23 +70,23 @@ public Class Cache {
             if (string.FromInt(content.Length) != file.At(1) || try Host.Digest(blob, token) != file.At(2))
                 return Result<string,string>.Failure("package.corrupt_blob " + file.At(2));
             string path = root + "/src/" + file.At(0);
-            var current = File.ReadBytes(path, 1048576, token);
-            if (current.IsFailure) {
+            if (!(try Storage.Exists(root + "/src", file.At(0), token))) {
                 try Storage.Reserve(scope, content.Length + 4096, token);
                 try File.WriteBytesAtomic(path, content, 1048576, token);
             }
-            if (try Host.Digest(path, token) != file.At(2))
+            var current = try File.ReadBytes(path, 1048576, token);
+            if (current != content)
                 return Result<string,string>.Failure("package.corrupt_source");
         }
 
         string descriptor = root + "/library.json";
         string canonical = Format.Descriptor(row.At(0), row.At(5));
-        var previous = Host.Read(descriptor, token);
-        if (previous.IsFailure) {
+        if (!(try Storage.Exists(root, "library.json", token))) {
             try Storage.Reserve(scope, string.Utf8Length(canonical) + 4096, token);
             try Host.Write(descriptor, canonical, token);
         }
-        if (try Host.Digest(descriptor, token) != row.At(3) || try Host.Read(descriptor, token) != canonical)
+        string actual = try Host.Read(descriptor, token);
+        if (actual != canonical || try Host.Digest(descriptor, token) != row.At(3))
             return Result<string,string>.Failure("package.corrupt_descriptor");
         string members = try Host.Execute("find", [root + "/src", "-mindepth", "1", "-printf", "%y"], token);
         if (string.Utf8Length(members) != files.Count || string.Utf8IndexOf(members, "l", 0) >= 0)

@@ -46,7 +46,7 @@ public Class Inventory {
         return Result<string,string>.Success(inventory);
     }
 
-    private static bool Before(string left, string right) {
+    public static bool Before(string left, string right) {
         for (int index = 0; index < string.Utf8Length(left); index = index + 1) {
             int first = string.ByteAtOr(left, index, -1);
             int second = string.ByteAtOr(right, index, -1);

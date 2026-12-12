@@ -5,6 +5,8 @@ public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
         if (arguments.Count == 3 && arguments.At(0) == "evict-blob")
             return Storage.EvictBlob(arguments.At(1), arguments.At(2), token);
+        if (arguments.Count == 1 && arguments.At(0) == "test-cache")
+            return CacheTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test-admission")
             return AdmissionTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test")

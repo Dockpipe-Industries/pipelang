@@ -1,5 +1,8 @@
 # Standalone source packages (experimental)
 
+This standalone application is authored in PipeLang per #219. It consumes the
+installed SDK and leaves the native compiler, CLI and SDK contracts unchanged.
+
 Jamie reviewed the #219–222 contract and evidence plan in chat on 2026-12-12.
 This Linux x64 experiment uses the published PipeLang.Processes library (unsupported
 on ARM64) and trusted GNU tools and OpenSSL under /usr/bin. Use a private workspace

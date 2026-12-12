@@ -14,8 +14,18 @@ public Class Host {
     }
 
     public static Result<string,string> Digest(string path, CancellationToken token) {
-        string output = try Execute("sha256sum", ["--", path], token);
+        string output = try Execute("sha256sum", ["--zero", "--", path], token);
         return Result<string,string>.Success(string.Utf8Slice(output, 0, 64));
+    }
+
+    // The project is private to one writer. Verify the exact copy returned to the resolver.
+    public static Result<string,string> Verified(string path, string key, string workspace, CancellationToken token) {
+        string copyPath = workspace + "/catalog.snapshot";
+        string data = try Read(path, token);
+        try Write(copyPath, data, token);
+        string verified = try Execute("openssl", ["dgst", "-sha256", "-verify", key,
+            "-signature", path + ".sig", copyPath], token);
+        return Result<string,string>.Success(data);
     }
 
     public static Result<string,string> Read(string path, CancellationToken token) {

@@ -1,0 +1,11 @@
+module PipeLang.Testing.Properties;
+import PipeLang.Testing;
+
+public Record PropertyWitness {
+    public string id;
+    public PropertyPlan plan;
+    public int caseIndex;
+    public PropertyInput original;
+    public PropertyInput minimized;
+    public TestFailure failure;
+}

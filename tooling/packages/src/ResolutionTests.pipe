@@ -1,0 +1,42 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class ResolutionTests {
+    private const string Pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    private static string Release(string identity, string edges) {
+        return identity + " owner " + Pin + " " + Pin + " " + edges + " Api.pipe:4:" + Pin + "\n";
+    }
+
+    private static Result<string,string> Resolve(string roots, string rows, CancellationToken token) {
+        string project = "local " + Pin + " " + roots + "\nCore owner\ncore owner\nApp owner\n";
+        var resolver = new Resolver(project, "index-v1 local 1 1900000000\n" + rows);
+        return resolver.Resolve("local", Pin, token);
+    }
+
+    public static Result<void,string> Run(CancellationToken token) {
+        string core = Release("Core@1", "-");
+        string app = Release("App@1", "Core@1");
+        string graph = try Resolve("App@1,Core@1", app + core, token);
+        if (graph != "lock-v1 local " + Pin + " App@1,Core@1\n" + core + app)
+            return Result<void,string>.Failure("expected one topological closure");
+
+        var cycle = Resolve("App@1", app + Release("Core@1", "App@1"), token);
+        if (!cycle.IsFailure || cycle.Error != "package.cycle App@1")
+            return Result<void,string>.Failure("cycle was not diagnosed");
+        var conflict = Resolve("App@1,Core@2", app + core + Release("Core@2", "-"), token);
+        if (!conflict.IsFailure || conflict.Error != "package.conflict Core")
+            return Result<void,string>.Failure("conflict was not diagnosed");
+        var duplicate = Resolve("Core@1,core@1", core + Release("core@1", "-"), token);
+        if (!duplicate.IsFailure || duplicate.Error != "package.duplicate_library core")
+            return Result<void,string>.Failure("case-insensitive library collision was admitted");
+        if (Format.JsonPath("/x\"y\\z\n") != "/x\\u0022y\\u005cz\\u000a")
+            return Result<void,string>.Failure("invalid JSON path escaping");
+        var denied = Resolve("Private@1", Release("Private@1", "-"), token);
+        if (!denied.IsFailure || denied.Error != "package.unavailable Private ")
+            return Result<void,string>.Failure("unmapped namespace was admitted");
+        if (!Resolve("Core@1", core + core, token).IsFailure)
+            return Result<void,string>.Failure("duplicate release was admitted");
+        return Result<void,string>.Success();
+    }
+}

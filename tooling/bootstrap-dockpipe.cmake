@@ -28,6 +28,11 @@ else()
     message(FATAL_ERROR "No locked DockPipe architecture: ${architecture}")
 endif()
 string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" system)
+# Only the orchestration CLI uses Windows x64 emulation. The SDK build
+# selects its native toolchain independently from the OS architecture.
+if(system STREQUAL "windows" AND architecture STREQUAL "arm64")
+    set(architecture amd64)
+endif()
 set(target "${system}/${architecture}")
 foreach(key url sha256 size_bytes executable executable_size_bytes)
     string(JSON ${key} GET "${lock}" dockpipe artifacts "${target}" "${key}")

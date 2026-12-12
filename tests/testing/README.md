@@ -15,5 +15,7 @@ fresh output directories. Enable `PIPELANG_TESTING_SANITIZERS` to instrument bot
 the generated implementation and native entrypoint; run the executable through
 the repository's contained Dockpipe test workflow.
 
-A successful subset establishes the authored unit/table contract only. It does
-not establish async hooks, effect replay, other-platform acceptance or SDK release.
+The synchronous binary also checks seeded property witnesses. The probe binary
+checks scripted queue replay and interruption using an independent cancellation
+source. Passing this subset does not establish async hooks, live event capture,
+other-platform acceptance or SDK release.

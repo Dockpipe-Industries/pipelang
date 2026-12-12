@@ -1,0 +1,9 @@
+{
+  "protocol": "pipelang.source-library-references.v1",
+  "libraries": [
+    {
+      "sdk_library": "PipeLang.Processes",
+      "sdk_manifest_sha256": "64a4838cbc22104274860b59b5fed5776af2959d76ea61ea0c7f7198c6f99720"
+    }
+  ]
+}

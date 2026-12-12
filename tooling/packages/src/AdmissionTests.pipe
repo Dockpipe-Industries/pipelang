@@ -1,0 +1,41 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class AdmissionTests {
+    public static Result<void,string> Run(CancellationToken token) {
+        string created = try Host.Execute("mktemp", ["-d", "/tmp/package-test.XXXXXXXX"], token);
+        string root = Format.Fields(created, "\n").At(0);
+        string unusual = root + "/quoted\"\\path";
+        try Host.Write(unusual, "abc", token);
+        string pin = try Host.Digest(unusual, token);
+        if (pin != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            return Result<void,string>.Failure("checksum included an escape marker");
+
+        string sources = root + "/src";
+        string directory = try Host.Execute("mkdir", [sources], token);
+        try Host.Write(sources + "/Api.pipe", "module Example;\n", token);
+        try Host.Write(sources + "/Model.pipe", "module Example;\n", token);
+        string valid = try Inventory.Scan(sources, token);
+        try Host.Write(sources + "/api.pipe", "module Example;\n", token);
+        var collision = Inventory.Scan(sources, token);
+        if (!collision.IsFailure || collision.Error != "package.duplicate_source")
+            return Result<void,string>.Failure("case-insensitive source collision was admitted");
+
+        string key = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt",
+            "ec_paramgen_curve:P-256", "-out", root + "/key"], token);
+        string exported = try Host.Execute("openssl", ["pkey", "-in", root + "/key",
+            "-pubout", "-out", root + "/key.pem"], token);
+        string index = root + "/index";
+        try Host.Write(index, valid, token);
+        string signedIndex = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", root + "/key",
+            "-out", index + ".sig", index], token);
+        string verified = try Host.Verified(index, root + "/key.pem", root, token);
+        try Host.Write(index, "substituted", token);
+        if (verified != valid || try Host.Read(root + "/catalog.snapshot", token) != valid)
+            return Result<void,string>.Failure("signature did not bind the verified copy");
+        if (!Host.Verified(index, root + "/key.pem", root, token).IsFailure)
+            return Result<void,string>.Failure("substituted index was admitted");
+        string cleanup = try Host.Execute("find", [root, "-delete"], token);
+        return Result<void,string>.Success();
+    }
+}

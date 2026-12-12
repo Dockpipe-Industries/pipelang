@@ -1,0 +1,7 @@
+module PipeLang.Testing.Replay;
+import PipeLang.Testing.Properties;
+
+public Record ReplayTrace {
+    public PropertyWitness witness;
+    public List<ReplayEvent> events;
+}

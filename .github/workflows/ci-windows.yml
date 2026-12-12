@@ -1,6 +1,10 @@
 name: Native PipeLang Windows
 on:
   workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: windows-2022
     outputs:
       archive-id:
         value: ${{ jobs.build.outputs.archive-id }}
@@ -13,7 +17,7 @@ defaults:
     shell: pwsh
 jobs:
   build:
-    runs-on: windows-2022
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
     outputs:
       archive-id: ${{ steps.upload.outputs.artifact-id }}
@@ -26,6 +30,10 @@ jobs:
       - &dockpipe
         name: Install checksum-locked DockPipe and set proof paths
         run: |
+          $expected = if ('${{ inputs.runner }}' -eq 'windows-11-arm') { 'Arm64' } else { 'X64' }
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $expected) {
+            throw "Expected a Windows $expected runner"
+          }
           cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $scratch = Join-Path $env:RUNNER_TEMP ("pipelang-scratch-" + [Guid]::NewGuid().ToString("N"))
@@ -45,7 +53,7 @@ jobs:
         env:
           PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
           PIPELANG_NATIVE_TIMINGS_REPORT: ${{ runner.temp }}/native-build-timings.csv
-          PIPELANG_NATIVE_TIMINGS_PLATFORM: Windows-x64
+          PIPELANG_NATIVE_TIMINGS_PLATFORM: Windows-${{ runner.arch }}
           PIPELANG_NATIVE_TIMINGS_SHARD: toolchain-build
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/test/native-timings.config.yml
@@ -59,11 +67,11 @@ jobs:
           & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Create
           $digest = (Get-FileHash -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$digest" >> $env:GITHUB_OUTPUT
-      - name: Upload the Windows x64 SDK bundle
+      - name: Upload the Windows SDK bundle
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-sdk-windows-2022-${{ github.run_attempt }}
+          name: native-sdk-${{ inputs.runner }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-sdk.tar.gz
           compression-level: 0
           retention-days: 7
@@ -71,7 +79,7 @@ jobs:
   test:
     name: Test (${{ matrix.shard }})
     needs: build
-    runs-on: windows-2022
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -108,19 +116,19 @@ jobs:
         if: always()
         run: |
           cmake "-DPROOF=$env:RUNNER_TEMP/pipelang-native-tests" "-DREPORT=$env:RUNNER_TEMP/native-test-timings.csv" `
-            "-DPLATFORM=Windows-x64" "-DSHARD=${{ matrix.shard }}" `
+            "-DPLATFORM=Windows-${{ runner.arch }}" "-DSHARD=${{ matrix.shard }}" `
             -P workflows/test/assets/scripts/native-test-timings.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload native test timings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-timings-windows-2022-${{ matrix.shard }}-${{ github.run_attempt }}
+          name: native-timings-${{ inputs.runner }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-test-timings.csv
           retention-days: 7
   package:
     needs: build
-    runs-on: windows-2022
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 150
     steps:
       - *checkout

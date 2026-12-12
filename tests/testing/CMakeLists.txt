@@ -26,9 +26,13 @@ pipelang_add_model(testing_model
 
 option(PIPELANG_TESTING_SANITIZERS "Instrument the source library and native result checker" OFF)
 if(PIPELANG_TESTING_SANITIZERS)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
     target_compile_options(testing_model INTERFACE
-        -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(testing_model INTERFACE -fsanitize=address,undefined)
+        -O1 -g -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+    target_link_options(testing_model INTERFACE -fsanitize=${fixture_sanitizers})
 elseif(WIN32)
     target_link_options(testing_model INTERFACE -static)
 endif()

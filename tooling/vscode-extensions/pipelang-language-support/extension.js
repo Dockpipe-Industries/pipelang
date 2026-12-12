@@ -159,7 +159,7 @@ function activateModelEditor(context) {
   const diagnostics = vscode.languages.createDiagnosticCollection("pipelang");
   const output = vscode.window.createOutputChannel("PipeLang Language Server");
   const sessions = new Map();
-  const stopping = new Set();
+  const stoppingByFolder = new Map();
   const retryAfter = new Map();
   const documentSessions = new Map();
   const documents = new Map();
@@ -300,8 +300,8 @@ function activateModelEditor(context) {
     }
   }
 
-  function startSession(key, settings) {
-    const session = { key, settings, versions: new Map(), fullVersions: new Map(),
+  function startSession({ key, settings, folder }) {
+    const session = { key, settings, folder, versions: new Map(), fullVersions: new Map(),
       documents: new Set(), openSnapshots: new Set(), pendingCloses: new Set(),
       pendingSnapshots: new Set(), watchers: [], started: false };
     session.client = new LanguageClient(settings, (method, params) => {
@@ -373,8 +373,20 @@ function activateModelEditor(context) {
     for (const watcher of session.watchers)
       watcher.dispose();
     const closed = Promise.resolve(session.client.dispose());
+    const stopping = stoppingByFolder.get(session.folder) || new Set();
+    stoppingByFolder.set(session.folder, stopping);
     stopping.add(closed);
-    closed.then(() => stopping.delete(closed));
+    closed.then(() => {
+      stopping.delete(closed);
+      if (stopping.size)
+        return;
+
+      stoppingByFolder.delete(session.folder);
+      for (const [uri, document] of documents) {
+        if (!documentSessions.has(uri) && modelConfiguration(document)?.folder === session.folder)
+          open(document);
+      }
+    });
   }
 
   function modelConfiguration(document) {
@@ -382,8 +394,8 @@ function activateModelEditor(context) {
     if (!settings)
       return null;
 
-    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    return { key: JSON.stringify([folder?.uri.toString(), settings]), settings };
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.toString();
+    return { key: JSON.stringify([folder, settings]), settings, folder };
   }
 
   function open(document) {
@@ -394,7 +406,7 @@ function activateModelEditor(context) {
     if (!configuration)
       return;
 
-    const { key, settings } = configuration;
+    const { key, folder } = configuration;
     let session = sessions.get(key);
     const uri = document.uri.toString();
     documents.set(uri, document);
@@ -402,7 +414,13 @@ function activateModelEditor(context) {
       if (Date.now() < (retryAfter.get(key) || 0))
         return;
 
-      session = startSession(key, settings);
+      // A settings change alters the session key. Wait on the stable folder
+      // identity and reopen only documents still present when retirement ends.
+      const stopping = stoppingByFolder.get(folder);
+      if (stopping)
+        return stopping;
+
+      session = startSession(configuration);
       for (const [openUri, candidate] of documents) {
         if (modelConfiguration(candidate)?.key === key) {
           documentSessions.set(openUri, session);
@@ -432,13 +450,16 @@ function activateModelEditor(context) {
 
   async function query(method, document, position, token, parameters = {}) {
     const uri = document.uri.toString();
-    if (!documentSessions.has(uri))
-      open(document);
+    const version = document.version;
+    if (!documentSessions.has(uri)) {
+      const stopping = open(document);
+      if (stopping)
+        await Promise.all(stopping);
+    }
     const session = documentSessions.get(uri);
     if (!session)
       return null;
 
-    const version = document.version;
     await session.initialization;
     const unchanged = () => documentSessions.get(uri) === session && documents.get(uri) === document &&
       document.version === version && !token?.isCancellationRequested;
@@ -776,7 +797,10 @@ function activateModelEditor(context) {
   vscode.workspace.textDocuments.forEach(open);
   return () => {
     disposeSessions();
-    return Promise.all(stopping);
+    const pending = [];
+    for (const stopping of stoppingByFolder.values())
+      pending.push(...stopping);
+    return Promise.all(pending);
   };
 }
 

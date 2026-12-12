@@ -63,3 +63,42 @@ with the following arguments.
 The generated PipeServe.Client descriptor pinned cfbca2dcfd1026a24e7648007e38f3f005ce96463d53a2b2e734d0b8689f4b53.
 Two roots admitted the same lock. Changing, adding or moving a source, editing
 the descriptor or changing the requested version failed admission.
+
+## Cache and offline builds
+
+Use one private cache per trust domain. Never restore executable caches from
+untrusted writers. Inside a domain, REGISTRY scopes blobs, sources-v1 and compiled
+results. Create CACHE/REGISTRY with mode 0700. Serialize installs and builds by
+running the tool under `flock CACHE/REGISTRY/lease`, holding the same lease during
+external consumption. This is a caller requirement for the preview.
+
+* `install PROJECT REGISTRY SDK_MANIFEST CACHE ORIGIN` fetches from a mounted
+  static tree. Replace ORIGIN with a dash for offline mode. Each object is one
+  bounded source file under blobs/SHA256, with no archive expansion or links.
+  Recheck every blob and derived file. Publish individual files with atomic writes.
+  Only successful admission publishes references. Interrupted work can leave
+  reusable blobs and incomplete directories. Existing corrupt files fail closed.
+* `build PROJECT REGISTRY SDK_PREFIX CACHE ORIGIN LINK_SDK LLC TARGET ENTRY.pipe MODULE.CLASS.METHOD PROFILE`
+  installs, then builds a flat project with a verified toolchain supplied by
+  the operator. build.inputs binds source inventory, complete graph, static GNU ABI,
+  profile, entry, target, compiler, SDK and link manifests, LLVM and linker.
+  build.receipt identifies the verified executable after success. Retain this
+  file only for that invocation. No workflow file hashing helper is assumed or
+  required. The tool hashes the actual files.
+* Scope/limit sets the decimal byte budget (default 64 MiB). Admission checks
+  apparent disk use before adding sources and before committing a compiled
+  output. Use a filesystem quota for a hard cap including temporary compiler
+  files. `evict-blob CACHE/REGISTRY SHA256` takes an exclusive nonblocking lease
+  and removes one operator-selected unused blob. Automated LRU across all tiers
+  and cleanup of abandoned compiler staging files remain open.
+
+A disposable two-project test of PipeServe.Client on Linux x64 fetched 8,384
+bytes in eight cold reads. A warm offline hit took 0.358 s. With only the blobs
+copied into a fresh cache and Docker networking disabled, a 0.722 s rebuild
+fetched zero bytes and returned 0. Final apparent size was 2,409,034 bytes
+(not peak disk). Targeting ARM64 missed the x64 result and failed on the x64
+crt1.o. Two concurrent leased installs fetched eight then zero blobs. A 160 ms
+timeout interrupted a cold install and retry downloaded six remaining blobs.
+An active lease prevented eviction. A 512-byte budget, missing offline blob and
+corrupt restore failed. These are local observations for #221, #73 and PNP #23,
+not timing guarantees or proof of cooperative cancellation on both targets.

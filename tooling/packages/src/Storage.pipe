@@ -1,0 +1,38 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+public Class Storage {
+    public static Result<int,string> Number(string value) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || size > 10)
+            return Result<int,string>.Failure("package.invalid_number");
+        int number = 0;
+        for (int index = 0; index < size; index = index + 1) {
+            int digit = string.ByteAtOr(value, index, -1) - 48;
+            if (digit < 0 || digit > 9 || number > 214748364 || (number == 214748364 && digit > 7))
+                return Result<int,string>.Failure("package.invalid_number");
+            number = number * 10 + digit;
+        }
+        return Result<int,string>.Success(number);
+    }
+
+    public static Result<void,string> Reserve(string scope, int bytes, CancellationToken token) {
+        int budget = 67108864;
+        var configuration = Host.Read(scope + "/limit", token);
+        if (configuration.IsSuccess)
+            budget = try Number(Format.Fields(configuration.Value, "\n").At(0));
+        string usage = try Host.Execute("du", ["-sb", scope], token);
+        int used = try Number(Format.Fields(usage, "\t").At(0));
+        if (budget - used < bytes)
+            return Result<void,string>.Failure("package.disk_limit");
+        return Result<void,string>.Success();
+    }
+
+    public static Result<void,string> EvictBlob(string scope, string digest, CancellationToken token) {
+        if (!Format.Hash(digest) || !string.StartsWith(scope, "/"))
+            return Result<void,string>.Failure("package.invalid_eviction");
+        string removed = try Host.Execute("flock", ["-n", scope + "/lease", "/usr/bin/unlink",
+            scope + "/blobs/" + digest], token);
+        return Result<void,string>.Success();
+    }
+}

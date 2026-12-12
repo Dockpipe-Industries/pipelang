@@ -256,6 +256,44 @@ Module._load = originalLoad;
   const reconnected = clients[2].notifications.filter((item) => item.method === "textDocument/didOpen");
   assert.deepStrictEqual(reconnected.map((item) => item.params.textDocument.uri),
     [document.uri.toString(), peerUri.toString()]);
+
+  let finishClose;
+  clients[2].dispose = () => {
+    clients[2].disposed = true;
+    return new Promise((resolve) => { finishClose = resolve; });
+  };
+  const settingsChanged = { affectsConfiguration: () => true };
+  const originalConfiguration = vscode.workspace.getConfiguration;
+  let timeoutMs = 2000;
+  vscode.workspace.getConfiguration = (section, resource) => {
+    const original = originalConfiguration(section, resource);
+    return {
+      get(key, fallback) {
+        if (key === "diagnostics.timeoutMs")
+          return timeoutMs;
+        return original.get(key, fallback);
+      }
+    };
+  };
+  emit("configuration", settingsChanged);
+  timeoutMs = 3000;
+  emit("configuration", settingsChanged);
+  ++document.version;
+  emit("change", { document, contentChanges: [] });
+  emit("close", peer);
+  const pendingHover = provider.provideHover(document, { line: 0, character: 1 });
+  await new Promise(setImmediate);
+  assert.strictEqual(clients.length, 4, "Only the independent folder can restart");
+  assert.deepStrictEqual(clients[3].settings.sourceRoots, [secondRoot]);
+  finishClose();
+  await pendingHover;
+  assert.strictEqual(clients.length, 5, "Repeated restarts must coalesce");
+  assert.strictEqual(clients[4].settings.timeoutMs, 3000);
+  const reopened = clients[4].notifications.filter((item) => item.method === "textDocument/didOpen");
+  assert.strictEqual(reopened.length, 1);
+  assert.strictEqual(reopened[0].params.textDocument.uri, uri.toString());
+  assert.strictEqual(reopened[0].params.textDocument.version, document.version);
+
   for (const subscription of context.subscriptions) subscription.dispose();
   assert(clients[2].disposed);
   assert(otherClient.disposed);

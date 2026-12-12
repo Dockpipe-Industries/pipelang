@@ -3,7 +3,29 @@ const assert = require("assert");
 const { EventEmitter } = require("events");
 const { PassThrough } = require("stream");
 const { LanguageClient } = require("./language-client");
-const { MAX_FRAME_BYTES } = require("./protocol");
+const { MAX_FRAME_BYTES, MessageReader, writeMessage } = require("./protocol");
+
+async function testUnresponsiveShutdown() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.stdin = new PassThrough();
+  child.kill = (signal) => child.emit("close", null, signal);
+  const methods = [];
+  const reader = new MessageReader((message) => {
+    methods.push(message.method);
+    if (message.method === "initialize")
+      writeMessage(child.stdout, { jsonrpc: "2.0", id: message.id, result: { capabilities: {} } });
+  }, assert.fail);
+  child.stdin.on("data", (data) => reader.push(data));
+  const client = new LanguageClient({}, () => {}, assert.fail, () => child);
+  await client.ready;
+  const pending = client.request("workspace/symbol", { query: "" });
+  const closed = client.dispose();
+  assert.strictEqual(await pending, null);
+  assert.deepStrictEqual(await closed, { code: null, signal: "SIGKILL" });
+  assert.deepStrictEqual(methods, ["initialize", "initialized", "workspace/symbol", "shutdown"]);
+}
 
 async function testFailedStartup() {
   const process = new EventEmitter();
@@ -21,6 +43,7 @@ async function testFailedStartup() {
   const client = new LanguageClient({}, () => {}, (error) => errors.push(error));
   try {
     await testFailedStartup();
+    await testUnresponsiveShutdown();
     await client.ready;
     assert.deepStrictEqual(await client.request("workspace/symbol", { query: "" }), []);
     assert.strictEqual(client.notify("textDocument/didOpen", { text: "x".repeat(MAX_FRAME_BYTES) }), false);
@@ -36,7 +59,10 @@ async function testFailedStartup() {
     assert.strictEqual(await pending, null);
     assert.strictEqual(client.pending.size, 0);
     assert.deepStrictEqual(errors, []);
-    console.log("PipeLang actual client/server startup, cancellation and disposal passed");
+    const closed = client.dispose();
+    assert.strictEqual(client.dispose(), closed);
+    assert.deepStrictEqual(await closed, { code: 0, signal: null });
+    console.log("PipeLang actual client/server startup, cancellation and graceful shutdown passed");
   } finally {
     client.dispose();
   }

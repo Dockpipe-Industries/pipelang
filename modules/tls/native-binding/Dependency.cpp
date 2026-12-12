@@ -6,6 +6,7 @@
 #include <pipelang/native/tcp_handoff_v1.h>
 #include <pipelang/tls/TlsByteStream.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <utility>
@@ -20,6 +21,8 @@ struct Session {
     std::unique_ptr<TlsByteStream> stream;
     std::chrono::steady_clock::time_point deadline;
 
+    std::chrono::steady_clock::time_point hardDeadline;
+
     Operation operation(const pipelang_dependency_request_v1& request) const
     {
         return {deadline, {}, request.cancellation_context, request.cancelled};
@@ -32,14 +35,16 @@ void fail(pipelang_dependency_reply_v1& reply, Status status)
     reply.scalar = 100 + static_cast<std::int64_t>(status);
 }
 
-bool sizeFromHeader(std::string_view& header, std::size_t& size)
+bool sizeFromHeader(std::string_view& header,
+    std::size_t& size,
+    std::size_t maximum = TlsStream::MaxCredentialBytes)
 {
     const auto newline = header.find('\n');
-    if (newline == std::string_view::npos || newline == 0 || newline > 6)
+    if (newline == std::string_view::npos || newline == 0 || newline > 8)
         return false;
     const char* end = header.data() + newline;
     const auto number = std::from_chars(header.data(), end, size);
-    if (number.ec != std::errc{} || number.ptr != end || size > TlsStream::MaxCredentialBytes)
+    if (number.ec != std::errc{} || number.ptr != end || size > maximum)
         return false;
     header.remove_prefix(newline + 1);
     return true;
@@ -60,13 +65,26 @@ std::string packPeer(const NegotiatedPeer& peer, std::int64_t milliseconds)
 }
 
 void open(const pipelang_dependency_request_v1& request, pipelang_dependency_reply_v1& reply,
-          bool server, bool& ticketConsumed)
+          bool server, bool& ticketConsumed, bool prepareOnly = false)
 {
     if (request.size < 2) {
         fail(reply, Status::InvalidArgument);
         return;
     }
     std::string_view input(reinterpret_cast<const char*>(request.bytes), request.size);
+    std::size_t handshakeMs = 0;
+    std::size_t requestMs = 0;
+    if (server && !prepareOnly && input.front() == 'P') {
+        input.remove_prefix(1);
+        constexpr std::size_t maximumPhaseMs = 86'400'000;
+        if (!sizeFromHeader(input, handshakeMs, maximumPhaseMs) ||
+            !sizeFromHeader(input, requestMs, maximumPhaseMs) ||
+            handshakeMs == 0 || requestMs == 0 || input.empty()) {
+            fail(reply, Status::InvalidArgument);
+            return;
+        }
+    }
+
     // The optional S prefix is valid only for a server-only accept.
     const bool serverOnly = server && input.front() == 'S';
     if (serverOnly)
@@ -98,6 +116,18 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
         input.substr(ip, trust), input.substr(ip + trust, chain), input.substr(ip + trust + chain, key),
     };
 
+    const auto policy = hybrid ? KeyExchange::RequireX25519MLKEM768 : KeyExchange::Compatible;
+    if (prepareOnly) {
+        const Operation validation{std::chrono::steady_clock::time_point::max(), {},
+            request.cancellation_context, request.cancelled};
+        const auto status = TlsStream::prepareServer(credentials, policy, serverOnly, validation);
+        if (status == Status::Success)
+            reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
+        else
+            fail(reply, status);
+        return;
+    }
+
     auto transport = std::make_unique<ConnectedTcpTransport>();
     std::int64_t milliseconds = 0;
     const auto taken = pipelang_dependency_take_tcp_v1(&request, request.scalar, &transport->descriptor, &milliseconds);
@@ -111,7 +141,10 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
     ticketConsumed = true;
     auto session = std::make_unique<Session>();
     session->deadline = std::chrono::steady_clock::time_point(std::chrono::milliseconds(milliseconds));
-    const auto policy = hybrid ? KeyExchange::RequireX25519MLKEM768 : KeyExchange::Compatible;
+    session->hardDeadline = session->deadline;
+    if (handshakeMs != 0)
+        session->deadline = std::min(session->hardDeadline,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(handshakeMs));
     const auto operation = session->operation(request);
     OpenResult result;
     if (serverOnly) {
@@ -126,6 +159,9 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
         fail(reply, result.status);
         return;
     }
+    if (requestMs != 0)
+        session->deadline = std::min(session->hardDeadline,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(requestMs));
     const auto peer = packPeer(result.stream->peer(), milliseconds);
     if (peer.size() > request.output_capacity) {
         fail(reply, Status::InvalidArgument);
@@ -237,6 +273,19 @@ void finish(const pipelang_dependency_request_v1& request, pipelang_dependency_r
     }
     pipelang_dependency_retire_v1(&request);
     retired = true;
+    if (graceful && request.size != 0) {
+        const auto* begin = reinterpret_cast<const char*>(request.bytes);
+        std::int64_t deadline = 0;
+        const auto parsed = std::from_chars(begin, begin + request.size, deadline);
+        if (parsed.ec != std::errc{} || parsed.ptr != begin + request.size || deadline <= 0) {
+            fail(reply, Status::InvalidArgument);
+            return;
+        }
+        const auto hardLimit = std::chrono::duration_cast<std::chrono::milliseconds>(
+            session->hardDeadline.time_since_epoch()).count();
+        session->deadline = std::chrono::steady_clock::time_point(
+            std::chrono::milliseconds(std::min(deadline, hardLimit)));
+    }
     const auto status = graceful ? session->stream->finish(session->operation(request)) : Status::Success;
     if (status == Status::Success)
         reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
@@ -269,6 +318,14 @@ void upgrade(const pipelang_dependency_request_v1* request, pipelang_dependency_
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_connect)
 {
     upgrade(request, reply, false);
+}
+
+PIPELANG_DEFINE_DEPENDENCY_V1(tls_prepare_server)
+{
+    protect(request, reply, [](const auto& input, auto& output) {
+        bool consumed = false;
+        open(input, output, true, consumed, true);
+    });
 }
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_accept)

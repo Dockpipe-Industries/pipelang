@@ -73,8 +73,8 @@ public model Class ReplayContracts {
         return runner.Compare(machine, trace, invalid, token).IsFailure && machine.calls == 32;
     }
 
-    /// Recreate the property witness, capture a queue overflow and replay it
-    /// with independent state. The final turn tests real token interruption.
+    /// <summary>Recreate the property witness, capture a queue overflow and replay it
+    /// with independent state. The final turn tests real token interruption.</summary>
     public bool Run(CancellationToken token, CancellationToken probe) {
         PropertyRunner properties = new PropertyRunner();
         PropertyPlan plan = PropertyPlan(1, 42, InputShape.Interval, 32);

@@ -26,7 +26,7 @@ public model Class PropertyContracts {
         return runner.Reproduce(fixedCase, expected, token).IsFailure;
     }
 
-    /// Check fixed version-one vectors and refusal before any generation.
+    /// <summary>Check fixed version-one vectors and refusal before any generation.</summary>
     public bool Run(CancellationToken token) {
         PropertyRunner runner = new PropertyRunner();
         ThresholdProperty property = new ThresholdProperty(false);

@@ -78,7 +78,7 @@
     },
     {
       "path": "properties/IProperty.pipe",
-      "sha256": "b5427e8b4f462edd973aa65d733683903b394640d633670a812fbd9eff84177b"
+      "sha256": "cdd110eaf0d1feabc0dcc408522e6f4310d4d05636249db9bad80dc2f34cc23b"
     },
     {
       "path": "properties/InputShape.pipe",
@@ -98,7 +98,7 @@
     },
     {
       "path": "properties/PropertyRunner.pipe",
-      "sha256": "4864a6ca7178a8542b67843133233bdee1044e62e83dfb0d765da06537d7735f"
+      "sha256": "fb5c914e6dabf00225ee1112e92f725f3eb78e8f0ec09013d7e2b1bab80d0f42"
     },
     {
       "path": "properties/PropertyWitness.pipe",
@@ -106,7 +106,7 @@
     },
     {
       "path": "replay/IReplayMachine.pipe",
-      "sha256": "edcf02a4c68c5eb0301059f2965b171d692501e5cc1dd77f32b8688ca50ebd68"
+      "sha256": "53ffd744b43dc15664736567efad168c223b243a8b1a3382f8b5b8e365b94681"
     },
     {
       "path": "replay/ReplayDifference.pipe",
@@ -126,7 +126,7 @@
     },
     {
       "path": "replay/ReplayRunner.pipe",
-      "sha256": "b41d14882a2761869c8eb226ea96881463fe206b1614a18e7bf91085dcca7646"
+      "sha256": "1d8054d70ad05fd4aee4eae764be4b77b5345d40e20bda55bb3aacb2a0b3cb72"
     },
     {
       "path": "replay/ReplayTrace.pipe",

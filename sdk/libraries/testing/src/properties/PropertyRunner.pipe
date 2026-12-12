@@ -58,8 +58,8 @@ public Class PropertyRunner {
         return Result<PropertyReport,TestFailure>.Success(PropertyReport(evaluations, witness));
     }
 
-    /// Run a bounded deterministic campaign. A counterexample is a successful
-    /// observation. Invalid plans fail and cancellation discards partial work.
+    /// <summary>Run a bounded deterministic campaign. A counterexample is a successful
+    /// observation. Invalid plans fail and cancellation discards partial work.</summary>
     public Result<PropertyReport,TestFailure> Run(IProperty property,
         PropertyPlan plan,
         CancellationToken token) {
@@ -88,8 +88,8 @@ public Class PropertyRunner {
         return Result<PropertyReport,TestFailure>.Success(PropertyReport(index, null));
     }
 
-    /// Regenerate the entire prefix and require the same original, minimum
-    /// and assertion. Reject stale or edited failure evidence.
+    /// <summary>Regenerate the entire prefix and require the same original, minimum
+    /// and assertion. Reject stale or edited failure evidence.</summary>
     public Result<void,TestFailure> Reproduce(IProperty property,
         PropertyWitness expected,
         CancellationToken token) {

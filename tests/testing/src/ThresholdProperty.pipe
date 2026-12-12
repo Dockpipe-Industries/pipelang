@@ -11,7 +11,7 @@ public Class ThresholdProperty : IProperty {
 
     public pure string Id() => "capacity.boundary";
 
-    /// Check both generated and shrunken inputs before exercising the boundary.
+    /// <summary>Check both generated and shrunken inputs before exercising the boundary.</summary>
     public Result<void,TestFailure> Check(PropertyInput input, CancellationToken token) {
         int width = input.upper - input.lower;
         if (input.shape == InputShape.Even) {

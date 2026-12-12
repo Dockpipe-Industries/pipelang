@@ -14,7 +14,7 @@ public Class QueueMachine : IReplayMachine {
         this.cancelAt = cancelAt;
     }
 
-    /// One producer or consumer turn. Failed requests leave depth unchanged.
+    /// <summary>One producer or consumer turn. Failed requests leave depth unchanged.</summary>
     public Result<ReplayEffect,TestFailure> Step(PropertyInput input,
         int actor,
         CancellationToken token) {

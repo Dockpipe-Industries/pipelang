@@ -62,8 +62,8 @@ public Class ReplayRunner {
         return Result<ReplayReport,TestFailure>.Success(ReplayReport(trace, difference));
     }
 
-    /// Execute a bounded schedule against a fresh machine and retain each
-    /// completed effect. Cancellation or step errors discard partial evidence.
+    /// <summary>Execute a bounded schedule against a fresh machine and retain each
+    /// completed effect. Cancellation or step errors discard partial evidence.</summary>
     public Result<ReplayTrace,TestFailure> Capture(IReplayMachine machine,
         PropertyWitness witness,
         List<int> choices,
@@ -72,7 +72,7 @@ public Class ReplayRunner {
         return Result<ReplayTrace,TestFailure>.Success(report.observed);
     }
 
-    /// Drive a fresh machine with the recorded actor choices.
+    /// <summary>Drive a fresh machine with the recorded actor choices.</summary>
     public Result<ReplayReport,TestFailure> Replay(IReplayMachine machine,
         ReplayTrace trace,
         CancellationToken token) {
@@ -86,8 +86,8 @@ public Class ReplayRunner {
         return Compare(machine, trace, choices, token);
     }
 
-    /// Compare another schedule against a capture. Stop at the first changed,
-    /// missing or extra event. A difference is evidence, not a transport error.
+    /// <summary>Compare another schedule against a capture. Stop at the first changed,
+    /// missing or extra event. A difference is evidence, not a transport error.</summary>
     public Result<ReplayReport,TestFailure> Compare(IReplayMachine machine,
         ReplayTrace trace,
         List<int> choices,

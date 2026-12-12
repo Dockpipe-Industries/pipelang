@@ -3,8 +3,8 @@ import PipeLang.Testing;
 import PipeLang.Testing.Properties;
 
 public source Interface IReplayMachine {
-    /// Perform one deterministic turn on fresh per-run state. Honor the token.
-    /// Return domain refusals as effects and propagate cancellation or step errors.
+    /// <summary>Perform one deterministic turn on fresh per-run state. Honor the token.
+    /// Return domain refusals as effects and propagate cancellation or step errors.</summary>
     Result<ReplayEffect,TestFailure> Step(PropertyInput input,
         int actor,
         CancellationToken token);

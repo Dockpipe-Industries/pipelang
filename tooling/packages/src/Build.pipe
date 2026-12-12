@@ -32,9 +32,9 @@ public Class Build {
         string store = args.At(4) + "/" + args.At(2) + "/compiled";
         string created = try Host.Execute("mkdir", ["-p", store], token);
         string output = store + "/" + key;
-        var existing = Host.Read(output + ".sha256", token);
-        if (existing.IsSuccess) {
-            if (try Host.Digest(output, token) != existing.Value)
+        if (try Storage.Exists(store, key + ".sha256", token)) {
+            string expected = try Host.Read(output + ".sha256", token);
+            if (!(try Storage.Exists(store, key, token)) || try Host.Digest(output, token) != expected)
                 return Result<void,string>.Failure("package.corrupt_output");
             return Host.Write(project + "/build.receipt", "hit " + output + "\n", token);
         }

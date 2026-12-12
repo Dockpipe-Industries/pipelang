@@ -57,7 +57,7 @@ string(CONFIGURE [=[
     {
       "path": "${binding_name}",
       "sha256": "${binding_digest}",
-      "operations": ["tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]
+      "operations": ["tls_prepare_server", "tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]
     },
     {"path": "${streams_name}", "sha256": "${streams_digest}", "operations": []},
     {"path": "${rustls_name}", "sha256": "${rustls_digest}", "operations": []},

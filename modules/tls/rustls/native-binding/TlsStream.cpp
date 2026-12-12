@@ -239,9 +239,9 @@ OpenResult TlsStream::acceptServerOnly(std::unique_ptr<OwnedDuplex> transport,
 }
 
 OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credentials& credentials,
-                           std::string_view serverIp, Role role, KeyExchange policy, const Operation& operation)
+                           std::string_view serverIp, Role role, KeyExchange policy, const Operation& operation, bool prepareOnly)
 {
-    if (!transport || (policy != KeyExchange::Compatible && policy != KeyExchange::RequireX25519MLKEM768))
+    if ((!transport && !prepareOnly) || (policy != KeyExchange::Compatible && policy != KeyExchange::RequireX25519MLKEM768))
         return {Status::InvalidArgument, nullptr};
     if (const auto status = operation.check(); status != Status::Success)
         return {status, nullptr};
@@ -269,6 +269,9 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
 
     std::unique_ptr<rustls_connection, decltype(&rustls_connection_free)> connection(
         rawConnection, rustls_connection_free);
+    if (prepareOnly)
+        return {operation.check(), nullptr};
+
     rustls_connection_set_buffer_limit(connection.get(), MaxChunkBytes);
     auto session = std::make_unique<Session>(std::move(transport), connection.get());
     connection.release();

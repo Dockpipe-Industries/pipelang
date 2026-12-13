@@ -34,7 +34,15 @@ public:
     static constexpr std::size_t MaxCredentialBytes = 256 * 1024;
     static constexpr std::size_t MaxChunkBytes = 64 * 1024;
 
-    /// Validate server credentials with this provider without opening a transport.
+    /// Validate the server certificate chain and private key under the requested
+    /// key exchange policy without opening a transport. If serverOnly is true,
+    /// skip trust root validation. Otherwise require valid roots for client authentication.
+    /// Check operation before setup and after successful setup. Cancellation returns
+    /// Cancelled and takes precedence over TimedOut at the steady-clock deadline.
+    /// These checks do not interrupt provider calls.
+    /// Return Success if preparation succeeds, InvalidArgument for an unknown policy,
+    /// InvalidCredentials for rejected credentials, ProviderUnsupported for unavailable
+    /// provider capabilities, or HandshakeFailed if provider setup fails.
     /// No credential views or provider handles survive the call.
     static Status prepareServer(const Credentials& credentials,
         KeyExchange policy,

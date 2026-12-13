@@ -34,6 +34,25 @@ public:
     static constexpr std::size_t MaxCredentialBytes = 256 * 1024;
     static constexpr std::size_t MaxChunkBytes = 64 * 1024;
 
+    /// Check whether the provider can load the server certificate chain and
+    /// private key under the requested key exchange policy without opening a transport.
+    /// OpenSSL checks that the key matches the leaf certificate but does not check
+    /// certificate expiry or verify the server's chain of trust during preparation.
+    /// Success does not guarantee that clients will accept the server certificate.
+    /// If serverOnly is true, skip trust root validation. Otherwise require
+    /// trust roots for client authentication.
+    /// Check operation before setup and after successful setup. Cancellation returns
+    /// Cancelled and takes precedence over TimedOut at the steady-clock deadline.
+    /// These checks do not interrupt provider calls.
+    /// Return Success if preparation succeeds, InvalidArgument for an unknown policy,
+    /// InvalidCredentials for rejected credentials, ProviderUnsupported for unavailable
+    /// provider capabilities, or HandshakeFailed if provider setup fails.
+    /// No credential views or provider handles survive the call.
+    static Status prepareServer(const Credentials& credentials,
+        KeyExchange policy,
+        bool serverOnly,
+        const Operation& operation);
+
     // The call consumes the transport on every outcome. The credential views
     // are borrowed for this call. accept requires a verified client certificate.
     static OpenResult connect(std::unique_ptr<OwnedDuplex>, const Credentials&,
@@ -63,7 +82,7 @@ private:
     TlsStream(std::unique_ptr<Session>, NegotiatedPeer);
     static OpenResult open(std::unique_ptr<OwnedDuplex>, const Credentials&,
                            std::string_view serverIp, Role, KeyExchange,
-                           const Operation&);
+                           const Operation&, bool prepareOnly = false);
     IoResult transfer(std::span<std::byte>, std::span<const std::byte>, const Operation&);
 
     std::unique_ptr<Session> session_;
@@ -74,5 +93,14 @@ struct OpenResult {
     Status status;
     std::unique_ptr<TlsStream> stream;
 };
+
+inline Status TlsStream::prepareServer(const Credentials& credentials,
+    KeyExchange policy,
+    bool serverOnly,
+    const Operation& operation)
+{
+    const auto role = serverOnly ? Role::ServerOnly : Role::MutualServer;
+    return open(nullptr, credentials, {}, role, policy, operation, true).status;
+}
 
 }

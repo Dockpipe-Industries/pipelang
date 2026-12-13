@@ -211,10 +211,10 @@ OpenResult TlsStream::acceptServerOnly(std::unique_ptr<OwnedDuplex> transport, s
 
 OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credentials& credentials,
                            std::string_view serverIp, Role role, KeyExchange mode,
-                           const Operation& operation) {
+                           const Operation& operation, bool prepareOnly) {
     const bool server = role != Role::Client;
     const bool verifyPeer = role != Role::ServerOnly;
-    if (!transport || (mode != KeyExchange::Compatible && mode != KeyExchange::RequireX25519MLKEM768))
+    if ((!transport && !prepareOnly) || (mode != KeyExchange::Compatible && mode != KeyExchange::RequireX25519MLKEM768))
         return {Status::InvalidArgument, nullptr};
     if (!server && (serverIp.empty() || serverIp.size() > 45 ||
                     serverIp.find('\0') != std::string_view::npos)) {
@@ -246,6 +246,9 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
     SSL_CTX_set_verify(context.get(), verification, nullptr);
     if (!loadCredentials(*context, credentials, server, verifyPeer))
         return {Status::InvalidCredentials, nullptr};
+
+    if (prepareOnly)
+        return {operation.check(), nullptr};
 
     auto session = std::make_unique<Session>(std::move(transport));
     if (!session->bind(*context))

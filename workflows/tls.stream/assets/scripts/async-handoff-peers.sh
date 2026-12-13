@@ -7,6 +7,13 @@ scenario=$3
 cd "$credentials"
 printf %s "$scenario" > mode
 
+if [[ "$scenario" == mismatch || "$scenario" == malformed ]]; then
+    # The only output must be the final result. A readiness line is a failure.
+    output=$("$application" 0)
+    test "$output" = 0
+    exit 0
+fi
+
 server=''
 client=''
 cleanup() {
@@ -100,7 +107,7 @@ case "$scenario" in
         /usr/bin/openssl s_client -connect "127.0.0.1:$port" -tls1_3 -CAfile trusted.pem \
             -verify_ip 127.0.0.1 -verify_return_error -quiet </dev/null > async-client.stdout 2> async-client.stderr || true
         ;;
-    exchange|read-timeout)
+    exchange|read-timeout|close-timeout)
         test "$("$application" "$port")" = 0
         ;;
     read-cancel)

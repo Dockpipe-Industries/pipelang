@@ -1,11 +1,22 @@
 # PipeLang TLS
 
-Import `PipeLang.Tls` in an ordinary Linux x64 direct-native application. Use
+Import `PipeLang.Tls` in an ordinary Linux x64 or ARM64 direct-native application. Use
 `Tls.Connect` or `Tls.Accept` with a connected `Tcp` ticket and explicit PEM
 credentials. Set `TlsKeyExchange.RequireX25519MLKEM768` to require TLS 1.3 and
 that group. The client supplies the expected literal IP. The server requires
 a verified client certificate when using `Tls.Accept`. The returned session exposes the verified leaf
 SHA-256, negotiated protocol and group, and inherited monotonic deadline.
+
+Before announcing mutual TLS readiness, await `Tls.PrepareServerAsync`
+with the same credentials and policy used for accept. Preparation loads the
+provider configuration and checks the key pair without opening a socket.
+It retains no handles. Keep the validated bytes unchanged until accept.
+
+Use the absolute TCP accept deadline as the hard upper bound. Pass handshake
+and request durations of 1 through 86,400,000 ms to `Tls.AcceptBoundedAsync`.
+The request budget starts after handshake and covers all reads and writes.
+Use `Tls.CloseUntilAsync` with a separate absolute deadline for shutdown.
+All three phases are capped by the TCP deadline, even when a phase starts late.
 
 Use `Tls.AcceptServerOnly(ticket, certificateChainPem, privateKeyPem, policy, token)`
 for a listener that presents its server identity without requesting a client

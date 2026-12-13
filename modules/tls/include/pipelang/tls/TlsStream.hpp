@@ -34,9 +34,13 @@ public:
     static constexpr std::size_t MaxCredentialBytes = 256 * 1024;
     static constexpr std::size_t MaxChunkBytes = 64 * 1024;
 
-    /// Validate the server certificate chain and private key under the requested
-    /// key exchange policy without opening a transport. If serverOnly is true,
-    /// skip trust root validation. Otherwise require valid roots for client authentication.
+    /// Check whether the provider can load the server certificate chain and
+    /// private key under the requested key exchange policy without opening a transport.
+    /// OpenSSL checks that the key matches the leaf certificate but does not check
+    /// certificate expiry or verify the server's chain of trust during preparation.
+    /// Success does not guarantee that clients will accept the server certificate.
+    /// If serverOnly is true, skip trust root validation. Otherwise require
+    /// trust roots for client authentication.
     /// Check operation before setup and after successful setup. Cancellation returns
     /// Cancelled and takes precedence over TimedOut at the steady-clock deadline.
     /// These checks do not interrupt provider calls.

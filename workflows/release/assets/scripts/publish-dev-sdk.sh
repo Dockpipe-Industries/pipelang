@@ -12,7 +12,7 @@ repository_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
 releases="repos/$GITHUB_REPOSITORY/releases"
 assets=(
     pipelang-sdk-linux-{x64,arm64}.tar.gz
-    pipelang-sdk-macos-{x64,arm64}.tar.gz
+    pipelang-sdk-macos-arm64.tar.gz
     pipelang-sdk-windows-{x64,arm64}.tar.gz
     sdk-release.json
     SHA256SUMS.txt
@@ -74,7 +74,7 @@ release_id=$(gh api --method POST "$releases" \
     -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
     -F draft=true -F prerelease=true -f make_latest=false \
     -f name="PipeLang dev SDK ${GITHUB_SHA::12}" \
-    -f body="Qualified Linux, macOS and Windows SDKs (x64 and ARM64) from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
+    -f body="Qualified Linux and Windows SDKs (x64 and ARM64) and macOS SDK (ARM64) from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID." \
     --jq '.id')
 [[ "$release_id" =~ ^[0-9]+$ ]]
 

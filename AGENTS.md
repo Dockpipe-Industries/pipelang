@@ -118,3 +118,11 @@ Apply this rule to authored code, tests, fixtures, and build tooling.
   framing. Fixtures may concatenate or repeat bytes to exercise exact size or
   streaming limits. Document the property under test and the exact byte or
   element count when the test depends on it.
+
+## External Code Reviews
+
+- Always create pull requests in draft mode.
+- Never mark a pull request as ready for review.
+- Never trigger CodeRabbit reviews or re-reviews.
+- Address existing CodeRabbit findings when instructed.
+- Only a human may authorize an external review.

@@ -31,6 +31,7 @@ using Substitutions = std::map<std::string, Type>;
 bool builtin(const std::string& name) {
     static const std::set<std::string> names = {
         "void", "bool", "int", "uint32", "float", "float32", "string", "ByteBuffer", "Error", "CancellationToken",
+        "CancellationCallback", "CapturedException",
         "Result", "IResult", "Task", "Optional", "List", "Atomic", "Array", "FixedArray", "Dictionary",
         "HashSet", "Queue", "Stack", "KeyValuePair",
         "ConcurrentDictionary", "ConcurrentQueue", "ConcurrentStack", "Lock", "SemaphoreSlim", "ContextOwner"
@@ -322,7 +323,7 @@ std::vector<std::reference_wrapper<const Field>> fieldsAndConstants(const Declar
 class ModuleLinker {
 public:
     Program run(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax,
-                bool projectSyntax, bool standaloneJsonCodecs) {
+                bool projectSyntax, bool standaloneJsonCodecs, const Program* consumer = nullptr) {
         DiagnosticOriginScope compilationOrigin(std::string{});
         const auto& budget = resourceBudget();
         const std::size_t sourceCountLimit = projectSyntax ? budget.sourceFragments : budget.modules;
@@ -498,6 +499,11 @@ public:
         if (reachable.size() != programs_.size())
             fail("supplied module is outside the entry import closure", 0, entry);
 
+        std::map<std::string, std::string> sharedNames;
+        if (consumer) {
+            for (const auto& declaration : consumer->declarations)
+                sharedNames.emplace(declaration.sourceName, declaration.name);
+        }
         std::size_t identity = 0;
         for (auto& [name, program] : programs_) {
             std::map<std::string, const Declaration*> localNames;
@@ -516,6 +522,13 @@ public:
                     fail("duplicate or reserved module type", declaration.offset, name);
                 localNames.emplace(declaration.name, &declaration);
                 const auto canonical = name + '.' + declaration.name;
+                if (consumer) {
+                    const auto shared = sharedNames.find(canonical);
+                    if (shared == sharedNames.end())
+                        fail("static unit declaration missing from consumer", declaration.offset, name);
+                    names_[canonical] = shared->second;
+                    continue;
+                }
                 // Preserve the entry class names used by native host consumers.
                 names_[canonical] = name == entry && !projectSyntax ? declaration.name
                     : "pl_module_type_" + std::to_string(identity++);
@@ -531,7 +544,7 @@ public:
             }
         }
         if (projectSyntax)
-            addJsonCodecs(identity, declarationCount, sourceBytes, tokenCount, expressionCount, standaloneJsonCodecs);
+            addJsonCodecs(identity, declarationCount, sourceBytes, tokenCount, expressionCount, standaloneJsonCodecs, sharedNames);
         const auto inheritedNames = objectSyntax ? inheritedClassNames() : std::map<std::string, std::set<std::string>>{};
         Program linked;
         linked.module = entry;
@@ -605,7 +618,8 @@ public:
 
 private:
     void addJsonCodecs(std::size_t& identity, std::size_t& declarationCount, std::size_t& sourceBytes,
-                       std::size_t& tokenCount, std::size_t& expressionCount, bool standalone) {
+                       std::size_t& tokenCount, std::size_t& expressionCount, bool standalone,
+                       const std::map<std::string, std::string>& consumerNames) {
         const bool requested = std::any_of(programs_.begin(), programs_.end(), [](const auto& module) {
             const auto& declarations = module.second.declarations;
             return std::any_of(declarations.begin(), declarations.end(), [](const Declaration& declaration) {
@@ -653,7 +667,7 @@ private:
                 fail("token or expression resource budget exceeded while generating JSON codec", record->offset, record->module);
             auto& codec = expansion.declarations.front();
             const auto name = codec.module + '.' + codec.name;
-            if (names_.contains(name) || compositionNames_.contains(name))
+            if (names_.contains(name) || compositionNames_.contains(name) || consumerNames.contains(name))
                 fail("generated JSON codec name '" + name + "' is already declared", record->offset, record->module);
             names_.emplace(name, "pl_module_type_" + std::to_string(identity++));
             added.push_back(std::move(codec));
@@ -1754,6 +1768,12 @@ Program linkModules(const std::vector<ModuleSource>& sources, const std::string&
                     bool projectSyntax, bool standaloneJsonCodecs) {
     const profiling::Span phase(profiling::Phase::Binding);
     return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax, standaloneJsonCodecs);
+}
+
+Program linkStaticUnit(const std::vector<ModuleSource>& sources, const std::string& entry,
+                       const Program& consumer) {
+    const profiling::Span phase(profiling::Phase::Binding);
+    return ModuleLinker().run(sources, entry, true, true, false, &consumer);
 }
 
 Declaration cloneDeclaration(const Declaration& declaration) {

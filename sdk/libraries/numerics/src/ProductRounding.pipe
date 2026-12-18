@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Numerics;
+
+/// Explicit rounding policy, independent of the caller's machine controls.
+public Enum ProductRounding {
+    Nearest,
+    Down,
+    Up,
+    TowardZero
+}

@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ExtendedObservation;
+
+public model Class Session {
+    public Session() {}
+
+    /// Observe the current thread without admitting floating arithmetic.
+    public uint32 Observe() {
+        return FloatingEnvironment.ObserveExtended();
+    }
+}

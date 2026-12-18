@@ -1,0 +1,20 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Numerics",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "OrderedProduct64.pipe",
+      "sha256": "87e4871b0afb39c5ec79f48a290ba13e1d774bd4ade6f373a32e1a9ef73e2090"
+    },
+    {
+      "path": "OrderedSum64.pipe",
+      "sha256": "5f5954347ae8d7e5a09a1791ec15fcd2dcf87069b07b4cb8573214ebf591a19f"
+    },
+    {
+      "path": "ProductRounding.pipe",
+      "sha256": "dfe8643a713b63e878ff224784dffe28630faff1d7b581109dc29fa1101deb3a"
+    }
+  ]
+}

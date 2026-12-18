@@ -154,8 +154,14 @@ void verifyNativeLinkedSignatures(const tools::fs::path& executable, const std::
             const auto end = remaining.find('\0');
             require(end != std::string_view::npos, "unterminated ELF symbol name for native dependency verification");
             const auto name = remaining.substr(0, end);
-            if (const auto entry = entries.find(name); entry != entries.end())
+            if (const auto entry = entries.find(name); entry != entries.end()) {
+                // A relocatable link may leave a referenced provider undefined.
+                // The ABI marker alone does not establish that its code was bound.
+                const auto sectionIndex = littleEndian(symbol, 6, 2);
+                require(sectionIndex != 0 && sectionIndex < sectionCount,
+                    "unbound native dependency operation: " + std::string(name));
                 requiredMarkers.insert(entry->second);
+            }
 
             const auto expected = pendingMarkers.find(name);
             if (expected != pendingMarkers.end()) {

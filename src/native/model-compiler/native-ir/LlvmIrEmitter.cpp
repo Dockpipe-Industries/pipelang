@@ -2,6 +2,7 @@
 #include "../../support/profiling/CompilerProfile.hpp"
 #include "IntegerInitializerRuns.hpp"
 #include "ScalarFunction.hpp"
+#include "../compiler.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "Target.hpp"
 #include "native_app_abi.hpp"
@@ -79,6 +80,8 @@ std::size_t debugType(NativeType type, std::span<const std::size_t> layoutMetada
     case ScalarType::Interface: return 7;
     case ScalarType::Text: return 8;
     case ScalarType::Error: return 18;
+    case ScalarType::CancellationCallback:
+    case ScalarType::CapturedException: return 2;
     case ScalarType::Enum:
     case ScalarType::Optional:
     case ScalarType::Result:
@@ -195,6 +198,8 @@ std::string ownedShapeName(NativeType type)
     case ScalarType::Semaphore: return "@.pipe.owned.semaphore";
     case ScalarType::LockReference: return "@.pipe.owned.lock";
     case ScalarType::ContextOwnerReference: return "@.pipe.owned.context";
+    case ScalarType::CancellationCallback: return "@.pipe.owned.callback";
+    case ScalarType::CapturedException: return "@.pipe.owned.exception";
     case ScalarType::ClassReference:
     case ScalarType::ConcurrentSequenceReference:
     case ScalarType::ConcurrentDictionaryReference:
@@ -216,6 +221,17 @@ std::string ownedShapeName(NativeType type)
     }
 }
 
+// IDs up to 30 are reserved for module flags and built-in debug types.
+constexpr std::size_t compilationUnit = 31;
+
+// One local tail jump shares the external relocation across all plain
+// evaluation steps in hosted ELF debug code. The caller still charges
+// every step at its original source location and checks its own status.
+bool shareStepRelocation(const Target& target, bool debug, bool hosted)
+{
+    return debug && hosted && target.name == "linux-x64";
+}
+
 class LlvmIrEmitter final {
 public:
     LlvmIrEmitter(const ScalarFunction& function, std::string_view source, const Target& target, bool debug,
@@ -223,11 +239,12 @@ public:
                   std::span<const std::size_t> layoutMetadata, bool tracksSourceCallDepth, bool sourceTrace,
                   bool retainsObjectGraphs, bool allowsMultipleTasks, bool activeHostFloating, bool retainsScopedBytes,
                   bool standalone, IntegerInitializerRuns& integerInitializers)
-        : function_(function), target_(target), debug_(debug), metadataStart_(metadataStart),
+        : function_(function), target_(target), debug_(debug),
+          localStep_(shareStepRelocation(target, debug, !standalone)), metadataStart_(metadataStart),
           layouts_(layouts), layoutMetadata_(layoutMetadata), tracksSourceCallDepth_(tracksSourceCallDepth),
           retainsObjectGraphs_(retainsObjectGraphs), allowsMultipleTasks_(allowsMultipleTasks),
           activeHostFloating_(activeHostFloating), retainsScopedBytes_(retainsScopedBytes),
-          collectsSynchronousBytes_(standalone && function.usesRuntime() && !function.construction()),
+          collectsSynchronousBytes_((standalone || retainsObjectGraphs) && function.usesRuntime() && !function.construction()),
           integerInitializers_(integerInitializers)
     {
         if (sourceTrace && function_.usesRuntime()) {
@@ -455,6 +472,14 @@ private:
                        "  %byteOutput = alloca %pipe.bytes\n";
     }
 
+    void emitRecoveryScratch(const RuntimeScratch& scratch)
+    {
+        if (scratch.ownedCapabilityCalls)
+            output_ << "  %ownedCapabilityOutput = alloca [2 x i64], align 8\n";
+        if (scratch.capturesError)
+            output_ << "  %runtimeError = alloca %pipe.text\n";
+    }
+
     void emitRuntimeEntry()
     {
         output_ << "dispatch:\n  %runtimeInteger = alloca i64\n";
@@ -466,8 +491,7 @@ private:
         emitArrayScratch(scratch.arrayElementWords);
         emitListScratch(scratch.listElementWords);
         emitComparisonScratch(scratch.comparisonWords);
-        if (scratch.capturesError)
-            output_ << "  %runtimeError = alloca %pipe.text\n";
+        emitRecoveryScratch(scratch);
         emitHostScratch(scratch);
         emitTextScratch(scratch);
         emitByteScratch(scratch);
@@ -654,8 +678,7 @@ private:
                     if (retainsScopedBytes_ && scratch.recordFieldWords != 0)
                         output_ << "  %receiverRecord = alloca [" << scratch.recordFieldWords << " x i64], align 8\n";
                     output_ << "  %runtimeInteger = alloca i64\n";
-                    if (scratch.capturesError)
-                        output_ << "  %runtimeError = alloca %pipe.text\n";
+                    emitRecoveryScratch(scratch);
                     if (function_.childResultWords != 0)
                         output_ << "  %childResult = alloca [" << function_.childResultWords << " x i64], align 8\n";
                 }
@@ -720,8 +743,68 @@ private:
             }
         }
 
+        if (const auto* loaded = returnedSlot(block)) {
+            emitInstructions(std::span<const Instruction>(block.instructions).first(block.instructions.size() - 1));
+            copyAggregate("%resultOutput", "%slot" + std::to_string(loaded->slot),
+                          function_.result, block.instructions.back().offset);
+            emitExit(Return{}, block.exitOffset);
+            return;
+        }
+        if (const auto* forwarded = returnedCall(block)) {
+            emitInstructions(std::span<const Instruction>(block.instructions).first(block.instructions.size() - 1));
+            emitDirectCall(*forwarded, block.instructions.back().offset, true);
+            emitExit(Return{}, block.exitOffset);
+            return;
+        }
         emitInstructions(block.instructions);
         std::visit([&](const auto& exit) { emitExit(exit, block.exitOffset); }, block.exit.value());
+    }
+
+    // Both pointers name disjoint runtime values. Keep
+    // the copy inline even for targets without an external C runtime.
+    void copyAggregate(const std::string& destination, const std::string& source,
+                       NativeType type, std::size_t offset)
+    {
+        const auto bytes = valueWords(type, layouts_) * sizeof(std::uint64_t);
+        output_ << "  call void @llvm.memcpy.inline.p0.p0.i64(ptr " << destination
+                << ", ptr " << source << ", i64 " << bytes << ", i1 false)";
+        location(offset);
+        output_ << '\n';
+    }
+
+    const Load* returnedSlot(const Block& block) const
+    {
+        if (function_.mode != FunctionMode::Contextual || block.instructions.empty() ||
+            !usesAggregateLayout(function_.result) || valueWords(function_.result, layouts_) < 8)
+            return nullptr;
+        const auto* returned = std::get_if<Return>(&block.exit.value());
+        if (!returned || !returned->value || returned->value->type != function_.result)
+            return nullptr;
+        const auto* value = std::get_if<Register>(&returned->value->value);
+        const auto* load = std::get_if<Load>(&block.instructions.back().operation);
+        if (!load || !value || load->result.index != value->index ||
+            function_.slots.at(load->slot).type != function_.result)
+            return nullptr;
+        return load;
+    }
+
+    // Contextual callees publish only at a successful return. When the
+    // caller immediately returns that exact aggregate, use the caller's
+    // destination directly. Preserve both call frames and status checks.
+    const DirectCall* returnedCall(const Block& block) const
+    {
+        if (function_.mode != FunctionMode::Contextual || block.instructions.empty() ||
+            !usesAggregateLayout(function_.result))
+            return nullptr;
+        const auto* returned = std::get_if<Return>(&block.exit.value());
+        if (!returned || !returned->value || returned->value->type != function_.result)
+            return nullptr;
+        const auto* value = std::get_if<Register>(&returned->value->value);
+        const auto* call = std::get_if<DirectCall>(&block.instructions.back().operation);
+        if (!value || !call || call->abi != CallAbi::Contextual || !call->result ||
+            call->result->index != value->index || call->resultType != function_.result)
+            return nullptr;
+        return call;
     }
 
     void emitInstructions(std::span<const Instruction> instructions)
@@ -738,10 +821,52 @@ private:
                 }
             }
 
+            if (instructions.size() >= 2 && copyToSlot(instructions[0], instructions[1])) {
+                instructions = instructions.subspan(2);
+                continue;
+            }
+
             const auto& instruction = instructions.front();
             std::visit([&](const auto& operation) { emitInstruction(operation, instruction.offset); }, instruction.operation);
             instructions = instructions.subspan(1);
         }
+    }
+
+    // Only adjacent instructions can borrow the child scratch buffer or
+    // the unmodified source slot. Keep the SSA definition for later uses.
+    bool copyToSlot(const Instruction& producer, const Instruction& consumer)
+    {
+        const auto* store = std::get_if<Store>(&consumer.operation);
+        if (!store || function_.mode != FunctionMode::Contextual ||
+            !usesAggregateLayout(store->value.type) || valueWords(store->value.type, layouts_) < 8)
+            return false;
+        const auto* value = std::get_if<Register>(&store->value.value);
+        if (!value || function_.slots.at(store->slot).type != store->value.type)
+            return false;
+
+        std::string source;
+        if (const auto* call = std::get_if<DirectCall>(&producer.operation)) {
+            if (call->abi != CallAbi::Contextual || call->resultType != store->value.type ||
+                !call->result || call->result->index != value->index)
+                return false;
+            emitInstruction(*call, producer.offset);
+            source = "%childResult";
+        } else if (const auto* load = std::get_if<Load>(&producer.operation)) {
+            if (load->slot == store->slot || load->result.index != value->index ||
+                function_.slots.at(load->slot).type != store->value.type)
+                return false;
+            emitInstruction(*load, producer.offset);
+            source = "%slot" + std::to_string(load->slot);
+        } else {
+            return false;
+        }
+        if (store->declaration)
+            declare(store->slot, consumer.offset);
+        const auto destination = "%slot" + std::to_string(store->slot);
+        if (collectsSynchronousBytes_ && hasPackedByteRoots(store->value.type))
+            emitByteRootInvalidation(destination, valueWords(store->value.type, layouts_), consumer.offset);
+        copyAggregate(destination, source, store->value.type, consumer.offset);
+        return true;
     }
 
     std::size_t emitIntegerInitializerRun(std::span<const Instruction> instructions)
@@ -1200,6 +1325,12 @@ private:
         if (step.count == 0 && !collectsSynchronousBytes_)
             return;
         const auto sequence = runtimeCalls_++;
+        if (localStep_ && function_.usesRuntime() && step.count == 1 &&
+            !(collectsSynchronousBytes_ && step.atStatementBoundary)) {
+            output_ << "  %status" << sequence << " = call i32 @.pipe.step(ptr %runtime)";
+            checkConstructionOperation(sequence, offset);
+            return;
+        }
         output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_";
         if (!function_.usesRuntime())
             output_ << "charge_hosted_initialization(ptr %arena, i64 " << step.count << ')';
@@ -1231,8 +1362,76 @@ private:
         checkConstructionOperation(sequence, offset);
     }
 
+    void emitInstruction(const CaptureException& capture, std::size_t offset)
+    {
+        const auto sequence = runtimeCalls_++;
+        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_owned_capability("
+                << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                << ", i32 0, ptr %slot" << capture.primarySlot << ", i64 0, ptr null, ptr %ownedCapabilityOutput)";
+        checkConstructionOperation(sequence, offset);
+        output_ << "  " << registerName(capture.result) << " = load i64, ptr %ownedCapabilityOutput";
+        location(offset);
+        output_ << '\n';
+    }
+
+    void emitInstruction(const CallbackCall& call, std::size_t offset)
+    {
+        const auto sequence = runtimeCalls_++;
+        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_owned_capability("
+                << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                << ", i32 1, ptr null, i64 " << operandName(call.receiver) << ", ptr " << operandName(call.token)
+                << ", ptr null)";
+        checkConstructionOperation(sequence, offset);
+    }
+
+    void emitInstruction(const CapturedExceptionMessage& read, std::size_t offset)
+    {
+        const auto sequence = runtimeCalls_++;
+        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_owned_capability("
+                << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                << ", i32 2, ptr null, i64 " << operandName(read.receiver) << ", ptr null, ptr %ownedCapabilityOutput)";
+        checkConstructionOperation(sequence, offset);
+        output_ << "  " << registerName(read.result) << " = load %pipe.text, ptr %ownedCapabilityOutput";
+        location(offset);
+        output_ << '\n';
+    }
+
+    // Capture reads the preserved identity directly. A normal read of the
+    // catch binding still needs its text, even when it occurs in a later block.
+    bool capturesOnlyIdentity(std::size_t slot) const
+    {
+        bool captured = false;
+        for (const auto& block : function_.blocks) {
+            for (const auto& instruction : block.instructions) {
+                if (const auto* load = std::get_if<Load>(&instruction.operation); load && load->slot == slot)
+                    return false;
+                if (const auto* capture = std::get_if<CaptureException>(&instruction.operation);
+                    capture && capture->primarySlot == slot)
+                    captured = true;
+            }
+        }
+        return captured;
+    }
+
     void emitInstruction(const CaptureError& capture, std::size_t offset)
     {
+        if (capture.primarySlot) {
+            const auto preserve = runtimeCalls_++;
+            if (capturesOnlyIdentity(*capture.primarySlot)) {
+                output_ << "  %status" << preserve << " = call i32 @pipelang_native_v19_owned_capability("
+                        << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                        << ", i32 3, ptr %slot" << *capture.primarySlot << ", i64 0, ptr null, ptr null)";
+                checkConstructionOperation(preserve, offset);
+                output_ << "  " << registerName(capture.result) << " = freeze %pipe.text zeroinitializer";
+                location(offset);
+                output_ << '\n';
+                return;
+            }
+            output_ << "  %status" << preserve << " = call i32 @pipelang_native_v19_preserve_error("
+                    << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                    << ", ptr %slot" << *capture.primarySlot << ")";
+            checkConstructionOperation(preserve, offset);
+        }
         const auto sequence = runtimeCalls_++;
         output_ << "  %status" << sequence
                 << " = call i32 @pipelang_native_v19_"
@@ -1247,6 +1446,20 @@ private:
     void emitInstruction(const RaiseError& raise, std::size_t offset)
     {
         const auto sequence = runtimeCalls_++;
+        if (raise.primarySlot) {
+            const auto record = hostString("fault", raise.record, sequence);
+            output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_raise_context("
+                    << (function_.usesRuntime() ? "ptr %runtime, i32 0" : "ptr %arena, i32 1")
+                    << ", ptr %slot" << *raise.primarySlot << ", ptr " << record
+                    << ", i32 " << raise.details.size();
+            for (const auto& detail : raise.details)
+                output_ << ", i64 " << operandName(detail);
+            for (auto index = raise.details.size(); index < 4; ++index)
+                output_ << ", i64 0";
+            output_ << ")";
+            checkConstructionOperation(sequence, offset);
+            return;
+        }
         const auto name = "%raised" + std::to_string(sequence);
         const auto error = operandName(raise.error);
         const auto* operation = function_.usesRuntime()
@@ -1559,11 +1772,18 @@ private:
     {
         const auto sequence = runtimeCalls_++;
         const auto& parts = layouts_[create.type.layout].fields;
-        const auto* destination = function_.usesRuntime()
-            ? "pipelang_native_v19_create_concurrent_dictionary(ptr %runtime, ptr "
-            : "pipelang_native_v19_create_hosted_concurrent_dictionary(ptr %arena, ptr ";
-        output_ << "  %status" << sequence << " = call i32 @" << destination
-                << ownedShapeName(parts[0].type) << ", ptr " << ownedShapeName(parts[1].type) << ", ptr %runtimeInteger)";
+        output_ << "  %status" << sequence << " = call i32 @";
+        if (create.sharedSite != 0) {
+            const auto* operation = function_.usesRuntime()
+                ? "shared_dictionary(ptr %runtime"
+                : "hosted_shared_dictionary(ptr %arena";
+            output_ << "pipelang_native_v19_" << operation << ", ptr @.pipe.shared." << create.sharedSite << ", ptr ";
+        } else if (function_.usesRuntime()) {
+            output_ << "pipelang_native_v19_create_concurrent_dictionary(ptr %runtime, ptr ";
+        } else {
+            output_ << "pipelang_native_v19_create_hosted_concurrent_dictionary(ptr %arena, ptr ";
+        }
+        output_ << ownedShapeName(parts[0].type) << ", ptr " << ownedShapeName(parts[1].type) << ", ptr %runtimeInteger)";
         checkConstructionOperation(sequence, offset);
         output_ << "  " << registerName(create.result) << " = load i64, ptr %runtimeInteger\n";
     }
@@ -1767,10 +1987,18 @@ private:
     void emitInstruction(const CreateLock& create, std::size_t offset)
     {
         const auto sequence = runtimeCalls_++;
-        const auto* destination = function_.usesRuntime()
-            ? "pipelang_native_v19_create_lock(ptr %runtime"
-            : "pipelang_native_v19_create_hosted_lock(ptr %arena";
-        output_ << "  %status" << sequence << " = call i32 @" << destination << ", ptr %runtimeInteger)";
+        output_ << "  %status" << sequence << " = call i32 @";
+        if (create.sharedSite != 0) {
+            const auto* operation = function_.usesRuntime()
+                ? "shared_lock(ptr %runtime"
+                : "hosted_shared_lock(ptr %arena";
+            output_ << "pipelang_native_v19_" << operation << ", ptr @.pipe.shared." << create.sharedSite;
+        } else if (function_.usesRuntime()) {
+            output_ << "pipelang_native_v19_create_lock(ptr %runtime";
+        } else {
+            output_ << "pipelang_native_v19_create_hosted_lock(ptr %arena";
+        }
+        output_ << ", ptr %runtimeInteger)";
         checkConstructionOperation(sequence, offset);
         output_ << "  " << registerName(create.result) << " = load i64, ptr %runtimeInteger\n";
     }
@@ -1944,6 +2172,11 @@ private:
 
     void emitInstruction(const DirectCall& call, std::size_t offset)
     {
+        emitDirectCall(call, offset, false);
+    }
+
+    void emitDirectCall(const DirectCall& call, std::size_t offset, bool forwardResult)
+    {
         const bool tracksCall = tracksSourceCallDepth_ && function_.usesRuntime() && !call.closesConstruction;
         if (tracksCall) {
             const auto enter = runtimeCalls_++;
@@ -1976,7 +2209,8 @@ private:
             if (call.resultType)
                 output_ << ", ptr %childResult";
         } else if (call.abi == CallAbi::Contextual) {
-            output_ << "ptr %runtime, ptr " << (call.resultType ? "%childResult" : "null");
+            const auto* destination = forwardResult ? "%resultOutput" : "%childResult";
+            output_ << "ptr %runtime, ptr " << (call.resultType ? destination : "null");
         }
         bool first = !status;
         for (const auto& argument : call.arguments) {
@@ -2029,7 +2263,7 @@ private:
         }
         if (status) {
             checkRuntimeStatus(*status, offset);
-            if (!call.resultType)
+            if (!call.resultType || forwardResult)
                 return;
             output_ << "  " << registerName(call.result.value()) << " = load " << llvmType(*call.resultType)
                     << ", ptr %childResult";
@@ -2328,6 +2562,16 @@ private:
             checkRuntimeStatus(status, offset);
             return;
         }
+        if (function_.mode == FunctionMode::InvocationConstruction && retainsObjectGraphs_
+            && write.value.type == ScalarType::Service) {
+            const auto status = runtimeCalls_++;
+            output_ << "  %status" << status
+                    << " = call i32 @pipelang_native_v19_capture_receiver_service(ptr %runtime, ptr "
+                    << operandName(write.receiver) << ", i64 " << write.field << ", i64 "
+                    << operandName(write.value) << ')';
+            checkRuntimeStatus(status, offset);
+            return;
+        }
         if (journal && retainsObjectGraphs_ &&
             (write.value.type == ScalarType::Receiver || write.value.type == ScalarType::ClassReference ||
              write.value.type == ScalarType::Interface)) {
@@ -2453,16 +2697,22 @@ private:
     {
         const auto type = write.value.type;
         const bool reference = containsSourceReferences(type, layouts_);
-        if (!reference && !synchronization)
+        const bool service = type == ScalarType::Service;
+        if (!reference && !synchronization && !service)
             return;
 
         const bool shaped = reference && usesAggregateLayout(type);
+        std::int32_t fieldKind = -1;
+        if (service)
+            fieldKind = native_app_v19::hostedServiceFieldKind;
+        else if (synchronization)
+            fieldKind = static_cast<std::int32_t>(*synchronization);
         const auto status = runtimeCalls_++;
         output_ << "  %status" << status
                 << " = call i32 @pipelang_native_v19_record_constructed_receiver_field(ptr %arena, ptr "
                 << operandName(write.receiver) << ", ptr " << address << ", ptr "
                 << (shaped ? ownedShapeName(type) : "null") << ", i32 "
-                << (synchronization ? static_cast<std::int32_t>(*synchronization) : -1) << ')';
+                << fieldKind << ')';
         checkConstructionOperation(status, offset);
     }
 
@@ -2542,7 +2792,9 @@ private:
     {
         const auto& receiver = call.arguments.at(0);
         output_ << "  store " << llvmType(receiver.type) << ' ' << operandName(receiver) << ", ptr %byteOperand0\n";
-        const char* argument = "null";
+        const auto shapeArgument = call.operation == native_app_v19::ByteOperation::FromFloat32Array
+            ? ownedShapeName(receiver.type) : std::string("null");
+        const char* argument = shapeArgument.c_str();
         std::array<std::string, 2> integers{"0", "0"};
         std::size_t integerCount = 0;
         for (const auto& input : std::span(call.arguments).subspan(1)) {
@@ -2569,17 +2821,38 @@ private:
     {
         const auto status = runtimeCalls_++;
         const auto suffix = std::to_string(status);
-        const auto request = llvmType(call.request.type) + ' ' + operandName(call.request);
-        output_ << "  %dependencyScalar" << suffix << " = extractvalue " << request << ", 0\n"
-                << "  %dependencyInput" << suffix << " = extractvalue " << request << ", 1\n"
-                << "  store %pipe.bytes %dependencyInput" << suffix << ", ptr %dependencyBytes\n"
-                << "  %status" << status << " = call i32 @pipelang_native_v19_"
-                << (call.result ? "dependency_call" : "prepare_dependency_call") << "(ptr %runtime"
-                << ", ptr @" << nativeOperationSymbol(call.operation)
-                << ", ptr @" << nativeOperationSignatureSymbol(call.operation) << ", i64 %dependencyScalar" << suffix
-                << ", ptr %dependencyBytes, i64 " << operandName(call.maximumBytes)
-                << ", ptr " << operandName(call.cancellation)
-                << (call.result ? ", ptr %dependencyResult)" : ")");
+        if (call.borrowedTicket) {
+            output_ << "  %status" << status << " = call i32 @pipelang_native_v19_dependency_borrowed(ptr %runtime"
+                    << ", ptr @" << nativeOperationSymbol(call.operation)
+                    << ", ptr @" << nativeOperationSignatureSymbol(call.operation)
+                    << ", i64 " << operandName(call.request)
+                    << ", i64 " << operandName(*call.borrowedTicket)
+                    << ", i64 " << operandName(*call.borrowedInputBytes)
+                    << ", i64 " << operandName(call.maximumBytes)
+                    << ", ptr " << operandName(call.cancellation)
+                    << (call.result ? ", ptr %dependencyResult)" : ", ptr null)");
+        } else {
+            const auto request = llvmType(call.request.type) + ' ' + operandName(call.request);
+            output_ << "  %dependencyScalar" << suffix << " = extractvalue " << request << ", 0\n"
+                    << "  %dependencyInput" << suffix << " = extractvalue " << request << ", 1\n"
+                    << "  store %pipe.bytes %dependencyInput" << suffix << ", ptr %dependencyBytes\n";
+            if (call.cleanup) {
+                output_ << "  %status" << status << " = call i32 @pipelang_native_v19_dependency_cleanup(ptr %runtime"
+                        << ", ptr @" << nativeOperationSymbol(call.operation)
+                        << ", ptr @" << nativeOperationSignatureSymbol(call.operation) << ", i64 %dependencyScalar"
+                        << suffix << ", ptr %dependencyBytes, i64 " << operandName(call.maximumBytes)
+                        << ", ptr %dependencyResult)";
+            } else {
+                output_
+                    << "  %status" << status << " = call i32 @pipelang_native_v19_"
+                    << (call.result ? "dependency_call" : "prepare_dependency_call") << "(ptr %runtime"
+                    << ", ptr @" << nativeOperationSymbol(call.operation)
+                    << ", ptr @" << nativeOperationSignatureSymbol(call.operation) << ", i64 %dependencyScalar" << suffix
+                    << ", ptr %dependencyBytes, i64 " << operandName(call.maximumBytes)
+                    << ", ptr " << operandName(call.cancellation)
+                    << (call.result ? ", ptr %dependencyResult)" : ")");
+            }
+        }
         checkRuntimeStatus(status, offset);
         if (!call.result)
             return;
@@ -3118,11 +3391,7 @@ private:
         const auto authoredEntry = function_.mode == FunctionMode::Construction ||
             function_.mode == FunctionMode::Contextual;
         const auto scopeLine = debug_ && authoredEntry ? functionLine : 0;
-        output_ << "\n!" << metadataStart_ << " = distinct !DICompileUnit(language: DW_LANG_C, file: !" << file()
-                << ", producer: \"PipeLang\", "
-                << "isOptimized: " << (debug_ ? "false" : "true")
-                << ", runtimeVersion: 0, emissionKind: " << (debug_ ? "FullDebug" : "LineTablesOnly") << ")\n"
-                << '!' << file() << " = !DIFile(filename: \"" << llvmString(function_.sourceFile)
+        output_ << "\n!" << file() << " = !DIFile(filename: \"" << llvmString(function_.sourceFile)
                 << "\", directory: \"" << sourceDirectory << "\")\n"
                 << '!' << subprogram() << " = distinct !DISubprogram(name: \"" << llvmString(function_.name)
                 << "\", linkageName: \"" << llvmString(function_.symbol)
@@ -3131,7 +3400,7 @@ private:
                 << ", spFlags: DISPFlagDefinition";
         if (!debug_)
             output_ << " | DISPFlagOptimized";
-        output_ << ", unit: !" << metadataStart_ << ")\n"
+        output_ << ", unit: !" << compilationUnit << ")\n"
                 << '!' << signature() << " = !DISubroutineType(types: !" << parameterTypes() << ")\n"
                 << '!' << parameterTypes() << " = !{"
                 << (function_.returnsVoid ? "null" : "!" + std::to_string(debugType(function_.result, layoutMetadata_)));
@@ -3163,6 +3432,7 @@ private:
     const ScalarFunction& function_;
     const Target& target_;
     bool debug_;
+    bool localStep_;
     std::size_t metadataStart_;
     std::span<const ValueLayout> layouts_;
     std::span<const std::size_t> layoutMetadata_;
@@ -3555,15 +3825,44 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
+    // Each declaration gets an address-significant, module-private token.
+    // Never use a source-controlled string or an instance handle as the key.
+    std::set<std::size_t> sharedSites;
+    for (const auto& function : functions) {
+        for (const auto& block : function.blocks) {
+            for (const auto& instruction : block.instructions) {
+                const auto* synchronization = std::get_if<SynchronizationOperation>(&instruction.operation);
+                if (!synchronization)
+                    continue;
+                std::size_t site = 0;
+                if (const auto* lock = std::get_if<CreateLock>(synchronization))
+                    site = lock->sharedSite;
+                if (const auto* dictionary = std::get_if<CreateConcurrentDictionary>(synchronization))
+                    site = dictionary->sharedSite;
+                if (site == 0)
+                    continue;
+                if (sharedSites.insert(site).second)
+                    output << "@.pipe.shared." << site << " = private global i8 0\n";
+            }
+        }
+    }
+    if (!sharedSites.empty())
+        output << "declare i32 @pipelang_native_v19_shared_lock(ptr, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_shared_dictionary(ptr, ptr, ptr, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_hosted_shared_lock(ptr, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_hosted_shared_dictionary(ptr, ptr, ptr, ptr, ptr)\n";
     const auto operations = nativeOperations(program);
     if (!operations.empty()) {
-        output << "declare i32 @pipelang_native_v19_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n"
-               << "declare i32 @pipelang_native_v19_prepare_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr)\n";
+        output << "declare i32 @pipelang_native_v19_dependency_cleanup(ptr, ptr, ptr, i64, ptr, i64, ptr)\n"
+               << "declare i32 @pipelang_native_v19_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_prepare_dependency_call(ptr, ptr, ptr, i64, ptr, i64, ptr)\n"
+               << "declare i32 @pipelang_native_v19_dependency_borrowed(ptr, ptr, ptr, i64, i64, i64, i64, ptr, ptr)\n";
         for (const auto& operation : operations) {
             output << "declare void @" << nativeOperationSymbol(operation) << "(ptr, ptr)\n"
                    << '@' << nativeOperationSignatureSymbol(operation) << " = external constant i8\n";
         }
     }
+    output << "declare void @llvm.memcpy.inline.p0.p0.i64(ptr, ptr, i64 immarg, i1 immarg)\n";
     if (debug)
         output << "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
                   "declare void @llvm.dbg.value(metadata, metadata, metadata)\n"
@@ -3639,6 +3938,8 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                        << ", i64 " << words << ", i64 " << fields << ", ptr " << children << ", ptr " << type
                        << ", i64 " << valueCount << ", ptr " << enumNames << "}\n";
             };
+            shape(ownedShapeName(ScalarType::CancellationCallback), OwnedKind::CancellationCallback, 1, 0, "null", "CancellationCallback");
+            shape(ownedShapeName(ScalarType::CapturedException), OwnedKind::CapturedException, 1, 0, "null", "CapturedException");
             shape(ownedShapeName(ScalarType::Integer), OwnedKind::Integer, 1, 0, "null", "int");
             shape(ownedShapeName(ScalarType::UInt32), OwnedKind::UInt32, 1, 0, "null", "uint32");
             shape(ownedShapeName(ScalarType::Float), OwnedKind::Float, 1, 0, "null", "float");
@@ -3757,6 +4058,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_host_call_with_reusable_bytes(ptr, i64, ptr, ptr, ptr, i64, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_initialization_call(ptr, i64, ptr, ptr, ptr, i64, ptr, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_prepare_host_call(ptr, i64, ptr, ptr, ptr, i64, ptr)\n"
+               << "declare i32 @pipelang_native_v19_capture_receiver_service(ptr, ptr, i64, i64)\n"
                << "declare i32 @pipelang_native_v19_step(ptr)\n"
                << "declare void @pipelang_native_v19_enter_byte_frame(ptr, ptr, ptr, i64)\n"
                << "declare void @pipelang_native_v19_leave_byte_frame(ptr, ptr)\n"
@@ -3769,6 +4071,9 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_begin_cleanup(ptr)\n"
                << "declare i32 @pipelang_native_v19_end_cleanup(ptr)\n"
                << "declare void @pipelang_native_v19_route_fault(ptr)\n"
+               << "declare i32 @pipelang_native_v19_preserve_error(ptr, i32, ptr)\n"
+               << "declare i32 @pipelang_native_v19_owned_capability(ptr, i32, i32, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_raise_context(ptr, i32, ptr, ptr, i32, i64, i64, i64, i64)\n"
                << "declare i32 @pipelang_native_v19_capture_error(ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_import_process_arguments(ptr, ptr, ptr, ptr)\n"
                << "declare void @pipelang_native_v19_hosted_route_fault(ptr, i32)\n"
@@ -3884,6 +4189,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_read_receiver_atomic(ptr, ptr, i64, i32, ptr)\n"
                << "declare i32 @pipelang_native_v19_release_semaphore(ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_release_semaphore(ptr, i64, i64, ptr)\n";
+        if (shareStepRelocation(target, debug, program.hosted.has_value())) {
+            output << "define private i32 @.pipe.step(ptr %runtime) {\n"
+                      "  %status = musttail call i32 @pipelang_native_v19_step(ptr %runtime)\n"
+                      "  ret i32 %status\n"
+                      "}\n";
+        }
         for (const auto& function : functions) {
             if (!function.continuation())
                 continue;
@@ -4122,7 +4433,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                 version = native_app_v19::hostedModelWithFactoryVariantsAbiVersion;
             }
             if (descriptor.retainsObjectGraphs)
-                version |= native_app_v19::hostedModelGraphCapabilities;
+                version |= native_app_v19::hostedModelGraphCapabilities | native_app_v19::hostedModelServiceRootsCapability;
             if (descriptor.allowsMultipleTasks)
                 version |= native_app_v19::hostedModelMultipleTasksCapability;
             if (descriptor.exposesObjectReferences)
@@ -4163,8 +4474,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
 
     IntegerInitializerRuns::emitTableType(output);
     IntegerInitializerRuns integerInitializers;
-    std::vector<std::size_t> units;
-    std::size_t metadata = 31;
+    std::size_t metadata = compilationUnit + 1;
     std::vector<std::size_t> layoutMetadata;
     for (const auto& layout : program.layouts) {
         layoutMetadata.push_back(metadata);
@@ -4177,7 +4487,6 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
         if (source == sources.end())
             throw std::logic_error("native function source was not admitted: " + function.sourceFile);
 
-        units.push_back(metadata);
         const auto tracksSourceCallDepth = function.mode == FunctionMode::Construction
             ? program.tracksHostedSourceCallDepth : program.tracksSourceCallDepth;
         LlvmIrEmitter emitter(function, source->source, target, debug, metadata, program.layouts, layoutMetadata,
@@ -4192,13 +4501,17 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     integerInitializers.emitLoop(output);
     if (program.numericExport)
         emitNumericExport(output, functions.back(), *program.numericExport, program.layouts);
-    output << "!llvm.dbg.cu = !{";
-    for (std::size_t index = 0; index < units.size(); ++index) {
-        if (index != 0)
-            output << ", ";
-        output << '!' << units[index];
-    }
-    output << "}\n!llvm.module.flags = !{!0, !1}\n"
+    // LLVM emits the reachable debug type graph once per compilation
+    // unit. Share it across this module, retaining the original DIFile,
+    // scopes and locations on every subprogram.
+    const auto directory = target.format == ObjectFormat::Coff ? "C:/pipelang-source" : ".";
+    output << "!llvm.dbg.cu = !{!" << compilationUnit << "}\n"
+           << '!' << compilationUnit << " = distinct !DICompileUnit(language: DW_LANG_C, file: !" << metadata
+           << ", producer: \"PipeLang\", isOptimized: " << (debug ? "false" : "true")
+           << ", runtimeVersion: 0, emissionKind: " << (debug ? "FullDebug" : "LineTablesOnly") << ")\n"
+           << '!' << metadata << " = !DIFile(filename: \"" << llvmString(functions.back().sourceFile)
+           << "\", directory: \"" << directory << "\")\n"
+           << "!llvm.module.flags = !{!0, !1}\n"
            << "!0 = !{i32 2, " << (target.format == ObjectFormat::Coff
                    ? "!\"CodeView\", i32 1" : "!\"Dwarf Version\", i32 4") << "}\n"
            << "!1 = !{i32 2, !\"Debug Info Version\", i32 3}\n"

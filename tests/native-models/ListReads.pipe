@@ -122,3 +122,40 @@ public Class ListReads {
     public pure int TemporaryList() => GetList().At(0);
     public pure int TemporaryCount() => GetResult().Value.Count;
 }
+
+public Class PrivateSlots {
+    private Array<int> values = Array<int>.Create(256, -1);
+    private Array<bool> occupied = Array<bool>.Create(256, false);
+
+    public int Insert(int index, int value) {
+        values.Set(index, value);
+        occupied.Set(index, true);
+        return values.At(index);
+    }
+
+    public int ReplacePair(int first, int second) {
+        values.Set(first, 7);
+        values.Set(second, 8);
+        return values.Length;
+    }
+
+    public pure int Lookup(int index) {
+        if (occupied.At(index))
+            return values.At(index);
+        return -1;
+    }
+}
+
+public Class EscapingSlots {
+    private Array<int> items = Array<int>.Create(2, 3);
+    private Array<int> resized = Array<int>.Create(1, 7);
+    public Array<int> exported = Array<int>.Create(2, 9);
+
+    public pure Array<int> Copy() => items;
+
+    public int Resize(int size) {
+        items.Set(0, 11);
+        resized = Array<int>.Create(size, 0);
+        return resized.Length;
+    }
+}

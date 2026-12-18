@@ -26,6 +26,7 @@ public:
         std::set<const Expression*> arrayOperations;
         std::set<const Statement*> arrayLoops;
         std::set<const Statement*> countedLoops;
+        std::set<const Method*> methods;
         std::set<std::string> valueDeclarations;
         bool constantEvaluable = true;
         bool observesCurrentThread = false;

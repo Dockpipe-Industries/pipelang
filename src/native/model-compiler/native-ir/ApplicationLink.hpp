@@ -8,6 +8,12 @@ namespace pipelang::models::native_ir {
 
 class NativeDependencySet;
 
+void publishHostedDependencies(const Target& target, const tools::fs::path& linker,
+                               const tools::fs::path& output, std::string_view object,
+                               const std::function<void()>& verifySources,
+                               const NativeDependencySet& dependencies,
+                               const std::set<std::string>& operations);
+
 struct MacApplicationTools {
     tools::fs::path sysroot;
     std::string sdkVersion;
@@ -27,6 +33,7 @@ public:
 private:
     struct SdkDetails {
         bool hasLinuxMath = false;
+        bool hasSharedProviderLibraries = false;
         std::string sharedRuntimeDigest;
     };
 

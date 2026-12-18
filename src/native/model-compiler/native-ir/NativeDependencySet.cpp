@@ -131,7 +131,7 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     const auto source = readFile(manifest_, maximumManifestBytes);
     require(sha256(source) == digest_, "native dependency manifest checksum mismatch");
     const auto descriptor = parseJson(source, maximumManifestBytes);
-    exactObject(descriptor, {"abi", "target", "archives"}, {"nonblocking_operations"}, "native dependency manifest");
+    exactObject(descriptor, {"abi", "target", "archives"}, {"nonblocking_operations", "cleanup_operations"}, "native dependency manifest");
     require(text(descriptor.at("abi"), "native dependency ABI") == nativeDependencyAbi,
         "native dependency ABI signature mismatch");
     require(text(descriptor.at("target"), "native dependency target") == target.name,
@@ -165,22 +165,35 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
         archives_.push_back({name, hash, std::move(archiveOperations)});
     }
     require(!operations_.empty(), "native dependency manifest must declare at least one operation");
-    if (descriptor.contains("nonblocking_operations")) {
-        const auto& nonblocking = descriptor.at("nonblocking_operations");
-        require(nonblocking.is_array() && nonblocking.size() <= operations_.size(),
-                "invalid nonblocking native operations");
-        for (const auto& operation : nonblocking) {
-            const auto identifier = text(operation, "nonblocking native operation", 64);
-            require(operations_.contains(identifier) && nonblocking_.insert(identifier).second,
-                    "undeclared or duplicate nonblocking native operation: " + identifier);
+    const auto readClassification = [&](const std::string& classification, std::set<std::string>& selected) {
+        const auto key = classification + "_operations";
+        if (!descriptor.contains(key))
+            return;
+        const auto& list = descriptor.at(key);
+        require(list.is_array() && list.size() <= operations_.size(),
+                "invalid " + classification + " native operations");
+        for (const auto& operation : list) {
+            const auto identifier = text(operation, classification + " native operation", 64);
+            require(operations_.contains(identifier) && selected.insert(identifier).second,
+                    "undeclared or duplicate " + classification + " native operation: " + identifier);
         }
-    }
+    };
+    readClassification("nonblocking", nonblocking_);
+    readClassification("cleanup", cleanup_);
+    for (const auto& operation : cleanup_)
+        require(!nonblocking_.contains(operation), "conflicting native operation classifications: " + operation);
 }
 
 void NativeDependencySet::requireOperations(const std::set<std::string>& operations) const
 {
     for (const auto& operation : operations)
         tools::require(operations_.contains(operation), "missing installed native operation: " + operation);
+}
+
+void NativeDependencySet::requireCleanup(const std::set<std::string>& operations) const
+{
+    for (const auto& operation : operations)
+        tools::require(cleanup_.contains(operation), "native operation is not declared for cleanup: " + operation);
 }
 
 void NativeDependencySet::requireNonblocking(const std::set<std::string>& operations) const
@@ -192,14 +205,16 @@ void NativeDependencySet::requireNonblocking(const std::set<std::string>& operat
 void NativeDependencySet::verifySources(const tools::fs::path& output) const
 {
     using namespace tools;
-    require(output != manifest_, "native executable output cannot overwrite the dependency manifest");
+    require(output != manifest_ && (!fs::exists(output) || !fs::equivalent(output, manifest_)),
+        "native executable output cannot overwrite the dependency manifest");
     require(sha256(readFile(manifest_, maximumManifestBytes)) == digest_,
         "native dependency manifest checksum mismatch");
 
     std::uintmax_t total = 0;
     for (const auto& archive : archives_) {
         const auto source = manifest_.parent_path() / archive.name;
-        require(source != output, "native executable output cannot overwrite a dependency archive");
+        require(source != output && (!fs::exists(output) || !fs::equivalent(source, output)),
+            "native executable output cannot overwrite a dependency archive");
         regularFile(source);
         const auto bytes = fs::file_size(source);
         require(bytes <= maximumArchiveBytes && bytes <= maximumDependencyBytes - total,

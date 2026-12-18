@@ -799,6 +799,15 @@ std::optional<NativeNumericExports::IntegerRange> NativeNumericExports::integerR
     if (node->kind == "member" && node->resolution == "result" && node->text == "Value")
         return resultIntegerRange(node->children.at(0), flow);
     if (node->kind == "call") {
+        if (node->resolution == "unsigned_conversion" && node->children.size() == 2 &&
+            node->type == Type{"int", {}} && node->children.front()->text == "FromUInt32" &&
+            node->children.at(1)->type == Type{"uint32", {}})
+            return IntegerRange{0, std::numeric_limits<std::uint32_t>::max()};
+        if (node->resolution == "float_bits" && node->children.size() == 2 &&
+            node->children.front()->text == "ToBits" && node->children.at(1)->type == Type{"float", {}})
+            // Bit reinterpretation is total across the entire signed storage domain.
+            // Its range must not use the numeric floating-to-integer conversion proof.
+            return IntegerRange{minimum, maximum};
         if (node->resolution == "float_math" && node->children.front()->text == "ILogB")
             return IntegerRange{INT64_C(-2147483648), INT64_C(2147483647)};
         if (node->resolution == "numeric_conversion" || node->resolution == "numeric_round")
@@ -1375,7 +1384,7 @@ bool NativeNumericExports::expression(const Expr& node, const OutcomeFlow& flow,
             if (constructsDefaultError && !defaultValue(node->type.arguments.at(1)))
                 return false;
         }
-        if (node->resolution == "floating_environment_observe") {
+        if (node->resolution.starts_with("floating_environment_observe")) {
             if (!observation_)
                 return false;
             projection_.observesCurrentThread = true;
@@ -1410,7 +1419,9 @@ bool NativeNumericExports::expression(const Expr& node, const OutcomeFlow& flow,
             !floatingRange(node, flow))
             return false;
         if (standaloneHeader_ && node->resolution == "float_math") {
-            static const std::set<std::string> supported{"IsFinite", "Abs", "CopySign", "Floor", "Ceiling", "Fmod", "Clamp"};
+            static const std::set<std::string> supported{
+                "IsFinite", "Abs", "CopySign", "Floor", "Ceiling", "Fmod", "Clamp",
+                "Sqrt", "Sin", "Cos", "Exp", "Remainder", "Hypot", "Pow", "Log10"};
             if (!supported.contains(node->children.front()->text))
                 return false;
         }
@@ -1428,6 +1439,7 @@ bool NativeNumericExports::expression(const Expr& node, const OutcomeFlow& flow,
             node->resolution != "unsigned_wrapping" && node->resolution != "result_construct" &&
             node->resolution != "optional_construct" &&
             !floatingConversion(node) &&
+            !(node->resolution == "unsigned_conversion" && node->type.name == "int") &&
             !(node->resolution == "numeric_conversion" && node->type.name == "int") &&
             !(node->resolution == "construct" && node->type.arguments.empty() && !scalar(node->type)))
             return false;
@@ -1456,11 +1468,13 @@ bool NativeNumericExports::expression(const Expr& node, const OutcomeFlow& flow,
     if (node->kind != "unary" && node->kind != "binary")
         return false;
     if (node->kind == "binary") {
-        // Integer arithmetic and shifts retain checked, potentially throwing
-        // semantics. Only comparisons/boolean logic and uint32 bitwise operators
-        // enter this projection; explicit wrapping calls are separately safe.
-        if (node->text == "<<" || node->text == ">>")
-            return false;
+        // Keep the checked runtime shift. Its exception path must be
+        // unreachable for every input to the noexcept projection.
+        if (node->text == "<<" || node->text == ">>") {
+            const auto count = integerRange(node->children.at(1), flow);
+            if (!count || count->minimum < 0 || count->maximum > 31)
+                return false;
+        }
         const auto& operand = node->children.at(0)->type;
         if (operand.name == "string")
             return false;
@@ -1837,6 +1851,7 @@ bool NativeNumericExports::method(const Declaration& owner, const Method& select
                                   const std::map<std::size_t, std::size_t>& arrayParameters,
                                   std::optional<IntegerRange>* returnedInteger)
 {
+    projection_.methods.insert(&selected);
     const bool returnsArray = selected.result.name == "Array";
     if (!eligibleOwner(owner) || (!selected.pure && !observation_) || selected.asynchronous || selected.constructor || selected.virtualMethod ||
         selected.overrideMethod || !selected.typeParameters.empty() || selected.sourceName.find('<') != std::string::npos)

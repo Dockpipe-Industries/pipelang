@@ -12,7 +12,7 @@
 namespace pipelang::models {
 namespace {
 using Field = std::pair<const char*, std::size_t ResourceBudget::*>;
-constexpr std::array<Field, 13> fields{{
+constexpr std::array<Field, 14> fields{{
     {"input_bytes", &ResourceBudget::inputBytes},
     {"output_bytes", &ResourceBudget::outputBytes},
     {"indexed_bytes", &ResourceBudget::indexedBytes},
@@ -25,7 +25,8 @@ constexpr std::array<Field, 13> fields{{
     {"tokens", &ResourceBudget::tokens},
     {"expressions", &ResourceBudget::expressions},
     {"generic_instances", &ResourceBudget::genericInstances},
-    {"implementation_units", &ResourceBudget::implementationUnits}
+    {"implementation_units", &ResourceBudget::implementationUnits},
+    {"expanded_value_leaves", &ResourceBudget::expandedValueLeaves}
 }};
 }
 ResourceBudget ResourceBudget::fromJson(const nlohmann::json& value) {
@@ -44,6 +45,9 @@ ResourceBudget ResourceBudget::fromJson(const nlohmann::json& value) {
         const auto number = item->get<std::uint64_t>();
         if (number == 0 || number > std::numeric_limits<std::size_t>::max())
             throw std::runtime_error("compiler resource budget field is outside positive size_t range: " + item.key());
+        if (field->second == &ResourceBudget::expandedValueLeaves &&
+            number > ResourceBudget::maximumExpandedValueLeaves)
+            throw std::runtime_error("compiler resource budget expanded_value_leaves exceeds 65536 admission maximum");
         result.*(field->second) = static_cast<std::size_t>(number);
     }
     return result;

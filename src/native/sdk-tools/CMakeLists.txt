@@ -22,6 +22,17 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
         ../model-compiler/native-ir/NativeDependencySet.cpp
         ../model-compiler/native-ir/NativeLinkedSignatures.cpp
         ../model-compiler/native-ir/CInteropObject.cpp
+        ../model-compiler/native-ir/CppOwner.cpp
+        ../model-compiler/native-ir/CppJob.cpp
+        ../model-compiler/native-ir/CppService.cpp
+        ../model-compiler/native-ir/CppSession.cpp
+        ../model-compiler/native-ir/CppSnapshot.cpp
+        ../model-compiler/native-ir/CppFactory.cpp
+        ../model-compiler/native-ir/CppScalarMethod.cpp
+        ../model-compiler/native-ir/CppValueContext.cpp
+        ../model-compiler/native-ir/CppCheckedFunction.cpp
+        ../model-compiler/native-ir/CppStaticModelFunction.cpp
+        ../model-compiler/native-ir/CppScope.cpp
         ../model-compiler/native-ir/ObjectMain.cpp
         ../model-compiler/native-ir/ScalarLowering.cpp
         ../model-compiler/native-ir/LlvmIrEmitter.cpp

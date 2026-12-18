@@ -39,9 +39,22 @@ private:
 }
 
 std::string compileCInteropObject(const std::string& source, std::string_view entry,
-    std::string_view symbol, const fs::path& cxx, const fs::path& output, bool debug, const std::vector<std::string>& includes)
+    std::string_view symbol, const fs::path& cxx, const fs::path& output, bool debug, const std::vector<std::string>& includes,
+    std::string_view operation, std::string_view module,
+    const std::vector<std::string>& requiredSources, bool hostedOwner)
 {
-    const auto generated = generateCInterop(parseCInterop(source), entry, symbol);
+    std::vector<std::pair<fs::path, std::string>> companions;
+    std::set<std::string> requiredSymbols;
+    for (const fs::path path : requiredSources) {
+        tools::require(path.extension() == ".pipe" && fs::is_regular_file(path) &&
+            fs::weakly_canonical(path) != fs::weakly_canonical(output), "invalid module preflight source");
+        const auto& snapshot = companions.emplace_back(path, tools::readFile(path, 64U << 10));
+        const auto companion = parseCInterop(snapshot.second);
+        for (const auto& import : companion.imports)
+            requiredSymbols.insert(import.declaration.name);
+    }
+    tools::require(requiredSymbols.size() <= 256, "module preflight exceeds 256 symbols");
+    const auto generated = generateCInterop(parseCInterop(source), entry, symbol, operation, module, requiredSymbols, hostedOwner);
     const auto compiler = tools::nativeExecutable(cxx);
     const ObjectStage stage(output);
     std::vector<std::string> arguments{
@@ -63,6 +76,8 @@ std::string compileCInteropObject(const std::string& source, std::string_view en
     const auto object = tools::readFile(stage.object(), 2U << 20);
     tools::require(matchesObjectTarget(object, findTarget("linux-x64")),
         "C compiler did not produce a Linux x64 relocatable object");
+    for (const auto& [path, snapshot] : companions)
+        tools::require(tools::readFile(path, 64U << 10) == snapshot, "module preflight source changed during compilation");
     return object;
 }
 

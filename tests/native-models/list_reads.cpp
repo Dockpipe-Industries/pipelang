@@ -63,6 +63,29 @@ Measured measure(Callback callback) {
     }
 }
 
+void privateScalarStorage() {
+    PrivateSlots model;
+    assert(model.Lookup(255) == -1);
+    const auto write = measure([&] {
+        const auto inserted = model.Insert(255, 33);
+        assert(inserted.is_success());
+        return inserted.value();
+    });
+    assert(write.value == 33 && write.allocations == 0);
+    const auto invalid = model.ReplacePair(255, 256);
+    assert(invalid.is_failure() && invalid.error() == "collection index outside admitted range");
+    assert(model.Lookup(255) == 33);
+    assert(model.Insert(-1, 5).is_failure());
+    assert(model.ReplacePair(0, 255).value() == 256);
+    assert(model.Lookup(255) == 8);
+
+    EscapingSlots other;
+    const auto old = other.Copy();
+    assert(other.Resize(11).value() == 11);
+    assert(old.at(0) == 3 && other.Copy().at(0) == 11);
+    assert(other.snapshot().exported.at(1) == 9);
+}
+
 void repeatedOwnedReads() {
     ListReads model;
     const auto scalar = measure([&] { return model.ReadScalars(128); });
@@ -114,6 +137,7 @@ void temporaryReceiversAndOwnedResults() {
 }
 
 int main() {
+    privateScalarStorage();
     repeatedOwnedReads();
     indexEffectsKeepTheReceiverSnapshot();
     temporaryReceiversAndOwnedResults();

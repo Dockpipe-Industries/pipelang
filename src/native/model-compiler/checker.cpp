@@ -166,12 +166,25 @@ public:
                     }
                     for (const auto& field : declaration.fields) {
                         auto initializer = cloneInitializer(field.initializer);
-                        if (initializer)
+                        if (initializer) {
+                            initializingField_ = &field;
+                            fieldRoot_ = initializer.get();
                             sameExpression(initializer, field.type);
+                            initializingField_ = nullptr;
+                            fieldRoot_ = nullptr;
+                        }
                         method.fieldInitializers.push_back(std::move(initializer));
                     }
                     if (program_.objectEnabled)
                         locals_ = constructorParameters;
+                }
+                // Imported signatures refer to a separately checked body.
+                if (program_.nativeUnits.contains(declaration.sourceName)) {
+                    const bool qualified = (declaration.modelExported || declaration.generatedObjectFacet) &&
+                        declaration.fields.empty() && method.pure && !method.constructor && !method.asynchronous;
+                    if ((!method.staticMethod && !qualified) || !method.body.empty())
+                        fail("invalid native unit signature", method.offset);
+                    continue;
                 }
                 const auto flow = statements(method.body);
                 const Type expected = method.asynchronous ? method.result.arguments[0] : method.result;
@@ -334,7 +347,7 @@ private:
         return result;
     }
     static bool primitive(const std::string& name) {
-        return name == "void" || name == "bool" || name == "int" || name == "uint32" || name == "float" || name == "float32" || name == "string" || name == "ByteBuffer" || name == "Error";
+        return name == "void" || name == "bool" || name == "int" || name == "uint32" || name == "float" || name == "float32" || name == "string" || name == "ByteBuffer" || name == "Error" || name == "CancellationCallback" || name == "CapturedException";
     }
     Declaration* declaration(const std::string& name) const {
         auto found = types_.find(name);
@@ -772,7 +785,7 @@ private:
                     fail("parameters must not shadow model fields", parameter.offset);
             }
         }
-        if (owner.kind == "Class" && constructors == 0) {
+        if (owner.kind == "Class" && constructors == 0 && !program_.nativeUnits.contains(owner.sourceName)) {
             Method constructor;
             constructor.name = owner.name;
             constructor.constructor = true;
@@ -1449,6 +1462,9 @@ private:
                     else
                         fail("unknown Result property", node->offset);
                     node->resolution = "result";
+                } else if (receiverType.name == "CapturedException" && node->text == "Message") {
+                    result = stringType;
+                    node->resolution = "captured_exception_message";
                 } else if (receiverType.name == "CancellationToken" && node->text == "IsCancellationRequested") {
                     result = booleanType;
                     node->resolution = "cancellation";
@@ -1539,7 +1555,19 @@ private:
             {"Binary32InputsKnown", facts::binary32InputsKnown},
             {"Binary32GradualInputs", facts::binary32GradualInputs},
             {"Binary32ResultsKnown", facts::binary32ResultsKnown},
-            {"Binary32GradualResults", facts::binary32GradualResults}
+            {"Binary32GradualResults", facts::binary32GradualResults},
+            {"ExtendedPrecisionKnown", facts::extendedPrecisionKnown},
+            {"ExtendedPrecision24", facts::extendedPrecision24},
+            {"ExtendedPrecision53", facts::extendedPrecision53},
+            {"ExtendedPrecision64", facts::extendedPrecision64},
+            {"ExtendedRoundingKnown", facts::extendedRoundingKnown},
+            {"ExtendedNearest", facts::extendedNearest},
+            {"ExtendedDown", facts::extendedDown},
+            {"ExtendedUp", facts::extendedUp},
+            {"ExtendedTowardZero", facts::extendedTowardZero},
+            {"ExtendedExponentRange80", facts::extendedExponentRange80},
+            {"ExtendedExceptionMasksKnown", facts::extendedExceptionMasksKnown},
+            {"ExtendedAllExceptionsMasked", facts::extendedAllExceptionsMasked}
         };
         const auto found = constants.find(node->text);
         if (found == constants.end())
@@ -1566,8 +1594,10 @@ private:
         if (selected.asynchronous && (!allowServiceCall || !method_->asynchronous))
             fail("async static calls must be directly awaited in an async method", node->offset);
 
-        if (parallelDepth_ != 0)
-            fail("static calls are not admitted in parallel workers", node->offset);
+        if (parallelDepth_ != 0) {
+            checkStatelessWorkerSelection(selected, node->offset);
+            node->statelessWorkerCall = true;
+        }
 
         node->resolution = selected.asynchronous ? "static_async" : "static_call";
         node->owner = declaring.name;
@@ -1675,12 +1705,13 @@ private:
         if (floatingEnvironmentReceiver(receiver)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
                 fail("FloatingEnvironment observation requires the project capability", node->offset);
-            if (target->text != "Observe")
+            if (target->text != "Observe" && target->text != "ObserveExtended")
                 fail("unknown FloatingEnvironment observation", target->offset);
             if (method_->pure || method_->asynchronous || parallelDepth_ != 0)
                 fail("FloatingEnvironment.Observe requires a synchronous nonparallel effect", node->offset);
             arguments(node, {});
-            node->resolution = "floating_environment_observe";
+            node->resolution = target->text == "Observe"
+                ? "floating_environment_observe" : "floating_environment_observe_extended";
             return unsignedType;
         }
         if (receiver->kind == "name" && receiver->text == "Native" &&
@@ -1689,20 +1720,32 @@ private:
                 fail("Native.Call requires an ordinary native project", node->offset);
             const bool nonblocking = target->text == "CallNonblocking";
             const bool asynchronous = target->text == "CallAsync";
-            if (target->text != "Call" && !nonblocking && !asynchronous)
+            const bool cleanup = target->text == "CallCleanup";
+            const bool borrowed = target->text == "CallBorrowed";
+            if (target->text != "Call" && !nonblocking && !asynchronous && !borrowed && !cleanup)
                 fail("unknown Native operation", target->offset);
             if (asynchronous && !allowServiceCall)
                 fail("Native.CallAsync must be directly awaited in an async method", node->offset);
-            if (!nonblocking && !asynchronous && (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
+            if (cleanup && (method_->asynchronous || lockDepth_ != 0))
+                fail("Native.CallCleanup requires a synchronous method outside locks", node->offset);
+            if (!nonblocking && !asynchronous && !cleanup &&
+                (method_->asynchronous || lockDepth_ != 0 || finallyDepth_ != 0))
                 fail("blocking Native.Call is forbidden in async, lock and finally bodies", node->offset);
             if (method_->pure || method_->constructor || parallelDepth_ != 0)
                 fail("Native.Call requires a nonparallel effect outside a constructor", node->offset);
             if (!nativePacket_ || !nativeError_)
                 fail("Native.Call requires the PipeLang.Native SDK source library", node->offset);
             const auto packet = nominal(*nativePacket_);
-            arguments(node, {{stringType, "operation", true, node->offset},
-                {packet, "request", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
-                {cancellationType, "cancellation", true, node->offset}});
+            if (borrowed) {
+                arguments(node, {{stringType, "operation", true, node->offset},
+                    {integerType, "scalar", true, node->offset}, {integerType, "ticket", true, node->offset},
+                    {integerType, "inputBytes", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+            } else {
+                arguments(node, {{stringType, "operation", true, node->offset},
+                    {packet, "request", true, node->offset}, {integerType, "maximumBytes", true, node->offset},
+                    {cancellationType, "cancellation", true, node->offset}});
+            }
             const auto& operation = node->children[1];
             if (operation->kind != "text" || !validNativeOperation(operation->text))
                 fail("Native.Call requires a literal operation identifier", operation->offset);
@@ -1711,7 +1754,17 @@ private:
                 node->resolution = "native_dependency_async";
                 return Type{"Task", {result}};
             }
-            node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
+            if (cleanup) {
+                if (node->children[3]->kind != "integer" ||
+                    (node->children[3]->text != "0" && node->children[3]->text != "4") ||
+                    node->children[4]->resolution != "cancellation_none")
+                    fail("Native.CallCleanup requires zero or four status bytes and CancellationToken.None", node->offset);
+                node->resolution = "native_dependency_cleanup";
+            } else if (borrowed) {
+                node->resolution = "native_dependency_borrowed";
+            } else {
+                node->resolution = nonblocking ? "native_dependency_nonblocking" : "native_dependency_call";
+            }
             return result;
         }
         if (receiver->kind == "name" && receiver->text == "Json" &&
@@ -1910,6 +1963,21 @@ private:
             trackCalls(node->targets);
             return selected->result;
         }
+        if (receiver->kind == "type" && receiver->type.name == "CapturedException") {
+            if (target->text != "Capture")
+                fail("CapturedException supports Capture of the current catch binding", node->offset);
+            if (method_->pure || method_->asynchronous || parallelDepth_ != 0 || recoveryScopes_.empty())
+                fail("CapturedException.Capture requires synchronous recovery outside parallel workers", node->offset);
+            arguments(node, {{errorType, "primary", true, node->offset}});
+            const auto& primary = node->children.at(1);
+            if (primary->kind != "name" || primary->resolution != "local" ||
+                primary->text != recoveryScopes_.back()->name)
+                fail("CapturedException.Capture requires the current catch binding", node->offset);
+            recoveryScopes_.back()->preservePrimary = true;
+            node->resolution = "captured_exception_capture";
+            node->callable = primary->text;
+            return Type{"CapturedException", {}};
+        }
         if (receiver->kind == "type" && receiver->type.name == "ContextOwner") {
             type(receiver->type, receiver->offset);
             if (method_->pure || parallelDepth_ != 0)
@@ -1918,6 +1986,20 @@ private:
                 fail("unknown context owner constructor", target->offset);
             arguments(node, {});
             node->resolution = "context_construct";
+            return receiver->type;
+        }
+        if (receiver->kind == "type" && target->text == "Shared" &&
+            (receiver->type.name == "Lock" || receiver->type.name == "ConcurrentDictionary")) {
+            type(receiver->type, receiver->offset);
+            if (!program_.projectEnabled || !objectClass(*owner_) || !initializingField_ ||
+                initializingField_->visible || initializingField_->protectedMember || fieldRoot_ != node.get())
+                fail("Shared requires a private synchronization field initializer in a native application class", node->offset);
+            arguments(node, {});
+            // Overloaded constructors clone the initializer. Its declaration,
+            // rather than the particular clone, identifies the shared cell.
+            const auto site = sharedSites_.try_emplace(initializingField_, sharedSites_.size() + 1).first;
+            node->sharedSite = site->second;
+            node->resolution = receiver->type.name == "Lock" ? "sync_lock_construct" : "concurrent_construct";
             return receiver->type;
         }
         if (receiver->kind == "type" && isSynchronizationHandle(receiver->type.name)) {
@@ -1993,6 +2075,8 @@ private:
                 arguments(node, {});
             } else if (target->text == "FromUtf8") {
                 arguments(node, {{stringType, "text", true, node->offset}});
+            } else if (target->text == "FromFloat32Array") {
+                arguments(node, {{Type{"Array", {Type{"float32", {}}}}, "values", true, node->offset}});
             } else {
                 fail("unknown ByteBuffer constructor", target->offset);
             }
@@ -2085,11 +2169,14 @@ private:
             return integerType;
         }
         if (receiver->kind == "type" && (receiver->type == floatType || receiver->type == float32Type)) {
-            if (receiver->type == float32Type && (target->text == "ToBits" || target->text == "FromBits")) {
+            if (target->text == "ToBits" || target->text == "FromBits") {
                 const bool toBits = target->text == "ToBits";
-                arguments(node, {{toBits ? float32Type : unsignedType, "value", true, node->offset}});
+                const auto floatingType = receiver->type;
+                const auto bitsType = floatingType == float32Type ? unsignedType : integerType;
+                const auto parameterType = toBits ? floatingType : bitsType;
+                arguments(node, {{parameterType, "value", true, node->offset}});
                 node->resolution = "float_bits";
-                return toBits ? unsignedType : float32Type;
+                return toBits ? bitsType : floatingType;
             }
             if (target->text == "FromUInt32") {
                 arguments(node, {{unsignedType, "value", true, node->offset}});
@@ -2125,7 +2212,7 @@ private:
                 return target->text == "ILogB" ? integerType : receiver->type;
             }
             static const std::set<std::string> unary{
-                "IsFinite", "Abs", "Sqrt", "Log", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan",
+                "IsFinite", "Abs", "Sqrt", "Log", "Log10", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan",
                 "Exp", "Expm1", "Cbrt", "Tanh", "Floor", "Ceiling"
             };
             static const std::set<std::string> binary{
@@ -2164,6 +2251,15 @@ private:
         const auto receiverType = expression(receiver);
         if (objectReference(receiverType))
             return objectCall(node, receiverType, allowServiceCall);
+        if (receiverType.name == "CancellationCallback") {
+            if (target->text != "Invoke")
+                fail("unknown owned cancellation callback operation", node->offset);
+            if (method_->pure || parallelDepth_ != 0 || lockDepth_ != 0)
+                fail("owned callback invocation requires an owner effect outside locks and parallel workers", node->offset);
+            arguments(node, {{cancellationType, "token", true, node->offset}});
+            node->resolution = "owned_callback_invoke";
+            return voidType;
+        }
         if (receiverType.name == "ContextOwner") {
             if (method_->pure || parallelDepth_ != 0)
                 fail("context owner mutation requires an owner effect", node->offset);
@@ -2466,10 +2562,15 @@ private:
     }
     void checkStatelessWorkerSelection(const Method& target, std::size_t offset) {
         const auto& declaring = declaringMethod(target);
-        if (!target.pure || target.asynchronous || target.constructor || target.virtualMethod ||
-            target.overrideMethod || declaring.name != owner_->name || !declaring.baseClass.empty() ||
-            !target.typeParameters.empty() || target.sourceName.find('<') != std::string::npos)
+        const bool ordinary = target.pure && !target.asynchronous && !target.constructor &&
+            !target.virtualMethod && !target.overrideMethod && declaring.baseClass.empty() &&
+            target.typeParameters.empty() && target.sourceName.find('<') == std::string::npos;
+        if (target.staticMethod) {
+            if (!ordinary || !objectClass(declaring))
+                fail("parallel static helper requires a synchronous nongeneric pure method on an ordinary class", offset);
+        } else if (!ordinary || declaring.name != owner_->name) {
             fail("parallel object helper requires an implicit same-class nonvirtual nongeneric pure method", offset);
+        }
     }
 
     bool statelessWorkerValue(const Type& value) {
@@ -2508,19 +2609,19 @@ private:
         inspectExpression = [&](const Expr& node) {
             if (!node)
                 return;
-            if (node->resolution == "object_call" && node->implicitObjectCall) {
+            if (node->resolution == "static_call" ||
+                (node->resolution == "object_call" && node->implicitObjectCall)) {
                 auto& callee = *method(node->callable);
                 checkStatelessWorkerSelection(callee, node->offset);
                 pending.push_back(&callee);
                 node->statelessWorkerCall = true;
-                // The synthetic `this` is not a value capture. The admitted
-                // worker function has no receiver; all authored arguments still
-                // pass the same transitive value/effect checks in source order.
+                // A type qualifier or synthetic receiver captures no state.
+                // Check every authored argument in source order.
                 for (std::size_t index = 1; index < node->children.size(); ++index)
                     inspectExpression(node->children[index]);
                 return;
             }
-            if (node->resolution == "floating_environment_observe")
+            if (node->resolution.starts_with("floating_environment_observe"))
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
@@ -2534,7 +2635,7 @@ private:
                 fail("parallel helpers cannot operate on workspaces", node->offset);
             if (node->resolution.starts_with("process_"))
                 fail("parallel helpers cannot run external processes", node->offset);
-            if (node->resolution == "qualified_pure" || node->resolution == "static_call" || node->resolution == "static_async")
+            if (node->resolution == "qualified_pure" || node->resolution == "static_async")
                 fail("parallel helpers cannot use qualified pure or static calls", node->offset);
             if (!statelessWorkerValue(node->type) || node->resolution == "field" ||
                 node->resolution == "object_field" || node->resolution == "this" ||
@@ -2584,7 +2685,7 @@ private:
         inspectExpression = [&](const Expr& node) {
             if (!node)
                 return;
-            if (node->resolution == "floating_environment_observe")
+            if (node->resolution.starts_with("floating_environment_observe"))
                 fail("parallel helpers cannot observe the floating environment", node->offset);
             if (node->resolution.starts_with("native_dependency_"))
                 fail("parallel helpers cannot call native dependencies", node->offset);
@@ -2708,14 +2809,18 @@ private:
             inspectExpression = [&](const Expr& node) {
                 if (!node)
                     return;
-                if (context == Context::Async && node->resolution == "floating_environment_observe")
+                if (context == Context::Async && node->resolution.starts_with("floating_environment_observe"))
                     fail("async call closures cannot observe the floating environment", node->offset);
                 if (node->resolution == "sync_wait" || node->resolution == "sync_wait_timed")
                     fail("blocking SemaphoreSlim.Wait is forbidden in async, lock and finally call closures", node->offset);
-                if (node->resolution == "native_dependency_call")
+                if (context != Context::Cleanup && node->resolution == "native_dependency_cleanup")
+                    fail("Native.CallCleanup is forbidden in async and lock call closures", node->offset);
+                if (node->resolution == "native_dependency_call" || node->resolution == "native_dependency_borrowed")
                     fail("blocking Native.Call is forbidden in async, lock and finally call closures", node->offset);
                 if (node->resolution == "tcp_wait")
                     fail("blocking Tcp calls are forbidden in async, lock and finally call closures", node->offset);
+                if (context == Context::Lock && node->resolution == "owned_callback_invoke")
+                    fail("owned callback invocation requires an owner effect outside locks and parallel workers", node->offset);
                 if (context == Context::Lock &&
                     (node->kind == "await" || node->resolution == "local_async" ||
                      node->resolution == "sync_wait_async" || node->resolution == "sync_wait_async_timed"))
@@ -2781,6 +2886,11 @@ private:
                 fail("owner-confined object fields require an owner effect", root->offset);
             const bool ownConstruction = method_->constructor && owner_->name == root->owner &&
                 (root->kind == "name" || (root->kind == "member" && root->children[0]->kind == "this"));
+            if (ownConstruction && isSharedHandle(root->type)) {
+                const auto* member = field(*owner_, root->text);
+                if (member && sharedSites_.contains(member))
+                    fail("shared synchronization fields cannot be rebound", root->offset);
+            }
             if (isSharedHandle(root->type) && !ownConstruction)
                 fail("object shared field identity is fixed by its constructor", root->offset);
             if (service(root->type) && !ownConstruction)
@@ -2831,6 +2941,28 @@ private:
             exits |= Fallthrough;
         return exits;
     }
+    void checkFaultContext(Statement& statement, const Type& thrown)
+    {
+        const auto* record = declaration(thrown.name);
+        const auto& call = statement.expression;
+        if (!record || record->kind != "Record" || call->resolution != "construct" ||
+            !thrown.arguments.empty() || record->fields.size() < 2 || record->fields.size() > 5 ||
+            record->fields.front().type != errorType ||
+            !std::ranges::all_of(record->fields.begin() + 1, record->fields.end(),
+                [](const auto& item) { return item.type == integerType; }))
+            fail("throw requires Error or a fault record with an Error and one to four int fields", statement.offset);
+
+        const auto& primary = call->children.at(1);
+        if (recoveryScopes_.empty() || primary->kind != "name" || primary->resolution != "local" ||
+            primary->text != recoveryScopes_.back()->name)
+            fail("fault record requires the current catch binding as its primary Error", statement.offset);
+        if (method_->asynchronous || parallelDepth_ != 0)
+            fail("fault records require synchronous recovery outside parallel workers", statement.offset);
+        recoveryScopes_.back()->preservePrimary = true;
+        statement.name = primary->text;
+        statement.faultRecord = record->sourceName.empty() ? record->name : record->sourceName;
+    }
+
     unsigned statements(std::vector<Statement>& body) {
         unsigned flow = Fallthrough;
         for (auto& statement : body) {
@@ -2898,7 +3030,9 @@ private:
                 next = Returned;
             } else if (statement.kind == "throw") {
                 if (statement.expression) {
-                    same(expression(statement.expression), errorType, statement.offset);
+                    const auto thrown = expression(statement.expression);
+                    if (thrown != errorType)
+                        checkFaultContext(statement, thrown);
                 } else {
                     if (caughtErrors_.empty())
                         fail("rethrow requires a lexically enclosing catch", statement.offset);
@@ -3037,7 +3171,9 @@ private:
                         fail("catch requires a unique unshadowed Error binding", statement.offset);
                     locals_[statement.name] = errorType;
                     caughtErrors_.push_back(statement.name);
+                    recoveryScopes_.push_back(&statement);
                     const auto recovery = statements(statement.alternative);
+                    recoveryScopes_.pop_back();
                     caughtErrors_.pop_back();
                     // Every protected expression may fault. A catch path is
                     // relevant even without an explicit source throw.
@@ -3084,7 +3220,7 @@ private:
             std::size_t leaves = 1;
             unsigned depth = 1;
         };
-        constexpr std::size_t maximumLeaves = 256;
+        const auto maximumLeaves = resourceBudget().expandedValueLeaves;
         std::set<std::string> visiting;
         std::map<std::string, Layout> layouts;
         std::function<Layout(const Type&, std::size_t)> visitType;
@@ -3108,7 +3244,7 @@ private:
                 const auto extent = *type.fixedExtent;
                 if (extent != 0) {
                     // Saturate before multiplication. A containing record's
-                    // established 256-node bound owns the eventual rejection.
+                    // selected expanded-layout bound owns eventual rejection.
                     if (child.leaves > maximumLeaves || extent > (maximumLeaves - 1) / child.leaves)
                         layout.leaves = maximumLeaves + 1;
                     else
@@ -3236,6 +3372,9 @@ private:
         for (const auto& method : owner.methods)
             visit(method);
     }
+    const Field* initializingField_ = nullptr;
+    const Expression* fieldRoot_ = nullptr;
+    std::map<const Field*, std::size_t> sharedSites_;
     bool checkingBaseArguments_ = false;
     std::size_t initializerNodes_ = 0;
     std::size_t objectNodes_ = 0;
@@ -3270,6 +3409,7 @@ private:
     std::map<std::string, Type> parallelOuter_;
     std::set<std::string> parallelUsed_;
     std::vector<std::string> caughtErrors_;
+    std::vector<Statement*> recoveryScopes_;
 };
 
 }

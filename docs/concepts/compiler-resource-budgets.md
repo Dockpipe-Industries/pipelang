@@ -58,6 +58,7 @@ A partial profile overrides named fields; omitted fields retain defaults:
 | `expressions` | 16384 | Per-unit and aggregate expression nodes |
 | `generic_instances` | 128 | Closed generic record instances |
 | `implementation_units` | 256 | Compiled implementation translation units |
+| `expanded_value_leaves` | 256 | Expanded record/class value layout nodes, including wrappers; maximum 65,536 |
 
 Every value must be a positive integer representable by the host's `size_t`.
 Unknown keys, duplicates, zero, negatives, floating values and overflowing values
@@ -113,6 +114,20 @@ admission, provenance and CMake dependencies. Ordinary compiler response and
 manifest shapes remain unchanged for default-policy accepted input.
 
 ## Remaining independent profiles and guards
+
+The expanded value layout profile is opt-in. Default compilation still refuses
+a record or class layout above 256 nodes. The count includes the owning record,
+array and generic wrapper nodes as well as scalar fields; it is not a byte size
+or a collection element count. Profiles may select 1 through 65,536 nodes, the
+existing bounded object-graph checker work ceiling. Larger values are refused
+before compilation, including through the public C++ policy API. Saturating
+addition and multiplication reject oversized shapes without overflowing.
+
+Raising this profile does not raise the independent 32-level value layout depth,
+4,096 collection element and fixed-array footprint, 1 MiB owned-value byte,
+evaluation, emitted-object, native stack frame or process containment limits.
+An admitted shape is not a promise that every backend can emit or execute it.
+Use the exact selected profile for generation and retain its receipt and hash.
 
 Parser nesting, inheritance depth, checker work/node bounds, identifier/path
 admission and runtime execution/owned-value budgets remain separate checked

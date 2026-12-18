@@ -186,6 +186,9 @@ struct NativeDependencyCall {
     Operand maximumBytes;
     Operand cancellation;
     bool nonblocking;
+    bool cleanup = false;
+    std::optional<Operand> borrowedTicket = {};
+    std::optional<Operand> borrowedInputBytes = {};
 };
 
 struct JsonServiceCall {
@@ -395,9 +398,25 @@ struct BeginCleanup {};
 struct EndCleanup {};
 struct CaptureError {
     Register result;
+    std::optional<std::size_t> primarySlot = {};
+};
+struct CaptureException {
+    Register result;
+    std::size_t primarySlot;
+};
+struct CallbackCall {
+    Operand receiver;
+    Operand token;
+};
+struct CapturedExceptionMessage {
+    Register result;
+    Operand receiver;
 };
 struct RaiseError {
     Operand error;
+    std::optional<std::size_t> primarySlot = {};
+    std::string record = {};
+    std::vector<Operand> details = {};
 };
 struct CancellationRequested {
     Register result;
@@ -444,6 +463,7 @@ struct ReleaseSemaphore {
 struct CreateConcurrentDictionary {
     Register result;
     NativeType type;
+    std::size_t sharedSite = 0;
 };
 
 struct ConcurrentDictionaryCall {
@@ -482,6 +502,7 @@ struct WaitSemaphore {
 
 struct CreateLock {
     Register result;
+    std::size_t sharedSite = 0;
 };
 
 struct AcquireLock {
@@ -587,7 +608,7 @@ struct Instruction {
                  JsonServiceCall, FileReadCall, FileWriteCall, WorkspaceCall, ProcessCall, TcpCall, BudgetStep,
                  SynchronizationOperation,
                  ResumedWait, ResumedCall,
-                 BeginCleanup, EndCleanup, CaptureError, RaiseError, CancellationRequested,
+                 BeginCleanup, EndCleanup, CaptureError, CaptureException, CallbackCall, CapturedExceptionMessage, RaiseError, CancellationRequested,
                  ConstructRecord, ReadRecordField, UpdateRecordField, ListAppend, SetCall, SequenceCall, ConstructOptional,
                  ReadOptional, CompareOwned, DictionaryCall,
                  ReadReceiverTag, RequireReceiver, FillFixedArray, FixedArrayIndex>;
@@ -735,15 +756,22 @@ struct ScalarProgram {
     std::optional<std::string> numericExport = {};
 };
 
-inline std::set<std::string> nativeOperations(const ScalarProgram& program, bool nonblockingOnly = false)
+enum class OperationFilter { All, Nonblocking, Cleanup };
+
+inline std::set<std::string> nativeOperations(const ScalarProgram& program, OperationFilter filter = OperationFilter::All)
 {
     std::set<std::string> operations;
     for (const auto& function : program.functions) {
         for (const auto& block : function.blocks) {
             for (const auto& instruction : block.instructions) {
-                if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation);
-                    call && (!nonblockingOnly || call->nonblocking))
-                    operations.insert(call->operation);
+                const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation);
+                if (!call)
+                    continue;
+                if (filter == OperationFilter::Nonblocking && !call->nonblocking)
+                    continue;
+                if (filter == OperationFilter::Cleanup && !call->cleanup)
+                    continue;
+                operations.insert(call->operation);
             }
         }
     }
@@ -774,6 +802,7 @@ struct RuntimeScratch {
     std::size_t dictionaryValueWords = 0;
     bool dictionaryCalls = false;
     bool capturesError = false;
+    bool ownedCapabilityCalls = false;
     bool textCalls = false;
     bool byteCalls = false;
     std::size_t dependencyResultWords = 0;
@@ -847,6 +876,9 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
                 scratch.hostArgumentWords = std::max(scratch.hostArgumentWords, words);
                 if (call->immediateResult)
                     scratch.hostResultWords = std::max(scratch.hostResultWords, valueWords(call->resultType, layouts));
+            } else if (std::holds_alternative<CaptureException>(instruction.operation) ||
+                       std::holds_alternative<CapturedExceptionMessage>(instruction.operation)) {
+                scratch.ownedCapabilityCalls = true;
             } else if (std::holds_alternative<CaptureError>(instruction.operation)) {
                 scratch.capturesError = true;
             } else if (std::holds_alternative<TextCall>(instruction.operation)) {

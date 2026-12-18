@@ -44,6 +44,8 @@ bool NativeJsonServices::ownsHandle(std::uint64_t handle) noexcept
 
 const HostServiceBinding* NativeJsonServices::find(std::uint64_t handle) const noexcept
 {
+    if (owner_)
+        return *owner_ ? (*owner_)->find(handle) : nullptr;
     if (!ownsHandle(handle))
         return nullptr;
 
@@ -61,6 +63,11 @@ HostServiceBinding* NativeJsonServices::find(std::uint64_t handle) noexcept
 
 std::uint64_t NativeJsonServices::retain(std::shared_ptr<HostedService> service)
 {
+    if (owner_) {
+        if (!*owner_)
+            *owner_ = std::make_shared<NativeJsonServices>();
+        return (*owner_)->retain(std::move(service));
+    }
     const auto available = std::ranges::find_if(slots_, [](const Slot& slot) { return !slot.binding.service; });
     if (available == slots_.end())
         throw model::ExecutionFailure("json.service.limit");
@@ -76,7 +83,7 @@ std::uint64_t NativeJsonServices::retain(std::shared_ptr<HostedService> service)
     const auto low = (identity & lowIdentityMask) << slotBits;
     const auto slot = static_cast<std::uint64_t>(available - slots_.begin());
     const auto handle = (high << 32) | jsonSlot | low | slot;
-    *available = {{std::move(service), static_cast<std::uint32_t>(high), {}}, handle};
+    *available = {{std::move(service), static_cast<std::uint32_t>(high), {}}, handle, false};
     return handle;
 }
 
@@ -112,6 +119,33 @@ void NativeJsonServices::release(std::uint64_t handle, bool reader)
         throw model::ExecutionFailure("json.service.reader_in_use");
 
     *binding = {};
+}
+
+void NativeJsonServices::beginCollection() noexcept
+{
+    for (auto& slot : slots_)
+        slot.marked = false;
+}
+
+void NativeJsonServices::mark(std::span<const std::uint64_t> words) noexcept
+{
+    for (const auto handle : words) {
+        if (!ownsHandle(handle))
+            continue;
+        auto& slot = slots_[handle & slotMask];
+        if (slot.binding.service && slot.handle == handle)
+            slot.marked = true;
+    }
+}
+
+void NativeJsonServices::retireUnmarked() noexcept
+{
+    // JSON adapters have no external disposal callbacks. A live writer owns its
+    // reader independently of the reader's optional table slot.
+    for (auto& slot : slots_) {
+        if (!slot.marked)
+            slot.binding = {};
+    }
 }
 
 }

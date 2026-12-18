@@ -32,7 +32,10 @@ if (!$Inside) {
     Set-WindowsTools $tools
     $bootstrapBuild = Join-Path $bootstrap 'build'
     $bootstrapScript = Join-Path $PSScriptRoot 'Invoke-WindowsBootstrap.ps1'
-    & $bootstrapScript -Executable $tools.cmake -Arguments @('-S', (Join-Path $script:SourceRoot 'src/native/bootstrap'),
+    # Keep CMake's probe directories in this fresh, measured build tree.
+    # Removing them during the bootstrap's recursive size scan races enumeration.
+    & $bootstrapScript -Executable $tools.cmake -Arguments @('--debug-trycompile',
+        '-S', (Join-Path $script:SourceRoot 'src/native/bootstrap'),
         '-B', $bootstrapBuild, '-G', 'Ninja', "-DCMAKE_CXX_COMPILER:FILEPATH=$($tools.cxx.Replace('\', '/'))",
         "-DCMAKE_MAKE_PROGRAM:FILEPATH=$($tools.ninja.Replace('\', '/'))", "-DCMAKE_RC_COMPILER:FILEPATH=$($tools.rc.Replace('\', '/'))", '-DCMAKE_BUILD_TYPE=Release') `
         -Proof (Join-Path $bootstrap 'units/configure') -Estate $bootstrap

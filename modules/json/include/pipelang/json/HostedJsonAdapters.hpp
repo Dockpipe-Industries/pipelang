@@ -84,7 +84,8 @@ private:
                 source.field("depth").integer(), source.field("decodedBytes").integer(),
                 source.field("nameBytes").integer(), source.field("retainedBytes").integer(),
                 source.field("detectUnicodeEncoding").boolean(),
-                source.field("unsignedDecimalIntegers").boolean()
+                source.field("unsignedDecimalIntegers").boolean(),
+                source.hasField("largeDocument") && source.field("largeDocument").boolean()
             };
             return Response::Success(reader_.begin(limits));
         }

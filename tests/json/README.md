@@ -185,6 +185,11 @@ retains function and source line information for sanitizer stack traces, with
 ASan, UBSan and frame pointers enabled. Level 1 omits local variable debug
 records. [GCC debugging options](https://gcc.gnu.org/onlinedocs/gcc-11.3.0/gcc/Debugging-Options.html).
 
+On Linux x86-64 the generated model partitions use GCC `-Og` in sanitizer
+builds to limit compiler work on generated calls. The reader and contract
+drivers retain `-O1`. All partitions retain ASan, UBSan, frame pointers and
+line information. Normal builds and execution deadlines are unchanged.
+
 A matched x64 GCC 11.4 compile of `TypedCodecContracts.cpp` measured 11.27 s
 and 486 MiB peak cgroup memory at level 2, and 6.88 s and 444 MiB at level 1.
 The resulting objects were 9.4 MiB and 5.1 MiB. This measurement isolates one

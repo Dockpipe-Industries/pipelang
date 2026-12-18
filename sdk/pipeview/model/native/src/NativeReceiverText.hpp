@@ -2,6 +2,7 @@
 #pragma once
 
 #include "NativeReceivers.hpp"
+#include "SharedByteStorage.hpp"
 
 #include <pipelang/model/result.hpp>
 
@@ -23,7 +24,11 @@ public:
         Value current_;
     };
 
-    NativeReceiverText(const void* root, const NativeReceivers& children) : root_(root), children_(children) {}
+    NativeReceiverText(const void* root, const NativeReceivers& children, model::ByteGraphBudget budget = {})
+        : budget_(std::move(budget)), root_(root), children_(children) {}
+
+    const model::ByteGraphBudget& byteGraphBudget() const noexcept { return budget_; }
+    std::size_t maximumStorageBytes() const noexcept { return budget_.maximumBytes(); }
 
     bool owns(const void* receiver) const { return receiver == root_ || children_.owns(receiver); }
 
@@ -42,7 +47,7 @@ public:
 
     void admitReplacement(std::size_t previousBytes, std::size_t newBytes) const
     {
-        if (newBytes > maximumBytes - (bytes_ - previousBytes))
+        if (newBytes > maximumStorageBytes() - (bytes_ - previousBytes))
             throw model::EvaluationLimitFailure("native receiver text storage limit exceeded");
     }
 
@@ -66,6 +71,7 @@ public:
 private:
     static std::size_t byteSize(const Value& value) { return value ? value->size() : 0; }
 
+    model::ByteGraphBudget budget_;
     const void* root_;
     const NativeReceivers& children_;
     std::map<const std::uint64_t*, Field> fields_;
@@ -74,11 +80,12 @@ private:
 
 class ReceiverTextBorrows {
 public:
+    explicit ReceiverTextBorrows(model::ByteGraphBudget budget = {}) : budget_(std::move(budget)) {}
     void retain(const NativeReceiverText::Value& text)
     {
         if (!text || values_.contains(text))
             return;
-        if (values_.size() >= maximumFrameWords || text->size() > NativeReceiverText::maximumBytes - bytes_)
+        if (values_.size() >= maximumFrameWords || text->size() > budget_.maximumBytes() - bytes_)
             throw model::EvaluationLimitFailure("native invocation receiver text storage limit exceeded");
         values_.insert(text);
         bytes_ += text->size();
@@ -86,6 +93,7 @@ public:
 
 private:
     // A local may borrow an older field after the segment commits its replacement.
+    model::ByteGraphBudget budget_;
     std::set<NativeReceiverText::Value> values_;
     std::size_t bytes_ = 0;
 };

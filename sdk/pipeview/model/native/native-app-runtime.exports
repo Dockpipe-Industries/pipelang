@@ -3,6 +3,12 @@ PIPELANG_NATIVE_19 {
     global:
         main;
         pipelang_native_v19_*;
+        pipelang_dependency_pin_v1;
+        pipelang_dependency_hosted_owner_v1;
+        pipelang_dependency_publish_v1;
+        pipelang_dependency_borrow_v1;
+        pipelang_dependency_borrow_peer_v1;
+        pipelang_dependency_retire_v1;
     local:
         *;
 };

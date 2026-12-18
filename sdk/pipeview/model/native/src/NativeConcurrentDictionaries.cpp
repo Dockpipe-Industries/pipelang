@@ -71,6 +71,18 @@ std::uint64_t NativeConcurrentDictionaries::create(const OwnedShape& key, const 
     });
 }
 
+std::uint64_t NativeConcurrentDictionaries::shared(const void* site, const OwnedShape& key, const OwnedShape& value)
+{
+    auto entry = ApplicationCells<Entry>::acquire(site, [&] {
+        return visitCollectionKey(key, "shared dictionary", [&]<class Key>() {
+            return Entry{Dictionary<Key>::Empty(), &key, &value};
+        });
+    });
+    if (entry.key != &key || entry.value != &value)
+        throw model::ExecutionFailure("shared dictionary declaration has conflicting shapes");
+    return retain(std::move(entry));
+}
+
 std::uint64_t NativeConcurrentDictionaries::borrow(const NativeConcurrentDictionaries& parent, std::uint64_t handle)
 {
     return retain(parent.at(handle));

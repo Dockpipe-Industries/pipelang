@@ -1,12 +1,19 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "native_retained_slots.hpp"
+
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <limits>
+#include <memory>
+#include <new>
 #include <optional>
 #include <pthread.h>
+#include <type_traits>
 #include <utility>
 
 namespace pipelang::native {
@@ -14,9 +21,13 @@ namespace pipelang::native {
 struct LeaseResult {
     int outcome;
     std::optional<int> cleanupStatus = {};
+    std::optional<int> parentCleanupStatus = {};
 };
 
 namespace lease_detail {
+
+template<class Enum>
+inline constexpr unsigned char enumIdentity = 0;
 
 inline std::uint64_t nextIdentity() noexcept
 {
@@ -39,6 +50,13 @@ struct ReleaseStatus {
     int value;
 };
 
+struct CompositeReleaseStatus {
+    ReleaseStatus resource;
+    ReleaseStatus storage;
+};
+
+enum class ReleasePhase { Handle, Storage, Destroy };
+
 struct ResourceKey {
     unsigned position = 0;
     std::uint64_t value = 0;
@@ -51,28 +69,137 @@ struct ResourceKey {
 
 template<class Owner>
 struct Resource {
-    using Release = ReleaseStatus (*)(Owner*) noexcept;
+    using Release = ReleaseStatus (*)(Owner*, std::uint64_t) noexcept;
+    using RetainedRelease = CompositeReleaseStatus (*)(void*, std::uint64_t) noexcept;
+    using PhasedRelease = ReleaseStatus (*)(void*, std::uint64_t, ReleasePhase) noexcept;
 
     Owner* owner = nullptr;
     Release release = nullptr;
     ResourceKey key;
+    std::uint64_t identifier = 0;
+    Release parentRelease = nullptr;
+    bool hasIdentifier = false;
+    void* retainedStorage = nullptr;
+    RetainedRelease retainedRelease = nullptr;
+    using ChildRelease = ReleaseStatus (*)(Owner*, void*) noexcept;
+    void* child = nullptr;
+    ChildRelease childRelease = nullptr;
+    PhasedRelease phasedRelease = nullptr;
+    const char* retainedText = nullptr;
+    std::size_t retainedCapacity = 0;
+    bool handleReleased = false;
+    bool storageReleased = false;
+    std::unique_ptr<NativeRetainedSlotsStorage> retainedSlots{};
+    const void* enumType = nullptr;
+    std::uint64_t enumBits = 0;
+
+    bool handleActive() const noexcept
+    {
+        return release && (!phasedRelease || !handleReleased);
+    }
+
+    bool storageActive() const noexcept
+    {
+        return release && phasedRelease && !storageReleased;
+    }
+
+    std::optional<ReleaseStatus> releaseHandle() noexcept
+    {
+        if (!phasedRelease || handleReleased)
+            return {};
+        handleReleased = true;
+        return phasedRelease(retainedStorage, identifier, ReleasePhase::Handle);
+    }
+
+    std::optional<ReleaseStatus> releaseStorage() noexcept
+    {
+        if (!phasedRelease || !handleReleased || storageReleased)
+            return {};
+        storageReleased = true;
+        return phasedRelease(retainedStorage, identifier, ReleasePhase::Storage);
+    }
+
+    bool commitStorage() noexcept
+    {
+        if (!phasedRelease || !handleReleased || storageReleased)
+            return false;
+        storageReleased = true;
+        return true;
+    }
 
     bool conflicts(Owner* candidate, ResourceKey candidateKey) const noexcept
     {
         return release && owner == candidate && key.overlaps(candidateKey);
     }
 
-    std::optional<int> close() noexcept
+    LeaseResult closeAfterChildLoss(int outcome) noexcept
     {
-        const auto callback = std::exchange(release, nullptr);
-        const auto address = std::exchange(owner, nullptr);
-        if (callback) {
-            const auto status = callback(address);
-            if (status.reported)
-                return status.value;
-        }
+        // Only the parent remains ours. Never invoke a release on an expired ID.
+        if (!parentRelease)
+            std::terminate();
+        release = nullptr;
+        identifier = 0;
+        return close(outcome);
+    }
 
-        return {};
+    LeaseResult close(int outcome = 0) noexcept
+    {
+        enumType = nullptr;
+        enumBits = 0;
+        // Addresses remain alive through the complete parent cleanup callback.
+        // The parent alone releases their native objects.
+        const auto slots = std::move(retainedSlots);
+        LeaseResult result{outcome};
+        const auto callback = std::exchange(release, nullptr);
+        const auto parent = std::exchange(parentRelease, nullptr);
+        const auto address = std::exchange(owner, nullptr);
+        const auto retained = std::exchange(retainedRelease, nullptr);
+        const auto releaseChild = std::exchange(childRelease, nullptr);
+        if (releaseChild) {
+            if (!callback || retained || parent || phasedRelease || !child)
+                std::terminate();
+            const auto childStatus = releaseChild(address, std::exchange(child, nullptr));
+            if (childStatus.reported)
+                result.cleanupStatus = childStatus.value;
+            const auto parentStatus = callback(address, 0);
+            if (parentStatus.reported)
+                result.parentCleanupStatus = parentStatus.value;
+            return result;
+        }
+        if (phasedRelease) {
+            if (!callback || parent || retained)
+                std::terminate();
+            const auto first = releaseHandle();
+            const auto second = releaseStorage();
+            const auto phased = std::exchange(phasedRelease, nullptr);
+            const auto storage = std::exchange(retainedStorage, nullptr);
+            phased(storage, std::exchange(identifier, 0), ReleasePhase::Destroy);
+            retainedText = nullptr;
+            retainedCapacity = 0;
+            if (first && first->reported)
+                result.cleanupStatus = first->value;
+            if (second && second->reported)
+                result.parentCleanupStatus = second->value;
+        } else if (retained) {
+            if (!callback || parent)
+                std::terminate();
+            const auto storage = std::exchange(retainedStorage, nullptr);
+            const auto status = retained(storage, std::exchange(identifier, 0));
+            if (status.resource.reported)
+                result.cleanupStatus = status.resource.value;
+            if (status.storage.reported)
+                result.parentCleanupStatus = status.storage.value;
+        } else if (callback) {
+            const auto status = callback(address, std::exchange(identifier, 0));
+            if (status.reported)
+                result.cleanupStatus = status.value;
+        }
+        if (parent) {
+            const auto status = parent(address, 0);
+            if (status.reported)
+                result.parentCleanupStatus = status.value;
+        }
+        return result;
     }
 };
 
@@ -100,10 +227,89 @@ public:
     {
         return resource_.conflicts(owner, key);
     }
-    void arm(Owner* owner, typename Resource::Release release, lease_detail::ResourceKey key) noexcept
+    void arm(Owner* owner, typename Resource::Release release, lease_detail::ResourceKey key,
+             std::uint64_t identifier = 0, bool hasIdentifier = false) noexcept
     {
-        resource_ = {owner, release, key};
+        resource_ = {owner, release, key, identifier};
+        resource_.hasIdentifier = hasIdentifier || identifier != 0;
     }
+
+    /// Retain compiler-owned construction storage with a composite cleanup.
+    /// The logical owner remains null, preserving ownerless resource admission.
+    void armRetained(void* storage, typename Resource::RetainedRelease release,
+        lease_detail::ResourceKey key, std::uint64_t identifier) noexcept
+    {
+        resource_ = {nullptr, +[](Owner*, std::uint64_t) noexcept -> lease_detail::ReleaseStatus {
+            std::terminate();
+        }, key, identifier};
+        resource_.hasIdentifier = true;
+        resource_.retainedStorage = storage;
+        resource_.retainedRelease = release;
+    }
+
+    /// Retain storage whose handle and name can be consumed independently.
+    void armRetainedPhased(void* storage, typename Resource::PhasedRelease release,
+        lease_detail::ResourceKey key, std::uint64_t identifier,
+        const char* text, std::size_t capacity) noexcept
+    {
+        if (!storage || !release || !text || capacity == 0)
+            std::terminate();
+        resource_ = {nullptr, +[](Owner*, std::uint64_t) noexcept -> lease_detail::ReleaseStatus {
+            std::terminate();
+        }, key, identifier};
+        resource_.hasIdentifier = true;
+        resource_.retainedStorage = storage;
+        resource_.phasedRelease = release;
+        resource_.retainedText = text;
+        resource_.retainedCapacity = capacity;
+    }
+    // The checked start first arms the parent alone. Until the child succeeds
+    // any return or budget failure still unwinds the parent exactly once.
+    bool canAcquireChild(Owner* owner) const noexcept
+    {
+        return resource_.owner == owner && resource_.release && !resource_.parentRelease &&
+            !resource_.childRelease && !resource_.retainedRelease && !resource_.phasedRelease;
+    }
+    void armChild(Owner* owner, typename Resource::Release release, lease_detail::ResourceKey key,
+                  std::uint64_t identifier) noexcept
+    {
+        if (!canAcquireChild(owner) || !identifier)
+            std::terminate();
+        resource_ = {owner, release, key, identifier, resource_.release};
+        resource_.hasIdentifier = true;
+    }
+    void armOwnedChild(Owner* owner, void* child, typename Resource::ChildRelease release) noexcept
+    {
+        if (!canAcquireChild(owner) || !child || !release)
+            std::terminate();
+        resource_.child = child;
+        resource_.childRelease = release;
+    }
+
+    // The checked operation registry owns the parent ticket. Reuse the
+    // paired frame layout without granting this lease a parent destructor.
+    void armDependentChild(Owner* owner, void* child, typename Resource::ChildRelease release) noexcept
+    {
+        if (!canAcquire() || !owner)
+            std::terminate();
+        arm(owner, [](Owner*, std::uint64_t) noexcept -> lease_detail::ReleaseStatus {
+            return {false, 0};
+        }, {});
+        armOwnedChild(owner, child, release);
+    }
+
+    /// Keep one typed acquisition fact with the resource that selected it.
+    template<class Enum>
+    bool rememberEnum(Enum value) noexcept
+    {
+        static_assert(std::is_enum_v<Enum> && sizeof(Enum) <= sizeof(resource_.enumBits));
+        if (!resource_.child || resource_.enumType || publish_)
+            return false;
+        std::memcpy(&resource_.enumBits, &value, sizeof(value));
+        resource_.enumType = &lease_detail::enumIdentity<Enum>;
+        return true;
+    }
+
     void publish() noexcept { publish_ = true; }
 };
 
@@ -112,21 +318,80 @@ class NativeLeaseFrame {
     friend class NativeLeaseOwner<Owner, Acquisition, Release>;
     using Resource = lease_detail::Resource<Owner>;
 
-    explicit NativeLeaseFrame(const Resource& resource) noexcept : resource_(resource) {}
+    explicit NativeLeaseFrame(Resource& resource) noexcept : resource_(resource) {}
     NativeLeaseFrame(const NativeLeaseFrame&) = delete;
     NativeLeaseFrame& operator=(const NativeLeaseFrame&) = delete;
 
-    const Resource& resource_;
+    Resource& resource_;
     bool end_ = false;
+    bool childLost_ = false;
 
 public:
     // Called by the checked generated entry.
     Owner* owner() const noexcept { return resource_.owner; }
+    void* child() const noexcept { return resource_.child; }
+
+    template<class Enum>
+    std::optional<Enum> readEnum() const noexcept
+    {
+        static_assert(std::is_enum_v<Enum> && sizeof(Enum) <= sizeof(resource_.enumBits));
+        if (!resource_.child || resource_.enumType != &lease_detail::enumIdentity<Enum>)
+            return std::nullopt;
+        Enum value;
+        std::memcpy(&value, &resource_.enumBits, sizeof(value));
+        return value;
+    }
+    std::uint64_t identifier() const noexcept { return resource_.identifier; }
+    bool handleActive() const noexcept { return resource_.handleActive(); }
+    bool storageActive() const noexcept { return resource_.storageActive(); }
+    const char* retainedText() const noexcept { return resource_.retainedText; }
+    std::size_t retainedCapacity() const noexcept { return resource_.retainedCapacity; }
+    std::optional<lease_detail::ReleaseStatus> releaseHandle() noexcept { return resource_.releaseHandle(); }
+    std::optional<lease_detail::ReleaseStatus> releaseStorage() noexcept { return resource_.releaseStorage(); }
+    bool commitStorage() noexcept { return resource_.commitStorage(); }
+
+    /// A linked acquisition may only observe a batch already published
+    /// by its dependency. Never allocate or initialize a schema on a read.
+    template<class Handle, std::size_t Extent>
+    std::variant<const NativeRetainedSlots<Handle, Extent>*, RetainedSlotsError> retainedSlots() const
+    {
+        using Storage = NativeRetainedSlots<Handle, Extent>;
+        if (!resource_.handleActive() || !resource_.retainedSlots)
+            return RetainedSlotsError::NotPublished;
+        if (resource_.retainedSlots->schema() != &Storage::identity)
+            return RetainedSlotsError::WrongSchema;
+        const auto* slots = static_cast<const Storage*>(resource_.retainedSlots.get());
+        if (!slots->isPublished())
+            return RetainedSlotsError::NotPublished;
+        return slots;
+    }
+
+    template<class Handle, std::size_t Extent>
+    std::variant<NativeRetainedSlots<Handle, Extent>*, RetainedSlotsError> retainedSlots()
+    {
+        using Storage = NativeRetainedSlots<Handle, Extent>;
+        if (!resource_.handleActive())
+            return RetainedSlotsError::NotPublished;
+        if (!resource_.retainedSlots) {
+            auto storage = std::unique_ptr<Storage>(new (std::nothrow) Storage);
+            if (!storage)
+                return RetainedSlotsError::StorageUnavailable;
+            resource_.retainedSlots = std::move(storage);
+        }
+        if (resource_.retainedSlots->schema() != &Storage::identity)
+            return RetainedSlotsError::WrongSchema;
+        return static_cast<Storage*>(resource_.retainedSlots.get());
+    }
     bool conflicts(Owner* owner, lease_detail::ResourceKey key) const noexcept
     {
         return resource_.conflicts(owner, key);
     }
     void end() noexcept { end_ = true; }
+    int endAfterChildLoss(int outcome) noexcept
+    {
+        childLost_ = true;
+        return outcome;
+    }
 };
 
 template<class Owner, auto Acquisition, auto Release>
@@ -185,7 +450,7 @@ public:
             return {{outcome}, Token(identity_)};
         }
 
-        return {{outcome, context.resource_.close()}};
+        return {context.resource_.close(outcome)};
     }
 
     template<class Entry, class... Arguments>
@@ -195,14 +460,56 @@ public:
             return {status};
 
         Invocation invocation(busy_);
+        discardedAllocation_ = false;
         FrameContext context(resource_);
         const auto thread = pthread_self();
         static_assert(noexcept(entry(thread, &context, std::forward<Arguments>(arguments)...)));
         const int outcome = entry(thread, &context, std::forward<Arguments>(arguments)...);
+        if (resource_.retainedSlots && resource_.retainedSlots->hasPendingAllocation()) {
+            if (outcome == 0 && !context.end_ && !context.childLost_) {
+                resource_.retainedSlots->publish();
+            } else {
+                discardedAllocation_ = true;
+                context.end_ = true;
+            }
+        }
+        if (context.childLost_)
+            return resource_.closeAfterChildLoss(outcome);
         if (context.end_ || outcome < 0)
-            return {outcome, resource_.close()};
+            return resource_.close(outcome);
 
         return {outcome};
+    }
+
+    /// Check token liveness on the owner thread after a frame completes.
+    bool active(Token token) const noexcept { return check(token) == 0; }
+
+    /// Report an actually retired matching generation on its owner thread.
+    /// Admission, busy and foreign-thread refusals do not imply retirement.
+    bool retired(Token token) const noexcept
+    {
+        return onOwnerThread() && token.identity_ == identity_ && !resource_.release;
+    }
+
+    /// A positive final-frame status may be an ordinary cleanup diagnostic.
+    /// Only an unpublished allocation turns that status into a failed frame.
+    bool discardedAllocation(Token token) const noexcept
+    {
+        return retired(token) && discardedAllocation_;
+    }
+
+    /// Retained storage has an independent release status that must be admitted.
+    bool requiresCleanupStatus(Token token) const noexcept
+    {
+        return check(token) == 0 && (resource_.retainedRelease || resource_.phasedRelease);
+    }
+
+    /// Borrow a resource identifier only while its owning lease is live.
+    std::optional<std::uint64_t> identifier(Token token) const noexcept
+    {
+        if (check(token) != 0 || !resource_.hasIdentifier || !resource_.handleActive())
+            return {};
+        return resource_.identifier;
     }
 
     LeaseResult close(Token token) noexcept
@@ -211,7 +518,7 @@ public:
             return {status};
 
         Invocation invocation(busy_);
-        return {0, resource_.close()};
+        return resource_.close();
     }
 
 private:
@@ -245,6 +552,7 @@ private:
     std::uint64_t identity_ = 0;
     Resource resource_;
     bool busy_ = false;
+    bool discardedAllocation_ = false;
 };
 
 }

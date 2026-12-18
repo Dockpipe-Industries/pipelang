@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cfenv>
+#include <cfloat>
 #include <cstdint>
 #if defined(__SSE__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -25,6 +26,20 @@ inline constexpr std::uint32_t binary32InputsKnown = 1024U;
 inline constexpr std::uint32_t binary32GradualInputs = 2048U;
 inline constexpr std::uint32_t binary32ResultsKnown = 4096U;
 inline constexpr std::uint32_t binary32GradualResults = 8192U;
+
+// A separate observation namespace keeps the existing Observe bitset unchanged.
+inline constexpr std::uint32_t extendedPrecisionKnown = 1U;
+inline constexpr std::uint32_t extendedPrecision24 = 2U;
+inline constexpr std::uint32_t extendedPrecision53 = 4U;
+inline constexpr std::uint32_t extendedPrecision64 = 8U;
+inline constexpr std::uint32_t extendedRoundingKnown = 16U;
+inline constexpr std::uint32_t extendedNearest = 32U;
+inline constexpr std::uint32_t extendedDown = 64U;
+inline constexpr std::uint32_t extendedUp = 128U;
+inline constexpr std::uint32_t extendedTowardZero = 256U;
+inline constexpr std::uint32_t extendedExponentRange80 = 512U;
+inline constexpr std::uint32_t extendedExceptionMasksKnown = 1024U;
+inline constexpr std::uint32_t extendedAllExceptionsMasked = 2048U;
 }
 
 namespace floating_environment_detail {
@@ -140,4 +155,49 @@ inline std::uint32_t observeFloatingEnvironment() noexcept
 #endif
     return result;
 }
+
+// Observe this thread's x87 controls without arithmetic, probes, status changes
+// or control writes. Unknown formats/architectures return no positive facts.
+inline std::uint32_t observeExtendedFloatingEnvironment() noexcept
+{
+#if (defined(__i386__) || defined(__x86_64__)) && (defined(__GNUC__) || defined(__clang__)) \
+    && LDBL_MANT_DIG == 64 && LDBL_MIN_EXP == -16381 && LDBL_MAX_EXP == 16384
+    namespace facts = floating_environment;
+    unsigned short control;
+    __asm__ volatile("fnstcw %0" : "=m"(control) : : "memory");
+    std::uint32_t result = facts::extendedRoundingKnown | facts::extendedExponentRange80
+        | facts::extendedExceptionMasksKnown;
+    switch ((control >> 8) & 3U) {
+    case 0:
+        result |= facts::extendedPrecisionKnown | facts::extendedPrecision24;
+        break;
+    case 2:
+        result |= facts::extendedPrecisionKnown | facts::extendedPrecision53;
+        break;
+    case 3:
+        result |= facts::extendedPrecisionKnown | facts::extendedPrecision64;
+        break;
+    }
+    switch ((control >> 10) & 3U) {
+    case 0:
+        result |= facts::extendedNearest;
+        break;
+    case 1:
+        result |= facts::extendedDown;
+        break;
+    case 2:
+        result |= facts::extendedUp;
+        break;
+    case 3:
+        result |= facts::extendedTowardZero;
+        break;
+    }
+    if ((control & 0x3fU) == 0x3fU)
+        result |= facts::extendedAllExceptionsMasked;
+    return result;
+#else
+    return 0;
+#endif
+}
+
 }

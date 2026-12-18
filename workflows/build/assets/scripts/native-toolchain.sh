@@ -94,12 +94,16 @@ set -- -S sdk/pipeview/model -B "$build" \
     "-DPIPELANG_BUILD_NATIVE_OBJECT_PROOF=$native_objects" \
     "-DPIPELANG_BUILD_LINUX_SHARED_RUNTIME=$native_shared_runtime"
 unit configure "$PIPELANG_CMAKE" "$@"
-if [ "$PIPELANG_NATIVE_PLATFORM" = macos ] || [ "$(uname -m)" = aarch64 ]; then
-    # Stage the expensive targets so cold hosted builds fit the same per-unit deadline.
-    unit build-model-compiler "$PIPELANG_CMAKE" --build "$build" --parallel 1 --target pipelang_model_compiler
-    unit build-sdk-tool-tests "$PIPELANG_CMAKE" --build "$build" --parallel 1 --target pipelang-sdk-tool-tests
-    unit build-legacy-and-json "$PIPELANG_CMAKE" --build "$build" --parallel 1 \
-        --target pipelang_legacy_compiler pipelang_json_reader
+# Stage the expensive targets so cold hosted builds fit the same per-unit deadline.
+unit build-model-compiler "$PIPELANG_CMAKE" --build "$build" --parallel 1 --target pipelang_model_compiler
+unit build-sdk-tool-tests "$PIPELANG_CMAKE" --build "$build" --parallel 1 --target pipelang-sdk-tool-tests
+unit build-legacy-and-json "$PIPELANG_CMAKE" --build "$build" --parallel 1 \
+    --target pipelang_legacy_compiler pipelang_json_reader
+unit build-sdk-clients "$PIPELANG_CMAKE" --build "$build" --parallel 1 \
+    --target pipelang-sdk-tool pipelang-package-tests pipelang-composition-sdk-tests
+if [ "$native_objects" = ON ]; then
+    unit build-application-runtime "$PIPELANG_CMAKE" --build "$build" --parallel 1 \
+        --target pipelang_native_app_runtime
 fi
 unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
 unit install "$PIPELANG_CMAKE" --install "$build" --prefix "$proof/sdk"

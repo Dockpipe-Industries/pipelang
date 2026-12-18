@@ -194,6 +194,14 @@ struct RuntimeFrame {
     {
     }
 
+    ~RuntimeFrame();
+    void retainDependencyTicket(std::int64_t ticket);
+    void commitDependencyTickets() noexcept;
+    void beginDependencyConstruction();
+    void finishDependencyConstruction(bool succeeded) noexcept;
+    std::vector<std::int64_t> dependencyTickets;
+    std::vector<std::int64_t> dependencyConstructionCheckpoints;
+
     std::optional<std::deque<OwnedCollection>> collections;
     std::array<std::optional<OwnedCollection>, maximumSnapshotSites> snapshots;
     std::array<std::optional<SemaphoreSlim>, maximumSemaphoreSites> semaphores;
@@ -202,6 +210,7 @@ struct RuntimeFrame {
     std::vector<Lock::Guard> lockGuards;
     std::exception_ptr failure;
     std::exception_ptr pendingFailure;
+    std::map<const void*, std::exception_ptr> caughtFailures;
     SourceTraceFrame awaitSite;
     EvaluationBudget& budget;
     CleanupStack& cleanup;
@@ -235,6 +244,7 @@ struct RuntimeFrame {
         if (byteRoots)
             lists.bytes().invalidateRoots();
         segment.commit();
+        commitDependencyTickets();
     }
 
     OwnedCollection& collection(void* handle)
@@ -258,12 +268,49 @@ struct RuntimeFrame {
 class InvocationText {
 public:
     explicit InvocationText(NativeReceiverStorage* receiverStorage, SourceTrace* trace = nullptr,
-                            NativeTcp* sharedTcp = nullptr)
-        : hostValues_(receiverStorage ? receiverStorage->referenceDomain() : nullptr),
-          receiverStorage_(receiverStorage), trace_(trace), tcp_(sharedTcp ? sharedTcp : &ownedTcp_) {}
+                            NativeTcp* sharedTcp = nullptr, NativeHostedDependencyResources* dependencyOwner = nullptr,
+                            ByteGraphBudget byteGraphBudget = {})
+        : hostValues_(receiverStorage ? receiverStorage->referenceDomain() : nullptr,
+              receiverStorage ? receiverStorage->byteGraphBudget() : byteGraphBudget),
+          receiverStorage_(receiverStorage), trace_(trace), tcp_(sharedTcp ? sharedTcp : &ownedTcp_),
+          dependencyOwner_(receiverStorage ? &receiverStorage->dependencyResources : dependencyOwner),
+          receiverBorrows_(hostValues_.byteGraphBudget()) {}
 
+    const ByteGraphBudget& byteGraphBudget() const noexcept { return hostValues_.byteGraphBudget(); }
     NativeTcp& tcp() { return *tcp_; }
-    NativeDependencyResources& dependencyResources() { return dependencyResources_; }
+    NativeHostedDependencyResources* dependencyOwner() const noexcept { return dependencyOwner_; }
+    NativeDependencyResources& dependencyResources()
+    {
+        return dependencyOwner_ ? dependencyOwner_->resources() : dependencyResources_;
+    }
+
+    void beginDependencyConstruction(RuntimeFrame& frame)
+    {
+        dependencyConstructors_.push_back(&frame);
+    }
+
+    void endDependencyConstruction(RuntimeFrame& frame) noexcept
+    {
+        if (!dependencyConstructors_.empty() && dependencyConstructors_.back() == &frame)
+            dependencyConstructors_.pop_back();
+    }
+
+    void forgetDependencyConstructions(RuntimeFrame& frame) noexcept
+    {
+        std::erase(dependencyConstructors_, &frame);
+    }
+
+    void retainConstructionTicket(RuntimeFrame& current, std::int64_t ticket)
+    {
+        for (auto position = dependencyConstructors_.begin(); position != dependencyConstructors_.end(); ++position) {
+            auto* owner = *position;
+            if (owner == &current || std::find(dependencyConstructors_.begin(), position, owner) != position)
+                continue;
+            auto* resources = dependencyOwner();
+            std::erase_if(owner->dependencyTickets, [resources](auto existing) { return !resources->contains(existing); });
+            owner->dependencyTickets.push_back(ticket);
+        }
+    }
 
     TextView retainError(std::string message)
     {
@@ -341,10 +388,17 @@ public:
             hostValues_.pack(shape, constructorValues.copy(shape, source), output, &lists);
         }
 
+        cacheReceiverValue(source, shape, snapshot, output);
+    }
+
+    void cacheReceiverValue(const std::uint64_t* source, const OwnedShape& shape,
+                            const NativeReceiverValues::Value& snapshot, const std::uint64_t* words)
+    {
+        const auto cached = receiverValues_.find(source);
         const auto oldWords = cached == receiverValues_.end() ? 0 : cached->second.words.size();
         if (shape.words > maximumFrameWords - (receiverValueWords_ - oldWords))
             return;
-        CachedReceiverValue imported{&shape, snapshot, {output, output + shape.words}, ++receiverValueRevision_};
+        CachedReceiverValue imported{&shape, snapshot, {words, words + shape.words}, ++receiverValueRevision_};
         receiverValues_.insert_or_assign(source, std::move(imported));
         receiverValueWords_ = receiverValueWords_ - oldWords + shape.words;
     }
@@ -386,12 +440,74 @@ private:
     NativeTcp ownedTcp_;
     NativeTcp* tcp_;
     NativeDependencyResources dependencyResources_;
+    NativeHostedDependencyResources* dependencyOwner_;
+    std::vector<RuntimeFrame*> dependencyConstructors_;
     ReceiverTextBorrows receiverBorrows_;
     std::map<const std::uint64_t*, CachedReceiverValue> receiverValues_;
     std::size_t receiverValueWords_ = 0;
     std::uint64_t receiverValueRevision_ = 0;
     std::map<const void*, std::uint64_t> pinned_;
 };
+
+RuntimeFrame::~RuntimeFrame()
+{
+    textStorage.forgetDependencyConstructions(*this);
+    if (auto* owner = textStorage.dependencyOwner()) {
+        for (auto ticket = dependencyTickets.rbegin(); ticket != dependencyTickets.rend(); ++ticket)
+            owner->discard(*ticket);
+    }
+}
+
+void RuntimeFrame::retainDependencyTicket(std::int64_t ticket)
+{
+    if (ticket == 0)
+        return;
+    if (auto* owner = textStorage.dependencyOwner()) {
+        // Retired tickets need no journal slot; keep metadata within the live resource cap.
+        std::erase_if(dependencyTickets, [owner](auto existing) { return !owner->contains(existing); });
+        dependencyTickets.push_back(ticket);
+        textStorage.retainConstructionTicket(*this, ticket);
+    }
+}
+
+void RuntimeFrame::commitDependencyTickets() noexcept
+{
+    if (dependencyConstructionCheckpoints.empty()) {
+        dependencyTickets.clear();
+        return;
+    }
+    const auto checkpoint = dependencyConstructionCheckpoints.front();
+    std::erase_if(dependencyTickets, [checkpoint](auto ticket) { return ticket <= checkpoint; });
+}
+
+void RuntimeFrame::beginDependencyConstruction()
+{
+    if (textStorage.dependencyOwner()) {
+        dependencyConstructionCheckpoints.push_back(dependencyTickets.empty() ? 0 : dependencyTickets.back());
+        try {
+            textStorage.beginDependencyConstruction(*this);
+        } catch (...) {
+            dependencyConstructionCheckpoints.pop_back();
+            throw;
+        }
+    }
+}
+
+void RuntimeFrame::finishDependencyConstruction(bool succeeded) noexcept
+{
+    auto* owner = textStorage.dependencyOwner();
+    if (!owner || dependencyConstructionCheckpoints.empty())
+        return;
+    textStorage.endDependencyConstruction(*this);
+    const auto checkpoint = dependencyConstructionCheckpoints.back();
+    dependencyConstructionCheckpoints.pop_back();
+    if (!succeeded) {
+        while (!dependencyTickets.empty() && dependencyTickets.back() > checkpoint) {
+            owner->discard(dependencyTickets.back());
+            dependencyTickets.pop_back();
+        }
+    }
+}
 
 template<class Storage>
 Storage& synchronizationStorage(const RuntimeFrame& frame, std::uint64_t& handle,
@@ -585,6 +701,8 @@ ResultHeader failedResult(std::exception_ptr failure, InvocationText& textStorag
 {
     try {
         std::rethrow_exception(failure);
+    } catch (const ContextualFailure&) {
+        throw;
     } catch (const EvaluationLimitFailure&) {
         throw;
     } catch (const OperationCancelled& error) {
@@ -812,15 +930,16 @@ model::Coroutine<model::Result<void>> runNative(
             return true;
         });
     }
-    InvocationText textStorage(receiverStorage, trace);
+    InvocationText textStorage(receiverStorage, trace, nullptr, nullptr, scope.byteGraphBudget());
 
     // Frame addresses remain stable while the callee owns a pointer to its
     // receiver in an older frame. Only a pending SDK operation suspends the
     // coroutine. Source calls use this stack even when they finish immediately.
     CleanupStack cleanup(scope, budget, cancellation);
-    NativeLists lists;
+    NativeLists lists(textStorage.byteGraphBudget());
     NativeReceivers receivers;
-    NativeJsonServices jsonServices;
+    NativeJsonServices jsonServices(receiverStorage && receiverStorage->hasTypedServiceRoots()
+        ? &receiverStorage->jsonServices : nullptr);
     services.json = &jsonServices;
     auto* graph = receiverStorage ? receiverStorage->graphReceivers() : nullptr;
     const auto preparePublication = [&] {
@@ -875,7 +994,13 @@ model::Coroutine<model::Result<void>> runNative(
     const InvocationByteRoots byteRoots(frames, packedValues);
     for (;;) {
         auto& active = frames.top();
-        active.runtime.byteRoots = receiverStorage ? nullptr : &byteRoots;
+        // Selected graphs use generated precise receiver ownership. Persistent
+        // byte fields own stable immutable backing, and receiver borrows retain
+        // replaced fields for the invocation; only mutable invocation staging
+        // participates in this collection. Keep legacy/default hosted behavior.
+        const bool collectSelectedReceiverBytes = receiverStorage
+            && receiverStorage->byteGraphBudget().selected() && receiverStorage->hasPreciseRoots();
+        active.runtime.byteRoots = !receiverStorage || collectSelectedReceiverBytes ? &byteRoots : nullptr;
         active.runtime.awaitSite = {};
         ResultHeader result{};
         std::exception_ptr terminal;
@@ -1016,6 +1141,8 @@ model::Coroutine<model::Result<void>> runNative(
                     result = failedResult(failure, textStorage);
                     if (trace)
                         result.error = trace->retain(result.error, failure);
+                } catch (const ContextualFailure&) {
+                    terminal = std::current_exception();
                 } catch (const EvaluationLimitFailure&) {
                     terminal = std::current_exception();
                 }
@@ -1059,6 +1186,7 @@ model::Coroutine<model::Result<void>> runNative(
                 if (result.tag == ResultTag::Success) {
                     project(output, active.resultStorage() + resultHeaderWords, lists);
                     active.runtime.segment.commit();
+                    active.runtime.commitDependencyTickets();
                     // Publication succeeded. The hosted invocation can reuse
                     // the validated marks once its final frame has exited.
                     if (graph)
@@ -1070,6 +1198,7 @@ model::Coroutine<model::Result<void>> runNative(
                     trace->publish(result.error);
                 if (sourceReturned) {
                     active.runtime.segment.commit();
+                    active.runtime.commitDependencyTickets();
                     if (graph)
                         receiverStorage->preserveFinalGraphMark();
                 }
@@ -1177,16 +1306,22 @@ extern "C" std::int32_t pipelang_native_v19_begin_construction(void* opaque, std
     return invokeOperation(opaque, [tracksDepth](RuntimeFrame& frame) {
         if (tracksDepth)
             SourceCallContext::requireCapacity(frame.sourceDepth);
-        frame.segment.beginConstruction(frame.lists, {
-            .semaphoreCheckpoint = frame.sharedSemaphores.checkpoint(),
-            .atomicCheckpoint = frame.atomics.checkpoint(),
-            .lockCheckpoint = frame.locks.checkpoint(),
-            .concurrentSequenceCheckpoint = frame.concurrentCollections.sequences.checkpoint(),
-            .concurrentDictionaryCheckpoint = frame.concurrentCollections.dictionaries.checkpoint(),
-            .contextCheckpoint = frame.cleanup.contexts().checkpoint(),
-            .tracksDepth = tracksDepth != 0,
-            .receiverValueCheckpoint = frame.textStorage.receiverValueCheckpoint()
-        });
+        frame.beginDependencyConstruction();
+        try {
+            frame.segment.beginConstruction(frame.lists, {
+                .semaphoreCheckpoint = frame.sharedSemaphores.checkpoint(),
+                .atomicCheckpoint = frame.atomics.checkpoint(),
+                .lockCheckpoint = frame.locks.checkpoint(),
+                .concurrentSequenceCheckpoint = frame.concurrentCollections.sequences.checkpoint(),
+                .concurrentDictionaryCheckpoint = frame.concurrentCollections.dictionaries.checkpoint(),
+                .contextCheckpoint = frame.cleanup.contexts().checkpoint(),
+                .tracksDepth = tracksDepth != 0,
+                .receiverValueCheckpoint = frame.textStorage.receiverValueCheckpoint()
+            });
+        } catch (...) {
+            frame.finishDependencyConstruction(false);
+            throw;
+        }
         if (tracksDepth)
             ++frame.sourceDepth;
     });
@@ -1196,6 +1331,7 @@ extern "C" void pipelang_native_v19_finish_construction(void* opaque, std::int32
 {
     auto& frame = *static_cast<RuntimeFrame*>(opaque);
     const auto exit = frame.segment.finishConstruction(status == 0);
+    frame.finishDependencyConstruction(status == 0);
     if (status != 0) {
         if (frame.byteRoots)
             frame.lists.bytes().invalidateRoots();
@@ -1264,7 +1400,7 @@ static NativeReceiverText::Value retainReceiverBytes(ReceiverTransactions& trans
     owner.admit(field, source.size());
     NativeReceiverText::Value retained;
     if (!source.empty())
-        retained = std::make_shared<const std::string>(source);
+        retained = SharedByteStorage::retain(source, owner.byteGraphBudget());
     borrows.retain(field.current());
     borrows.retain(retained);
     transactions.trackText(receiver, owner, field);
@@ -1441,7 +1577,7 @@ void prepareReceiverRecord(const NativeBytes& arena, ReceiverTextBorrows& borrow
             continue;
         }
         auto& retention = owner.field(destination);
-        if (source.size() > NativeReceiverText::maximumBytes - newBytes)
+        if (source.size() > owner.maximumStorageBytes() - newBytes)
             throw EvaluationLimitFailure("native receiver text storage limit exceeded");
         newBytes += source.size();
         if (retention.current())
@@ -1452,7 +1588,7 @@ void prepareReceiverRecord(const NativeBytes& arena, ReceiverTextBorrows& borrow
     owner.admitReplacement(previousBytes, newBytes);
     for (auto& replacement : replaced) {
         if (!replacement.bytes.empty())
-            replacement.retained = std::make_shared<const std::string>(replacement.bytes);
+            replacement.retained = SharedByteStorage::retain(replacement.bytes, owner.byteGraphBudget());
         borrows.retain(replacement.field->current());
         borrows.retain(replacement.retained);
         transaction.trackText(receiver, owner, *replacement.field);
@@ -1481,7 +1617,8 @@ std::vector<ValueReplacement> prepareReceiverValues(const NativeLists& lists, Re
                                                       NativeReceiverStorage& receiverStorage,
                                                       const void* receiver, const OwnedShape& shape,
                                                       const std::uint64_t* storage,
-                                                      std::uint64_t* value)
+                                                      std::uint64_t* value,
+                                                      InvocationText* invocation = nullptr)
 {
     auto& owner = receiverStorage.values;
     std::vector<ValueReplacement> replacements;
@@ -1499,6 +1636,16 @@ std::vector<ValueReplacement> prepareReceiverValues(const NativeLists& lists, Re
         transaction.trackValue(receiver, owner, field);
         auto snapshot = std::make_shared<const NativeReceiverValues::Snapshot>(
             NativeReceiverValues::Snapshot{std::move(owned), bytes, projection.takeReferences()});
+        // This invocation already owns the immutable array version or
+        // sequence prefix. Repacking every update would charge the entire
+        // collection again on each subsequent read. Only a matching
+        // published snapshot can hit this cache. Rollback discards newer
+        // entries before reclaiming their backing storage.
+        const bool persistentCollection = leaf.kind == OwnedKind::List || leaf.kind == OwnedKind::Array ||
+            leaf.kind == OwnedKind::Queue || leaf.kind == OwnedKind::Stack;
+        // Graph references still need the read path to pin each receiver.
+        if (invocation && persistentCollection && snapshot->references.empty())
+            invocation->cacheReceiverValue(storage + offset, leaf, snapshot, value + offset);
         replacements.push_back({&field, std::move(snapshot)});
         // The receiver keeps the snapshot, so its raw words must not point
         // into the invocation arena after publication.
@@ -1673,7 +1820,8 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_values(void* opaque, 
         frame.segment.track(receiver);
         auto* destination = receiverAggregate(static_cast<std::uint64_t*>(receiver), index, *shape);
         if (auto* owner = frame.textStorage.receiverStorage(); owner && owner->text.owns(receiver)) {
-            auto values = prepareReceiverValues(frame.lists, frame.segment, *owner, receiver, *shape, destination, value);
+            auto values = prepareReceiverValues(frame.lists, frame.segment, *owner, receiver, *shape,
+                                                destination, value, &frame.textStorage);
             auto sets = prepareReceiverSets(frame.lists, frame.segment, receiver, owner->sets, *shape, destination, value);
             if (shape->kind == OwnedKind::Record)
                 prepareReceiverRecord(frame.lists.bytes(), frame.textStorage.receiverBorrows(), frame.segment,
@@ -1687,6 +1835,21 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_values(void* opaque, 
         }
         frame.invalidateByteRoots(std::span<const std::uint64_t>(destination, shape->words));
         std::copy_n(value, shape->words, destination);
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_capture_receiver_service(
+    void* opaque, void* receiver, std::uint64_t index, std::uint64_t value) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        auto* words = static_cast<std::uint64_t*>(receiver);
+        if (index >= words[receiverSizeWord])
+            throw ExecutionFailure("native constructor service capture exceeds the checked field storage");
+        frame.segment.track(receiver);
+        auto* address = words + receiverHeaderWords + index;
+        if (auto* owner = frame.textStorage.receiverStorage(); owner && owner->text.owns(receiver))
+            owner->recordServiceField(receiver, address, value);
+        *address = value;
     });
 }
 
@@ -1730,10 +1893,36 @@ extern "C" std::int32_t pipelang_native_v19_write_receiver_record(void* opaque, 
 namespace {
 
 template<class RetainText>
-void applyByteOperation(NativeBytes& bytes, ByteOperation operation, const void* receiver, const ByteView* argument,
+void applyByteOperation(NativeLists& lists, ByteOperation operation, const void* receiver, const ByteView* argument,
                         std::int64_t first, std::int64_t second, void* output, std::size_t protectedBlocks,
                         const RetainText& retain)
 {
+    auto& bytes = lists.bytes();
+    if (operation == ByteOperation::FromFloat32Array) {
+        // This operation uses the argument slot for the compiler-owned array shape.
+        const auto* shape = reinterpret_cast<const OwnedShape*>(argument);
+        if (!shape || shape->kind != OwnedKind::Array || shape->fieldCount != 1 ||
+            !shape->fields || !shape->fields[0].shape || shape->fields[0].shape->kind != OwnedKind::Float32)
+            throw ExecutionFailure("byte buffer requires a float32 array layout");
+
+        const auto array = *static_cast<const ArrayView*>(receiver);
+        if (array.count > pipelang::model::maximumByteBufferBytes / sizeof(std::uint32_t))
+            throw ExecutionFailure("byte buffer limit exceeded");
+
+        NativeBytes::Input input(bytes);
+        const auto size = static_cast<std::size_t>(array.count) * sizeof(std::uint32_t);
+        const auto destination = input.prepare(size);
+        for (std::size_t index = 0; index < array.count; ++index) {
+            const auto element = lists.arrayElement(array, *shape->fields[0].shape, static_cast<std::int64_t>(index));
+            std::uint64_t word = 0;
+            std::memcpy(&word, element.data(), sizeof(word));
+            const auto bits = static_cast<std::uint32_t>(word);
+            for (std::size_t byte = 0; byte < sizeof(bits); ++byte)
+                destination[index * sizeof(bits) + byte] = static_cast<std::uint8_t>(bits >> (8 * byte));
+        }
+        *static_cast<ByteView*>(output) = input.commit(size);
+        return;
+    }
     if (operation == ByteOperation::FromUtf8) {
         const auto text = borrowText(static_cast<const TextView*>(receiver));
         validateText(text);
@@ -1775,7 +1964,7 @@ extern "C" std::int32_t pipelang_native_v19_bytes(void* opaque, std::int32_t ope
                                                  std::int64_t first, std::int64_t second, void* output) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
-        applyByteOperation(frame.lists.bytes(), static_cast<ByteOperation>(operation), receiver, argument, first,
+        applyByteOperation(frame.lists, static_cast<ByteOperation>(operation), receiver, argument, first,
                            second, output, frame.segment.protectedByteBlocks(), [&](std::string_view text) {
                                return frame.textStorage.retainText(std::string(text));
                            });
@@ -1786,7 +1975,7 @@ extern "C" std::int32_t pipelang_native_v19_hosted_initialization_bytes(void* op
     const void* receiver, const ByteView* argument, std::int64_t first, std::int64_t second, void* output) noexcept
 {
     return withHostedConstruction(opaque, [&](NativeHostedConstruction& construction) {
-        applyByteOperation(construction.lists.bytes(), static_cast<ByteOperation>(operation), receiver,
+        applyByteOperation(construction.lists, static_cast<ByteOperation>(operation), receiver,
                            argument, first, second, output, construction.transactions.protectedByteBlocks(),
                            [&](std::string_view text) {
                                return construction.values.retainText(text);
@@ -2008,8 +2197,9 @@ static void executeParallelOwned(
     runNativeParallel(input, frame.budget, cancellation, parallel,
         [&](const HostedValue& element, EvaluationBudget& budget, const CancellationToken& failedSibling) {
             CleanupStack cleanup(budget, cancellation);
-            InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp());
-            NativeLists lists;
+            InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp(), frame.textStorage.dependencyOwner(),
+                frame.textStorage.byteGraphBudget());
+            NativeLists lists(textStorage.byteGraphBudget());
             NativeReceivers receivers;
             InvocationSemaphores semaphores;
             InvocationAtomics atomics;
@@ -2019,7 +2209,7 @@ static void executeParallelOwned(
             // Shared SDK cells keep their identities. New allocations and
             // ordinary writable storage remain private to this worker.
             std::vector<std::uint64_t> arguments(words);
-            HostedInput packing;
+            HostedInput packing(nullptr, textStorage.byteGraphBudget());
             packing.pack(*item, element, arguments.data(), &lists);
             auto offset = item->words;
             for (std::size_t index = 0; index < captureCount; ++index) {
@@ -2117,6 +2307,14 @@ extern "C" std::int32_t pipelang_native_v19_hosted_parallel_owned(
         RuntimeFrame frame(construction.budget, cleanup, text, construction.lists, receivers,
                            semaphores, atomics, locks, concurrent, {}, construction.sourceDepth);
         executeParallelOwned(frame, sequence, item, packed, worker, captureCount, captureShapes, tokens, tokenCount);
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_shared_dictionary(
+    void* opaque, const void* site, const OwnedShape* key, const OwnedShape* value, std::uint64_t* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        *output = frame.concurrentCollections.dictionaries.shared(site, *key, *value);
     });
 }
 
@@ -2307,6 +2505,15 @@ extern "C" std::int32_t pipelang_native_v19_wait_semaphore(void* opaque, std::in
             cancellation = CancellationToken::combine(std::move(cancellation),
                                                       *static_cast<const CancellationToken*>(token));
         *output = frame.semaphore(handle).wait(frame.budget, timeout, std::move(cancellation));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_shared_lock(
+    void* opaque, const void* site, std::uint64_t* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        const auto lock = ApplicationCells<Lock>::acquire(site, [] { return Lock{}; });
+        *output = frame.locks.borrow(lock);
     });
 }
 
@@ -2625,9 +2832,67 @@ extern "C" std::int32_t pipelang_native_v19_dependency_call(void* opaque,
             operation, signature, scalar, frame.lists.bytes().view(*input), maximumBytes, cancellation,
             [&](DependencyFields& fields, std::vector<std::uint8_t> bytes, NativeDependencyResources::Call& call) {
                 fields.bytes = retainNativeIoBytes(frame, bytes);
+                frame.retainDependencyTicket(call.publishedTicket(fields.scalar));
                 call.commit(fields.scalar);
             });
         std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+// A pinned terminal operation must be able to release an acquired resource
+// while unwinding a cancelled synchronous task. Paired leases may return
+// one additional signed status. An invalid provider loses its publication
+// through Call's normal rollback path.
+extern "C" std::int32_t pipelang_native_v19_dependency_cleanup(void* opaque,
+    pipelang_dependency_function_v1* operation, const std::uint8_t* signature, std::int64_t scalar,
+    const ByteView* input, std::int64_t statusBytes, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        if (statusBytes != 0 && statusBytes != 4) {
+            const DependencyFields rejected{};
+            std::memcpy(output, &rejected, sizeof(rejected));
+            return;
+        }
+        const auto fields = callDependency(frame.textStorage.tcp(), frame.textStorage.dependencyResources(),
+            operation, signature, scalar, frame.lists.bytes().view(*input), statusBytes, CancellationToken{},
+            [&](DependencyFields& result, std::vector<std::uint8_t> bytes, NativeDependencyResources::Call& call) {
+                if (!call.retiredBorrow() || bytes.size() != static_cast<std::size_t>(statusBytes)) {
+                    result = DependencyFields{};
+                    result.enteredProvider = 1;
+                    return;
+                }
+                if (!bytes.empty())
+                    result.bytes = retainNativeIoBytes(frame, bytes);
+            });
+        std::memcpy(output, &fields, sizeof(fields));
+    });
+}
+
+extern "C" std::int32_t pipelang_native_v19_dependency_borrowed(void* opaque,
+    pipelang_dependency_function_v1* operation, const std::uint8_t* signature, std::int64_t scalar,
+    std::int64_t ticket, std::int64_t inputBytes, std::int64_t maximumBytes,
+    const CancellationToken* token, void* output) noexcept
+{
+    return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        DependencyFields fields;
+        auto* owner = frame.textStorage.dependencyOwner();
+        const auto input = owner ? owner->input(ticket) : std::nullopt;
+        const auto cancellation = nativeIoCancellation(frame, token);
+        if (cancellation.is_cancelled()) {
+            fields.tag = ResultTag::Cancelled;
+            fields.error = -2;
+        } else if (input && inputBytes >= 0 && input->size() == static_cast<std::uint64_t>(inputBytes) &&
+                   input->size() <= std::numeric_limits<std::uint32_t>::max()) {
+            fields = callDependency(frame.textStorage.tcp(), frame.textStorage.dependencyResources(),
+                operation, signature, scalar, *input, maximumBytes, cancellation,
+                [&](DependencyFields& result, std::vector<std::uint8_t> bytes, NativeDependencyResources::Call& call) {
+                    result.bytes = retainNativeIoBytes(frame, bytes);
+                    frame.retainDependencyTicket(call.publishedTicket(result.scalar));
+                    call.commit(result.scalar);
+                });
+        }
+        if (output)
+            std::memcpy(output, &fields, sizeof(fields));
     });
 }
 
@@ -2636,6 +2901,8 @@ extern "C" std::int32_t pipelang_native_v19_prepare_dependency_call(void* opaque
     std::int64_t maximumBytes, const CancellationToken* token) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
+        if (frame.textStorage.dependencyOwner())
+            throw ExecutionFailure("hosted native dependencies require synchronous owner-thread calls");
         if (frame.pendingNativeIo)
             throw ExecutionFailure("native I/O is already pending");
 
@@ -3048,7 +3315,7 @@ extern "C" void pipelang_native_v19_note_await(void* opaque, const char* functio
 
 namespace {
 
-std::string captureSourceError(std::exception_ptr failure)
+std::string captureSourceError(std::exception_ptr failure, bool materializeText = true)
 {
     if (!failure)
         throw ExecutionFailure("native catch entered without a pending fault");
@@ -3057,10 +3324,85 @@ std::string captureSourceError(std::exception_ptr failure)
     } catch (const EvaluationLimitFailure&) {
         throw;
     } catch (const ExecutionFailure& error) {
+        if (!materializeText)
+            return {};
         return safeErrorMessage(error);
     }
 }
 
+}
+
+// The key is a synchronous stack slot, never an authored value. An
+// iteration reuses the slot. Separate nested catches keep separate keys.
+extern "C" std::int32_t pipelang_native_v19_preserve_error(
+    void* opaque, std::int32_t construction, const void* slot) noexcept
+{
+    const auto retain = [&](auto& host) {
+        if (!slot || !host.pendingFailure)
+            throw ExecutionFailure("missing primary exception in recovery");
+        host.caughtFailures.insert_or_assign(slot, host.pendingFailure);
+    };
+    if (construction)
+        return withHostedConstruction(opaque, retain);
+    return invokeOperation(opaque, retain);
+}
+
+extern "C" std::int32_t pipelang_native_v19_owned_capability(
+    void* opaque, std::int32_t construction, std::int32_t operation, const void* primarySlot,
+    std::uint64_t identity, const void* token, void* output) noexcept
+{
+    const auto apply = [&](auto& host) {
+        if (operation == 0) {
+            const auto found = host.caughtFailures.find(primarySlot);
+            if (!output || found == host.caughtFailures.end())
+                throw ExecutionFailure("captured exception requires the current recovery binding");
+            auto captured = pipelang::model::captureException(found->second);
+            *static_cast<std::uint64_t*>(output) = host.lists.retainCapability(
+                HostedValue::fromException(std::move(captured)));
+        } else if (operation == 1) {
+            const auto callback = host.lists.capability(identity).callback();
+            const auto cancellation = token ? *static_cast<const pipelang::model::CancellationToken*>(token) :
+                pipelang::model::CancellationToken{};
+            callback.invoke(cancellation);
+        } else if (operation == 2) {
+            if (!output)
+                throw ExecutionFailure("captured exception message requires output storage");
+            const auto exception = host.lists.capability(identity).capturedException();
+            if constexpr (requires { host.textStorage; })
+                *static_cast<TextView*>(output) = host.textStorage.retainError(exception.message());
+            else
+                *static_cast<TextView*>(output) = host.values.retainText(exception.message());
+        } else if (operation == 3) {
+            if (!primarySlot)
+                throw ExecutionFailure("missing primary exception in recovery");
+            // Apply the same catchability rules without charging the text pool
+            // for a diagnostic that the handler never reads.
+            auto failure = std::exchange(host.pendingFailure, {});
+            captureSourceError(failure, false);
+            host.caughtFailures.insert_or_assign(primarySlot, std::move(failure));
+        } else {
+            throw ExecutionFailure("unknown owned capability operation");
+        }
+    };
+    if (construction)
+        return withHostedConstruction(opaque, apply);
+    return invokeOperation(opaque, apply);
+}
+
+extern "C" std::int32_t pipelang_native_v19_raise_context(
+    void* opaque, std::int32_t construction, const void* slot, const char* name, std::int32_t count,
+    std::int64_t first, std::int64_t second, std::int64_t third, std::int64_t fourth) noexcept
+{
+    const auto raise = [&](auto& host) {
+        const auto found = host.caughtFailures.find(slot);
+        if (found == host.caughtFailures.end() || !name || count < 1 || count > 4)
+            throw ExecutionFailure("missing primary exception for contextual fault");
+        throw pipelang::model::ContextualFailure(found->second, name, {first, second, third, fourth},
+            static_cast<std::size_t>(count));
+    };
+    if (construction)
+        return withHostedConstruction(opaque, raise);
+    return invokeOperation(opaque, raise);
 }
 
 extern "C" std::int32_t pipelang_native_v19_capture_error(void* opaque, TextView* output) noexcept

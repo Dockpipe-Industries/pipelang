@@ -5,6 +5,7 @@
 #include "NativeConcurrentDictionaries.hpp"
 #include "NativeConcurrentSequences.hpp"
 #include "NativeLists.hpp"
+#include "NativeHostedDependencyResources.hpp"
 #include "native_host_projection.hpp"
 #include "NativeReceiverText.hpp"
 #include "NativeReceiverValues.hpp"
@@ -20,6 +21,8 @@
 #include <vector>
 
 namespace pipelang::native_app_v19 {
+
+class NativeJsonServices;
 
 class ReceiverSegment;
 
@@ -94,15 +97,26 @@ private:
 
 struct NativeReceiverStorage {
     NativeReceiverStorage(const void* root, NativeReceivers& children, const NativeLists& collections,
-                          bool graph, bool preciseRoots)
-        : text(root, children), sets(collections.sets()), constructorCollections(collections),
+                          bool graph, bool preciseRoots, model::ByteGraphBudget budget = {},
+                          bool typedServiceRoots = false)
+        : text(root, children, std::move(budget)), sets(collections.sets()), constructorCollections(collections),
           receivers_(children), referenceDomain_{root, children}, graph_(graph), preciseRoots_(preciseRoots),
+          typedServiceRoots_(typedServiceRoots),
           contextParent_(model::currentPermit()), contextThread_(std::this_thread::get_id()) {}
+
+    ~NativeReceiverStorage() { dependencyResources.retireBinding(); }
+
+    const model::ByteGraphBudget& byteGraphBudget() const noexcept { return text.byteGraphBudget(); }
 
     NativeReceivers* graphReceivers() { return graph_ ? &receivers_ : nullptr; }
     NativeReceivers& constructionReceivers() { return receivers_; }
     const ReceiverReferenceDomain* referenceDomain() const { return graph_ ? &referenceDomain_ : nullptr; }
     bool hasPreciseRoots() const noexcept { return preciseRoots_; }
+    bool hasTypedServiceRoots() const noexcept { return typedServiceRoots_; }
+
+    std::shared_ptr<NativeJsonServices> jsonServices;
+    void collectJsonServices() noexcept;
+    void recordServiceField(const void* receiver, const std::uint64_t* field, std::uint64_t value);
 
     void finishBinding();
 
@@ -186,6 +200,7 @@ struct NativeReceiverStorage {
         return found->second.references;
     }
 
+    NativeHostedDependencyResources dependencyResources;
     NativeContextOwners contexts;
     InvocationAtomics atomics;
     InvocationLocks locks;
@@ -208,6 +223,7 @@ private:
     ReceiverReferenceDomain referenceDomain_;
     bool graph_;
     bool preciseRoots_;
+    bool typedServiceRoots_;
     bool graphDirty_ = true;
     bool finalGraphMarked_ = false;
     bool graphMarkValidated_ = false;
@@ -224,6 +240,7 @@ private:
     // Earlier hosted graph descriptors lack constructor field metadata.
     std::size_t constructorRoots_ = 0;
     std::map<const void*, std::set<const std::uint64_t*>> references_;
+    std::map<const void*, std::set<const std::uint64_t*>> serviceRoots_;
     struct ConstructedValue {
         const OwnedShape& shape;
         std::vector<const void*> references;
@@ -309,6 +326,8 @@ void visitReceiverValues(const OwnedShape& shape, std::size_t offset, const Visi
     case OwnedKind::ResultInterface:
     case OwnedKind::Pair:
     case OwnedKind::Error:
+    case OwnedKind::CancellationCallback:
+    case OwnedKind::CapturedException:
         visit(shape, offset);
         return;
     default:

@@ -31,6 +31,9 @@ public:
             if constexpr (requires { limits.unsignedDecimalIntegers; })
                 selected.unsignedDecimalIntegers = limits.unsignedDecimalIntegers;
 
+            if constexpr (requires { limits.largeDocument; })
+                selected.largeDocument = limits.largeDocument;
+
             return reader_.begin(selected);
         });
     }

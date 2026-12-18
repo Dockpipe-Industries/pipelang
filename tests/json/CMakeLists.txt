@@ -80,6 +80,14 @@ if(PIPELANG_JSON_SANITIZERS)
 
     target_compile_options(json_model INTERFACE ${sanitizer_compile_options})
     target_link_options(json_model INTERFACE -fsanitize=${fixture_sanitizers})
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"
+            AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # Avoid spending the sanitizer build budget inlining generated code.
+        # Keep the reader, test drivers and normal model at their original settings.
+        get_target_property(model_implementation json_model PIPELANG_IMPLEMENTATION_TARGET)
+        target_compile_options("${model_implementation}" PRIVATE -Og)
+    endif()
 endif()
 
 add_executable(json_contracts Main.cpp)
@@ -158,6 +166,12 @@ add_json_contract(json_document_writer_source_contracts 3    3          5
     "${CMAKE_CURRENT_BINARY_DIR}/json-document-writer-source-out.json")
 add_json_contract(json_wire_input_contracts        3         3          5)
 add_json_contract(json_wire_source_contracts       3         3          5)
+
+if(NOT PIPELANG_JSON_SANITIZERS)
+    add_test(NAME json_large_array COMMAND json_maximum_input_contracts --large)
+    set_tests_properties(json_large_array PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE
+        LABELS "json;json-native-library;json-resource-boundary")
+endif()
 
 option(PIPELANG_JSON_RESOURCE_REGRESSION "Run the calibrated Linux x64 release JSON resource workloads" OFF)
 if(PIPELANG_JSON_RESOURCE_REGRESSION)

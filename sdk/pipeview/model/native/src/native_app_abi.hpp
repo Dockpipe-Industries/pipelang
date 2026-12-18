@@ -24,7 +24,8 @@ enum class AtomicOperation : std::int32_t { Load, Store, Exchange, CompareExchan
 enum class FloatingBuiltin : std::int32_t {
     IsFinite, Abs, Sqrt, Log, Sin, Cos, Tan, Asin, Acos, Atan, Atan2, Exp, Expm1, Pow, Hypot, Hypot3,
     Fmod, Remainder, CopySign, Cbrt, Tanh, Floor, Ceiling, Clamp, ILogB, ScaleB,
-    FromInt, FromUInt32, ToInt, RoundToInt, ToUInt32, Widen, Narrow, ObserveEnvironment, RequireBinary32Environment
+    FromInt, FromUInt32, ToInt, RoundToInt, ToUInt32, Widen, Narrow, ObserveEnvironment, RequireBinary32Environment,
+    Log10, ObserveExtendedEnvironment
 };
 enum class TextOperation : std::int32_t {
     Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf
@@ -61,7 +62,7 @@ enum class JsonServiceOperation : std::int32_t { CreateReader, CreateValueOutput
 
 enum class WorkspaceOperation : std::int32_t { Create, CreateDirectory, Dispose };
 
-enum class ByteOperation : std::int32_t { FromUtf8, At, Slice, IndexOf, DecodeUtf8, Append, Add };
+enum class ByteOperation : std::int32_t { FromUtf8, At, Slice, IndexOf, DecodeUtf8, Append, Add, FromFloat32Array };
 
 struct HostArgument {
     // A null shape holds a pointer to a cancellation token.
@@ -112,7 +113,7 @@ enum class DictionaryOperation : std::int32_t {
 
 enum class OwnedKind : std::uint64_t {
     Integer, Boolean, Text, Error, Record, Result, List, Enum, Optional, Reference, HashSet, UInt32, Float, Float32,
-    ByteBuffer, Queue, Stack, Dictionary, Pair, FixedArray, Array, ResultInterface, ObjectReference, ContextOwnerReference
+    ByteBuffer, Queue, Stack, Dictionary, Pair, FixedArray, Array, ResultInterface, ObjectReference, ContextOwnerReference, CancellationCallback, CapturedException
 };
 
 struct ResultInterfaceHeader {
@@ -276,6 +277,8 @@ inline constexpr std::uint64_t hostedModelObjectReferencesCapability = std::uint
 inline constexpr std::uint64_t hostedModelSharedArgumentsCapability = std::uint64_t{1} << 59;
 inline constexpr std::uint64_t hostedModelCollectionArgumentsCapability = std::uint64_t{1} << 58;
 inline constexpr std::uint64_t hostedModelSharedConstructorCapability = std::uint64_t{1} << 57;
+inline constexpr std::uint64_t hostedModelServiceRootsCapability = std::uint64_t{1} << 56;
+inline constexpr std::int32_t hostedServiceFieldKind = -2;
 inline constexpr std::uint64_t hostedModelGraphCapabilities =
     hostedModelGraphCapability | hostedModelPreciseRootsCapability;
 // Match the source compiler's per-class member limit for a complete export table.
@@ -475,6 +478,14 @@ std::int32_t pipelang_native_v19_cancellation_requested(const void* token) noexc
 std::int32_t pipelang_native_v19_begin_cleanup(void* frame) noexcept;
 std::int32_t pipelang_native_v19_end_cleanup(void* frame) noexcept;
 void pipelang_native_v19_route_fault(void* frame) noexcept;
+std::int32_t pipelang_native_v19_preserve_error(
+    void* frame, std::int32_t construction, const void* slot) noexcept;
+std::int32_t pipelang_native_v19_owned_capability(
+    void* frame, std::int32_t construction, std::int32_t operation, const void* primarySlot,
+    std::uint64_t identity, const void* token, void* output) noexcept;
+std::int32_t pipelang_native_v19_raise_context(
+    void* frame, std::int32_t construction, const void* slot, const char* name, std::int32_t count,
+    std::int64_t first, std::int64_t second, std::int64_t third, std::int64_t fourth) noexcept;
 std::int32_t pipelang_native_v19_capture_error(void* frame, pipelang::native_app_v19::TextView* output) noexcept;
 std::int32_t pipelang_native_v19_import_process_arguments(void* frame,
     const pipelang::native_app_v19::OwnedShape* shape, const pipelang::native_app_v19::HostedValue* arguments,

@@ -24,6 +24,7 @@ public:
     std::size_t checkpoint() const noexcept;
     void restore(std::size_t checkpoint) noexcept;
     void retire(std::uint64_t handle) noexcept;
+    std::uint64_t shared(const void* site, const OwnedShape& key, const OwnedShape& value);
     std::uint64_t create(const OwnedShape& key, const OwnedShape& value);
     std::uint64_t borrow(const NativeConcurrentDictionaries& parent, std::uint64_t handle);
     std::uint64_t borrow(const HostedValue& dictionary);

@@ -46,8 +46,15 @@ jobs:
           # Keep fallback workflow scratch under the Actions runner temp directory.
           scratch=$(mktemp -d "$RUNNER_TEMP/pipelang-scratch.XXXXXXXX")
           printf 'TMPDIR=%s\n' "$scratch" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends cmake g++ strace
+          # These tools come from Ubuntu. Runner-added third-party feeds can fail independently.
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$sources" ]]; then
+            sources=/etc/apt/sources.list
+          fi
+          test -s "$sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends cmake g++ strace
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
           {

@@ -4,6 +4,56 @@ PipeLangModel 0.1.0 is the C++20 SDK for ordinary typed models and compiled
 views. The default root workflows build, test and package it. Unused historical
 Go/Core/source-v1/v2 implementations have been retired.
 
+## Live view and logic replacement
+
+Design requirement for [PV-07 and PV-08](https://github.com/Dockpipe-Industries/pipelang/issues/59).
+Static binding and inspection do not establish live replacement. Use the
+[language contract](../../../docs/concepts/pipelang-foundation-contracts.md#live-script-replacement)
+for every affected owner, including action logic. A view edit cannot bypass
+a protected model or silently rebuild a protected subtree.
+
+Prepare style, structure, bindings, catalog and action changes together.
+Validate stable control identities, types, event signatures, subscriptions
+and ownership before commit. At a UI safe point between dispatch and layout,
+publish one compatible generation. Retain model identity, unsaved values,
+selection, focus, scroll anchor and pending actions. For a removed control
+use a declared surviving focus target and release its subscriptions once.
+Ignore stale completions. Preserve the last good tree on rejected edits,
+failed binding, cancellation or restart-required decisions. Report the
+affected owner and recovery action. Scoped recreation requires explicit
+support. Keep the editor and reload service optional in shipped builds.
+
+### Installed interaction cases
+
+- Edit a field, focus it and scroll. Change spacing and insert a sibling.
+  Assert the same draft, focus, scroll anchor and one active subscription.
+  Replace compatible action logic. The next click must execute it once.
+- Change a bound type incompatibly, then edit an opted-out action through
+  its parent. Require a restart reason for each and verify the old action
+  remains callable with no disposal or state change.
+- Reject malformed markup and a failed staged binding. Retry a valid edit,
+  complete an earlier request and assert one publication and no stale write.
+  Measure rebuild and publication latency independently.
+
+## Localized text and accessible names
+
+[PipeView story 27](https://github.com/Dockpipe-Industries/pipelang/issues/27)
+tracks this design. Bind visible and accessible text by stable message ID
+and typed arguments. Check argument names and kinds in versioned packaged
+catalogs. Select region, language and configured default in order. Diagnose
+a missing key and retain a visible deterministic fallback. Use locale data
+for plural selection and number and date formatting. Never parse displayed
+text for application decisions. Keep diagnostic strings and ABI stable.
+
+Refresh affected bindings as a snapshot on language or argument changes.
+Prepare catalogs outside rendering. Avoid lookup and formatting on unchanged
+frames. Reject invalid replacements atomically. Test a relocated consumer
+with two languages, regional fallback, missing IDs, singular and plural,
+Unicode, text expansion and right-to-left mixed content. Verify focus,
+layout and screen-reader output separately from headless text assertions.
+
+## Native model projects
+
 The opt-in [native project contract](../../../docs/concepts/pipelang-projects.md)
 discovers conventional source roots and resolves normal module imports without
 authored source/export JSON inventories. `public model Class` declares an existing

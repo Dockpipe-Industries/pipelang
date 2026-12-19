@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryUnsignedOwner.h";
+    opaque ProofParent;
+    acquire CloseChild cuint OpenChild(Ptr<ProofParent> parent, cint mode) succeeds != 0;
+    release cint CloseChild(Ptr<ProofParent> parent, cuint child);
+    cint InspectChild(Ptr<ProofParent> parent, cuint child);
+}
+
+public Class UnsignedOwner {
+    public static cint Run(Ptr<ProofParent> parent, Ptr<ProofParent> other, cint mode) {
+        if (parent == other)
+            return 4;
+        cint outcome = 1;
+        cint closed = 0;
+        using (cuint child = OpenChild(parent, mode)) {
+            if (mode == 2)
+                return 2;
+            outcome = InspectChild(parent, child);
+        } finally {
+            closed = CloseChild(parent, child);
+        }
+        if (closed != 0)
+            return 3;
+        return outcome;
+    }
+}

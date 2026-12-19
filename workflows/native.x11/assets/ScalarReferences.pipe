@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryScalarReferences.h";
+    cint Advance(Ref<cint> current, Ref<cint> previous, cint step);
+}
+
+public Class ScalarReferences {
+    public static cint Run(cint input) {
+        cint current = input;
+        cint previous = 0;
+        cint status = Advance(addressOf(current), addressOf(previous), 3);
+        if (status != 0 || previous != input)
+            return -4;
+        return current;
+    }
+}

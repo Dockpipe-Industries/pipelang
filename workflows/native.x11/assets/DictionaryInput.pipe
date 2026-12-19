@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "stdint.h";
+}
+
+public Class DictionaryInput {
+    public static cint Run(Dictionary<cint, FixedArray<cshort, 3> > rows,
+        Dictionary<cint, cint> aliases,
+        cint key,
+        cint column) {
+        cint selected = key;
+        if (aliases.ContainsKey(key))
+            selected = aliases.At(key);
+        View<cshort> values = rows.At(selected);
+        if (values.Length != 3)
+            return -4;
+        return toInt(values.At(column));
+    }
+}

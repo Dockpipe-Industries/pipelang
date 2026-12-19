@@ -120,6 +120,18 @@ public Class PairProof {
             bytes.At(2) == 255u && bytes.At(3) == 255u;
     }
 
+    public static int AbandonParent() {
+        var opened = Native.Call("pair_start", NativePacket(10, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!opened.IsSuccess || !Trace(12))
+            return 1;
+        var lost = Native.Call("pair_loss", NativePacket(opened.Value.scalar, Command(24u)),
+            4, CancellationToken.None);
+        if (!lost.IsSuccess || lost.Value.scalar != 17 || !Trace(125))
+            return 2;
+        // The provider checks the final parent-only release at shutdown.
+        return 0;
+    }
+
     public static int Run() {
         var empty = ByteBuffer.Empty();
         for (int mode = 1; mode <= 4; mode = mode + 1) {
@@ -275,6 +287,32 @@ public Class PairProof {
         var lossStale = Native.Call("pair_stop", NativePacket(lossStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
         if (!lossStale.IsFailure || !Trace(1254))
             return 51;
+
+        var delayed = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!delayed.IsSuccess || !Trace(12))
+            return 61;
+        var deferPacket = NativePacket(delayed.Value.scalar, Command(24u));
+        var retained = Native.Call("pair_loss", deferPacket, 4, CancellationToken.None);
+        if (!retained.IsSuccess || retained.Value.scalar != 17 || retained.Value.bytes.Length != 0 || !Trace(125))
+            return 62;
+        var invalidRead = Native.Call("pair_frame",
+            NativePacket(delayed.Value.scalar, Command(0u)), 4, CancellationToken.None);
+        if (!invalidRead.IsFailure || !Trace(125))
+            return 63;
+        var repeatedLoss = Native.Call("pair_loss", deferPacket, 4, CancellationToken.None);
+        if (!repeatedLoss.IsFailure || !Trace(125))
+            return 64;
+        var parentPacket = NativePacket(delayed.Value.scalar, Command(1u));
+        var missingCapacity = Native.Call("pair_stop", parentPacket, 3, CancellationToken.None);
+        if (!missingCapacity.IsFailure || !Trace(125))
+            return 65;
+        var released = Native.CallCleanup("pair_stop", parentPacket, 4, CancellationToken.None);
+        if (!released.IsSuccess || released.Value.scalar != 0 || !ParentStatus(released.Value.bytes) || !Trace(1254))
+            return 66;
+        var duplicateClose = Native.CallCleanup("pair_stop", parentPacket, 4, CancellationToken.None);
+        if (!duplicateClose.IsFailure || !Trace(1254))
+            return 67;
+
 
         var wideStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
         if (!wideStart.IsSuccess)

@@ -1,0 +1,50 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.BorrowedOutput;
+
+extern C {
+    include "TemporaryBorrowedOutput.h";
+    opaque BorrowParent;
+    opaque BorrowChild;
+    layout BorrowRequest(8, 4) {
+        cuint count = 0;
+        cint mode = 4;
+    }
+    acquire CloseBorrowParent Ptr<BorrowParent> OpenBorrowParent(cint mode) succeeds != null;
+    release void CloseBorrowParent(Ptr<BorrowParent> parent);
+    cint RequestBorrowChild(Ptr<BorrowParent> parent, ConstRef<BorrowRequest> request,
+        BorrowedOut<Ptr<BorrowChild>> child);
+    enum BorrowStatus;
+    constant BorrowStatus BorrowFailed;
+    BorrowStatus FailedBorrow(Ptr<BorrowParent> parent, ConstRef<BorrowRequest> request,
+        BorrowedOut<Ptr<BorrowChild>> child);
+    cint InspectBorrowChild(Ptr<BorrowChild> child);
+}
+
+public Class Status {
+    public static cint Run(Lease<OpenBorrowParent> lease, cint mode, Out<cint> code) {
+        if (mode == 5) {
+            BorrowedOut<Ptr<BorrowChild>> failedChild = null;
+            BorrowRequest wideRequest = zeroed();
+            wideRequest.mode = mode;
+            wideRequest.count.SetOutputCount(failedChild);
+            BorrowStatus failure = FailedBorrow(lease.Owner, addressOf(wideRequest), failedChild);
+            if (failure != BorrowFailed)
+                return 12;
+            code = InspectBorrowChild(failedChild);
+            return 0;
+        }
+        BorrowedOut<Ptr<BorrowChild>> child = null;
+        BorrowRequest request = zeroed();
+        request.mode = mode;
+        request.count.SetOutputCount(child);
+        if (mode == 4)
+            request.count = toCUInt(2);
+        cint status = RequestBorrowChild(lease.Owner, addressOf(request), child);
+        if (status != 0 && mode != 3) {
+            code = status;
+            return 0;
+        }
+        code = InspectBorrowChild(child);
+        return 0;
+    }
+}

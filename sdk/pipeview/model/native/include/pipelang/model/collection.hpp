@@ -93,7 +93,13 @@ inline constexpr std::size_t addOwnedBytes(std::size_t left, std::size_t right) 
     return boundedOwnedSum(left, right, maximumListBytes);
 }
 
+namespace detail {
+struct NativeTaskPollAccess;
+}
+
 class EvaluationBudget {
+    friend struct detail::NativeTaskPollAccess;
+
 public:
     static EvaluationBudget forInitialization(std::size_t requested) {
         requireInitializationSteps(requested);
@@ -127,11 +133,16 @@ public:
 #endif
 #endif
     void step() {
-        if (cleanupDepth_ == 0 && !cancellationCheck_ && !shared_ && remaining_ != 0) {
+        // Poll before testing exhaustion. Cancellation wins even at zero,
+        // and a callback may move the budget to shared counters.
+        if (cleanupDepth_ == 0 && cancellationCheck_ && cancellationCheck_())
+            throw OperationCancelled("parallel operation cancelled");
+
+        if (cleanupDepth_ == 0 && !shared_ && remaining_ != 0) {
             --remaining_;
             return;
         }
-        slowStep();
+        consumeAfterPoll();
     }
 
     void chargeSteps(std::size_t count) {
@@ -149,9 +160,7 @@ private:
 #elif defined(__GNUC__) || defined(__clang__)
     __attribute__((noinline))
 #endif
-    void slowStep() {
-        if (cleanupDepth_ == 0 && cancellationCheck_ && cancellationCheck_())
-            throw OperationCancelled("parallel operation cancelled");
+    void consumeAfterPoll() {
         if (shared_) {
             auto& remaining = cleanupDepth_ == 0 ? shared_->normal : shared_->cleanup;
             auto observed = remaining.load(std::memory_order_relaxed);

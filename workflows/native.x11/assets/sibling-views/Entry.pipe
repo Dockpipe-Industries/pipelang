@@ -268,6 +268,80 @@ public Class Entry {
         return 0;
     }
 
+    private static Result<NativePacket,NativeError> Stage(int pool, int fence, uint32 mode) {
+        var payload = Ticket(fence);
+        payload.Append(Command(mode));
+        return Native.Call("siblings_stage", NativePacket(pool, payload), 0, CancellationToken.None);
+    }
+
+    private static Result<NativePacket,NativeError> ReadStage(int fence, int pool, uint32 expected) {
+        var payload = Ticket(pool);
+        payload.Append(Command(expected));
+        return Native.Call("siblings_read_command", NativePacket(fence, payload), 0, CancellationToken.None);
+    }
+
+    private static int CheckStaged(int device, int foreignDevice) {
+        int pool = Pool(device);
+        int fence = Fence(device);
+        int foreign = Fence(foreignDevice);
+        if (!Stage(pool, foreign, 0u).IsFailure || !StopFence(foreign))
+            return 51;
+        if (!Stage(pool, fence, 0u).IsSuccess || !ReadStage(fence, pool, 0u).IsSuccess)
+            return 52;
+        if (!Stage(pool, fence, 1u).IsSuccess || !ReadStage(fence, pool, 1u).IsSuccess)
+            return 53;
+        if (!Stage(pool, fence, 3u).IsSuccess)
+            return 54;
+        var missing = ReadStage(fence, pool, 1u);
+        if (!missing.IsFailure || !NativeLeaseOutcome.IsRetired(missing.Error))
+            return 55;
+
+        int replacement = Fence(device);
+        if (!Stage(pool, fence, 0u).IsFailure)
+            return 56;
+        var failed = Stage(pool, replacement, 2u);
+        if (!failed.IsSuccess || failed.Value.scalar != 9)
+            return 57;
+        var unpublished = ReadStage(replacement, pool, 0u);
+        if (!unpublished.IsFailure || !NativeLeaseOutcome.IsRetired(unpublished.Error))
+            return 61;
+        replacement = Fence(device);
+        var stop = Native.CallCleanup("siblings_stage_stop",
+            NativePacket(pool, Command(1u)), 0, CancellationToken.None);
+        if (!stop.IsSuccess)
+            return 58;
+
+        var abandoned = Stage(Pool(device), replacement, 4u);
+        if (!abandoned.IsFailure || !NativeLeaseOutcome.IsRetired(abandoned.Error))
+            return 59;
+        var malformed = Stage(Pool(device), replacement, 5u);
+        if (!malformed.IsFailure || !NativeLeaseOutcome.IsRetired(malformed.Error))
+            return 60;
+        if (!StopFence(replacement))
+            return 65;
+        return 0;
+    }
+
+    private static bool CheckWords(int device) {
+        var empty = Native.Call("siblings_word_start", NativePacket(device, ByteBuffer.Empty()), 0, CancellationToken.None);
+        var bytes = Command(17u);
+        var mismatch = Native.Call("siblings_word_start", NativePacket(device, bytes), 0, CancellationToken.None);
+        bytes.Add(0u);
+        var partial = Native.Call("siblings_word_start", NativePacket(device, bytes), 0, CancellationToken.None);
+        if (!empty.IsFailure || !mismatch.IsFailure || !partial.IsFailure)
+            return false;
+        if (empty.Error.code != 4294967302 || mismatch.Error.code != 4294967302 || partial.Error.code != 4294967302)
+            return false;
+        var valid = Command(17u);
+        valid.Append(Command(2147483648u));
+        var opened = Native.Call("siblings_word_start", NativePacket(device, valid), 0, CancellationToken.None);
+        if (!opened.IsSuccess)
+            return false;
+        var closed = Native.CallCleanup("siblings_word_stop", NativePacket(opened.Value.scalar, Command(1u)),
+            0, CancellationToken.None);
+        return closed.IsSuccess;
+    }
+
     public static int Run() {
         var empty = ByteBuffer.Empty();
         var first = Native.Call("siblings_device_start", NativePacket(0, empty), 0, CancellationToken.None);
@@ -275,6 +349,8 @@ public Class Entry {
         if (!first.IsSuccess || !second.IsSuccess)
             return 1;
         int device = first.Value.scalar;
+        if (!CheckWords(device))
+            return 84;
         int foreignDevice = second.Value.scalar;
         int pool = Pool(device);
         int wait = Semaphore(device);
@@ -364,6 +440,9 @@ public Class Entry {
         if (related != 0)
             return related;
 
+        int staged = CheckStaged(device, foreignDevice);
+        if (staged != 0)
+            return staged;
         var closeFirst = Native.CallCleanup("siblings_device_stop", NativePacket(device, Command(1u)), 0, CancellationToken.None);
         var closeSecond = Native.CallCleanup("siblings_device_stop", NativePacket(foreignDevice, Command(1u)), 0, CancellationToken.None);
         if (!closeFirst.IsSuccess || !closeSecond.IsSuccess || Stats(5) != 2)

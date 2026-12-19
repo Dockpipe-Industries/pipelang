@@ -53,6 +53,25 @@ struct NativeTaskPollAccess {
     {
         scope.setCurrentExecutionPollCheck(requireBinary32Environment);
     }
+
+    static const std::atomic<bool>* singleFlag(const CancellationToken& token) noexcept
+    {
+        if (token.flags_.size() != 1)
+            return nullptr;
+        return token.flags_.front().get();
+    }
+
+    // Only runNative installs this poll. Forks use shared counters and
+    // potentially additional callbacks, and cleanup has a separate reserve.
+    static bool tryInvocationStep(EvaluationBudget& budget, const std::atomic<bool>& flag) noexcept
+    {
+        if (budget.cleanupDepth_ != 0 || budget.shared_ || budget.remaining_ == 0)
+            return false;
+        if (flag.load(std::memory_order_acquire))
+            return false;
+        --budget.remaining_;
+        return true;
+    }
 };
 
 }
@@ -213,6 +232,7 @@ struct RuntimeFrame {
     std::map<const void*, std::exception_ptr> caughtFailures;
     SourceTraceFrame awaitSite;
     EvaluationBudget& budget;
+    const std::atomic<bool>* invocationFlag = nullptr;
     CleanupStack& cleanup;
     InvocationText& textStorage;
     NativeLists& lists;
@@ -920,8 +940,12 @@ model::Coroutine<model::Result<void>> runNative(
         model::detail::NativeTaskPollAccess::requirePortableBinary32(scope);
     const auto publication = currentPublicationGuard();
     auto budget = EvaluationBudget::forInvocation(scope.evaluationStepsPerSegment());
+    const std::atomic<bool>* invocationFlag = nullptr;
     // Source steps check cancellation after protected assignments and leave cleanup independent.
     if ((function.cancellationArguments & synchronousCancellationCapability) != 0) {
+        // The coroutine owns the token until every compiled frame unwinds.
+        // On cancellation use the callback below to preserve stale publication errors.
+        invocationFlag = model::detail::NativeTaskPollAccess::singleFlag(cancellation);
         budget.setCancellationCheck([&] {
             if (!cancellation.is_cancelled())
                 return false;
@@ -994,6 +1018,7 @@ model::Coroutine<model::Result<void>> runNative(
     const InvocationByteRoots byteRoots(frames, packedValues);
     for (;;) {
         auto& active = frames.top();
+        active.runtime.invocationFlag = invocationFlag;
         // Selected graphs use generated precise receiver ownership. Persistent
         // byte fields own stable immutable backing, and receiver borrows retain
         // replaced fields for the invocation; only mutable invocation staging
@@ -2659,6 +2684,10 @@ extern "C" std::int32_t pipelang_native_v19_context_owner_call(
 
 extern "C" std::int32_t pipelang_native_v19_step(void* opaque) noexcept
 {
+    auto& runtime = *static_cast<RuntimeFrame*>(opaque);
+    if (!runtime.failure && runtime.invocationFlag &&
+        pipelang::model::detail::NativeTaskPollAccess::tryInvocationStep(runtime.budget, *runtime.invocationFlag))
+        return 0;
     return invokeOperation(opaque, [](RuntimeFrame& frame) { frame.budget.step(); });
 }
 

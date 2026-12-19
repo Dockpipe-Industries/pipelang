@@ -94,3 +94,16 @@ scalar through a checked const view. Both index endpoints and invalid negative
 and past-end indices are tested in debug and release, preserving output values
 on failure. Row mutation, address aliases, escaping rows, unsigned indices and
 incorrect C array extents are rejected. Existing scalar-array limits remain.
+
+A status lease on a borrowed connection may follow its matching cint release
+with one ordinary call on that same owner in finally. Use this for notifications
+such as XFlush whose return value carries no required diagnostic. The call
+takes only the owner and returns void or cint. Its result is discarded.
+Retirement preserves the release status even on rollback and budget exhaustion.
+The capture fixture checks ordering independently of lexical pointer sampling.
+
+SingleFence tests several empty array arguments in a synchronous C call.
+Each optional scalar or record ConstRef requires its own preceding cint or
+cuint count. Pass 0 or toCUInt(0) immediately before null. Other arguments
+may follow, including a required record. Variable counts and non-null array
+arguments remain outside this form.

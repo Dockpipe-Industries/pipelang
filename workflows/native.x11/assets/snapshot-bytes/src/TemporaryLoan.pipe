@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module SnapshotBytes;
+
+public Record TemporaryLoan {
+    public int ticket;
+    public int length;
+}

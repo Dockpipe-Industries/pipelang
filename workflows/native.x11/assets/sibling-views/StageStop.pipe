@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Command;
+    opaque Fence;
+    opaque Allocator;
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+}
+
+public Class StageStop {
+    public static cint Run(Lease<CreatePool> pool, cint action) {
+        if (action != 1)
+            return 1;
+        endLease(pool);
+        return 0;
+    }
+}

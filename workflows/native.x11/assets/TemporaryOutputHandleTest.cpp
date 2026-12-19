@@ -68,6 +68,14 @@ extern "C" int CountPeers(Stream* stream, unsigned* count, Stream** peers)
     return 0;
 }
 
+extern "C" PeerStatus FailedPeers(Stream* stream, unsigned* count, Stream** peers)
+{
+    assert(open && stream == &session && count && *count == 3 && peers);
+    peers[0] = stream;
+    *count = 1;
+    return PeersFailed;
+}
+
 extern "C" int Inspect(Stream* stream)
 {
     assert(open && stream == &session);
@@ -125,7 +133,7 @@ int main()
     assert(!open);
     testRetainedHandle();
     assert(!open && releases == 5);
-    for (int command = 3; command <= 7; ++command) {
+    for (int command = 3; command <= 8; ++command) {
         StreamOwner owner;
         const auto started = owner.start(start_stream, 0);
         assert(started.token && open);

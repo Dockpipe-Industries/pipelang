@@ -10,12 +10,6 @@
 
 namespace pipelang::native_app_v19 {
 
-namespace {
-
-constexpr auto maximumBytes = 32 * model::maximumByteBufferBytes;
-
-}
-
 NativeBytes::Input::~Input()
 {
     if (!committed_ && view_.block != 0)
@@ -107,14 +101,18 @@ void NativeBytes::restore(std::size_t checkpoint) noexcept
 
 bool NativeBytes::underCollectionPressure() const noexcept
 {
-    return blocks_.size() >= model::maximumListElements / 2 || bytes_ >= maximumBytes / 2;
+    // A larger graph admission quota must not postpone collection of dead
+    // mutable staging buffers while old and candidate immutable graphs coexist.
+    const auto collectionBytes = std::min(model::ByteGraphBudget::defaultMaximumBytes, budget_.maximumBytes());
+    return blocks_.size() >= model::maximumListElements / 2 || bytes_ >= collectionBytes / 2;
 }
 
 bool NativeBytes::needsCollection(std::uint64_t protectedThrough) const noexcept
 {
     // Near a hard limit, roots can disappear without arena growth. Collect at
     // the next safe point so a pending allocation can still use that space.
-    const bool nearLimit = blocks_.size() >= model::maximumListElements * 7 / 8 || bytes_ >= maximumBytes * 7 / 8;
+    const auto collectionBytes = std::min(model::ByteGraphBudget::defaultMaximumBytes, budget_.maximumBytes());
+    const bool nearLimit = blocks_.size() >= model::maximumListElements * 7 / 8 || bytes_ >= collectionBytes * 7 / 8;
     return nearLimit ||
         (underCollectionPressure() && (collectionRequested_ || protectedThrough < lastCollectionProtection_));
 }
@@ -181,22 +179,30 @@ ByteView NativeBytes::add(ByteView receiver, std::uint32_t value, std::size_t pr
 
 void NativeBytes::admit(std::size_t bytes) const
 {
-    if (bytes > maximumBytes - bytes_)
+    if (bytes > budget_.maximumBytes() - bytes_)
         throw model::EvaluationLimitFailure("native invocation byte buffer storage limit exceeded");
 }
 
-void NativeBytes::reserve(Block& block, std::size_t size)
+void NativeBytes::reserve(Allocation& allocation, std::size_t size)
 {
+    auto& block = allocation.bytes;
+    if (budget_.selected())
+        allocation.charges.reserve(allocation.charges.size() + 2);
     if (size <= block.capacity())
         return;
     const auto growth = std::min(model::maximumByteBufferBytes, block.capacity() * 2);
     const auto capacity = std::max(size, growth);
     admit(capacity - block.capacity());
+    auto charge = budget_.retain(capacity - block.capacity());
     Block replacement;
     replacement.reserve(capacity);
     const auto added = replacement.capacity() - block.capacity();
     admit(added);
     replacement.insert(replacement.end(), block.begin(), block.end());
+    if (added > capacity - block.capacity())
+        allocation.charges.push_back(budget_.retain(added - (capacity - block.capacity())));
+    if (charge)
+        allocation.charges.push_back(std::move(charge));
     block.swap(replacement);
     bytes_ += added;
     collectionRequested_ = true;
@@ -218,7 +224,7 @@ ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> su
         // Older views keep their lengths. A self-append recomputes the
         // source address after growing storage, then copies from the prefix.
         auto& block = allocation->second.bytes;
-        reserve(block, size);
+        reserve(allocation->second, size);
         if (alias.block == receiver.block)
             suffix = std::span<const std::uint8_t>(block).subspan(alias.offset, alias.size);
         const auto start = block.size();
@@ -238,6 +244,7 @@ NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
     if (blocks_.size() >= model::maximumListElements)
         throw model::EvaluationLimitFailure("native invocation byte buffer block limit exceeded");
     admit(size);
+    auto charge = budget_.retain(size);
     Block block;
     block.reserve(size);
     const auto capacity = block.capacity();
@@ -245,7 +252,12 @@ NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
     if (lastBlock_ == std::numeric_limits<std::uint64_t>::max())
         throw model::EvaluationLimitFailure("native byte buffer identities exhausted");
     const auto identity = lastBlock_ == 0 ? firstBlock : lastBlock_ + 1;
-    auto inserted = blocks_.emplace(identity, Allocation{std::move(block)});
+    std::vector<std::shared_ptr<const void>> charges;
+    if (charge)
+        charges.push_back(std::move(charge));
+    if (capacity > size)
+        charges.push_back(budget_.retain(capacity - size));
+    auto inserted = blocks_.emplace(identity, Allocation{std::move(block), false, std::move(charges)});
     lastBlock_ = identity;
     bytes_ += capacity;
     collectionRequested_ = true;

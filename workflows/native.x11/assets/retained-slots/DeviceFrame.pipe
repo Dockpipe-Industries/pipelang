@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.RetainedSlots;
+extern C {
+    include "TemporaryRetainedSlots.h";
+    opaque Device;
+    acquire CloseDevice cint OpenDevice(cint mode, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    cint InspectDevice(Ptr<Device> device);
+}
+public Class DeviceFrame {
+    public static cint Run(Lease<OpenDevice> lease, cint action) {
+        if (action == 1) {
+            endLease(lease);
+            return 0;
+        }
+        cint value = InspectDevice(lease.Owner);
+        return value;
+    }
+}

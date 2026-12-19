@@ -1,0 +1,58 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Fence;
+    opaque Allocator;
+    layout FenceReading(4, 4) {
+        cint status = 0;
+    }
+    layout NumericReading(32, 4) {
+        float32 float32[4] = 0;
+        cuint uint32 = 16;
+        FenceReading samples[3] = 20;
+    }
+    acquire DestroyFence cint CreateFence(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+    cint WaitFences(Ptr<Device> device, cuint count, ConstRef<Ptr<Fence>> fences, cuint all, culong timeout);
+    cint ResetFences(Ptr<Device> device, cuint count, ConstRef<Ptr<Fence>> fences);
+    void CheckOffset(Ptr<Device> device, cuint count, ConstRef<Ptr<Fence>> fences, ConstRef<culong> offsets);
+    void CheckOffsets(Ptr<Device> device, cuint count, ConstRef<cuint>? offsets);
+    void CheckInputs(Ptr<Device> device, cint readings, ConstRef<FenceReading>? samples,
+        cuint offsets, ConstRef<cuint>? positions, ConstRef<FenceReading> result);
+    void CheckNumeric(Ptr<Device> device, ConstRef<NumericReading> reading);
+}
+public Class SingleFence {
+    /// Exercise counted fence arguments, scalar offsets and numeric array bounds.
+    public static cint Run(Lease<CreateFence> fence, cint mode) {
+        NumericReading reading = zeroed();
+        FenceReading result = zeroed();
+        if (mode == 3)
+            reading.samples.Set(3, result);
+        if (mode == 4)
+            reading.samples.Set(-1, result);
+        cuint count = toCUInt(1);
+        if (mode == 2)
+            count = toCUInt(2);
+        culong offset = toCULong(toCUInt(0));
+        CheckOffset(fence.Owner, count, handleRef(fence.Child, count), scalarRef(offset, count));
+        offset = toCULong(toCUInt(317));
+        CheckOffset(fence.Owner, count, handleRef(fence.Child, count), scalarRef(offset, count));
+        cint status = WaitFences(fence.Owner, count, handleRef(fence.Child, count), toCUInt(1), toCULong(toCUInt(mode)));
+        cint reset = ResetFences(fence.Owner, count, handleRef(fence.Child, count));
+        CheckOffsets(fence.Owner, toCUInt(0), null);
+        result.status = 37;
+        CheckInputs(fence.Owner, 0, null, toCUInt(0), null, addressOf(result));
+        reading.float32.Set(0, toFloat32(0.25));
+        reading.float32.Set(3, toFloat32(1.0));
+        reading.uint32 = toCUInt(17);
+        reading.samples.Set(1, result);
+        result.status = 41;
+        reading.samples.Set(mode, result);
+        CheckNumeric(fence.Owner, addressOf(reading));
+        if (status == 0)
+            return reset;
+        return status;
+    }
+}

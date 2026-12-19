@@ -1,0 +1,35 @@
+{
+    "protocol": "pipelang.cpp-session.v1",
+    "header": "TemporaryMeter.h",
+    "namespace": "instrument",
+    "class": "Meter",
+    "state": "State",
+    "member": "state_",
+    "modelHeader": "Model.hpp",
+    "modelNamespace": "generated_meter",
+    "interface": "Instruments.Reader",
+    "callback": "Reader",
+    "config": "Calibration",
+    "getter": "offset",
+    "result": "Reading",
+    "wrongThread": "foreign owner",
+    "reentrant": "already reading",
+    "nullCallback": "missing reader",
+    "methods": [
+        {
+            "name": "measure",
+            "source": "Measure",
+            "borrow": true
+        },
+        {
+            "name": "first",
+            "source": "First",
+            "sequence": "Samples",
+            "getter": "values"
+        }
+    ],
+    "facade": {
+        "header": "TemporaryMeterFacade.h",
+        "class": "MeterFacade"
+    }
+}

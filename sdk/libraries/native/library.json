@@ -9,6 +9,10 @@
       "sha256": "9a9273fa668912577fc5f9b123170c334d451e340e803c99afc655f4e84789fc"
     },
     {
+      "path": "NativeLeaseOutcome.pipe",
+      "sha256": "64c62331435cadf27567fd2afc435e756e4027862168fd348b68e802c21a00f1"
+    },
+    {
       "path": "NativePacket.pipe",
       "sha256": "21de3a3712da30634d6bd22e3e7bda5757377ed2452d774b2038d9544ba9ce36"
     }

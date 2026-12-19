@@ -1,0 +1,66 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+
+public Class SharedRegistry {
+    private Lock gate = Lock.Shared();
+    private ConcurrentDictionary<int,int> values = ConcurrentDictionary<int,int>.Shared();
+    private ConcurrentDictionary<int,int> separate = ConcurrentDictionary<int,int>.Shared();
+    private ConcurrentDictionary<int,int> local = ConcurrentDictionary<int,int>.Empty();
+
+    public SharedRegistry() {}
+
+    public SharedRegistry(int initial) {
+        lock (gate) {
+            values.Set(1, initial);
+            local.Set(1, initial);
+        }
+    }
+
+    private bool Check(SharedRegistry second) {
+        if (local.Count != 0 || second.local.Count != 1 || values.At(1) != 7 || separate.Count != 0)
+            return false;
+        separate.Set(1, 23);
+        if (second.separate.At(1) != 23 || second.values.At(1) != 7)
+            return false;
+
+        // Workers borrow handles from two independently constructed receivers.
+        Lock firstGate = gate;
+        Lock secondGate = second.gate;
+        var firstTable = values;
+        var secondTable = second.values;
+        List<int> items = List<int>.Empty();
+        for (int index = 0; index < 32; index = index + 1)
+            items.Add(index);
+        parallel foreach (int item in items) {
+            if (item < 16) {
+                lock (firstGate) {
+                    var next = WorkerPolicy.Advance(firstTable.At(1));
+                    if (!next.IsSuccess)
+                        throw Error("Worker lost a successful result");
+                    firstTable.Set(1, next.Value);
+                }
+            } else {
+                lock (secondGate) {
+                    var rejected = WorkerPolicy.Advance(-1);
+                    if (!rejected.IsFailure || rejected.Error != "negative count")
+                        throw Error("Worker lost an error");
+                    secondTable.Set(1, WorkerPolicy.Advance(secondTable.At(1)).Value);
+                }
+            }
+        }
+        return values.At(1) == 39 && separate.At(1) == 23;
+    }
+
+    public static int Run() {
+        if (WorkerPolicy.Advance(0).Value != 1)
+            return 3;
+        var first = new SharedRegistry();
+        var second = new SharedRegistry(7);
+        if (!first.Check(second))
+            return 1;
+        var third = new SharedRegistry();
+        if (third.values.At(1) != 39 || third.local.Count != 0)
+            return 2;
+        return 0;
+    }
+}

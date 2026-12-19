@@ -253,6 +253,13 @@ public Class App {
         oracle.source("tests/native-models/ByteBufferHost.pipe") + "\n" +
         oracle.source("tests/native-models/ByteBuffers.pipe");
     oracle.admitted("ByteBuffers", sourceRequest(byteBufferSource, "byte_buffers"));
+    oracle.refused("byte-buffer-float-array-element", sourceRequest(
+        "public Class App { public pure ByteBuffer Run(Array<float> values) => ByteBuffer.FromFloat32Array(values); }",
+        "buffer_float_array_element"), false, "expected Array<float32>");
+    oracle.refused("byte-buffer-float-array-list", sourceRequest(
+        "public Class App { public pure ByteBuffer Run(List<float32> values) => ByteBuffer.FromFloat32Array(values); }",
+        "buffer_float_array_list"), false, "expected Array<float32>");
+
     oracle.admitted("ResultInterface", sourceRequest(
         oracle.source("tests/native-models/ResultInterface.pipe"), "result_interface"));
     auto interfaceProject = replace(oracle.source("tests/native-models/ResultInterface.pipe"),

@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryStream.h";
+    cint StreamReleases();
+}
+
+public Class StreamReleases {
+    public static cint Run() {
+        cint count = StreamReleases();
+        return count;
+    }
+}

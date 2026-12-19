@@ -40,6 +40,26 @@ struct HostedValue::ExportedObjectNode : Node {
     std::shared_ptr<const ExportedReceiverReference> reference;
 };
 
+struct HostedValue::CallbackNode : Node {
+    explicit CallbackNode(model::CancellationCallback value) : callback(std::move(value))
+    {
+        kind = Kind::CancellationCallback;
+        type = "CancellationCallback";
+    }
+
+    model::CancellationCallback callback;
+};
+
+struct HostedValue::ExceptionNode : Node {
+    explicit ExceptionNode(model::CapturedException value) : exception(std::move(value))
+    {
+        kind = Kind::CapturedException;
+        type = "CapturedException";
+    }
+
+    model::CapturedException exception;
+};
+
 struct HostedValue::SemaphoreNode : Node {
     explicit SemaphoreNode(model::SemaphoreSlim value) : semaphore(std::move(value))
     {
@@ -114,6 +134,35 @@ struct HostedValue::AtomicNode : Node {
 };
 
 HostedValue::HostedValue(std::shared_ptr<const Node> node) : node_(std::move(node)) {}
+
+HostedValue HostedValue::fromCallback(model::CancellationCallback callback)
+{
+    if (!callback.identity())
+        throw model::ExecutionFailure("owned cancellation callback is empty");
+    return HostedValue(std::make_shared<CallbackNode>(std::move(callback)));
+}
+
+HostedValue HostedValue::fromException(model::CapturedException exception)
+{
+    if (!exception.primary())
+        throw model::ExecutionFailure("captured exception value is empty");
+    return HostedValue(std::make_shared<ExceptionNode>(std::move(exception)));
+}
+
+const model::CancellationCallback& HostedValue::callback() const
+{
+    return static_cast<const CallbackNode&>(require(Kind::CancellationCallback)).callback;
+}
+
+const model::CapturedException& HostedValue::capturedException() const
+{
+    return static_cast<const ExceptionNode&>(require(Kind::CapturedException)).exception;
+}
+
+std::exception_ptr HostedValue::exception() const
+{
+    return capturedException().primary();
+}
 
 HostedValue HostedValue::fromSemaphore(model::SemaphoreSlim semaphore)
 {
@@ -403,6 +452,12 @@ std::string_view HostedValue::text() const
 std::int64_t HostedValue::ordinal() const { return require(Kind::Enum).number; }
 std::string_view HostedValue::enumerator() const { return require(Kind::Enum).text; }
 
+bool HostedValue::hasField(std::string_view name) const
+{
+    const auto& record = require(Kind::Record);
+    return std::find(record.names.begin(), record.names.end(), name) != record.names.end();
+}
+
 HostedValue HostedValue::field(std::string_view name) const
 {
     const auto& record = require(Kind::Record);
@@ -475,20 +530,44 @@ HostedValue HostedValue::error() const { return requireResult().children.front()
 
 TextView HostedInput::retainText(std::string_view source)
 {
-    constexpr auto maximumBytes = 32 * model::maximumListBytes;
+    const auto maximumBytes = budget_.maximumBytes();
     if (source.size() > maximumBytes - textBytes_)
         throw model::ExecutionFailure("native hosted input exceeds the text storage limit");
     model::validateText(source);
     if (source.empty())
         return {};
+    if (budget_.selected()) {
+        auto owned = SharedByteStorage::retain(source, budget_);
+        textBytes_ += source.size();
+        sharedBytes_.push_back(owned);
+        return {owned->data(), owned->size()};
+    }
     const auto& owned = text_.emplace_back(source);
     textBytes_ += owned.size();
     return {owned.data(), owned.size()};
 }
 
-ByteView HostedInput::retainBytes(std::span<const std::uint8_t> source, const void* reusableSlot)
+ByteView HostedInput::retainBytes(std::span<const std::uint8_t> source, const void* reusableSlot,
+    SharedByteStorage::Value owner)
 {
-    constexpr auto maximumBytes = 32 * model::maximumListBytes;
+    const auto maximumBytes = budget_.maximumBytes();
+    if (budget_.selected()) {
+        auto owned = SharedByteStorage::retain(NativeBytes::asText(source), budget_, std::move(owner));
+        if (reusableSlot) {
+            auto found = reusableSharedBytes_.find(reusableSlot);
+            const auto previous = found == reusableSharedBytes_.end() || !found->second ? 0 : found->second->size();
+            if (source.size() > maximumBytes - (textBytes_ - previous))
+                throw model::ExecutionFailure("native hosted input exceeds the byte storage limit");
+            textBytes_ = textBytes_ - previous + source.size();
+            reusableSharedBytes_[reusableSlot] = owned;
+        } else {
+            if (source.size() > maximumBytes - textBytes_)
+                throw model::ExecutionFailure("native hosted input exceeds the byte storage limit");
+            textBytes_ += source.size();
+            sharedBytes_.push_back(owned);
+        }
+        return owned ? NativeBytes::borrowed(*owned) : ByteView{};
+    }
     if (reusableSlot) {
         const auto found = reusableBytes_.find(reusableSlot);
         if (found != reusableBytes_.end()) {
@@ -566,7 +645,11 @@ void HostedInput::pack(const OwnedShape& shape, const HostedValue& value, std::u
         output[0] = std::bit_cast<std::uint32_t>(value.float32());
         return;
     case OwnedKind::ByteBuffer: {
-        const auto view = retainBytes(value.bytes(), reusableByteSlot);
+        const auto bytes = value.bytes();
+        SharedByteStorage::Value owner;
+        if (budget_.selected())
+            owner = SharedByteStorage::Value(value.node_, &value.node_->text);
+        const auto view = retainBytes(bytes, reusableByteSlot, std::move(owner));
         std::memcpy(output, &view, sizeof(view));
         return;
     }
@@ -601,6 +684,14 @@ void HostedInput::pack(const OwnedShape& shape, const HostedValue& value, std::u
             pack(element, items[index], output + index * element.words, lists, depth + 1);
         if (lists)
             lists->validateFixedArray(shape, output);
+        return;
+    }
+    case OwnedKind::CancellationCallback:
+    case OwnedKind::CapturedException: {
+        if (!lists)
+            throw model::ExecutionFailure("owned capability input requires invocation storage");
+        value.require(shape.kind == OwnedKind::CancellationCallback ? Kind::CancellationCallback : Kind::CapturedException);
+        *output = lists->retainCapability(value);
         return;
     }
     case OwnedKind::Text:
@@ -779,6 +870,52 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::uint64_t*
     return copy(shape, reinterpret_cast<const std::byte*>(payload), 0);
 }
 
+namespace {
+// These leaves require no pinned references and have the same projected
+// byte charge for every value. Enum names and variable-length fields do not.
+bool constantScalarCharge(OwnedKind kind)
+{
+    return kind == OwnedKind::Integer || kind == OwnedKind::UInt32 ||
+        kind == OwnedKind::Boolean || kind == OwnedKind::Float || kind == OwnedKind::Float32;
+}
+
+bool constantElementCharge(const OwnedShape& element)
+{
+    if (element.kind != OwnedKind::Record)
+        return constantScalarCharge(element.kind);
+    for (const auto& field : std::span(element.fields, element.fieldCount)) {
+        if (!constantScalarCharge(field.shape->kind))
+            return false;
+    }
+    return true;
+}
+}
+
+HostedValue HostedProjection::copyArrayUpdate(const OwnedShape& shape, const std::uint64_t* payload,
+                                               ArrayView before, const HostedValue& previous,
+                                               std::size_t previousBytes)
+{
+    const auto after = read<ArrayView>(reinterpret_cast<const std::byte*>(payload));
+    const auto changed = lists_.singleArrayWrite(before, after);
+    const auto& element = *shape.fields[0].shape;
+    if (!changed || !constantElementCharge(element))
+        return copy(shape, payload);
+
+    const auto& original = previous.require(HostedValue::Kind::List);
+    if (original.children.size() != after.count)
+        return copy(shape, payload);
+
+    // Validate the new value at the same depth as ordinary array projection.
+    // The logical budget includes every shared child, even across snapshots.
+    const auto item = lists_.arrayElement(after, element, static_cast<std::int64_t>(*changed));
+    HostedProjection replacement(lists_, domain_);
+    auto child = replacement.copy(element, item.data(), 1);
+    charge(previousBytes);
+    auto updated = std::make_shared<HostedValue::Node>(original);
+    updated->children[*changed] = std::move(child);
+    return HostedValue(std::move(updated));
+}
+
 void HostedProjection::charge(std::size_t bytes)
 {
     constexpr auto budget = 32 * model::maximumListBytes;
@@ -880,6 +1017,15 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::byte* pay
         node->number = std::bit_cast<std::int64_t>(word);
         break;
     }
+    case OwnedKind::CancellationCallback:
+    case OwnedKind::CapturedException: {
+        const auto identity = read<std::uint64_t>(payload);
+        const auto value = lists_.capability(identity);
+        value.require(shape.kind == OwnedKind::CancellationCallback ? Kind::CancellationCallback : Kind::CapturedException);
+        charge(shape.kind == OwnedKind::CancellationCallback ? sizeof(model::CancellationCallback) :
+            sizeof(model::CapturedException));
+        return value;
+    }
     case OwnedKind::Text:
     case OwnedKind::Error: {
         node->kind = shape.kind == OwnedKind::Text ? Kind::Text : Kind::Error;
@@ -933,9 +1079,14 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::byte* pay
         node->number = static_cast<std::int64_t>(outcome);
         const bool hasPayload = outcome == model::Outcome::Success && shape.fieldCount == 3;
         reserve(hasPayload ? 2 : 1);
-        field(1);
-        if (hasPayload)
-            field(2);
+        if (outcome == model::Outcome::Success) {
+            // Match fromResult without reading the inactive error storage.
+            node->children.emplace_back();
+            if (hasPayload)
+                field(2);
+        } else {
+            field(1);
+        }
         break;
     }
     case OwnedKind::ResultInterface: {

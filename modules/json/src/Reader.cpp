@@ -12,17 +12,21 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
-#include <deque>
+#include <iterator>
 #include <limits>
-#include <map>
+#include <memory>
 #include <memory_resource>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace pipelang::json {
 namespace {
 constexpr std::int64_t maximumInputBytes = 4 * 1024 * 1024;
-constexpr std::int64_t maximumNodes = 2097152;
+constexpr std::int64_t defaultNodeCeiling = 2097152;
+constexpr std::int64_t maximumNodes = 16 * 1024 * 1024;
+constexpr std::int64_t maximumLargeInputBytes = 256 * 1024 * 1024;
 constexpr std::int64_t maximumDepth = 64;
 constexpr std::int64_t maximumRetainedBytes = 512 * 1024 * 1024;
 std::atomic<std::int64_t> nextDocument{1};
@@ -37,27 +41,6 @@ void checkLimit(std::int64_t value, std::int64_t maximum) {
     if (value <= 0 || value > maximum)
         refuse("json.limits");
 }
-
-struct TextLess {
-    using is_transparent = void;
-    bool operator()(std::string_view left, std::string_view right) const {
-        return left < right;
-    }
-};
-
-struct Node {
-    Kind kind;
-    std::pmr::string text;
-    std::pmr::string name;
-    std::pmr::vector<std::int64_t> children;
-    std::pmr::map<std::pmr::string, std::int64_t, TextLess> members;
-    bool boolean = false;
-    bool named = false;
-    std::uint8_t containerDepth = 0;
-
-    Node(Kind inputKind, std::pmr::memory_resource* memory)
-        : kind(inputKind), text(memory), name(memory), children(memory), members(memory) {}
-};
 
 // This ledger is shared by all Reader instances in the linked SDK runtime.
 // Credit is returned only after the corresponding storage has been released.
@@ -249,15 +232,150 @@ private:
     }
 };
 
+// All offsets refer to the document's fixed arena. Scalars store their
+// decoded text once. Containers store immediate children in input order
+// and objects also carry a sorted index for lookup and rendering.
+struct Node {
+    std::uint32_t offset = 0;
+    std::uint32_t length = 0;
+    std::uint32_t nameOffset = 0;
+    std::uint8_t kindCode;
+    bool boolean = false;
+    bool named = false;
+    std::uint8_t containerDepth = 0;
+
+    explicit Node(Kind inputKind) : kindCode(static_cast<std::uint8_t>(inputKind)) {}
+
+    Kind kind() const {
+        return static_cast<Kind>(kindCode);
+    }
+};
+
+struct NodeView {
+    Kind kind;
+    bool boolean;
+    bool named;
+    std::uint8_t containerDepth;
+    std::string_view name;
+    std::string_view text;
+    std::span<const std::uint32_t> children;
+    std::span<const std::uint32_t> members;
+};
+
 struct Tree {
     std::unique_ptr<std::byte[]> storage;
     std::pmr::monotonic_buffer_resource memory;
-    std::pmr::deque<Node> nodes;
 
-    // Objects allocated from the arena initialize their own storage.
+    // A library deque can request an entire 4 KiB block plus its index for
+    // the first node. Keep the index and fixed-size pages in the same arena.
+    // Growing the index must never invalidate a node referenced by the parser.
+    static constexpr std::size_t nodesPerPage = 32;
+    static_assert(std::is_trivially_destructible_v<Node>);
+    std::pmr::vector<Node*> pages;
+    std::size_t nodeCount = 0;
+
     explicit Tree(std::size_t retainedBytes)
         : storage(std::make_unique_for_overwrite<std::byte[]>(retainedBytes)),
-          memory(storage.get(), retainedBytes, std::pmr::null_memory_resource()), nodes(&memory) {}
+          memory(storage.get(), retainedBytes, std::pmr::null_memory_resource()), pages(&memory) {}
+
+    Node& appendNode(Kind kind) {
+        const auto slot = nodeCount % nodesPerPage;
+        if (slot == 0) {
+            std::pmr::polymorphic_allocator<Node> allocator(&memory);
+            pages.push_back(allocator.allocate(nodesPerPage));
+        }
+        auto* node = std::construct_at(pages.back() + slot, kind);
+        ++nodeCount;
+        return *node;
+    }
+
+    Node& nodeAt(std::size_t index) {
+        return pages[index / nodesPerPage][index % nodesPerPage];
+    }
+
+    const Node& nodeAt(std::size_t index) const {
+        return pages[index / nodesPerPage][index % nodesPerPage];
+    }
+
+    std::uint32_t store(std::string_view text, bool prefixLength) {
+        const auto prefix = prefixLength ? sizeof(std::uint32_t) : 0;
+        if (text.empty() && !prefixLength)
+            return 0;
+
+        auto* bytes = static_cast<std::byte*>(memory.allocate(prefix + text.size(), 1));
+        if (prefixLength) {
+            const auto length = static_cast<std::uint32_t>(text.size());
+            std::memcpy(bytes, &length, sizeof(length));
+        }
+        if (!text.empty())
+            std::memcpy(bytes + prefix, text.data(), text.size());
+        return static_cast<std::uint32_t>(bytes - storage.get());
+    }
+
+    std::string_view name(std::size_t index) const {
+        const auto& node = nodeAt(index);
+        if (!node.named)
+            return {};
+
+        const auto* bytes = storage.get() + node.nameOffset;
+        std::uint32_t length;
+        std::memcpy(&length, bytes, sizeof(length));
+        return {reinterpret_cast<const char*>(bytes + sizeof(length)), length};
+    }
+
+    NodeView operator[](std::size_t index) const {
+        const auto& node = nodeAt(index);
+        NodeView view{node.kind(), node.boolean, node.named, node.containerDepth, name(index), {}, {}, {}};
+        if (node.containerDepth != 0) {
+            const auto* table = reinterpret_cast<const std::uint32_t*>(storage.get() + node.offset);
+            view.children = {table + 1, node.length};
+            if (node.kind() == Kind::Object)
+                view.members = {table + 1 + node.length, node.length};
+        } else if (node.length != 0) {
+            view.text = {reinterpret_cast<const char*>(storage.get() + node.offset), node.length};
+        }
+        return view;
+    }
+
+    // Nodes arrive in preorder. A completed container's first word
+    // skips its whole subtree when indexing the enclosing container.
+    void finish(std::size_t index, const std::function<bool()>& cancelled) {
+        auto& node = nodeAt(index);
+        const auto count = node.length;
+        const auto words = 1 + count * (node.kind() == Kind::Object ? 2 : 1);
+        auto* table = std::pmr::polymorphic_allocator<std::uint32_t>(&memory).allocate(words);
+        node.offset = static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(table) - storage.get());
+        table[0] = static_cast<std::uint32_t>(nodeCount);
+        auto next = static_cast<std::uint32_t>(index + 1);
+        for (std::uint32_t child = 0; child < count; ++child) {
+            if (child != 0 && child % 4096 == 0 && cancelled && cancelled())
+                refuse("json.cancelled");
+            table[child + 1] = next;
+            const auto& value = nodeAt(next);
+            if (value.containerDepth == 0)
+                ++next;
+            else
+                next = *reinterpret_cast<const std::uint32_t*>(storage.get() + value.offset);
+        }
+
+        if (node.kind() != Kind::Object)
+            return;
+
+        auto* sorted = table + 1 + count;
+        std::copy_n(table + 1, count, sorted);
+        std::size_t comparisons = 0;
+        std::sort(sorted, sorted + count, [&](auto left, auto right) {
+            if (++comparisons % 4096 == 0 && cancelled && cancelled())
+                refuse("json.cancelled");
+            return name(left) < name(right);
+        });
+        for (std::uint32_t member = 1; member < count; ++member) {
+            if (member % 4096 == 0 && cancelled && cancelled())
+                refuse("json.cancelled");
+            if (name(sorted[member - 1]) == name(sorted[member]))
+                refuse("json.duplicate_key");
+        }
+    }
 };
 
 struct Document {
@@ -297,6 +415,59 @@ struct Document {
     }
 };
 
+// The SAX lexer retains intervening whitespace in its diagnostic token.
+// Present one separator per run so padding cannot grow that buffer with the
+// input. Captured wire bytes, quoted content and token boundaries stay intact.
+class JsonInputIterator {
+public:
+    using value_type = std::uint8_t;
+    using reference = const value_type&;
+    using pointer = const value_type*;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::input_iterator_tag;
+
+    explicit JsonInputIterator(std::span<const value_type> bytes = {}) : remaining_(bytes) {}
+
+    reference operator*() const { return remaining_.front(); }
+
+    JsonInputIterator& operator++() {
+        const auto byte = remaining_.front();
+        remaining_ = remaining_.subspan(1);
+        if (escaped_) {
+            escaped_ = false;
+        } else if (quoted_ && byte == '\\') {
+            escaped_ = true;
+        } else if (byte == '"') {
+            quoted_ = !quoted_;
+        } else if (!quoted_ && whitespace(byte)) {
+            while (!remaining_.empty() && whitespace(remaining_.front()))
+                remaining_ = remaining_.subspan(1);
+        }
+        return *this;
+    }
+
+    JsonInputIterator operator++(int) {
+        const auto previous = *this;
+        ++*this;
+        return previous;
+    }
+
+    bool operator==(const JsonInputIterator& other) const {
+        if (remaining_.empty() && other.remaining_.empty())
+            return true;
+        return remaining_.data() == other.remaining_.data() && remaining_.size() == other.remaining_.size();
+    }
+
+private:
+    static bool whitespace(value_type byte) {
+        return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+    }
+
+    std::span<const value_type> remaining_;
+    bool quoted_ = false;
+    bool escaped_ = false;
+};
+
 class Builder final : public nlohmann::json_sax<nlohmann::json> {
 public:
     Builder(Document& document, const std::function<bool()>& cancelled)
@@ -331,7 +502,7 @@ public:
     }
     bool string(string_t& value) override {
         document_.charge(value.size());
-        add(Kind::String).text.assign(value);
+        scalar(Kind::String, value);
         return true;
     }
     bool binary(binary_t&) override {
@@ -354,12 +525,7 @@ public:
         if (value.size() > static_cast<std::size_t>(document_.limits.nameBytes))
             refuse("json.name_limit");
         document_.charge(value.size());
-        auto& object = document_.tree->nodes[stack_[depth_ - 1]];
-        if (object.members.find(value) != object.members.end())
-            refuse("json.duplicate_key");
-        // Insert before the value: escaped-equivalent names compare decoded UTF8.
-        object.members.emplace(std::pmr::string(value, &document_.tree->memory), -1);
-        pendingName_.assign(value);
+        pendingName_ = document_.tree->store(value, true);
         return true;
     }
     bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override {
@@ -371,7 +537,7 @@ private:
     const std::function<bool()>& cancelled_;
     std::array<std::size_t, maximumDepth> stack_{};
     std::size_t depth_ = 0;
-    std::string pendingName_;
+    std::uint32_t pendingName_ = 0;
 
     void checkpoint() const {
         if (cancelled_ && cancelled_())
@@ -380,19 +546,15 @@ private:
 
     Node& add(Kind kind) {
         checkpoint();
-        if (document_.tree->nodes.size() >= static_cast<std::size_t>(document_.limits.nodes))
+        if (document_.tree->nodeCount >= static_cast<std::size_t>(document_.limits.nodes))
             refuse("json.node_limit");
-        const auto index = static_cast<std::int64_t>(document_.tree->nodes.size());
-        document_.tree->nodes.emplace_back(kind, &document_.tree->memory);
-        auto& node = document_.tree->nodes.back();
+        auto& node = document_.tree->appendNode(kind);
         if (depth_ > 0) {
-            auto& parent = document_.tree->nodes[stack_[depth_ - 1]];
-            parent.children.push_back(index);
-            if (parent.kind == Kind::Object) {
+            auto& parent = document_.tree->nodeAt(stack_[depth_ - 1]);
+            ++parent.length;
+            if (parent.kind() == Kind::Object) {
                 node.named = true;
-                node.name.assign(pendingName_);
-                parent.members.find(pendingName_)->second = index;
-                pendingName_.clear();
+                node.nameOffset = pendingName_;
             }
         }
         return node;
@@ -400,23 +562,30 @@ private:
 
     void number(const std::string& text) {
         document_.charge(text.size());
-        add(Kind::Number).text.assign(text);
+        scalar(Kind::Number, text);
+    }
+
+    void scalar(Kind kind, std::string_view text) {
+        auto& node = add(kind);
+        node.offset = document_.tree->store(text, false);
+        node.length = static_cast<std::uint32_t>(text.size());
     }
 
     bool start(Kind kind) {
         if (depth_ >= static_cast<std::size_t>(document_.limits.depth))
             refuse("json.depth_limit");
         add(kind).containerDepth = 1;
-        stack_[depth_++] = document_.tree->nodes.size() - 1;
+        stack_[depth_++] = document_.tree->nodeCount - 1;
         return true;
     }
 
     bool end() {
         checkpoint();
         --depth_;
+        document_.tree->finish(stack_[depth_], cancelled_);
         if (depth_ != 0) {
-            const auto& child = document_.tree->nodes[stack_[depth_]];
-            auto& parent = document_.tree->nodes[stack_[depth_ - 1]];
+            const auto& child = document_.tree->nodeAt(stack_[depth_]);
+            auto& parent = document_.tree->nodeAt(stack_[depth_ - 1]);
             const auto childDepth = static_cast<std::uint8_t>(child.containerDepth + 1);
             parent.containerDepth = std::max(parent.containerDepth, childDepth);
         }
@@ -461,14 +630,14 @@ struct Reader::State {
         refuse("json.document");
     }
 
-    const Node& node(NodeHandle handle) const {
+    NodeView node(NodeHandle handle) const {
         const auto& document = get(handle.document);
         if (!document.complete || document.failed)
             refuse("json.not_complete");
         if (handle.node < document.generation * maximumNodes ||
-            static_cast<std::uint64_t>(handle.node - document.generation * maximumNodes) >= document.tree->nodes.size())
+            static_cast<std::uint64_t>(handle.node - document.generation * maximumNodes) >= document.tree->nodeCount)
             refuse("json.node");
-        return document.tree->nodes[static_cast<std::size_t>(handle.node - document.generation * maximumNodes)];
+        return (*document.tree)[static_cast<std::size_t>(handle.node - document.generation * maximumNodes)];
     }
 
     std::string_view scalarText(NodeHandle handle) const {
@@ -494,10 +663,11 @@ Reader::Reader(ReaderOptions options) {
 Reader::~Reader() = default;
 
 std::int64_t Reader::begin(ReadLimits limits) {
-    checkLimit(limits.inputBytes, maximumInputBytes);
-    checkLimit(limits.nodes, maximumNodes);
+    const auto byteCeiling = limits.largeDocument ? maximumLargeInputBytes : maximumInputBytes;
+    checkLimit(limits.inputBytes, byteCeiling);
+    checkLimit(limits.nodes, limits.largeDocument ? maximumNodes : defaultNodeCeiling);
     checkLimit(limits.depth, maximumDepth);
-    checkLimit(limits.decodedBytes, maximumInputBytes);
+    checkLimit(limits.decodedBytes, byteCeiling);
     checkLimit(limits.nameBytes, maximumFragmentBytes);
     checkLimit(limits.retainedBytes, maximumRetainedBytes);
     for (std::size_t index = 0; index < state_->capacity; ++index) {
@@ -548,7 +718,7 @@ NodeHandle Reader::complete(std::int64_t id, const std::function<bool()>& cancel
             // The lexer treats raw NUL as end of input. Refuse it before
             // parsing so no following bytes can hide behind a false marker.
             if (std::find(bytes.begin(), bytes.end(), 0) != bytes.end() ||
-                !nlohmann::json::sax_parse(bytes.begin(), bytes.end(), &builder))
+                !nlohmann::json::sax_parse(JsonInputIterator(bytes), JsonInputIterator(), &builder))
                 refuse("json.syntax");
         };
 
@@ -699,7 +869,7 @@ std::size_t Reader::render(NodeHandle source, RenderOptions options, const JsonB
         refuse("json.render.in_use");
 
     const auto& node = state_->node(source);
-    const auto& nodes = state_->get(source.document).tree->nodes;
+    const auto& nodes = *state_->get(source.document).tree;
     state_->renderingDocument = source.document;
     struct RenderGuard {
         std::int64_t& document;
@@ -746,10 +916,12 @@ std::optional<NodeHandle> Reader::find(NodeHandle node, const std::string& name)
     const auto& value = state_->node(node);
     if (value.kind != Kind::Object)
         refuse("json.kind");
-    const auto member = value.members.find(name);
-    if (member == value.members.end())
+    const auto& tree = *state_->get(node.document).tree;
+    const auto member = std::lower_bound(value.members.begin(), value.members.end(), name,
+        [&](auto index, std::string_view target) { return tree.name(index) < target; });
+    if (member == value.members.end() || tree.name(*member) != name)
         return std::nullopt;
-    return NodeHandle{node.document, node.document * maximumNodes + member->second};
+    return NodeHandle{node.document, node.document * maximumNodes + *member};
 }
 
 bool Reader::boolean(NodeHandle node) const {

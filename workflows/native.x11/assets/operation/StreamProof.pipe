@@ -1,0 +1,43 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class StreamProof {
+    private static ByteBuffer Options(uint32 limit, uint32 mode) {
+        var bytes = ByteBuffer.Empty();
+        for (int shift = 0; shift < 32; shift = shift + 8)
+            bytes.Add((limit >> shift) & 255u);
+        for (int shift = 0; shift < 32; shift = shift + 8)
+            bytes.Add((mode >> shift) & 255u);
+        return bytes;
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        var options = Options(65535u, 255u);
+        if (!Native.Call("stream_start", NativePacket(42, empty), 4, CancellationToken.None).IsFailure ||
+            !Native.Call("stream_start", NativePacket(42, Options(65536u, 255u)), 4, CancellationToken.None).IsFailure ||
+            !Native.Call("stream_start", NativePacket(42, Options(65535u, 256u)), 4, CancellationToken.None).IsFailure ||
+            !Native.Call("stream_start", NativePacket(42, Options(65535u, 0xffffffffu)), 4, CancellationToken.None).IsFailure)
+            return 1;
+        var refused = Native.Call("stream_start", NativePacket(0, options), 4, CancellationToken.None);
+        if (!refused.IsFailure || refused.Error.code != 1)
+            return 2;
+        var rollback = Native.Call("stream_start", NativePacket(42, options), 3, CancellationToken.None);
+        if (!rollback.IsFailure || Native.Call("stream_releases", NativePacket(0, empty), 0, CancellationToken.None).Value.scalar != 1)
+            return 3;
+        var opened = Native.Call("stream_start", NativePacket(42, options), 4, CancellationToken.None);
+        if (!opened.IsSuccess || opened.Value.bytes.Length != 4 || opened.Value.bytes.At(0) != 42u)
+            return 4;
+        Array<float32> samples = [1.0f, -0.0f];
+        var packet = NativePacket(opened.Value.scalar, ByteBuffer.FromFloat32Array(samples));
+        samples.Set(0, 2.0f);
+        var sent = Native.Call("stream_frame", packet, 4, CancellationToken.None);
+        if (!sent.IsSuccess || sent.Value.scalar != 0 || sent.Value.bytes.Length != 4 || sent.Value.bytes.At(0) != 8u)
+            return 5;
+        if (!Native.Call("stream_frame", packet, 4, CancellationToken.None).IsFailure ||
+            Native.Call("stream_releases", NativePacket(0, empty), 0, CancellationToken.None).Value.scalar != 2)
+            return 6;
+        return 0;
+    }
+}

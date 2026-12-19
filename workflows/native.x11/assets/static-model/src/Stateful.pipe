@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StaticModelProof;
+
+public model Class Stateful {
+    private float total;
+
+    public float Value(Input input) {
+        total = input.start + input.increment;
+        return total;
+    }
+}

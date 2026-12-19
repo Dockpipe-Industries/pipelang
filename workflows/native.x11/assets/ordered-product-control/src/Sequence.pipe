@@ -1,0 +1,50 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ProductProof;
+import PipeLang.Numerics;
+
+public Class Sequence {
+    private OrderedProduct64 product = new OrderedProduct64();
+
+    public Sequence() {}
+
+    public int Multiply(int bits, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return -1;
+        var result = product.Multiply(float.FromBits(bits));
+        if (result.IsFailure)
+            return 0;
+        return 1;
+    }
+
+    private ProductRounding Rounding(int mode) {
+        if (mode == 0)
+            return ProductRounding.Nearest;
+        if (mode == 1)
+            return ProductRounding.Down;
+        if (mode == 2)
+            return ProductRounding.Up;
+        return ProductRounding.TowardZero;
+    }
+
+    public int Profile(int bits, int precision, int mode, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return -1;
+        var result = product.MultiplyWithProfile(float.FromBits(bits), precision, Rounding(mode));
+        if (result.IsFailure)
+            return 0;
+        return 1;
+    }
+
+    public int ProfileBits(int mode) => float.ToBits(product.ToFloatWithRounding(Rounding(mode)));
+
+    public int Negative() {
+        if (product.Negative())
+            return 1;
+        return 0;
+    }
+
+    public int Upper() => product.Upper();
+    public int Lower() => product.Lower();
+    public int Exponent() => product.Exponent();
+    public int Bits() => float.ToBits(product.ToFloat());
+}

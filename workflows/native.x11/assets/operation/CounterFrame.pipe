@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryCounter.h";
+    opaque ProofCounter;
+    acquire CounterClose Ptr<ProofCounter> CounterOpen(cint initial) succeeds != null;
+    release void CounterClose(Ptr<ProofCounter> handle);
+    layout ProofReading(8, 4) {
+        cint initial = 0;
+        cint current = 4;
+    }
+    cint CounterInitial(Ptr<ProofCounter> handle);
+    cint CounterRead(Ptr<ProofCounter> handle);
+}
+
+public Class CounterFrame {
+    public static cint Run(Lease<CounterOpen> lease, Ref<ProofReading> sample) {
+        sample.initial = CounterInitial(lease.Owner);
+        sample.current = CounterRead(lease.Owner);
+        return 0;
+    }
+}

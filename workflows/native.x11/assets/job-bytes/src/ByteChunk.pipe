@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+public Class ByteChunk {
+    private ByteBuffer bytes;
+
+    public ByteChunk(ByteBuffer bytes) {
+        this.bytes = bytes;
+    }
+
+    public ByteBuffer Bytes() => bytes;
+}

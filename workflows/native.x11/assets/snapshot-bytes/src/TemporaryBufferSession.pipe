@@ -1,0 +1,43 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module SnapshotBytes;
+
+public Class TemporaryBufferSession {
+    private ByteBuffer retained;
+
+    public TemporaryBufferSession() {
+        retained = ByteBuffer.Empty();
+    }
+
+    public Result<ByteBuffer,TemporaryFault> Read() {
+        return Result<ByteBuffer,TemporaryFault>.Success(retained);
+    }
+
+    public Result<ByteBuffer,TemporaryFault> Store(ByteBuffer bytes, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<ByteBuffer,TemporaryFault>.Cancelled(TemporaryFault("before store"));
+        retained = bytes;
+        return Result<ByteBuffer,TemporaryFault>.Success(retained);
+    }
+
+    public Result<int,TemporaryFault> Measure(TemporaryLoan loan, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,TemporaryFault>.Cancelled(TemporaryFault("before measure"));
+        if (loan.ticket <= 0 || loan.length == 0)
+            return Result<int,TemporaryFault>.Failure(TemporaryFault("empty input"));
+        return Result<int,TemporaryFault>.Success(loan.length);
+    }
+
+    /// Keep the settings snapshot after returning the caller's loan.
+    public Result<int,TemporaryFault> MeasureWith(TemporaryLoan loan, ByteBuffer settings, int offset,
+        CancellationToken token) {
+        int length = try Measure(loan, token);
+        if (offset < 0 || offset > length)
+            return Result<int,TemporaryFault>.Failure(TemporaryFault("outside input"));
+        retained = settings;
+        return Result<int,TemporaryFault>.Success(length - offset);
+    }
+
+    public Result<ByteBuffer,TemporaryFault> Reject(ByteBuffer bytes) {
+        return Result<ByteBuffer,TemporaryFault>.Failure(TemporaryFault("rejected"));
+    }
+}

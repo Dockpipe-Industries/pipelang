@@ -1,0 +1,35 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Fence;
+    opaque Allocator;
+    layout WordInput(16, 8) {
+        culong bytes = 0;
+        ConstRef<cuint> words = 8;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyFence cint CreateWordFence(Ptr<Device> device, ConstRef<WordInput> input,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class WordStart {
+    public static cint Run(LeaseStart<CreateWordFence> lease, LeaseView<OpenDevice> device, ByteView payload) {
+        WordInput info = zeroed();
+        info.bytes = toCULong(payload.Length);
+        if (payload.Length == toCUInt(4))
+            info.bytes = toCULong(toCUInt(8));
+        OwnedOut<Ptr<Fence>> fence = null;
+        cint status = 0;
+        using lease (lease, status = CreateWordFence(device.Owner,
+            addressWithRecord(info, info.words, wordRef(payload, info.bytes)), null, fence)) {
+        } finally {
+            DestroyFence(device.Owner, fence, null);
+        }
+        return status;
+    }
+}

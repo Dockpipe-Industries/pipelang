@@ -1,0 +1,17 @@
+{
+    "protocol": "pipelang.cpp-factory.v1",
+    "header": "TemporaryWindow.h",
+    "namespace": "measurements",
+    "class": "Window",
+    "name": "Create",
+    "source": "WindowSize",
+    "parameters": ["int32", "uint32"],
+    "checkedOutput": "uint32",
+    "result": "WindowOutcome",
+    "errorType": "WindowFault",
+    "errors": {
+        "Invalid": "invalid window",
+        "TooLarge": "window exceeds capacity",
+        "Cancelled": "cancelled"
+    }
+}

@@ -1,0 +1,28 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StaticModelProof;
+
+public model Class Operations {
+    public float Value(Input input) {
+        var value = new LocalValue(input.start);
+        return value.Add(input.increment);
+    }
+
+    public Input Echo(Input input) {
+        var value = new LocalValue(input.start);
+        return Input(value.Add(input.increment), input.increment);
+    }
+
+    public float Cancel(float input, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return -1.0;
+        var value = new LocalValue(input);
+        return value.Add(1.0);
+    }
+
+    public float Busy(float input) {
+        var value = new LocalValue(input);
+        for (int index = 0; index < 1000; index = index + 1)
+            input = value.Add(1.0);
+        return input;
+    }
+}

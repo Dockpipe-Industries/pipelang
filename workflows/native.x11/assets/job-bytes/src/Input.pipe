@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+public Interface Input {
+    Result<UnsignedWords,string> Limit();
+    Result<int,string> Size();
+    Result<ByteBuffer,string> Read(int offset, int count);
+}

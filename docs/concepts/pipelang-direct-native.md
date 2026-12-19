@@ -69,6 +69,84 @@ destination independently of the host. The compiler validates the returned
 object's format and architecture before publishing it. The source, typed IR and
 scalar semantics are shared across targets.
 
+## Checked static units
+
+For a runtime project, hosted object or matching C++ owner projection,
+`pipelang-objectc --static-unit Packet.Encoding.Decoder` selects a class
+by qualified name. A single-class module can also be selected by module
+name. Select up to 16 distinct classes in total. When helpers call each other,
+group them with a comma, for example
+`--static-unit Packet.Encoding.Decoder,Packet.Words.Reader`. The first
+class must reach the others through its module imports. Every member
+shares the group's source budget and linker. Use the same options when generating the
+reader and object. Ordinary source discovery, library digests and source
+drift checks still cover the entire project. The compiler derives public
+signatures from the checked module during the same invocation. There is
+no separately maintained interface file.
+
+Each selected fragment must declare one fieldless
+ordinary class. Use synchronous static methods with distinct public names.
+Private helpers remain local. Public values can use `int`, `uint32`, `bool`,
+`string`, `ByteBuffer`, `CancellationToken`, arrays of these values and
+typed results. Units may also use ordinary records and enums from separate
+data-only fragments in the same module or its imports. Each unit checks
+those fragments independently using the consumer's nominal identities.
+Identical fields do not make distinct records interchangeable. Binary32
+operations inside a helper participate in the same hosted rounding checks
+even when its signature has only integer values. Recursion, object
+references, authored constructors and
+calls between separate groups are outside this profile.
+A unit cannot provide the application entry point.
+
+The unit and the consuming project each pass the selected compiler limits.
+The consuming project includes the generated signatures. Its complete
+source index and aggregate input byte limits still include the unit.
+Native lowering links both call graphs against one value layout table and
+checks combined instruction storage, call depth and stack use. Calls run
+in the same invocation and charge the current evaluation segment. The
+compiler emits the linked graph in the consumer's object.
+
+## Imported source modules
+
+Use `pipelang-objectc --module-unit Totals` to bind one imported module
+with its transitive imports. This option supports stateful classes and
+constructors. Use it on the same runtime project, hosted object and owner
+projection invocations as the static unit options. The module cannot
+contain the project entry. Projects that generate JSON declarations are
+outside this profile.
+
+The selected module and its dependencies must fit the source limits. The
+consumer must also fit with the module's method signatures, fields and
+initializers. Both use the same declaration identities. After binding, the
+compiler checks the full method bodies and the consumer together. Source
+byte, expression and declaration limits still apply across the project.
+Private access, evaluation steps, object lifetime and lowering limits are
+shared with ordinary compilation. The native.x11 staticunits witness compares
+the results and minimum evaluation steps of both modes in debug and release.
+
+Use `--bounded-module-unit Totals` to apply source declaration and
+expression limits independently during binding. The implementation pays for its full import closure.
+The consumer pays for every other module, all compositions, and the selected
+declarations it references, including base types and types reached through
+public and protected signatures. All retained header expressions count in
+the consumer. Source bytes remain limited across the project. Both closures
+share the same runtime and lowering limits.
+
+After binding, generic record specialization checks the declaration limit
+against the combined program. Each new closed record needs a free slot
+alongside the ordinary declarations from both closures. For example, three
+implementation classes and one entry class need a limit of at least five
+to instantiate one `Box<int>`. Reusing that same type takes no extra slot.
+
+With `--bounded-module-unit Totals`, add `--module-part Doubling` to put
+the implementation of `Totals.Doubling` in a second group. Repeat the
+option for other classes in that same group. Leave at least one implemented
+class in the primary group. Each group must fit the token limit with all
+transitive imports, declarations, initializers and signatures. Individual
+source limits and the combined implementation expression budget still
+apply. The compiler binds both groups with the same nominal identities
+and checks the combined program before lowering.
+
 ## Bundled runtime experiment
 
 The experimental `--runtime` mode lowers admitted synchronous and async
@@ -92,6 +170,15 @@ to the SDK.
 Collection handles belong to the invocation. A failed
 operation transfers control out of generated code and the runtime converts the
 retained exception to a task result from its own coroutine frame.
+
+For an entry without a process argument array, the standalone launcher
+accepts `--evaluation-steps-per-segment=COUNT` after any required integer.
+This selects the existing task budget for one invocation. The default remains
+65,536 steps. Use a positive decimal count up to 33,554,432. The launcher
+rejects invalid input with status 64. This is a work limit, not a loop
+iteration count. A loop body and its callees can charge many steps.
+The option leaves initialization, cleanup and native interop limits unchanged.
+Process argument arrays continue to receive the original arguments verbatim.
 
 Admitted async bodies emit continuation blocks for each local semaphore wait.
 The native code yields a semaphore, timeout and continuation index. The SDK
@@ -141,6 +228,14 @@ stateless model and object helpers using receiver-free entry points. The
 worker keeps its parent's source call depth. The same object helper can
 also run normally with its receiver. Ordinary object state reaches workers
 through explicit checked captures.
+
+A worker may call a synchronous `static pure` method on an ordinary class
+by its qualified name. Arguments, results and locals must be deeply owned
+values. Calls to other static helpers undergo the same checks, including
+calls across class boundaries. Arguments stay in source order and a type
+qualifier has no receiver charge. Keep locks and concurrent handles in the
+worker body. A helper can decide which value to publish, while the caller
+holds the lock across both the read and the update.
 
 Invocation-owned concurrent queues, stacks, and dictionaries use the SDK's
 shared cells. A worker can mutate a captured handle, and an async child can use
@@ -241,6 +336,22 @@ fixture ran on Linux, Windows x64 and the M6. Linux GDB and Windows LLDB stopped
 after the handler's await and read both its retained error and recovery result.
 The M6 resolved the same breakpoint from its separate dSYM. Synchronous
 fallible calls still require lowering.
+
+Synchronous recovery can attach independent integer status codes to a caught
+exception. Declare a non-generic record with an initial `Error` field followed
+by one to four `int` fields. Construct it directly at the throw site, for
+example `throw TransferFault(primary, rollbackCode, releaseCode);` inside
+`catch (Error primary)`. The first argument must be the innermost catch
+binding. A replacement error or an outer binding would identify a different
+exception. Async methods and parallel workers reject this form.
+
+For an unhandled contextual fault the hosted task returns Failure. The task
+owner can recover the exception after completion with `contextualFailure()`.
+Rethrowing that pointer exposes `pipelang::model::ContextualFailure`. Its
+`what()` names the record, `primary()` retains the caught exception and
+`detail(index)` reads signed codes in declaration order. Ordinary returned
+failures and cancellation have no contextual exception. Only exceptions that
+already enter a source catch are eligible.
 
 The native launcher can supply independent body and cleanup tokens as explicit
 source arguments. Closed static and instance async calls preserve those tokens
@@ -633,6 +744,53 @@ the staged archive and link the native object from the declared workflow.
 LLDB stopped on line 12, displayed `index = 1` and `acquired = false`,
 stepped to line 13, and continued to exit 0.
 
+## Application-wide synchronization fields
+
+A native executable or a hosted receiver can give independently constructed objects
+access to the same lock and table. Declare `Lock.Shared()` and
+`ConcurrentDictionary<K,V>.Shared()` directly on private fields of an ordinary
+class. For example, a local catalogue can coordinate writers across instances.
+
+```pipe
+public Class Catalogue {
+    private Lock gate = Lock.Shared();
+    private ConcurrentDictionary<int,int> counts = ConcurrentDictionary<int,int>.Shared();
+
+    public void Add(int item) {
+        lock (gate) {
+            int previous = counts.GetOrAdd(item, 0);
+            counts.Set(item, previous + 1);
+        }
+    }
+}
+```
+
+Each declaration owns a distinct cell for the lifetime of the executable,
+including across calls to different constructors. The factories take no
+arguments. A constructor cannot replace a shared field. Ordinary default
+fields, `Lock.Create()` and `ConcurrentDictionary<K,V>.Empty()` keep their
+existing per-instance semantics. Generated model exports cannot use
+application-wide cells.
+
+Hosted bindings of the same compiled declaration share one cell. Constructors
+retain the cell in the receiver's synchronization storage. Methods that create
+another instance borrow the same cell through the invocation's slot table.
+Dropping every receiver releases their handles, while the declaration retains
+its contents for the next binding. Separately compiled copies have distinct
+declarations even when they use the same source file. Link all clients of one
+registry into the same object and keep that code loaded for the lifetime of the
+application. Dynamic unload and reload of these declarations is unsupported.
+
+The compiler emits a private identity for every reachable shared declaration.
+The runtime initializes each cell once under a mutex. Each cell kind is
+bounded by the object-domain cell limit, and borrowing the cell still uses a
+bounded invocation handle. Concurrent dictionaries retain their existing
+owned-value and capacity restrictions. Multi-operation updates require an
+explicit lock. As with other synchronization handles, changes to shared
+cells persist across receiver rollback. Workers can use local aliases of the
+handles under the existing capture rules. The objects themselves stay on
+their owner thread.
+
 ## Current pipeline audit
 
 | Boundary | Current owner and finding | Required change |
@@ -990,6 +1148,15 @@ For release deployment, pass `--strip-runtime` to the staging script to remove
 unneeded runtime symbols before pinning the link SDK. The application still
 contains the source debug information selected by its profile.
 
+For applications with native dependency archives, stage the shared link
+SDK with `--native-dependencies` before the three positional arguments.
+This pins libstdc++, libgcc_s, libm and the glibc nonshared archive used for
+functions such as `atexit`. The application build still requires the separate
+[dependency manifest and digest](pipelang-installed-native-dependencies.md).
+An SDK staged without these support libraries remains sufficient for applications
+without native dependencies. The compiler never searches host library paths
+to complete a missing SDK.
+
 The default hosted model profile checks the SDK’s portable
 binary32 environment at binding and invocation entry and after value-returning
 synchronous host calls. It reports an incompatible rounding or subnormal mode
@@ -1028,6 +1195,11 @@ source and library dependencies discovered by the SDK. Supply
 exports a hosted binding. Read the generated path from the target's
 `PIPELANG_NATIVE_OBJECT` property when linking that object with the
 application and its matching PipeLang runtime archive.
+
+Linux x64 hosted debug objects retain full DWARF 4 types, scopes,
+parameters, locals and line tables. They omit the optional `.debug_pubnames`
+and `.debug_pubtypes` indexes to keep duplicate names out of the 2 MiB
+prelink budget. Debuggers can build lookup indexes from the debug entries.
 
 In the Linux x64 debug profile, GDB steps from a hosted method into
 the original declaration of a synchronous helper. The workflow checks the
@@ -1316,6 +1488,16 @@ active-host targets still need qualification.
 
 Direct native `ByteBuffer` supports byte reads, slices, search, UTF-8
 conversion, append, snapshot iteration, and owned transport across calls.
+`ByteBuffer.FromFloat32Array(Array<float32>)` copies each IEEE 754 binary32
+representation into four little-endian bytes, preserving signed zero, subnormal
+bits and NaN payloads. The result owns its bytes; subsequent array mutations do
+not change the buffer. It performs no text encoding or numeric widening. Both
+generated model execution and direct native runtime calls use this contract.
+The existing array ownership limits still apply (currently 4,096 elements),
+and the existing 1 MiB byte-buffer ceiling is checked before allocation.
+An empty array produces an empty buffer. Other element types and lists are
+rejected by the ordinary source checker.
+
 Invocation-local buffers keep bounded views over their storage. Appending at
 the end of a buffer can reuse its allocation while earlier copies keep their
 original lengths. Hosted values own their bytes and receiver fields retain
@@ -1384,6 +1566,13 @@ releases unreachable receivers, including cycles and receivers created
 in the binding constructor. Earlier hosted graph objects keep their
 constructor allocations rooted when relinked, since their descriptors
 lack field metadata. Class references are rejected in exported results.
+
+A hosted list field retains its owned snapshot between calls. Within a
+call, consecutive appends can reuse the invocation's immutable list prefix
+when the exact published snapshot and shape still match. A list containing
+receiver references still takes the reference pinning path. Savepoint
+rollback invalidates newer cached views before their arena blocks can be
+reused. This keeps the existing collection and invocation storage limits.
 
 Field replacements use the same segment rollback as scalar writes.
 Synchronization fields on retained receivers keep their SDK backing
@@ -1568,6 +1757,16 @@ and indexed elements. A saved list retains its prefix when a local alias grows.
 Sets, dictionaries, queues and stacks use the same owned collection operations
 as invocations. Hosted iteration preserves its source snapshot and checked
 optional access reports errors through the source catch.
+
+A native dictionary keeps consecutive insertions in one ordered table.
+Values of up to two native words reside in the entry. Larger values share
+immutable storage across copies. Both representations charge the full
+payload size on insertion. Each version retains its count and ownership cost. A lookup from an older
+snapshot excludes keys inserted later. Replacing or removing a key, or
+writing through an older snapshot, creates a separate table. Restoring a
+construction checkpoint removes later insertions before reusing version
+numbers. The arena still admits at most 32 MiB of version charges and each
+dictionary retains the 4,096-element and 1 MiB ownership limits.
 
 A failed nested construction releases byte buffers, arrays, lists, queues,
 stacks, sets and dictionary versions allocated after its savepoint. Appending
@@ -2019,3 +2218,277 @@ lower literals to the existing owned collection representations. Generated C++
 uses the same checked literals with the model runtime. The restricted scalar
 object and active-host numeric export profiles retain their existing admission
 rules.
+
+### Generated lifetime scopes
+
+Use `pipelang.cpp-scope.v1` with `--cpp-owner` for a group of C++ factory
+classes backed by one no-argument receiver type. The first acquisition
+method is the primary entry. Compile the other acquisitions, finish and
+disposal as named methods on the same hosted object so the receiver's
+shared declarations resolve to one registry. Each method accepts a
+cancellation token and returns a typed status. See the two factories in
+`workflows/native.x11/assets/scope`.
+
+Each successful acquisition publishes a separate owner. Finish runs on
+the owning thread and can be retried after cancellation or failure.
+Success closes the session and subsequent finish calls on that thread
+succeed without invoking source code. Disposal must handle both failed
+acquisition and abandonment without cancellation. Destroying a live
+scope on a foreign thread, during a call or with failed disposal
+terminates the process. Check finish before destruction whenever cleanup
+can require corrective action.
+
+### Synchronous C++ service projection
+
+A hosted receiver with an injected interface can expose ordinary typed
+C++ methods through `pipelang.cpp-service.v1`. See the Meter example in
+`workflows/native.x11/assets/service` and its paired build in
+`workflows/native.x11/assets/scripts/verify-service.sh`.
+
+Build the receiver object with `--host-symbol` and the public method list.
+Use the same source project with `--entry Meter.Session --cpp-owner
+Session.json --output Session.cpp` for the C++ definitions. The first
+mapping selects the primary entry point. Additional operations use their
+checked method names. Link the two artifacts with the installed native
+runtime from the same SDK. The declaration header supplies a private
+State and an owning m_state pointer. The generated State owns its binding
+and the injected service for the lifetime of the caller's object.
+
+A constructor accepts a host interface alone or with an integer
+configuration. Omit both `config` and `getter` for a port-only service.
+Synchronous operations take a cancellation token and optionally a signed
+integer, boolean, mapped record or float32 sequence. Use `callbackSource`
+and `callbackName` when the injected port differs from the public method.
+Record fields select a getter or a public member. A record factory can
+validate decoded values. The `integerType` and `resultType` mappings check
+integer conversions before calling the target. A caller's stop token remains registered
+until callbacks return. Typed results retain their success payload or their
+error code and message. The mapping describes the public methods, field
+accessors, record factories and callback argument order. The receiver
+implements domain policy and state transitions. The projection supports
+owned records, record lists, optional record discriminants, checked fixed
+integer arrays and a trailing cancellation member in the error enumeration.
+Map nested records before their parent. Service fields also support float32 and
+List elements that are mapped records or supported scalar fields. The installed
+hosted collection helpers check the element count before decoding, bound the
+target vector storage and check integer narrowing. List field mappings use
+direct element conversion without a field factory or unwrap operation.
+
+The stream fixture in `workflows/native.x11/assets/stream` shows both
+sequence modes. An owned `Array<float32>` copies elements and retains the
+usual collection limits. A float argument marked `borrowed` takes a
+read-only C++ span and supplies a PipeLang record with two integer fields,
+`ticket` and `length` in that order. Length counts elements. The caller
+keeps the span valid until return. A callback may only read it during that
+invocation and must copy any samples it retains. Storing a record does
+not extend the borrow.
+
+`Native.CallBorrowed(operation, scalar, ticket, inputBytes, maximumBytes, token)`
+is synchronous and follows the blocking rules for `Native.Call`. Pass the
+exact input size in bytes. The owner checks the binding, live ticket and
+byte count before provider entry. Expired or mismatched inputs fail with
+`enteredProvider` false. A checked byte-view operation admitted on a
+hosted owner accepts up to an unsigned 32-bit length. Owned packets and
+reply buffers retain the 1 MiB limit. The runtime invalidates the borrow
+on return, cancellation, suspension or failure.
+
+The binding rejects calls from a foreign thread and reentry during an
+active call. Invoke the service on the constructing thread and destroy it
+there for immediate cleanup. Never race calls with destruction. Dropping
+an idle handle elsewhere marks the binding for retirement. The owner
+drains pending bindings at generated service construction, call or
+destruction, and releases all remaining bindings before thread exit.
+The drain processes only the entries present when it starts. Cleanup
+callbacks can register later work. A surviving handle rejects calls even
+if an operating system thread identifier is reused. Keep callback code
+and borrowed callback dependencies alive until owner cleanup completes.
+
+The session requires inline completion. An unexpected suspension cancels
+the operation and prevents another call on that session. Transport faults
+are execution failures. Domain failures and cancellation remain typed.
+
+### Owned jobs on a caller-supplied C++ executor
+
+`pipelang.cpp-job.v1` projects a synchronous source receiver onto a static C++
+submission method returning a typed result containing `std::future<Completion>`.
+The public executor owns the accepted `std::function<void(std::stop_token)>`.
+Submission runs only the selected source admission operation. It neither starts
+nor joins a worker. The accepted callback creates a fresh receiver on its executing
+thread, combines caller and executor shutdown cancellation, runs the selected
+source execution operation, and settles the promise. Destroying an accepted
+callback before invocation retains the standard broken-promise behavior.
+
+See `workflows/native.x11/assets/job/Transfer.json`. The receiver constructor takes
+one bound input interface. Admission and execution each take one cancellation
+token. A rejection method takes the scheduler's integer error value and message;
+source maps that error into its own typed result. All three methods must complete
+synchronously and use the same record error type. Source owns validation,
+processing bounds, failure precedence and commit policy.
+
+Owned inputs can be `text`, `nativePath` or `bytes`. The generated adapter owns
+these values through callback destruction and exposes only source-selected byte
+queries. `byteAt` returns an unsigned byte or -1 outside the input. `byteLength`
+returns its exact length. `byteIndexOf` searches for one requested byte, preserving
+raw metadata larger than the source string limit. `byteSlice` copies a checked
+range into one source ByteBuffer and retains the existing 1 MiB per-buffer limit.
+Source chooses its processing chunk size. No callback performs file I/O. Native
+paths require a platform with byte-valued native paths; wide native paths are
+rejected at C++ compilation rather than truncated.
+
+Error mapping describes an existing C++ aggregate in constructor field order.
+Fields may be checked integers, booleans, enums, nullable integers or nullable
+enums. The source message field remains the independent result diagnostic.
+An optional contextual exception mapping selects an Error-first source record
+with up to four integer details. The generated owner preserves its original
+exception pointer and checks any selected detail integer conversions before
+constructing the existing C++ exception. Other execution faults propagate through
+the future. A failed source segment does not publish receiver mutations.
+
+The independent Linux fixture checks raw metadata beyond 1 MiB, payloads beyond
+one ByteBuffer, retained request ownership, source admission and scheduler
+mapping, worker-thread construction, both cancellation sources, abandoned tasks,
+contextual faults and invalid descriptors in debug and release. This is an
+explicit executor contract: accepted callbacks must execute once or be destroyed,
+and rejected callbacks must not be retained or invoked.
+
+Queued jobs keep the normal 65,536-step evaluation default. A descriptor can
+select an explicit `evaluationSteps` profile from 1 through 4,194,304 for a
+bounded source operation. Initialization and byte-graph defaults stay unchanged;
+zero and larger budgets are rejected before emitting an owner implementation.
+
+Queued job inputs can also select `unsigned64`, with a native `std::uint64_t`
+(default) or `std::size_t` declaration. An `unsignedWords` callback returns a
+record with two public `uint32` fields in the established `High`, `Low` order.
+The adapter casts the native value to `std::uint64_t` before shifting. No full
+unsigned value crosses the signed hosted-integer path, so `SIZE_MAX` and the high
+bit remain available for source admission without truncation.
+
+A queued byte result uses a committed source snapshot. The source worker returns
+its complete byte length as an integer and retains its class-chunk graph in the
+receiver. A `byteResult` mapping selects parameterless `count` and integer-indexed
+`read` methods returning typed integer and ByteBuffer results. `maximumChunks`
+must be an unsigned integer from 1 through the existing 4,096-element collection
+cap. The explicit unsigned `maximumResultBytes` profile must be between 1 and
+33,554,432 bytes, within the existing default byte-graph envelope.
+
+The projection keeps one worker-owned receiver alive through all snapshot reads,
+validates the declared length and chunk count before reserving its C++ vector,
+then checks each chunk against the remaining length. Each ByteBuffer retains
+its 1 MiB bound. Flat lists still retain their original transitive owned-byte
+limit; this capability does not enlarge that cap. Source class-chunk graphs use
+the independently bounded byte graph, as qualified by the existing SDK byte-graph
+fixtures. Getter failure or cancellation forwards its typed outcome and publishes
+no prefix. Snapshot reads introduce no new caller-cancellation checkpoint after
+the source worker commits its result.
+
+Byte snapshot projections explicitly reserve the existing 32 MiB default graph
+allowance for each receiver. This selects precise temporary-byte collection during
+long synchronous calls without increasing the graph, value, or collection caps.
+The reservation retires with the receiver on success, cancellation, or failure.
+
+### Owned host callbacks and captured exceptions
+
+`CancellationCallback` is an explicitly transferred host callback with one
+`CancellationToken` argument and no return value. Hosts construct it through
+`HostedValue::fromCallback(model::CancellationCallback(function))`. Source can
+retain the value in ordinary owned fields, records and bounded containers,
+including shared concurrent queues. Copying shares callback ownership; retiring
+the final copy releases the host capture. It does not make ordinary source
+objects or host service interfaces shareable.
+
+`callback.Invoke(token)` runs synchronously on the invoking receiver's owner.
+The explicit token is passed even if stopped. Source owns admission, draining
+and cancellation decisions. Pure methods, lock bodies and parallel workers
+cannot invoke a callback. Construction from arbitrary source expressions,
+lambdas and delegate captures remains separate language work.
+
+An arbitrary native callback failure enters source recovery through a runtime
+wrapper. In synchronous recovery, `CapturedException.Capture(primary)` accepts
+only the current lexical `catch (Error primary)` binding. The value retains the
+original native exception, unwrapping the callback boundary. A replacement
+error, an outer recovery binding, async capture and parallel capture are
+refused. Existing contextual-throw restrictions remain unchanged.
+
+The captured value can outlive its catch, invocation and receiver. Its owned
+host projection exposes `.exception()` as the original `std::exception_ptr`,
+including dynamic type and pointer identity. `.Message` materializes validated
+bounded text only when requested. Stored exception values retain an opaque
+native pointer; native exception payloads and callback captures remain host-owned
+resources. Source collection accounting charges the fixed ownership value and
+element, not an invented size for an opaque native payload. String, collection
+and byte-graph limits are unchanged.
+
+Each native invocation has a checked arena of at most 4,096 owned capabilities.
+Raw arena identities cannot cross the public value boundary. Packing imports
+an owned node into the current arena; projection copies its ownership before
+retiring that arena. Receiver snapshots and concurrent cells retain owned nodes
+across invocations and owner threads. Construction rollback retires entries
+created after its savepoint. Empty, stale, foreign and wrong-kind values fail
+before use. Long-running workloads must retire invocation arenas regularly;
+unlimited callback churn inside one invocation is not qualified.
+
+### Explicit native callback compatibility projections
+
+The C++ service projection admits `CancellationCallback` as
+`std::function<void(std::stop_token)>` and `CapturedException` as
+`std::exception_ptr`. Nullable owned values use an empty native function or
+exception pointer; lists and arrays use bounded native vectors. The same codecs
+apply to mapped record members. Captured faults retain their original native
+identity and order rather than reconstructing exceptions from their text.
+
+Callback projection requires both descriptor members:
+
+```json
+{
+  "callbackProjection": "nativeStopToken",
+  "callbackProjectionError": "Rejected"
+}
+```
+
+The error member names an existing failure value in the Source service error
+enum. Generated methods map expected callback projection refusal to that typed
+native error and preserve its message. Unrelated execution faults retain their
+existing propagation. Existing service descriptors do not opt into native token
+provenance or pay its registration cost.
+
+A generated invocation privately pairs its native stop token with the existing
+Source cancellation value. The native callback receives the original token from
+its current invoking boundary, even when the callback was retained by an earlier
+call. Native token equality, later stop notification and retained token lifetime
+remain intact. The projection never captures an admission call's token as a
+replacement for a later worker shutdown token.
+
+Live Source tokens must resolve on the current owner thread to active native
+provenance. `CancellationToken.None` and already-stopped values also project.
+Live tokens with distinct native ancestry, unknown or retired scope state, or
+foreign-thread provenance reject before invoking native code. Equal native ancestry can
+resolve to the same original token. This explicit interoperability restriction
+does not add Source cancellation subscriptions or change the shared cancellation
+representation. Source-created live cancellation remains unsupported by this
+native callback projection.
+
+There are at most 64 active opt-in callback scopes on one owner thread. Insertion
+refuses before publication at the ceiling; existing scopes stay valid and
+retirement restores admission. Scope pairing is private to the bridge owner.
+Weak provenance frames cannot extend an invocation; a resolved standard token
+owns its native cancellation state independently. Callbacks and captured faults
+retain the existing collection, graph and 4096-capability invocation limits.
+The `native.x11` `callbackprojection` group qualifies installed debug/release
+generated consumers, typed refusal, nesting, reentry, wrong-thread use, lifetime,
+exact original faults, retained-token cancellation and the scope ceiling.
+
+Concurrent collection mutation keeps nontrivial payload ownership until after
+unlock. Clear detaches the old container under lock and releases it afterwards;
+projected removal retains the removed payload through unlock. Replacement and
+failed insertion keep their prior/incoming values alive outside the critical
+section. This permits native capture destructors to observe or reenter a cell
+without running under its mutation mutex. Trivial numeric mutations retain their
+allocation-free path.
+
+The independent `callbacks` qualification group checks both profiles, transfers
+between independent owner bindings, stopped-token draining, abandonment,
+constructor and failed-segment rollback, direct field ownership, ordered native
+exception identity, reentrant retirement, unchanged collection bounds and
+specific source refusals. Runtime-internal arena checks are labelled separately
+from the installed hosted consumer fixture. Qualification results are recorded
+by the workflow; these semantics do not establish an engine worker cutover.

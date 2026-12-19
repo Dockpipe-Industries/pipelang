@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueContextProof;
+
+public Class ValueStore {
+    private Snapshot state;
+
+    public ValueStore(Snapshot initial) {
+        state = initial;
+    }
+
+    public Result<Commit,Fault> Append(int identifier, float weight, CancellationToken token) {
+        var result = Kernel.Append(state, identifier, weight, token);
+        if (result.IsSuccess)
+            state = result.Value.state;
+        return result;
+    }
+}

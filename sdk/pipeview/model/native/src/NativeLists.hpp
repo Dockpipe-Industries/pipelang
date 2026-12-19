@@ -8,6 +8,10 @@
 #include "NativeSets.hpp"
 
 #include <pipelang/model/byte_buffer.hpp>
+#include <pipelang/model/native_host_value.hpp>
+
+#include <atomic>
+#include <map>
 #include <pipelang/model/collection.hpp>
 #include <pipelang/model/extended_collections.hpp>
 
@@ -22,6 +26,7 @@ namespace pipelang::native_app_v19 {
 
 class NativeLists {
 public:
+    explicit NativeLists(model::ByteGraphBudget budget = {}) : byteBuffers_(std::move(budget)) {}
     struct ConstructionCheckpoint {
         NativeArrays::Checkpoint arrays;
         NativeDictionaries::Checkpoint dictionaries;
@@ -29,22 +34,72 @@ public:
         std::size_t byteBlocks;
         std::size_t listBlocks;
         std::size_t listBytes;
+        std::size_t capabilities;
     };
 
     ConstructionCheckpoint constructionCheckpoint() const noexcept
     {
         return {arrays_.checkpoint(), dictionaries_.checkpoint(), sets_.checkpoint(),
-                byteBuffers_.checkpoint(), blocks_.size(), bytes_};
+                byteBuffers_.checkpoint(), blocks_.size(), bytes_, capabilityOrder_.size()};
     }
 
     void restoreConstruction(ConstructionCheckpoint checkpoint) noexcept
     {
+        while (capabilityOrder_.size() > checkpoint.capabilities) {
+            capabilities_.erase(capabilityOrder_.back());
+            capabilityOrder_.pop_back();
+        }
         dictionaries_.restore(checkpoint.dictionaries);
         sets_.restore(checkpoint.sets);
         blocks_.resize(checkpoint.listBlocks);
         bytes_ = checkpoint.listBytes;
+        // Restoring the arena makes discarded version numbers reusable.
+        lastArrayWrite_.reset();
         arrays_.restore(checkpoint.arrays);
         byteBuffers_.restore(checkpoint.byteBlocks);
+    }
+
+    std::uint64_t retainCapability(HostedValue value)
+    {
+        if (value.kind() != HostedValue::Kind::CancellationCallback &&
+            value.kind() != HostedValue::Kind::CapturedException)
+            throw model::ExecutionFailure("invocation capability requires an owned callback or exception");
+        for (const auto& [identity, existing] : capabilities_) {
+            if (existing.kind() != value.kind())
+                continue;
+            if (value.kind() == HostedValue::Kind::CancellationCallback) {
+                if (existing.callback().identity() == value.callback().identity())
+                    return identity;
+            } else if (existing.capturedException().primary() == value.capturedException().primary()) {
+                return identity;
+            }
+        }
+        if (capabilities_.size() >= model::maximumListElements)
+            throw model::EvaluationLimitFailure("native invocation owned capability limit exceeded");
+        static std::atomic<std::uint64_t> next{std::uint64_t(1) << 60};
+        auto identity = next.load(std::memory_order_relaxed);
+        for (;;) {
+            if (identity >= std::uint64_t(1) << 61)
+                throw model::EvaluationLimitFailure("owned capability identities exhausted");
+            if (next.compare_exchange_weak(identity, identity + 1, std::memory_order_relaxed))
+                break;
+        }
+        capabilityOrder_.push_back(identity);
+        try {
+            capabilities_.emplace(identity, std::move(value));
+        } catch (...) {
+            capabilityOrder_.pop_back();
+            throw;
+        }
+        return identity;
+    }
+
+    HostedValue capability(std::uint64_t identity) const
+    {
+        const auto found = capabilities_.find(identity);
+        if (found == capabilities_.end())
+            throw model::ExecutionFailure("owned capability is stale or belongs to another invocation");
+        return found->second;
     }
 
     model::ListOwnership ownership(const OwnedShape& shape, const void* value) const
@@ -96,7 +151,20 @@ public:
     {
         const auto previous = arrayItemCost(element, arrays_.at(view, element, index).data());
         const auto replacement = arrayItemCost(element, value);
-        return arrays_.replace(view, element, index, value, previous, replacement);
+        const auto updated = arrays_.replace(view, element, index, value, previous, replacement);
+        lastArrayWrite_ = ArrayWrite{view.version, updated.version, static_cast<std::size_t>(index)};
+        return updated;
+    }
+
+    // Only a direct update can share the previous snapshot's other elements.
+    // A different base, a second write or an imported array requires a full copy.
+    std::optional<std::size_t> singleArrayWrite(ArrayView before, ArrayView after) const noexcept
+    {
+        if (!lastArrayWrite_ || before.count != after.count ||
+            lastArrayWrite_->index >= after.count ||
+            lastArrayWrite_->base != before.version || lastArrayWrite_->result != after.version)
+            return std::nullopt;
+        return lastArrayWrite_->index;
     }
 
     template<class PackElement>
@@ -214,6 +282,12 @@ public:
                 std::bit_cast<float>(static_cast<std::uint32_t>(load<std::uint64_t>(right)));
         case OwnedKind::ByteBuffer:
             return bytes().equal(load<ByteView>(left), load<ByteView>(right));
+        case OwnedKind::CancellationCallback:
+            return capability(load<std::uint64_t>(left)).callback().identity() ==
+                capability(load<std::uint64_t>(right)).callback().identity();
+        case OwnedKind::CapturedException:
+            return capability(load<std::uint64_t>(left)).exception() ==
+                capability(load<std::uint64_t>(right)).exception();
         case OwnedKind::Text:
         case OwnedKind::Error: {
             const auto a = load<TextView>(left);
@@ -409,6 +483,8 @@ private:
         case OwnedKind::Reference:
         case OwnedKind::ObjectReference:
         case OwnedKind::ResultInterface: return {2 * sizeof(void*), alignof(void*)};
+        case OwnedKind::CancellationCallback: return {sizeof(model::CancellationCallback), alignof(model::CancellationCallback)};
+        case OwnedKind::CapturedException: return {sizeof(model::CapturedException), alignof(model::CapturedException)};
         case OwnedKind::Text: return {sizeof(std::string), alignof(std::string)};
         case OwnedKind::Error: return {sizeof(model::Error), alignof(model::Error)};
         case OwnedKind::List: return listLayout(*shape.fields[0].shape);
@@ -484,6 +560,14 @@ private:
         }
 
         model::ListOwnership result{referenceLayout(shape).size, 0};
+        if (shape.kind == OwnedKind::CancellationCallback || shape.kind == OwnedKind::CapturedException) {
+            const auto owned = capability(load<std::uint64_t>(value));
+            if (shape.kind == OwnedKind::CapturedException)
+                model::validate(owned.capturedException());
+            else
+                model::validate(owned.callback());
+            result.elements = 1;
+        }
         if (shape.kind == OwnedKind::Text || shape.kind == OwnedKind::Error) {
             const auto text = load<TextView>(value);
             if (shape.kind == OwnedKind::Error)
@@ -538,11 +622,21 @@ private:
     }
 
     std::vector<Block> blocks_;
+    struct ArrayWrite {
+        std::uint64_t base;
+        std::uint64_t result;
+        std::size_t index;
+    };
+
     NativeArrays arrays_;
+    std::optional<ArrayWrite> lastArrayWrite_;
     NativeSets sets_;
     NativeDictionaries dictionaries_;
     NativeBytes byteBuffers_;
     std::size_t bytes_ = 0;
+    std::map<std::uint64_t, HostedValue> capabilities_;
+    std::vector<std::uint64_t> capabilityOrder_;
+
 };
 
 }

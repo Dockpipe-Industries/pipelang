@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -12,6 +13,21 @@
 namespace pipelang::model {
 
 namespace concurrent_detail {
+
+/// Keep nontrivial incoming payloads alive until a mutation has released its lock.
+/// Trivial numeric values keep the existing allocation-free path.
+template<class Value>
+class MutationRetention {
+public:
+    explicit MutationRetention(const Value& value)
+    {
+        if constexpr (!std::is_trivially_destructible_v<Value>)
+            value_.emplace(value);
+    }
+
+private:
+    std::optional<Value> value_;
+};
 
 template<class Collection>
 struct Cell {
@@ -43,6 +59,7 @@ public:
     }
 
     bool tryAdd(K key, V value) const {
+        concurrent_detail::MutationRetention<V> retained(value);
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         if (cell.collection.containsKey(key))
@@ -52,8 +69,12 @@ public:
     }
 
     void set(K key, V value) const {
+        concurrent_detail::MutationRetention<V> retained(value);
         auto& cell = checkedCell();
+        Optional<V> previous = Optional<V>::None();
         std::lock_guard lock(cell.mutex);
+        if constexpr (!std::is_trivially_destructible_v<V>)
+            previous = cell.collection.tryGet(key);
         cell.collection.set(std::move(key), std::move(value));
     }
 
@@ -87,6 +108,7 @@ public:
     }
 
     V getOrAdd(K key, V value) const {
+        concurrent_detail::MutationRetention<V> retained(value);
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         if (cell.collection.containsKey(key))
@@ -103,9 +125,11 @@ public:
 
     template<class Matches>
     bool tryUpdateMatching(K key, V replacement, Matches matches) const {
+        concurrent_detail::MutationRetention<V> retained(replacement);
         auto& cell = checkedCell();
+        Optional<V> current = Optional<V>::None();
         std::lock_guard lock(cell.mutex);
-        auto current = cell.collection.tryGet(key);
+        current = cell.collection.tryGet(key);
         if (!current.has_value() || !matches(current.value()))
             return false;
         cell.collection.set(std::move(key), std::move(replacement));
@@ -115,8 +139,9 @@ public:
     template<class Project>
     void tryRemoveProjected(const K& key, Project project) const {
         auto& cell = checkedCell();
+        Optional<V> result = Optional<V>::None();
         std::lock_guard lock(cell.mutex);
-        const auto result = cell.collection.tryGet(key);
+        result = cell.collection.tryGet(key);
         project(result);
         if (result.has_value())
             cell.collection.remove(key);
@@ -124,6 +149,7 @@ public:
 
     template<class Project>
     void getOrAddProjected(K key, V value, Project project) const {
+        concurrent_detail::MutationRetention<V> retained(value);
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         const auto current = cell.collection.tryGet(key);
@@ -143,9 +169,13 @@ public:
     }
 
     void clear() const {
+        auto retired = Dictionary<K, V>::Empty();
         auto& cell = checkedCell();
-        std::lock_guard lock(cell.mutex);
-        cell.collection.clear();
+        {
+            std::lock_guard lock(cell.mutex);
+            using std::swap;
+            swap(retired, cell.collection);
+        }
     }
 
     List<K> keys() const {
@@ -201,6 +231,7 @@ public:
     }
 
     void enqueue(T value) const {
+        concurrent_detail::MutationRetention<T> retained(value);
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         cell.collection.enqueue(std::move(value));
@@ -208,6 +239,7 @@ public:
 
     template<class Project>
     void tryDequeueProjected(Project project) const {
+        std::optional<T> retired;
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         if (cell.collection.count() == 0) {
@@ -217,7 +249,7 @@ public:
 
         // A bridge can materialize its owned return value before removal.
         project(Optional<T>::Some(cell.collection.peek()));
-        (void)cell.collection.dequeue();
+        retired.emplace(cell.collection.dequeue());
     }
 
     Optional<T> tryDequeue() const {
@@ -243,9 +275,13 @@ public:
     }
 
     void clear() const {
+        auto retired = Queue<T>::Empty();
         auto& cell = checkedCell();
-        std::lock_guard lock(cell.mutex);
-        cell.collection.clear();
+        {
+            std::lock_guard lock(cell.mutex);
+            using std::swap;
+            swap(retired, cell.collection);
+        }
     }
 
     List<T> items() const {
@@ -292,6 +328,7 @@ public:
     }
 
     void push(T value) const {
+        concurrent_detail::MutationRetention<T> retained(value);
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         cell.collection.push(std::move(value));
@@ -299,6 +336,7 @@ public:
 
     template<class Project>
     void tryPopProjected(Project project) const {
+        std::optional<T> retired;
         auto& cell = checkedCell();
         std::lock_guard lock(cell.mutex);
         if (cell.collection.count() == 0) {
@@ -308,7 +346,7 @@ public:
 
         // A bridge can materialize its owned return value before removal.
         project(Optional<T>::Some(cell.collection.peek()));
-        (void)cell.collection.pop();
+        retired.emplace(cell.collection.pop());
     }
 
     Optional<T> tryPop() const {
@@ -332,9 +370,13 @@ public:
     }
 
     void clear() const {
+        auto retired = Stack<T>::Empty();
         auto& cell = checkedCell();
-        std::lock_guard lock(cell.mutex);
-        cell.collection.clear();
+        {
+            std::lock_guard lock(cell.mutex);
+            using std::swap;
+            swap(retired, cell.collection);
+        }
     }
 
     List<T> items() const {

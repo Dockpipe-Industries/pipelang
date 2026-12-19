@@ -2,6 +2,7 @@
 #include "NativeReceiverStorage.hpp"
 
 #include "NativeReceiverJournal.hpp"
+#include "NativeJsonServices.hpp"
 #include "native_app_execution.hpp"
 
 #include <algorithm>
@@ -21,6 +22,28 @@ private:
     bool previous_;
 };
 
+}
+
+void NativeReceiverStorage::collectJsonServices() noexcept
+{
+    if (!jsonServices)
+        return;
+    jsonServices->beginCollection();
+    for (const auto& [receiver, fields] : serviceRoots_) {
+        for (const auto* field : fields)
+            jsonServices->mark(std::span(field, 1));
+    }
+    jsonServices->retireUnmarked();
+}
+
+void NativeReceiverStorage::recordServiceField(const void* receiver, const std::uint64_t* field,
+                                              std::uint64_t value)
+{
+    // External injected ports already belong to the binding's service array.
+    // Only native JSON factories need field-root ownership. These constructor
+    // captures stay distinct from ordinary scalar words with matching bits.
+    if (typedServiceRoots_ && NativeJsonServices::ownsHandle(value))
+        serviceRoots_[receiver].insert(field);
 }
 
 model::TaskScope& NativeReceiverStorage::contextScope()
@@ -176,6 +199,7 @@ void NativeReceiverStorage::discardReceiver(const void* receiver, std::size_t wo
     sets.discard(begin, end);
     values.discard(receiver);
     references_.erase(receiver);
+    serviceRoots_.erase(receiver);
     exportedRoots_.erase(receiver);
     constructedValues_.erase(receiver);
     constructionByteFields_.erase(constructionByteFields_.lower_bound(begin),

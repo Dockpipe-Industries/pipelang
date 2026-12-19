@@ -1,0 +1,93 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class Entry {
+    public static async Task<Result<int,string>> Worker() {
+        var outcome = await Native.CallAsync("counter_start", NativePacket(5, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (!outcome.IsFailure || !outcome.Error.enteredProvider || outcome.Error.code != 4294967297)
+            return Result<int,string>.Failure("worker thread acquired an owner-thread lease");
+        return Result<int,string>.Success(0);
+    }
+
+    public static int Cancel(CancellationToken token) {
+        ByteBuffer empty = ByteBuffer.Empty();
+        var discarded = Native.Call("counter_start", NativePacket(900, empty), 0, token);
+        if (!discarded.IsCancelled || !discarded.Error.enteredProvider)
+            return 1;
+        var count = Native.Call("close_count", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!count.IsSuccess || count.Value.scalar != 1)
+            return 2;
+        return 0;
+    }
+
+    public static int Run() {
+        ByteBuffer blank = ByteBuffer.Empty();
+        var shortRows = Native.Call("counter_text", NativePacket(77, blank), 7, CancellationToken.None);
+        if (!shortRows.IsFailure || shortRows.Error.code != 4294967302)
+            return 26;
+        var rows = Native.Call("counter_text", NativePacket(77, blank), 8, CancellationToken.None);
+        if (!rows.IsSuccess || rows.Value.bytes.Length != 8 || rows.Value.bytes.At(0) != 254u ||
+            rows.Value.bytes.At(3) != 255u || rows.Value.bytes.At(4) != 5u)
+            return 27;
+        var overflow = Native.Call("counter_text", NativePacket(2, blank), 11, CancellationToken.None);
+        if (!overflow.IsFailure || overflow.Error.code != 4294967302)
+            return 25;
+        var missing = Native.Call("counter_text", NativePacket(-1, blank), 8, CancellationToken.None);
+        if (!missing.IsSuccess || missing.Value.bytes.Length != 8 || missing.Value.bytes.At(4) != 255u)
+            return 21;
+        var zero = Native.Call("counter_text", NativePacket(0, blank), 8, CancellationToken.None);
+        if (!zero.IsSuccess || zero.Value.scalar != 0 || zero.Value.bytes.At(4) != 0u)
+            return 22;
+        var small = Native.Call("counter_text", NativePacket(1, blank), 10, CancellationToken.None);
+        if (!small.IsFailure)
+            return 23;
+        var label = Native.Call("counter_text", NativePacket(1, blank), 11, CancellationToken.None);
+        if (!label.IsSuccess || label.Value.scalar != 1 || label.Value.bytes.Length != 11 ||
+            label.Value.bytes.At(4) != 3u || label.Value.bytes.Slice(8, 3).DecodeUtf8() != "abc")
+            return 24;
+
+        ByteBuffer empty = ByteBuffer.Empty();
+        var denied = Native.Call("counter_start", NativePacket(-1, empty), 0, CancellationToken.None);
+        if (!denied.IsFailure || denied.Error.code != 11)
+            return 1;
+        var rollback = Native.Call("counter_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!rollback.IsFailure || rollback.Error.code != 12)
+            return 2;
+        var opened = Native.Call("counter_start", NativePacket(254, empty), 0, CancellationToken.None);
+        if (!opened.IsSuccess || opened.Value.scalar <= 0)
+            return 3;
+        var ticket = opened.Value.scalar;
+        var shortBuffer = Native.Call("counter_frame", NativePacket(ticket, empty), 7, CancellationToken.None);
+        if (!shortBuffer.IsFailure)
+            return 4;
+        var first = Native.Call("counter_frame", NativePacket(ticket, empty), 8, CancellationToken.None);
+        if (!first.IsSuccess || first.Value.bytes.Length != 8 || first.Value.scalar != 0)
+            return 5;
+        var second = Native.Call("counter_frame", NativePacket(ticket, empty), 8, CancellationToken.None);
+        if (!second.IsSuccess || second.Value.bytes.At(4) != 0u || second.Value.bytes.At(5) != 1u)
+            return 6;
+        if (first.Value.bytes.At(0) != 254u || first.Value.bytes.At(4) != 255u)
+            return 7;
+
+        ByteBuffer reason = ByteBuffer.Empty();
+        reason.Add(23u);
+        reason.Add(0u);
+        reason.Add(0u);
+        reason.Add(0u);
+        var stop = Native.Call("counter_stop", NativePacket(ticket, reason), 0, CancellationToken.None);
+        if (!stop.IsSuccess || stop.Value.scalar != 23)
+            return 8;
+        var replacement = Native.Call("counter_start", NativePacket(1, empty), 0, CancellationToken.None);
+        if (!replacement.IsSuccess || replacement.Value.scalar == ticket)
+            return 9;
+        var stale = Native.Call("counter_frame", NativePacket(ticket, empty), 8, CancellationToken.None);
+        if (!stale.IsFailure)
+            return 10;
+        var count = Native.Call("close_count", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!count.IsSuccess || count.Value.scalar != 2)
+            return 11;
+        return 0;
+    }
+}

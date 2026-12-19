@@ -41,6 +41,7 @@ std::uint64_t evaluate(FloatingBuiltin operation, std::uint64_t first, std::uint
     case Op::Abs: return toWord(std::abs(value));
     case Op::Sqrt: return toWord(std::sqrt(value));
     case Op::Log: return toWord(std::log(value));
+    case Op::Log10: return toWord(std::log10(value));
     case Op::Sin: return toWord(std::sin(value));
     case Op::Cos: return toWord(std::cos(value));
     case Op::Tan: return toWord(std::tan(value));
@@ -71,6 +72,7 @@ std::uint64_t evaluate(FloatingBuiltin operation, std::uint64_t first, std::uint
     case Op::Widen: return toWord(model::widenFloat(fromWord<float>(first)));
     case Op::Narrow: return toWord(model::narrowFloat(fromWord<double>(first)));
     case Op::ObserveEnvironment: return model::observeFloatingEnvironment();
+    case Op::ObserveExtendedEnvironment: return model::observeExtendedFloatingEnvironment();
     case Op::RequireBinary32Environment:
         model::requireBinary32Environment();
         return 0;

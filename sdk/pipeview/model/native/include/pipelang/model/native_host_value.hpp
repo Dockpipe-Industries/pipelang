@@ -2,6 +2,7 @@
 #pragma once
 
 #include "atomic.hpp"
+#include "cancellation_callback.hpp"
 #include "concurrent_collections.hpp"
 #include "result.hpp"
 #include "synchronization.hpp"
@@ -35,10 +36,12 @@ public:
     enum class Kind {
         Void, Integer, Boolean, Text, Error, Record, Result, List, Enum, Optional, HashSet, UInt32, Float, Float32,
         ByteBuffer, Queue, Stack, Dictionary, ResultInterface, ObjectReference, Semaphore, ConcurrentIntegerQueue,
-        Lock, Atomic, ConcurrentSequence, ConcurrentDictionary
+        Lock, Atomic, ConcurrentSequence, ConcurrentDictionary, CancellationCallback, CapturedException
     };
 
     HostedValue() = default;
+    static HostedValue fromCallback(model::CancellationCallback callback);
+    static HostedValue fromException(model::CapturedException exception);
     static HostedValue fromInteger(std::int64_t value);
     static HostedValue fromUInt32(std::uint32_t value);
     static HostedValue fromFloat(double value);
@@ -83,6 +86,7 @@ public:
     std::string_view text() const;
     std::int64_t ordinal() const;
     std::string_view enumerator() const;
+    bool hasField(std::string_view name) const;
     HostedValue field(std::string_view name) const;
     std::size_t size() const;
     HostedValue at(std::size_t index) const;
@@ -91,10 +95,15 @@ public:
     HostedValue value() const;
     HostedValue error() const;
     bool sameObject(const HostedValue& other) const;
+    const model::CancellationCallback& callback() const;
+    const model::CapturedException& capturedException() const;
+    std::exception_ptr exception() const;
 
 private:
     struct Node;
     struct ExportedObjectNode;
+    struct CallbackNode;
+    struct ExceptionNode;
     struct SemaphoreNode;
     struct ConcurrentIntegerQueueNode;
     struct ConcurrentSequenceNode;

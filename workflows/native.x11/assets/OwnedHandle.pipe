@@ -1,0 +1,32 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryOwnedHandle.h";
+    opaque ProofHandle;
+
+    acquire ProofClose Ptr<ProofHandle> ProofOpen(cint mode) succeeds != null;
+    release cint ProofClose(Ptr<ProofHandle> stream);
+    cint ProofRead(Ptr<ProofHandle> stream);
+}
+
+public Class OwnedHandle {
+    /// Exercise an opaque return without needing a display or a hardware device.
+    public static cint Run(cint mode) {
+        cint result = 17;
+        cint closed = 0;
+        using (Ptr<ProofHandle> stream = ProofOpen(mode)) {
+            result = ProofRead(stream);
+            if (mode == 1)
+                return 23;
+            while (mode == 2) {
+                result = 42;
+            }
+        } finally {
+            closed = ProofClose(stream);
+        }
+        if (closed != 0)
+            return 31;
+        return result;
+    }
+}

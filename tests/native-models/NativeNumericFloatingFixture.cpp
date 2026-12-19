@@ -11,6 +11,8 @@ void writeNativeNumericFloatingFixture(const std::filesystem::path& output)
 {
     atomicWrite(output / "src/FloatingQueries.pipe", R"pipe(module Numeric;
 public model Class FloatingQueries {
+    public pure float Log10(float value) => float.Log10(value);
+    public pure float32 SingleLog10(float32 value) => float32.Log10(value);
     public pure float Widen(float32 value) => float.FromFloat32(value);
     public pure float32 Narrow(float value) => float32.FromFloat(value);
     public pure float32 RoundTrip(float32 value) => float32.FromFloat(float.FromFloat32(value));
@@ -51,7 +53,7 @@ void verifyNativeNumericFloatingExports(const pipelang::tools::Json& manifest)
         if (item.at("owner") == "Numeric.FloatingQueries")
             methods.insert(item.at("method").get<std::string>());
     }
-    require(methods == std::set<std::string>{"Widen", "Narrow", "RoundTrip", "Hypot2", "Hypot3", "NestedHypot",
+    require(methods == std::set<std::string>{"Log10", "SingleLog10", "IntegerFromUnsigned", "Widen", "Narrow", "RoundTrip", "Hypot2", "Hypot3", "NestedHypot",
         "SingleHypot3", "Remainder", "Fmod", "SingleRemainder", "Atan2", "Sin", "Cos", "SingleAtan2", "SingleSin", "SingleCos"},
         "floating numeric admission lost a safe operation or admitted an unqualified integer conversion");
 }
@@ -62,6 +64,25 @@ std::string nativeNumericFloatingConsumer()
 template<class Query>
 bool verifyFloatingProjection()
 {
+    static_assert(noexcept(Query::IntegerFromUnsigned(0u)));
+    if (Query::IntegerFromUnsigned(0u) != 0 ||
+        Query::IntegerFromUnsigned(0x80000000u) != 2147483648LL ||
+        Query::IntegerFromUnsigned(0xffffffffu) != 4294967295LL)
+        return false;
+    static_assert(noexcept(Query::Log10(1.0)));
+    static_assert(noexcept(Query::SingleLog10(1.0f)));
+    for (double value : {0.000000001, .1, 1.0, 2.5, 10.0, 12345.678}) {
+        if (std::bit_cast<std::uint64_t>(Query::Log10(value))
+                != std::bit_cast<std::uint64_t>(std::log10(value)))
+            return false;
+        const float single = static_cast<float>(value);
+        if (std::bit_cast<std::uint32_t>(Query::SingleLog10(single))
+                != std::bit_cast<std::uint32_t>(std::log10(single)))
+            return false;
+    }
+    if (!std::isinf(Query::Log10(0.0)) || !std::signbit(Query::Log10(0.0))
+        || !std::isnan(Query::Log10(-1.0)) || !std::isnan(Query::SingleLog10(-1.0f)))
+        return false;
     static_assert(noexcept(Query::Widen(0.0f)));
     static_assert(noexcept(Query::Narrow(0.0)));
     static_assert(noexcept(Query::RoundTrip(0.0f)));

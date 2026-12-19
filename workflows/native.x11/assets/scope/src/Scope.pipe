@@ -1,0 +1,52 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter.Scope;
+
+public Class Scope {
+    private Lock gate = Lock.Shared();
+    private ConcurrentDictionary<int,int> claims = ConcurrentDictionary<int,int>.Shared();
+    private int owned;
+
+    public Scope() {}
+
+    private Result<void,Fault> ClaimKind(int kind, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "claim cancelled"));
+        lock (gate) {
+            if (owned != 0 || claims.ContainsKey(kind))
+                return Result<void,Fault>.Failure(Fault(FaultCode.Busy, "scope already claimed"));
+            claims.Set(kind, 1);
+            owned = kind;
+        }
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<void,Fault> Claim(CancellationToken token) {
+        return ClaimKind(1, token);
+    }
+
+    public Result<void,Fault> Second(CancellationToken token) {
+        return ClaimKind(2, token);
+    }
+
+    public Result<void,Fault> Finish(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "finish cancelled"));
+        lock (gate) {
+            if (owned == 1 && claims.ContainsKey(2))
+                return Result<void,Fault>.Failure(Fault(FaultCode.Busy, "dependent scope remains"));
+            if (owned != 0)
+                claims.TryRemove(owned);
+            owned = 0;
+        }
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<void,Fault> Dispose(CancellationToken token) {
+        lock (gate) {
+            if (owned != 0)
+                claims.TryRemove(owned);
+            owned = 0;
+        }
+        return Result<void,Fault>.Success();
+    }
+}

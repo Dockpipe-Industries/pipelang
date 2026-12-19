@@ -1,0 +1,109 @@
+{
+    "protocol": "pipelang.cpp-snapshot.v1",
+    "namespace": "weather",
+    "method": "Read",
+    "methods": [
+        "Clear",
+        "Fault",
+        "Cancel",
+        "Calibrate",
+        "IsChannel",
+        "Delta",
+        "Connect"
+    ],
+    "publication": {
+        "methods": [
+            "Read",
+            "Delta",
+            "Connect"
+        ],
+        "owners": [
+            {
+                "header": "TemporarySensor.h",
+                "class": "Sensor",
+                "thread": "owner",
+                "record": "measurement",
+                "storage": "current",
+                "members": {
+                    "low": "mask.low",
+                    "high": "mask.high",
+                    "revision": "revision",
+                    "channel": "channel",
+                    "ready": "ready"
+                },
+                "arrays": [
+                    {
+                        "rows": "readings",
+                        "index": "index",
+                        "value": "index",
+                        "storage": "samples"
+                    }
+                ]
+            }
+        ],
+        "delivery": {
+            "Delta": {
+                "field": "progress.applied",
+                "publisher": "Read",
+                "result": {
+                    "header": "TemporaryReadingResult.h",
+                    "type": "ReadingResult",
+                    "error": "ReadingIssue",
+                    "code": "code",
+                    "message": "detail",
+                    "invalid": "InvalidReport",
+                    "thread": "WrongThread",
+                    "wrongThread": "Reading requires the owning thread"
+                }
+            },
+            "Connect": {
+                "field": "progress.applied",
+                "publisher": "Read",
+                "result": {
+                    "header": "TemporaryReadingStatus.h",
+                    "type": "ReadingStatus",
+                    "error": "ReadingIssue",
+                    "code": "code",
+                    "message": "detail",
+                    "invalid": "InvalidReport",
+                    "thread": "WrongThread",
+                    "wrongThread": "Reading requires the owning thread"
+                }
+            }
+        },
+        "collections": {
+            "Read": {
+                "header": "TemporarySample.h",
+                "type": "Sample",
+                "rows": "readings",
+                "limit": 1024,
+                "arguments": [
+                    {
+                        "type": "Sample::Data",
+                        "members": {
+                            "index": "position.index",
+                            "quality": "quality"
+                        }
+                    },
+                    "label"
+                ]
+            },
+            "Delta": {
+                "header": "TemporarySample.h",
+                "type": "Sample",
+                "rows": "readings",
+                "limit": 1024,
+                "arguments": [
+                    {
+                        "type": "Sample::Data",
+                        "members": {
+                            "index": "position.index",
+                            "quality": "quality"
+                        }
+                    },
+                    "label"
+                ]
+            }
+        }
+    }
+}

@@ -1,0 +1,95 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.HostedOperation;
+import PipeLang.Native;
+
+public Class HostedCounterSession {
+    private int ticket;
+
+    private static ByteBuffer Reason() {
+        var bytes = ByteBuffer.Empty();
+        for (int index = 0; index < 4; index = index + 1)
+            bytes.Add(0u);
+        return bytes;
+    }
+
+    private static int Word(ByteBuffer bytes, int offset) {
+        uint32 word = bytes.At(offset) | (bytes.At(offset + 1) << 8)
+            | (bytes.At(offset + 2) << 16) | (bytes.At(offset + 3) << 24);
+        return int.FromUInt32(word);
+    }
+
+    /// The receiver owns the checked ticket across separate hosted invocations.
+    public int Open(int initial) {
+        if (ticket != 0)
+            throw Error("hosted counter already open");
+        var opened = Native.Call("counter_start", NativePacket(initial, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (!opened.IsSuccess)
+            throw Error("hosted counter open failed");
+        ticket = opened.Value.scalar;
+        return ticket;
+    }
+
+    public int Probe() {
+        var opened = Native.Call("counter_start", NativePacket(10, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (opened.IsFailure)
+            return opened.Error.code;
+        return 0;
+    }
+
+    public int Ticket() {
+        return ticket;
+    }
+
+    public int Read() {
+        var read = Native.Call("counter_frame", NativePacket(ticket, ByteBuffer.Empty()), 8,
+            CancellationToken.None);
+        if (!read.IsSuccess || read.Value.scalar != 0 || read.Value.bytes.Length != 8)
+            throw Error("hosted counter read failed");
+        return Word(read.Value.bytes, 4);
+    }
+
+    /// An unrelated receiver cannot enter the provider using another owner's ticket.
+    public int RejectForeignRead(int candidate) {
+        var read = Native.Call("counter_frame", NativePacket(candidate, ByteBuffer.Empty()), 8,
+            CancellationToken.None);
+        if (read.IsFailure)
+            return 1;
+        return 0;
+    }
+
+    public int RejectForeignClose(int candidate) {
+        var closed = Native.Call("counter_stop", NativePacket(candidate, Reason()), 0,
+            CancellationToken.None);
+        if (closed.IsFailure)
+            return 1;
+        return 0;
+    }
+
+    public int Close() {
+        if (ticket == 0)
+            return 0;
+        var closed = Native.Call("counter_stop", NativePacket(ticket, Reason()), 0,
+            CancellationToken.None);
+        if (!closed.IsSuccess || closed.Value.scalar != 0)
+            throw Error("hosted counter close failed");
+        ticket = 0;
+        return 0;
+    }
+
+    /// Source transaction failure must roll back the field and new native ticket.
+    public int OpenThenFail(int initial) {
+        if (Open(initial) <= 0)
+            throw Error("hosted counter returned an invalid ticket");
+        throw Error("hosted segment failure");
+    }
+
+    public int Closes() {
+        var count = Native.Call("close_count", NativePacket(0, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (!count.IsSuccess)
+            throw Error("hosted close count failed");
+        return count.Value.scalar;
+    }
+}

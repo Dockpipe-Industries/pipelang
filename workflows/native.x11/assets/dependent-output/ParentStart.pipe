@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.DependentOutput;
+extern C {
+    include "TemporaryDependentOutput.h";
+    opaque Parent;
+    acquire CloseParent cint OpenParent(cint mode, OwnedOut<Ptr<Parent>> parent) succeeds == 0;
+    release cint CloseParent(Ptr<Parent> parent);
+}
+public Class ParentStart {
+    public static cint Run(LeaseStart<OpenParent> lease, cint mode) {
+        OwnedOut<Ptr<Parent>> parent = null;
+        cint status = 0;
+        using lease (lease, status = OpenParent(mode, parent)) {
+        } finally {
+            CloseParent(parent);
+        }
+        return status;
+    }
+}

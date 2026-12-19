@@ -1,0 +1,32 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryPair.h";
+    include "limits.h";
+    opaque PairOwner;
+
+    acquire ParentClose Ptr<PairOwner> ParentOpen(cint mode) succeeds != null;
+    release cint ParentClose(Ptr<PairOwner> owner);
+    acquire ChildClose culong ChildAcquire(Ptr<PairOwner> owner, cint mode) succeeds != 0;
+    release cint ChildClose(Ptr<PairOwner> owner, culong child);
+    cint PairUse(Ptr<PairOwner> owner, culong child);
+
+    constant clong PairHighMask;
+    constant cuint UINT_MAX;
+}
+
+public Class PairWide {
+    public static cint Run(Lease<ChildAcquire> lease, cint command, culong word, clong flags, cuint mask) {
+        if (command != 23 || word != lease.Identifier || flags != PairHighMask || mask != UINT_MAX)
+            return 21;
+        cint value = PairUse(lease.Owner, lease.Identifier);
+        if (value != 42)
+            return 22;
+        writeCULong(word);
+        writeCLong(flags);
+        writeFloat(1.0000000000000002);
+        writeCUInt(mask);
+        return 0;
+    }
+}

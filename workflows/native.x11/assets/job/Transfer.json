@@ -1,0 +1,83 @@
+{
+    "protocol": "pipelang.cpp-job.v1",
+    "header": "TemporaryQueuedJob.h",
+    "namespace": "queueproof",
+    "class": "Transfer",
+    "method": "submit",
+    "symbol": "queueproof_transfer",
+    "interface": "QueueProof.JobInput",
+    "admit": "Admit",
+    "execute": "Run",
+    "rejected": "Rejected",
+    "executor": "Executor",
+    "result": "Reply",
+    "status": "Status",
+    "resultType": "std::int64_t",
+    "arguments": [
+        {
+            "name": "label",
+            "kind": "text"
+        },
+        {
+            "name": "data",
+            "kind": "bytes"
+        }
+    ],
+    "callbacks": [
+        {
+            "source": "LabelByte",
+            "input": "label",
+            "kind": "byteAt"
+        },
+        {
+            "source": "Size",
+            "input": "data",
+            "kind": "byteLength"
+        },
+        {
+            "source": "Read",
+            "input": "data",
+            "kind": "byteSlice"
+        },
+        {
+            "source": "FindLabelByte",
+            "input": "label",
+            "kind": "byteIndexOf"
+        }
+    ],
+    "error": {
+        "source": "QueueProof.Fault",
+        "type": "Fault",
+        "message": "Message",
+        "fields": [
+            {
+                "source": "Code",
+                "kind": "enum",
+                "type": "FaultCode",
+                "values": {
+                    "Invalid": "Invalid",
+                    "Scheduler": "Scheduler",
+                    "Cancelled": "Cancelled"
+                }
+            },
+            {
+                "source": "Native",
+                "kind": "int",
+                "type": "int"
+            },
+            {
+                "source": "Cleanup",
+                "kind": "optionalInt",
+                "type": "int"
+            },
+            {
+                "source": "Stopped",
+                "kind": "bool"
+            }
+        ]
+    },
+    "exception": {
+        "source": "QueueProof.TransferFault",
+        "type": "TransferFault"
+    }
+}

@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StreamProof;
+
+public Record Observation {
+    public bool active;
+    public int accepted;
+}

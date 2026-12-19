@@ -1,0 +1,59 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module FactoryProof;
+
+public Enum Fault {
+    Invalid,
+    TooLarge,
+    Cancelled
+}
+
+public model Class Admission {
+    public pure Result<int,Fault> WindowSize(int start, int count) {
+        if (start == -2)
+            return Result<int,Fault>.Cancelled(Fault.Cancelled);
+        if (start == -3)
+            return Result<int,Fault>.Success(-1);
+        if (start < 0 || count == 0)
+            return Result<int,Fault>.Failure(Fault.Invalid);
+        if (start > 4096 || count > 4096)
+            return Result<int,Fault>.Failure(Fault.TooLarge);
+        return Result<int,Fault>.Success(count);
+    }
+
+    public pure Result<float32,Fault> Create(float32 value) {
+        if (value == -2.0f)
+            return Result<float32,Fault>.Cancelled(Fault.Cancelled);
+        if (!float32.IsFinite(value) || value <= 0.0f)
+            return Result<float32,Fault>.Failure(Fault.Invalid);
+        if (value > 128.0f)
+            return Result<float32,Fault>.Failure(Fault.TooLarge);
+        return Result<float32,Fault>.Success(value);
+    }
+
+    public pure Result<float32,Fault> Admit(float32 value) {
+        return Create(value);
+    }
+
+    public Result<float32,Fault> Impure(float32 value) {
+        return Result<float32,Fault>.Success(value);
+    }
+
+    public pure Result<float32,Fault> Two(float32 first, float32 second) {
+        return Result<float32,Fault>.Success(first + second);
+    }
+
+    public pure Result<float32,Fault> NotNumeric(float32 value) {
+        string marker = "owned text";
+        if (marker == "owned text")
+            return Result<float32,Fault>.Success(value);
+        return Result<float32,Fault>.Failure(Fault.Invalid);
+    }
+
+    public pure Result<float32,string> StringError(float32 value) {
+        return Result<float32,string>.Success(value);
+    }
+
+    public pure Result<void,Fault> Unit(float32 value) {
+        return Result<void,Fault>.Success();
+    }
+}

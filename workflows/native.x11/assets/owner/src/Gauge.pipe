@@ -1,0 +1,37 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public model Class Gauge {
+    private Reading current = new Reading {};
+
+    public Reading Snapshot() {
+        return this.current;
+    }
+
+    public Result<int?,string> Revision(bool present) {
+        if (present)
+            return Result<int?,string>.Success(7);
+        return Result<int?,string>.Success(null);
+    }
+
+    public Result<bool,string> Exchange(bool enabled, bool cancelled, bool available) {
+        if (cancelled)
+            return Result<bool,string>.Cancelled("exchange cancelled");
+        if (!available)
+            return Result<bool,string>.Failure("exchange unavailable");
+        bool previous = current.active;
+        current = GaugeRules.Set(current, enabled);
+        return Result<bool,string>.Success(previous);
+    }
+
+    public Result<int?,string> Clear() {
+        var revision = GaugeRules.ActiveRevision(current);
+        current = GaugeRules.Set(current, false);
+        return Result<int?,string>.Success(revision);
+    }
+
+    public void Set(bool enabled) {
+        current = GaugeRules.Set(current, enabled);
+        return;
+    }
+}

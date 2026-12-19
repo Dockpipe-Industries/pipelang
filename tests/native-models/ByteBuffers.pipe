@@ -14,6 +14,7 @@ public Class ByteBuffers {
     public pure int IndexOf(ByteBuffer value, ByteBuffer pattern, int start) => value.IndexOf(pattern, start);
     public pure string Decode(ByteBuffer value) => value.DecodeUtf8();
     public pure ByteBuffer Encode(string value) => ByteBuffer.FromUtf8(value);
+    public pure ByteBuffer EncodeFloats(Array<float32> values) => ByteBuffer.FromFloat32Array(values);
     public pure bool Equal(ByteBuffer left, ByteBuffer right) => left == right;
 
     public pure ByteBuffer Build() {

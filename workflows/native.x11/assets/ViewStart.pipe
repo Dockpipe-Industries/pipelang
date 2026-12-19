@@ -1,0 +1,42 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryChild.h";
+    opaque Parent;
+    opaque Child;
+    opaque Allocator;
+    layout ViewRequest(16, 8) {
+        Ptr<Parent> owner = 0;
+        culong identifier = 8;
+    }
+    acquire RemoveKey culong RegisterKey(Ptr<Parent> owner) succeeds != 0;
+    release cint RemoveKey(Ptr<Parent> owner, culong identifier);
+    acquire CloseParent cint OpenParent(cint mode, OwnedOut<Ptr<Parent>> parent) succeeds == 0;
+    release cint CloseParent(Ptr<Parent> parent);
+    acquire Destroy cint CreateFromView(Ptr<Parent> parent, ConstRef<ViewRequest> request,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Child>> child) succeeds == 0;
+    release void Destroy(Ptr<Parent> parent, Ptr<Child> child, ConstRef<Allocator>? allocator);
+    cint InspectChild(Ptr<Parent> parent, Ptr<Child> child);
+}
+
+public Class ViewStart {
+    public static cint Run(LeaseStart<CreateFromView> lease, LeaseView<RegisterKey> source, cint mode) {
+        OwnedOut<Ptr<Parent>> parent = null;
+        OwnedOut<Ptr<Child>> child = null;
+        cint status = 0;
+        using lease (lease, status = OpenParent(mode, parent)) {
+            ViewRequest request = zeroed();
+            using lease (lease, status = CreateFromView(parent,
+                addressWithLease(request, request.owner, request.identifier, source), null, child)) {
+                if (mode == 4)
+                    return 12;
+            } finally {
+                Destroy(parent, child, null);
+            }
+        } finally {
+            CloseParent(parent);
+        }
+        return status;
+    }
+}

@@ -1,0 +1,27 @@
+{
+    "protocol": "pipelang.cpp-owner.v1",
+    "header": "TemporaryGauge.h",
+    "namespace": "meter",
+    "class": "Gauge",
+    "thread": {"field": "owner", "message": "wrong owner"},
+    "status": "Status",
+    "result": "Reply",
+    "unit": "void",
+    "record": {
+        "field": "current",
+        "member": "reading",
+        "type": "Reading",
+        "members": {"revision": "revision", "active": "active"}
+    },
+    "arrays": {},
+    "errors": {},
+    "methods": [
+        {"name": "set", "source": "Set", "parameters": ["bool"]},
+        {"name": "snapshot", "source": "Snapshot", "parameters": [], "const": true},
+        {"name": "exchange", "source": "Exchange", "parameters": ["bool", "bool", "bool"]},
+        {"name": "update", "source": "Exchange", "parameters": ["bool", "bool", "bool"], "statusOnly": true},
+        {"name": "clear", "source": "Clear", "parameters": [], "statusOnly": true},
+        {"name": "revision", "source": "Revision", "parameters": ["bool"], "optional": "std::uint64_t"},
+        {"name": "clearRevision", "source": "Clear", "parameters": [], "optional": "std::uint64_t"}
+    ]
+}

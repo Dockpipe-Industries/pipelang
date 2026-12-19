@@ -1,0 +1,32 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module FaultProof;
+
+public Class Transfer {
+    private int phase;
+
+    public Transfer() {
+        phase = 0;
+    }
+
+    public Result<int,string> Run() {
+        try {
+            throw Error("transfer interrupted");
+        } catch (Error primary) {
+            try {
+                throw Error("rollback interrupted");
+            } catch (Error secondary) {
+                if (secondary.Message != "rollback interrupted")
+                    throw;
+            }
+            throw TransferFault(primary, -7, 4294967297);
+        }
+    }
+
+    public Result<int,string> Expected() {
+        return Result<int,string>.Failure("declined");
+    }
+
+    public Result<int,string> Cancel() {
+        return Result<int,string>.Cancelled("cancelled");
+    }
+}

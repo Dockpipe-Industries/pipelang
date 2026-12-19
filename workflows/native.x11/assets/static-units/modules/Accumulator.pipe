@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Totals;
+import Arithmetic;
+
+public Class Accumulator {
+    private int total;
+
+    public Accumulator(int initial) {
+        total = initial;
+    }
+
+    private int Twice(int value) => ArithmeticPolicy.Add(value, value);
+
+    public int Advance(int value) {
+        total = ArithmeticPolicy.Add(total, Twice(value));
+        return total;
+    }
+}

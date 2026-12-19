@@ -21,7 +21,8 @@ void refusal(const std::string& code, Function&& function) {
     try {
         std::forward<Function>(function)();
     } catch (const pipelang::json::ReadFailure& failure) {
-        require(failure.what() == code, "unexpected native refusal code");
+        if (failure.what() != code)
+            throw std::runtime_error("expected native refusal " + code + ", received " + failure.what());
         return;
     }
     throw std::runtime_error("expected native refusal: " + code);
@@ -31,9 +32,8 @@ void append(pipelang::json::Reader& reader, std::int64_t document, const std::st
     reader.append(document, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
 }
 
-// An empty deque may allocate eagerly or lazily in the selected standard
-// library. Require the same bounded refusal and cleanup at either allocation
-// point, rather than making Begin depend on that implementation detail.
+// Allocation failure must release tree storage and leave captured input
+// readable if a document was opened before the failure.
 void tinyArenaFailure(pipelang::json::Reader& reader, pipelang::json::ReadLimits limits) {
     limits.retainedBytes = 1;
     std::int64_t document = 0;
@@ -75,6 +75,55 @@ void allocationAndCleanup() {
     }
     tinyArenaFailure(reader, limits);
     require(reader.liveDocuments() == 0, "failed begin retained a document");
+}
+
+void compactArrayTraversal() {
+    using namespace pipelang::json;
+    Reader reader;
+    ReadLimits limits;
+    limits.inputBytes = 512;
+    limits.retainedBytes = 4096;
+    const auto document = reader.begin(limits);
+    std::string input = "[0";
+    for (int value = 1; value <= 96; ++value) {
+        input += ',';
+        input += std::to_string(value);
+    }
+    input += ']';
+    append(reader, document, input);
+    const auto root = reader.complete(document);
+    require(reader.count(root) == 97, "small arena truncated array");
+    for (int index = 0; index <= 96; ++index)
+        require(reader.integer(reader.at(root, index)) == index, "array index changed across node pages");
+    require(reader.retainedCapacity(document) == 4608, "small arena reservation changed");
+    reader.close(document);
+    require(Reader::aggregateRetainedBytes() == 0, "node pages leaked an arena reservation");
+}
+
+void whitespaceAndWireBytes() {
+    using namespace pipelang::json;
+    Reader reader;
+    ReadLimits limits;
+    limits.inputBytes = 4096;
+    limits.retainedBytes = 4096;
+    const std::string wire = " \t[\r\n" R"("a\"   b\\",  17)" "\t  ]  ";
+    const auto document = reader.begin(limits);
+    append(reader, document, wire);
+    const auto root = reader.complete(document);
+    const auto text = reader.at(root, 0);
+    const auto decoded = reader.scalarSlice(text, 0, reader.scalarLength(text));
+    require(std::string(decoded.begin(), decoded.end()) == "a\"   b\\", "quoted whitespace changed");
+    require(reader.integer(reader.at(root, 1)) == 17, "separator after escaped backslash changed");
+    const auto captured = reader.inputSlice(document, 0, reader.inputLength(document));
+    require(std::string(captured.begin(), captured.end()) == wire, "original JSON padding changed");
+    reader.close(document);
+
+    for (const auto* invalid : {"[1  2]", "[t  rue]", "[1 \v  ]", "\"a \t b\""}) {
+        const auto malformed = reader.begin(limits);
+        append(reader, malformed, invalid);
+        refusal("json.syntax", [&] { reader.complete(malformed); });
+        reader.close(malformed);
+    }
 }
 
 void cancellationAndFragments() {
@@ -191,6 +240,8 @@ int main(int argc, char** argv) {
                 "expected no argument, operations, or aggregate");
         if (selection != "aggregate") {
             allocationAndCleanup();
+            compactArrayTraversal();
+            whitespaceAndWireBytes();
             cancellationAndFragments();
             allHardCeilings();
             reservationCleanup();

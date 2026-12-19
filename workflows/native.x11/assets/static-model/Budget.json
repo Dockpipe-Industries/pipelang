@@ -1,0 +1,12 @@
+{
+    "protocol": "pipelang.cpp-static-model-function.v1",
+    "header": "TemporaryStaticFunctions.h",
+    "class": "TemporaryStaticFunctions",
+    "name": "Budget",
+    "source": "Busy",
+    "modelHeader": "Model.hpp",
+    "modelNamespace": "static_model",
+    "records": {},
+    "onFailure": "throw",
+    "evaluationSteps": 64
+}

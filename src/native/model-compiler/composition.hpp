@@ -10,6 +10,13 @@ Program linkModules(const std::vector<ModuleSource>& sources, const std::string&
                     bool objectSyntax = false, bool projectSyntax = false,
                     bool standaloneJsonCodecs = false);
 
+Program linkModuleHeaders(const std::vector<ModuleSource>& sources, const std::string& entry,
+                          const std::string& module);
+
+// Bind independent value declarations with the consumer's nominal identities.
+Program linkStaticUnit(const std::vector<ModuleSource>& sources, const std::string& entry,
+                       const Program& consumer);
+
 // Resolve explicit closed generic applications into ordinary owned-value ASTs.
 // The ordinary checker remains responsible for all concrete expression semantics.
 void normalizeComposition(Program& program);

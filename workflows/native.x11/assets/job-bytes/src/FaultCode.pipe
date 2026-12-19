@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+public Enum FaultCode {
+    Invalid,
+    Scheduler,
+    Cancelled
+}

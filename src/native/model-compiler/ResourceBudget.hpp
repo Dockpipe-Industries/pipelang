@@ -22,6 +22,10 @@ struct ResourceBudget {
     std::size_t expressions = 16384;
     std::size_t genericInstances = 128;
     std::size_t implementationUnits = 256;
+    std::size_t expandedValueLeaves = 256;
+
+    // Admission cannot exceed the checker's existing bounded object graph work.
+    static constexpr std::size_t maximumExpandedValueLeaves = 65536;
 
     static ResourceBudget fromJson(const nlohmann::json& value);
     static ResourceBudget fromText(std::string_view value);

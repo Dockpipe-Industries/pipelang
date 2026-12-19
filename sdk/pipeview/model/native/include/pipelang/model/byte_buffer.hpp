@@ -2,8 +2,11 @@
 #pragma once
 
 #include "collection.hpp"
+#include "extended_collections.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -94,6 +97,22 @@ public:
     static ByteBuffer FromUtf8(const std::string& text) {
         validate(text);
         return ByteBuffer(std::vector<std::uint8_t>(text.begin(), text.end()));
+    }
+
+    /// Copy binary32 representations into owned little-endian bytes without numeric conversion.
+    static ByteBuffer FromFloat32Array(const Array<float>& values) {
+        static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+        const auto count = static_cast<std::size_t>(values.count());
+        if (count > maximumByteBufferBytes / sizeof(float))
+            throw ExecutionFailure("byte buffer limit exceeded");
+
+        std::vector<std::uint8_t> bytes(count * sizeof(float));
+        for (std::size_t index = 0; index < count; ++index) {
+            const auto bits = std::bit_cast<std::uint32_t>(values.at(static_cast<std::int64_t>(index)));
+            for (std::size_t byte = 0; byte < sizeof(float); ++byte)
+                bytes[index * sizeof(float) + byte] = static_cast<std::uint8_t>(bits >> (8 * byte));
+        }
+        return ByteBuffer(std::move(bytes));
     }
 
     std::int64_t length() const {

@@ -104,6 +104,11 @@ env -i "$proof/hosted-sequences"
 "$cxx" -pthread -no-pie -fsanitize=address,undefined "${runtime_objects[@]}" \
     "$proof/native_app_launcher.o" "$proof/dictionaries.o" -o "$proof/dictionaries"
 test "$(env -i "$proof/dictionaries" 0 --require-suspension)" = 42
+test "$(env -i "$proof/dictionaries" 4)" = 42
+"$cxx" -std=c++20 -O1 -g1 -pthread -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I "$runtime/include" -I "$runtime/src" "$assets/DictionaryVersions.cpp" \
+    "${runtime_objects[@]}" "$proof/native_host.o" -o "$proof/dictionary-versions"
+env -i "$proof/dictionary-versions"
 
 "$compiler" --source "$assets/Dictionaries.pipe" --entry NativeProof.Dictionaries.Session.Run \
     --host-symbol proof_dictionaries --llc "$llc" --output "$proof/hosted-dictionaries.o"

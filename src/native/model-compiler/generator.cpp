@@ -1,9 +1,11 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "InlineIntegerHeader.hpp"
 #include "syntax.hpp"
 #include "AsyncFinallyLowering.hpp"
 #include "CompiledImplementationUnits.hpp"
 #include "NativeNumericExports.hpp"
 #include "ProgramTypeUsage.hpp"
+#include "InlineArrayFields.hpp"
 #include "CompositionEmitter.hpp"
 #include "CompositionPlanner.hpp"
 
@@ -44,7 +46,9 @@ public:
         return emitCompositionFactory(program_, planCompositions(program_), bindings);
     }
 
-    std::string runNumericHeader(const std::string& nameSpace) {
+    std::string runNumericHeader(const std::string& nameSpace, const NativeNumericExports::Projection* selection = nullptr) {
+        selection_ = selection;
+        inlineInteger_ = selection != nullptr;
         standaloneHeader_ = true;
         numericEmission_ = true;
         nameSpace_ = nameSpace + "::numeric_header";
@@ -54,8 +58,11 @@ public:
         if (usesType("FixedArray"))
             line("#include <pipelang/model/fixed_array.hpp>");
         line("#include <bit>");
-        line("#include <pipelang/model/result.hpp>");
-        if (usesType("uint32"))
+        if (inlineInteger_)
+            line("#include <cstdint>");
+        else
+            line("#include <pipelang/model/result.hpp>");
+        if (!inlineInteger_ && usesType("uint32"))
             line("#include <pipelang/model/uint32.hpp>");
         if (usesType("float") || usesType("float32"))
             line("#include <pipelang/model/numeric.hpp>");
@@ -121,7 +128,11 @@ public:
         }
         emitNativeNumericExports();
         line("}");
-        return output_.str();
+        const auto generated = output_.str();
+        if (inlineInteger_ && (generated.find("pipelang::model::") != std::string::npos ||
+            generated.find("#include <pipelang/") != std::string::npos))
+            throw Diagnostic("inline scalar closure requires the PipeLang runtime", 0);
+        return generated;
     }
 
     std::map<std::string, std::string> implementationFiles() const {
@@ -172,6 +183,8 @@ public:
                 line("#include <pipelang/model/synchronization.hpp>");
             if (usesType("ContextOwner"))
                 line("#include <pipelang/model/context.hpp>");
+            if (usesType("CancellationCallback") || usesType("CapturedException"))
+                line("#include <pipelang/model/cancellation_callback.hpp>");
             if (usesConcurrentCollections())
                 line("#include <pipelang/model/concurrent_collections.hpp>");
             if (usesType("Atomic"))
@@ -576,6 +589,8 @@ private:
 
     bool admitNumeric(const Declaration& owner, const Method& method, bool publicOnly = true,
                       NativeNumericExports::Projection* projection = nullptr) const {
+        if (selection_ && !selection_->methods.contains(&method))
+            return false;
         return standaloneHeader_
             ? NativeNumericExports::admitsHeader(program_, owner, method, publicOnly, projection)
             : NativeNumericExports::admits(program_, owner, method, publicOnly, projection);
@@ -1044,7 +1059,9 @@ private:
             throw Diagnostic("object worker call lacks stateless proof", value->offset);
         // Preserve the synthetic receiver evaluation's budget charge, without
         // carrying an ObjectRef, graph transaction or owner state to the worker.
-        std::string result = "([&]() { pl_budget.step(); ";
+        std::string result = "([&]() { ";
+        if (value->resolution == "object_call")
+            result += "pl_budget.step(); ";
         std::string arguments = "pl_budget, pl_calls";
         for (std::size_t index = 1; index < value->children.size(); ++index) {
             const auto name = "pl_workerArgument" + std::to_string(index);
@@ -1369,7 +1386,7 @@ private:
             return found->second;
         // This query observes only the finalized Program, not emission state.
         // Keep both positive and negative answers within this Generator lifetime.
-        const auto used = programUsesType(program_, name);
+        const auto used = programUsesType(program_, name, false, selection_);
         typeUsage_.emplace(name, used);
         return used;
     }
@@ -1583,7 +1600,7 @@ private:
 
     std::string floatingMathCall(const std::string& name, const std::string& arguments) const {
         const std::map<std::string, std::string> functions = {
-            {"IsFinite", "isfinite"}, {"Abs", "abs"}, {"Sqrt", "sqrt"}, {"Log", "log"},
+            {"IsFinite", "isfinite"}, {"Abs", "abs"}, {"Sqrt", "sqrt"}, {"Log", "log"}, {"Log10", "log10"},
             {"Sin", "sin"}, {"Cos", "cos"}, {"Tan", "tan"}, {"Asin", "asin"},
             {"Acos", "acos"}, {"Atan", "atan"}, {"Atan2", "atan2"}, {"Exp", "exp"},
             {"Expm1", "expm1"}, {"Pow", "pow"}, {"Hypot", "hypot"}, {"Fmod", "fmod"},
@@ -1835,6 +1852,8 @@ private:
             throw Diagnostic("Process operations require the direct native backend", value->offset);
         if (value->resolution == "floating_environment_observe")
             return "pipelang::model::observeFloatingEnvironment()";
+        if (value->resolution == "floating_environment_observe_extended")
+            return "pipelang::model::observeExtendedFloatingEnvironment()";
         if (numericEmission_ && value->type.name == "FixedArray" &&
             value->resolution == "collection_construct") {
             return "([&]() { auto pl_initial = " + expression(value->children.at(1)) +
@@ -1868,8 +1887,16 @@ private:
         if (numericEmission_ && nativeProjection_.arrayOperations.contains(value.get())) {
             const auto& receiver = value->children.at(0)->children.at(0);
             const bool mutating = value->resolution == "collection_mutate_set";
-            std::string result = std::string("([&]() { auto") + (mutating ? "&" : "") +
-                " pl_array = " + expression(receiver) + "; auto pl_index = " + expression(value->children.at(1)) + "; ";
+            // Numeric index expressions are pure. A named local stays alive
+            // through this read, and the lambda still returns an owned element.
+            std::string binding = "auto";
+            if (mutating)
+                binding = "auto&";
+            else if (receiver->type.name == "FixedArray" && receiver->kind == "name" &&
+                     receiver->resolution == "local")
+                binding = "const auto&";
+            std::string result = "([&]() { " + binding + " pl_array = " + expression(receiver) +
+                "; auto pl_index = " + expression(value->children.at(1)) + "; ";
             const std::string element = receiver->type.name == "FixedArray"
                 ? "pl_array.uncheckedAt(static_cast<std::size_t>(pl_index))"
                 : "pl_array[static_cast<std::size_t>(pl_index)]";
@@ -1968,6 +1995,8 @@ private:
             }
             if (value->resolution == "sync_count")
                 return "(" + receiver + ").currentCount()";
+            if (value->resolution == "captured_exception_message")
+                return "(" + receiver + ").message()";
             if (value->resolution == "error")
                 return "(" + receiver + ").message";
             if (value->resolution == "bytebuffer_length")
@@ -2009,6 +2038,10 @@ private:
                     "; volatile " + nativeType + " pl_right = " + right +
                     "; return " + operation + "; }())";
             }
+            // NativeNumericExports has already proved the range of signed
+            // subtraction and each shift count in this pure integer closure.
+            if (inlineInteger_ && value->type.name == "int" && value->text == "-")
+                return "((" + left + ") - (" + right + "))";
             if (value->type.name != "float" && value->type.name != "float32" && (value->text == "+" || value->text == "-" || value->text == "*" || value->text == "/" || value->text == "%")) {
                 const std::map<std::string, std::string> functions = {
                     {"+", value->type.name == "string" ? "concatenate" : "add"},
@@ -2018,6 +2051,8 @@ private:
             }
             if (value->text == "&" || value->text == "|" || value->text == "^" ||
                 value->text == "<<" || value->text == ">>") {
+                if (inlineInteger_ && operandType.name == "uint32")
+                    return "static_cast<std::uint32_t>((" + left + ") " + value->text + " (" + right + "))";
                 const std::map<std::string, std::string> functions{
                     {"&", "bitAnd"}, {"|", "bitOr"}, {"^", "bitXor"},
                     {"<<", "shiftLeft"}, {">>", "shiftRight"}
@@ -2196,6 +2231,10 @@ private:
                 result += "return pl_read_" + target->text + "(" + state() + budgetArgument() + (arguments.empty() ? "" : ", " + arguments) + "); ";
             else if (value->resolution == "effect")
                 result += "return pl_effect_" + target->text + "(pl_transaction" + budgetArgument() + (arguments.empty() ? "" : ", " + arguments) + "); ";
+            else if (value->resolution == "captured_exception_capture")
+                result += "return pipelang::model::captureException(pl_primary_" + value->callable + "); ";
+            else if (value->resolution == "owned_callback_invoke")
+                result += expression(target->children.at(0)) + ".invoke(" + arguments + "); ";
             else if (value->resolution == "context_construct")
                 result += "return " + scopeExpression() + ".createContextOwner(); ";
             else if (value->resolution == "context_replace")
@@ -2204,6 +2243,8 @@ private:
                 result += "pl_receiver->invalidate(); ";
             else if (value->resolution == "context_close")
                 result += "pl_receiver->close(); ";
+            else if (value->sharedSite != 0)
+                throw Diagnostic("shared synchronization fields require a standalone native application", value->offset);
             else if (value->resolution == "sync_construct" || value->resolution == "sync_lock_construct")
                 result += "return " + cpp(value->type) + "::Create(" + arguments + "); ";
             else if (value->resolution == "sync_release")
@@ -2593,6 +2634,19 @@ private:
             } else if (statement.kind == "try") {
                 emitTry(statement, indentation);
             } else if (statement.kind == "throw") {
+                if (!statement.faultRecord.empty()) {
+                    std::string details;
+                    const auto& arguments = statement.expression->children;
+                    for (std::size_t index = 2; index < arguments.size(); ++index) {
+                        if (!details.empty())
+                            details += ", ";
+                        details += expression(arguments[index]);
+                    }
+                    line("throw pipelang::model::ContextualFailure(pl_primary_" + statement.name +
+                         ", \"" + statement.faultRecord + "\", {" + details + "}, " +
+                         std::to_string(arguments.size() - 2) + ");", indentation);
+                    continue;
+                }
                 const auto error = statement.expression ? expression(statement.expression) : statement.name;
                 line("pipelang::model::raiseError(" + error + ");", indentation);
             } else if (statement.kind == "break" || statement.kind == "continue") {
@@ -2883,12 +2937,16 @@ private:
             line("}", indentation + 1);
         } else {
             const auto error = "pl_caught" + suffix;
+            if (statement.preservePrimary)
+                line("std::exception_ptr pl_primary_" + statement.name + ";", indentation + 1);
             line("std::optional<pipelang::model::Error> " + error + ";", indentation + 1);
             line("try {", indentation + 1);
             statements(statement.body, indentation + 2);
             line("} catch (const pipelang::model::EvaluationLimitFailure&) {", indentation + 1);
             line("throw;", indentation + 2);
             line("} catch (const pipelang::model::ExecutionFailure& pl_failure) {", indentation + 1);
+            if (statement.preservePrimary)
+                line("pl_primary_" + statement.name + " = std::current_exception();", indentation + 2);
             line(error + " = pipelang::model::makeError(pipelang::model::safeErrorMessage(pl_failure));", indentation + 2);
             line("}", indentation + 1);
             // Own the error outside the native handler: source recovery may
@@ -3143,9 +3201,15 @@ private:
         line("};", 1);
         line("private:");
         line("struct pl_State {", 1);
+        InlineArrayFields inlineArrays(declaration);
         for (const auto& field : declaration.fields) {
-            if (!service(program_, field.type))
-                line(cpp(field.type) + " " + field.name + "{};", 2);
+            if (service(program_, field.type))
+                continue;
+            auto storage = cpp(field.type);
+            if (const auto extent = inlineArrays.select(field))
+                storage = "pipelang::model::InlineScalarArray<" + cpp(field.type.arguments.front()) +
+                    ", " + std::to_string(extent) + ">";
+            line(storage + " " + field.name + "{};", 2);
         }
         line("};", 1);
         if (program_.objectEnabled) {
@@ -3473,6 +3537,8 @@ private:
     mutable std::map<std::string, bool> typeUsage_;
     bool numericEmission_ = false;
     bool standaloneHeader_ = false;
+    const NativeNumericExports::Projection* selection_ = nullptr;
+    bool inlineInteger_ = false;
     std::set<std::string> numericConstantMethods_;
     bool observationEmission_ = false;
     std::set<std::string> observationMethods_;
@@ -3547,6 +3613,10 @@ std::string cppType(const Type& type, const Program& program) {
         return "std::uint32_t";
     if (type.name == "int")
         return "std::int64_t";
+    if (type.name == "CancellationCallback")
+        return "pipelang::model::CancellationCallback";
+    if (type.name == "CapturedException")
+        return "pipelang::model::CapturedException";
     if (type.name == "Error")
         return "pipelang::model::Error";
     if (type.name == "float")
@@ -3606,6 +3676,13 @@ std::string generateProjectTypes(const Program& program, const std::string& name
     if (!program.projectEnabled)
         throw Diagnostic("standalone project types require the project protocol", 0);
     return Generator(program).run(nameSpace, true);
+}
+
+std::string generateInlineIntegerHeader(const Program& program, const std::string& nameSpace,
+                                        const NativeNumericExports::Projection& selection) {
+    if (!program.projectEnabled)
+        throw Diagnostic("inline integer headers require project semantics", 0);
+    return Generator(program).runNumericHeader(nameSpace, &selection);
 }
 
 std::string generateNumericHeader(const Program& program, const std::string& nameSpace) {

@@ -870,6 +870,52 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::uint64_t*
     return copy(shape, reinterpret_cast<const std::byte*>(payload), 0);
 }
 
+namespace {
+// These leaves require no pinned references and have the same projected
+// byte charge for every value. Enum names and variable-length fields do not.
+bool constantScalarCharge(OwnedKind kind)
+{
+    return kind == OwnedKind::Integer || kind == OwnedKind::UInt32 ||
+        kind == OwnedKind::Boolean || kind == OwnedKind::Float || kind == OwnedKind::Float32;
+}
+
+bool constantElementCharge(const OwnedShape& element)
+{
+    if (element.kind != OwnedKind::Record)
+        return constantScalarCharge(element.kind);
+    for (const auto& field : std::span(element.fields, element.fieldCount)) {
+        if (!constantScalarCharge(field.shape->kind))
+            return false;
+    }
+    return true;
+}
+}
+
+HostedValue HostedProjection::copyArrayUpdate(const OwnedShape& shape, const std::uint64_t* payload,
+                                               ArrayView before, const HostedValue& previous,
+                                               std::size_t previousBytes)
+{
+    const auto after = read<ArrayView>(reinterpret_cast<const std::byte*>(payload));
+    const auto changed = lists_.singleArrayWrite(before, after);
+    const auto& element = *shape.fields[0].shape;
+    if (!changed || !constantElementCharge(element))
+        return copy(shape, payload);
+
+    const auto& original = previous.require(HostedValue::Kind::List);
+    if (original.children.size() != after.count)
+        return copy(shape, payload);
+
+    // Validate the new value at the same depth as ordinary array projection.
+    // The logical budget includes every shared child, even across snapshots.
+    const auto item = lists_.arrayElement(after, element, static_cast<std::int64_t>(*changed));
+    HostedProjection replacement(lists_, domain_);
+    auto child = replacement.copy(element, item.data(), 1);
+    charge(previousBytes);
+    auto updated = std::make_shared<HostedValue::Node>(original);
+    updated->children[*changed] = std::move(child);
+    return HostedValue(std::move(updated));
+}
+
 void HostedProjection::charge(std::size_t bytes)
 {
     constexpr auto budget = 32 * model::maximumListBytes;

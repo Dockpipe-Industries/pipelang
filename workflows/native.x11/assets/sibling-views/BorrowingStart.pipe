@@ -1,0 +1,69 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Semaphore;
+    opaque Device;
+    opaque Pool;
+    opaque Fence;
+    opaque Allocator;
+    layout CallRow(24, 8) {
+        cuint stage = 0;
+        Ptr<Semaphore> module = 8;
+        CString label = 16;
+    }
+    layout RelatedInfo(40, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+        ConstRef<Ptr<Semaphore>> waits = 16;
+        cuint import = 24;
+        ConstRef<CallRow> rows = 32;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device,
+        ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroySemaphore cint CreateSemaphore(Ptr<Device> device,
+        ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Semaphore>> semaphore) succeeds == 0;
+    release void DestroySemaphore(Ptr<Device> device, Ptr<Semaphore> semaphore, ConstRef<Allocator>? allocator);
+    acquire DestroyLinkedFence cint CreateRelatedFence(Ptr<Device> device,
+        Ptr<Pool>? cache,
+        cuint count,
+        ConstRef<RelatedInfo> info,
+        ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyLinkedFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class BorrowingStart {
+    /// Create a linked fence with two call-scoped semaphore rows and return the provider status.
+    public static cint Run(LeaseStart<CreateRelatedFence> lease,
+        LeaseView<OpenDevice> device,
+        LeaseView<CreatePool> source,
+        LeaseView<CreateSemaphore> signal,
+        CallView<CreateSemaphore> first,
+        CallView<CreateSemaphore> second,
+        ByteView payload) {
+        FixedArray<CallRow,2> rows = [
+            CallRow(toCUInt(1), first.Child, "begin"),
+            CallRow(toCUInt(2), second.Child, "end")
+        ];
+        RelatedInfo info = zeroed();
+        info.import = toCUInt(rows.Length);
+        info.count = payload.ReadCUInt(0);
+        OwnedOut<Ptr<Fence>> fence = null;
+        cint status = 0;
+        using lease (lease, status = CreateRelatedFence(device.Owner, null, toCUInt(1),
+            addressWithRecord(info, info.pool, source.Child,
+                info.rows, tableRef(rows, info.import),
+                info.waits, handleRef(signal.Child, info.count)), null, fence)) {
+        } finally {
+            DestroyLinkedFence(device.Owner, fence, null);
+        }
+        return status;
+    }
+}

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "TemporarySiblingViews.h"
+#include <string_view>
 #include "TemporaryDeviceState.h"
 #include "TemporaryPoolState.h"
 #include "TemporarySemaphoreState.h"
@@ -25,6 +26,7 @@ int lastCommand = -1;
 Pool* linkedPool = nullptr;
 int linkedStarts = 0;
 int linkedStops = 0;
+std::array<Semaphore*, 3> retainedSignals{};
 }
 extern "C" int OpenDevice(int index, Device** output)
 {
@@ -197,6 +199,15 @@ extern "C" int CheckOriginal(const Submission* info)
     assert(info && !info->waits && !info->signals && !info->commands && !info->stages);
     return 0;
 }
+extern "C" void CheckOffset(Device* device, unsigned count, Fence* const* values, const unsigned long* offsets)
+{
+    static unsigned calls = 0;
+    assert(device && device->open && count == 1 && values && values[0]->open);
+    assert(values[0]->device == device && offsets);
+    assert(*offsets == (calls % 2 == 0 ? 0ul : 317ul));
+    ++calls;
+}
+
 extern "C" int WaitFences(Device* device, unsigned count, Fence* const* values, unsigned all, unsigned long timeout)
 {
     assert(device && device->open && count == 1 && values && values[0]->open);
@@ -221,6 +232,17 @@ extern "C" void CheckInputs(Device* device, int readings, const FenceReading* sa
     assert(device && device->open);
     assert(readings == 0 && !samples && offsets == 0 && !positions);
     assert(result && result->status == 37);
+}
+
+extern "C" void CheckNumeric(Device* device, const NumericReading* result)
+{
+    assert(device && device->open && result);
+    assert(result->float32[0] == 0.25f && result->float32[3] == 1.0f);
+    assert(result->float32[1] == 0.0f && result->float32[2] == 0.0f);
+    assert(result->uint32 == 17);
+    assert(result->samples[0].status == 41);
+    assert(result->samples[1].status == 37);
+    assert(result->samples[2].status == 0);
 }
 
 extern "C" int SiblingStats(int field)
@@ -257,6 +279,11 @@ extern "C" void DestroyLinkedFence(Device* device, Fence* value, const Allocator
 {
     assert(linkedPool && linkedPool->open);
     DestroyFence(device, value, allocator);
+    for (auto& signal : retainedSignals) {
+        if (signal)
+            assert(signal->open && signal->device == device);
+        signal = nullptr;
+    }
     linkedPool = nullptr;
     ++linkedStops;
 }
@@ -273,12 +300,48 @@ extern "C" int CreateCommandFence(Device* device, const CommandInfo* info,
     return status;
 }
 
-extern "C" int CreateRelatedFence(Device* device, const RelatedInfo* info,
+extern "C" int CreateRelatedFence(Device* device, Pool* cache, unsigned count, const RelatedInfo* info,
     const Allocator* allocator, Fence** output)
 {
+    assert(!cache && count == 1);
     assert(info && info->pool && info->pool->device == device && info->pool->open);
+    if (info->count == 3) {
+        assert(!linkedPool && info->waits);
+        for (unsigned index = 0; index < 3; ++index) {
+            assert(info->waits[index] == &semaphores[index]);
+            assert(info->waits[index]->open && info->waits[index]->device == device);
+        }
+        static bool rejectFirstTable = true;
+        if (rejectFirstTable) {
+            rejectFirstTable = false;
+            return 12;
+        }
+        const int status = CreateFence(device, allocator, output);
+        if (status == 0) {
+            linkedPool = info->pool;
+            for (unsigned index = 0; index < 3; ++index)
+                retainedSignals[index] = info->waits[index];
+        }
+        return status;
+    }
     assert(info->count == 1 && info->waits && *info->waits);
     assert((*info->waits)->device == device && (*info->waits)->open && !linkedPool);
+    if (info->rows || info->import) {
+        assert(info->import == 2 && info->rows);
+        const auto& first = info->rows[0];
+        const auto& second = info->rows[1];
+        assert(first.stage == 1 && first.label && std::string_view(first.label) == "begin");
+        assert(second.stage == 2 && second.label && std::string_view(second.label) == "end");
+        assert(first.module && second.module && first.module != second.module);
+        assert(first.module->device == device && first.module->open);
+        assert(second.module->device == device && second.module->open);
+        assert(first.module != *info->waits && second.module != *info->waits);
+        static bool rejectFirstRequest = true;
+        if (rejectFirstRequest) {
+            rejectFirstRequest = false;
+            return 11;
+        }
+    }
     const int status = CreateFence(device, allocator, output);
     if (status == 0)
         linkedPool = info->pool;
@@ -312,9 +375,37 @@ extern "C" int ReadWords(Device* device, unsigned long bytes, void* destination)
     return 0;
 }
 
+extern "C" void CheckBytes(Device* device, const void* first, unsigned bytes,
+    unsigned offset, unsigned long length, const void* last)
+{
+    assert(device && device->open && first && first == last);
+    assert(offset == 12 && bytes == 8 && length == bytes);
+}
+
+extern "C" void SubmitBytes(Device* device, unsigned offset, unsigned length, const void* data)
+{
+    assert(device && device->open);
+    if (offset == 12) {
+        assert(length == 0 && !data);
+        return;
+    }
+    assert(data);
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    if (offset == 8) {
+        assert(length == 4 && bytes[0] >= 173 && bytes[3] == 0);
+        return;
+    }
+    assert(offset == 4 && length == 8);
+    assert(bytes[0] == 0 && bytes[4] >= 173);
+}
+
 extern "C" int ObserveTable(Device* device, const MeasuredTable* table)
 {
     assert(device && table && table->count == 2 && table->rows);
+    assert(table->modes && table->modes[0] == MeasureLast && table->modes[1] == MeasureFirst);
+    assert(table->samples && table->samples[0].tag == 73 && table->samples[1].tag == 0);
+    assert(table->samples[0].data.values[1] == 0.25f && table->samples[0].data.values[3] == 0.0f);
+    assert(table->samples[1].data.values[1] == 0.0f && table->samples[1].data.values[3] == 1.0f);
     assert(table->rows[0].index == 7 && table->rows[0].length == 11);
     assert(table->rows[1].index == 8 && table->rows[1].length == 13);
     return 0;

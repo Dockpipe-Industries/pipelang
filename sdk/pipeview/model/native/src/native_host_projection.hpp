@@ -76,6 +76,8 @@ public:
                               std::span<const RetainedField> retained = {}, NativeReceiverStorage* exporter = nullptr)
         : lists_(lists), domain_(domain), retained_(retained), exporter_(exporter) {}
     HostedValue copy(const OwnedShape& shape, const std::uint64_t* payload);
+    HostedValue copyArrayUpdate(const OwnedShape& shape, const std::uint64_t* payload,
+                                ArrayView before, const HostedValue& previous, std::size_t previousBytes);
     std::size_t bytes() const { return bytes_; }
     std::vector<const void*> takeReferences() { return std::exchange(references_, {}); }
 

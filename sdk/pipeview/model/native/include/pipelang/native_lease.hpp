@@ -2,7 +2,7 @@
 #pragma once
 
 #include "native_retained_slots.hpp"
-#include "native_staged_slot.hpp"
+#include "native_staged_slots.hpp"
 #include "native_mapped_bytes.hpp"
 
 #include <atomic>
@@ -403,6 +403,42 @@ public:
     std::variant<NativeStagedSlot<Handle>*, RetainedSlotsError> stagedSlot()
     {
         return writableStorage<NativeStagedSlot<Handle>>();
+    }
+
+    /// Read a slot after its frame publishes the allocation. An index outside
+    /// [0, Extent) returns InvalidIndex. An inactive lease or unpublished slot
+    /// returns NotPublished. A different handle type or extent returns WrongSchema.
+    template<class Handle, std::size_t Extent>
+    std::variant<const NativeStagedSlot<Handle>*, RetainedSlotsError> stagedSlot(int index) const
+    {
+        if (index < 0 || static_cast<std::size_t>(index) >= Extent)
+            return RetainedSlotsError::InvalidIndex;
+        using Storage = NativeStagedSlots<Handle, Extent>;
+        if (!resource_.handleActive() || !resource_.retainedSlots)
+            return RetainedSlotsError::NotPublished;
+        if (resource_.retainedSlots->schema() != &Storage::identity)
+            return RetainedSlotsError::WrongSchema;
+        const auto* slots = static_cast<const Storage*>(resource_.retainedSlots.get());
+        const auto* slot = slots->published(static_cast<std::size_t>(index));
+        if (!slot)
+            return RetainedSlotsError::NotPublished;
+        return slot;
+    }
+
+    /// Stage a slot for publication on successful frame completion. An index
+    /// outside [0, Extent) returns InvalidIndex. An inactive lease returns
+    /// NotPublished. The first write fixes the handle type and extent. Allocation
+    /// failure returns StorageUnavailable and a schema mismatch returns WrongSchema.
+    template<class Handle, std::size_t Extent>
+    std::variant<NativeStagedSlot<Handle>*, RetainedSlotsError> stagedSlot(int index)
+    {
+        if (index < 0 || static_cast<std::size_t>(index) >= Extent)
+            return RetainedSlotsError::InvalidIndex;
+        using Storage = NativeStagedSlots<Handle, Extent>;
+        const auto storage = writableStorage<Storage>();
+        if (const auto* error = std::get_if<RetainedSlotsError>(&storage))
+            return *error;
+        return std::get<Storage*>(storage)->writable(static_cast<std::size_t>(index));
     }
 
 private:

@@ -1,0 +1,54 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Command;
+    opaque Fence;
+    opaque Allocator;
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroyFence cint CreateFence(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+    layout StageInfo(24, 8) {
+        Ptr<Pool> pool = 0;
+        Ptr<Fence> fence = 8;
+        cuint count = 16;
+        cint mode = 20;
+    }
+    layout CommandUpdate(8, 8) {
+        Ptr<Command> command = 0;
+    }
+    cint AllocateCommand(Ptr<Device> device, ConstRef<StageInfo> info,
+        RetainedOut<FixedArray<Ptr<Command>,1>> output);
+    void UpdateCommand(Ptr<Device> device, ConstRef<CommandUpdate> update);
+}
+
+public Class IndexedStageCommand {
+    /// Stage a command in the selected pool slot, including discard and failed-frame cases.
+    public static cint Run(Lease<CreatePool> pool, LeaseView<CreateFence> fence, cint mode) {
+        cint index = 0;
+        if (mode == 1 || mode == 3)
+            index = 1;
+        RetainedOut<FixedArray<Ptr<Command>,1>> slot = stagedSlot(pool, index, 2);
+        slot.Discard();
+        if (mode == 3)
+            return 0;
+
+        StageInfo request = zeroed();
+        request.mode = mode;
+        request.count.SetOutputCount(slot);
+        cint status = AllocateCommand(pool.Owner, addressWithRecord(request,
+            request.pool, pool.Child, request.fence, fence.Child), slot);
+        if (status != 0)
+            return status;
+        CommandUpdate update = zeroed();
+        UpdateCommand(pool.Owner, addressWithRecord(update, update.command, slot.At(0)));
+        if (mode == 4)
+            return 17;
+        return 0;
+    }
+}

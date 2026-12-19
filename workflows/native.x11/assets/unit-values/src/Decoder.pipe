@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueUnit;
+import ValueTypes;
+
+public Class Decoder {
+    public static Result<Result<int,Kind>?,Kind> Nested(Result<int,Kind>? input) {
+        return Result<Result<int,Kind>?,Kind>.Success(input);
+    }
+
+    public static Result<Array<uint32>?,Kind> Values(Array<uint32>? input) {
+        if (!input.HasValue)
+            return Result<Array<uint32>?,Kind>.Success(null);
+        if (input.Value.Length == 0)
+            return Result<Array<uint32>?,Kind>.Failure(Kind.Empty);
+        return Result<Array<uint32>?,Kind>.Success(input.Value);
+    }
+
+    public static Result<Packet,Kind> Read(Packet packet) {
+        if (packet.KindCode == Kind.Empty)
+            return Result<Packet,Kind>.Failure(Kind.Empty);
+        return Result<Packet,Kind>.Success(packet);
+    }
+}

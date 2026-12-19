@@ -1,0 +1,43 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ReceiverValues;
+
+public Class Entry {
+    private Array<int> slots = Array<int>.Create(4096, -1);
+    private Queue<int> fifo = Queue<int>.Empty();
+    private Stack<int> lifo = Stack<int>.Empty();
+    private int next;
+
+    public Entry() {
+    }
+
+    public int Run() {
+        var before = slots;
+        int first = next;
+        for (int index = 0; index < 256; index = index + 1) {
+            slots.Set(next, next);
+            next = next + 1;
+        }
+        if (before.At(first) != -1 || slots.At(first) != first)
+            return -1;
+        return next;
+    }
+
+    public int Sequences() {
+        int first = fifo.Count;
+        for (int index = 0; index < 1024; index = index + 1) {
+            fifo.Enqueue(first + index);
+            lifo.Push(first + index);
+        }
+        if (fifo.Peek() != 0 || lifo.Peek() != first + 1023)
+            return -1;
+        return fifo.Count;
+    }
+
+    public int Check() {
+        if (slots.At(0) != 0 || slots.At(4095) != 4095 || fifo.Count != 4096 || lifo.Count != 4096)
+            return 1;
+        if (fifo.Dequeue() != 0 || lifo.Pop() != 4095)
+            return 2;
+        return 0;
+    }
+}

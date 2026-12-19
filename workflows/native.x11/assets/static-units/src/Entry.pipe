@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PacketConsumer;
+import CheckedPackets;
+
+public Class Entry {
+    public static int Run() {
+        var bytes = ByteBuffer.Empty();
+        bytes.Add(1u);
+        bytes.Add(2u);
+        bytes.Add(3u);
+        bytes.Add(4u);
+        return Packet.Total(bytes) - 1540;
+    }
+}

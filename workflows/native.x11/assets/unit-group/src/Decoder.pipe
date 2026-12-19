@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packet.Encoding;
+import Packet.Words;
+
+public Class Decoder {
+    public static float Scale(float value, float32 multiplier) {
+        return value * float.FromFloat32(multiplier);
+    }
+
+    public static float32 Narrow(float value) {
+        return float32.FromFloat(value);
+    }
+
+    public static int Decode(ByteBuffer bytes) {
+        return Reader.Read(bytes) + 1;
+    }
+}

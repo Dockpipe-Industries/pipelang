@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueUnit;
+
+public Class Parser {
+    public static Result<ByteBuffer,string> Select(Array<string> names, int index, CancellationToken token) {
+        if (token.IsCancellationRequested || index == -1)
+            return Result<ByteBuffer,string>.Cancelled("cancelled");
+        if (index < 0 || index >= names.Length)
+            return Result<ByteBuffer,string>.Failure("index");
+        return Result<ByteBuffer,string>.Success(ByteBuffer.FromUtf8(names.At(index)));
+    }
+}

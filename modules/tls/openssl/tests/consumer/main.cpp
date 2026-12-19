@@ -1,5 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "SocketTransport.hpp"
+#ifdef __APPLE__
+#include <fcntl.h>
+#endif
 
 #include <pipelang/tls/TlsStream.hpp>
 #ifdef PIPELANG_TLS_TEST_BYTE_STREAMS
@@ -52,7 +55,13 @@ Operation deadline(std::chrono::milliseconds duration = 5s) {
 
 std::array<int, 2> makeSockets() {
     std::array<int, 2> sockets{};
+#ifdef __APPLE__
+    require(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0, "socketpair");
+    for (const int socket : sockets)
+        require(fcntl(socket, F_SETFD, FD_CLOEXEC) == 0, "socketpair close-on-exec");
+#else
     require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) == 0, "socketpair");
+#endif
     return sockets;
 }
 

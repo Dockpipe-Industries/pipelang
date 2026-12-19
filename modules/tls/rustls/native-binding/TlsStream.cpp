@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../native-binding/DnsIdentity.hpp"
 #include "RustlsConfig.hpp"
 
 #include <pipelang_crypto.h>
@@ -250,13 +251,13 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
     std::string address;
     if (role == Role::Client) {
         rustlsRole = RustlsRole::Client;
-        if (serverIp.empty() || serverIp.size() > 45 || serverIp.find('\0') != std::string_view::npos)
+        if (serverIp.empty() || serverIp.size() > 253 || serverIp.find('\0') != std::string_view::npos)
             return {Status::InvalidArgument, nullptr};
         address = serverIp;
         in_addr ipv4{};
         in6_addr ipv6{};
         if (inet_pton(AF_INET, address.c_str(), &ipv4) != 1 &&
-            inet_pton(AF_INET6, address.c_str(), &ipv6) != 1)
+            inet_pton(AF_INET6, address.c_str(), &ipv6) != 1 && !validDnsIdentity(address))
             return {Status::InvalidArgument, nullptr};
     } else if (role == Role::ServerOnly) {
         rustlsRole = RustlsRole::ServerOnly;

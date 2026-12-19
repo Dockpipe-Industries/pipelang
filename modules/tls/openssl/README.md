@@ -15,10 +15,10 @@ archives separately.
   The same absolute monotonic deadline and cancellation token can be supplied
   to connect, handshake, I/O and close. Each transport callback receives them.
 - Client verification uses explicit in-memory CA roots and the expected
-  literal IPv4 or IPv6 address. `accept` requires a verified client certificate.
+  DNS hostname or literal IP address. `accept` requires a verified client certificate.
   A client can supply a certificate and key for mTLS. Trust PEM and identity
-  PEM are each bounded at 256 KiB per input, with at most 64 certificates per
-  PEM list. Supply an unencrypted private key and a leaf-first chain.
+  PEM are each bounded at 256 KiB per input, with at most 64 certificates in an
+  identity chain and up to 256 anchors in the trust store. Supply an unencrypted private key and a leaf-first chain.
   `TlsStream::peer()` reports the accepted protocol, group and SHA-256
   fingerprint of the verified leaf.
   `acceptServerOnly` takes the server chain and key and skips requesting a

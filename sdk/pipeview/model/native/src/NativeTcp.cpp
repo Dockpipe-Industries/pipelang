@@ -5,23 +5,20 @@
 
 #include <cerrno>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <limits>
-#include <netinet/in.h>
+#include <pipelang/native/SocketPlatform.hpp>
 #include <optional>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 #endif
 
 namespace pipelang::native_app_v19 {
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -101,9 +98,8 @@ TcpResult waitReady(int fd, short events, std::int64_t deadline,
         if (result.outcome != TcpOutcome::Success)
             break;
 
-        pollfd descriptor{fd, events, 0};
         const auto remaining = std::clamp<std::int64_t>(deadline - monotonicMilliseconds(), 0, 20);
-        const int ready = ::poll(&descriptor, 1, static_cast<int>(remaining));
+        const int ready = sockets::wait(fd, events, static_cast<int>(remaining));
         if (ready > 0)
             break;
         if (ready < 0 && errno != EINTR) {
@@ -141,7 +137,7 @@ public:
     int close() noexcept
     {
         const auto owned = std::exchange(fd, -1);
-        if (owned >= 0 && ::close(owned) < 0)
+        if (owned >= 0 && sockets::closeStream(owned) < 0)
             return errno;
         return 0;
     }
@@ -212,7 +208,7 @@ TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, 
 {
     descriptor = -1;
     deadline = 0;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
     std::lock_guard lock(mutex_);
     const auto found = sockets_.find(handle);
     if (found == sockets_.end() || !found->second || found->second->listener)
@@ -233,7 +229,7 @@ TcpOutcome NativeTcp::takeConnectedStream(std::int64_t handle, int& descriptor, 
 
 TcpResult NativeTcp::invoke(const TcpRequest& request, const model::CancellationToken& cancellation)
 {
-#if !defined(__linux__)
+#if !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)
     static_cast<void>(request);
     static_cast<void>(cancellation);
     TcpResult result;
@@ -273,7 +269,7 @@ TcpResult NativeTcp::invoke(const TcpRequest& request, const model::Cancellation
 #endif
 }
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 TcpResult NativeTcp::closeOrCancel(const TcpRequest& request)
 {
     std::lock_guard lock(mutex_);
@@ -307,7 +303,7 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     if (!pending)
         return socketError(EMFILE);
     auto* socket = &pending.socket();
-    socket->fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP);
+    socket->fd = sockets::openStream();
     if (socket->fd < 0)
         return socketError(errno);
 
@@ -319,13 +315,13 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     const auto* rawAddress = reinterpret_cast<const sockaddr*>(&address);
     if (listener) {
         if (::bind(socket->fd, rawAddress, sizeof(address)) != 0 || ::listen(socket->fd, 16) != 0)
-            return failure(socketError(errno));
+            return failure(socketError(sockets::lastError()));
         socklen_t length = sizeof(address);
         if (::getsockname(socket->fd, reinterpret_cast<sockaddr*>(&address), &length) != 0)
-            return failure(socketError(errno));
+            return failure(socketError(sockets::lastError()));
     } else if (::connect(socket->fd, rawAddress, sizeof(address)) != 0) {
-        const int error = errno;
-        if (error != EINPROGRESS && error != EINTR)
+        const int error = sockets::lastError();
+        if (error != EINPROGRESS && error != EINTR && error != EWOULDBLOCK)
             return failure(socketError(error));
         auto ready = waitReady(socket->fd, POLLOUT, deadline, cancellation);
         if (ready.outcome != TcpOutcome::Success)
@@ -333,10 +329,10 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
 
         int socketStatus = 0;
         socklen_t length = sizeof(socketStatus);
-        if (::getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, &socketStatus, &length) != 0)
-            return failure(socketError(errno));
+        if (::getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&socketStatus), &length) != 0)
+            return failure(socketError(sockets::lastError()));
         if (socketStatus != 0)
-            return failure(socketError(socketStatus));
+            return failure(socketError(sockets::normalize(socketStatus)));
     }
 
     const auto outcome = interrupted(deadline, cancellation);
@@ -402,8 +398,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
         if (operation == TcpOperation::Accept) {
             sockaddr_in address{};
             socklen_t length = sizeof(address);
-            peer->socket().fd = ::accept4(socket->fd, reinterpret_cast<sockaddr*>(&address), &length,
-                                 SOCK_NONBLOCK | SOCK_CLOEXEC);
+            peer->socket().fd = sockets::acceptStream(socket->fd, reinterpret_cast<sockaddr*>(&address), &length);
             if (peer->socket().fd >= 0) {
                 result.address = ntohl(address.sin_addr.s_addr);
                 result.port = ntohs(address.sin_port);
@@ -413,7 +408,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
             if (readBuffer.empty()) {
                 // Size the admitted block to the available bytes. The sole
                 // reader leaves them queued until the destination is ready.
-                const auto available = ::recv(socket->fd, preview.data(), preview.size(), MSG_PEEK);
+                const auto available = sockets::receive(socket->fd, preview.data(), preview.size(), MSG_PEEK);
                 if (available == 0)
                     return resultFor(TcpOutcome::EndOfStream);
                 if (available > 0) {
@@ -424,7 +419,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
                     continue;
                 }
             } else {
-                const auto transferred = ::recv(socket->fd, readBuffer.data(), readBuffer.size(), 0);
+                const auto transferred = sockets::receive(socket->fd, readBuffer.data(), readBuffer.size(), 0);
                 if (transferred == 0)
                     return resultFor(TcpOutcome::EndOfStream);
                 if (transferred > 0) {
@@ -433,7 +428,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
                 }
             }
         } else {
-            const auto transferred = ::send(socket->fd, request.bytes.data() + request.offset, chunk, MSG_NOSIGNAL);
+            const auto transferred = sockets::send(socket->fd, request.bytes.data() + request.offset, chunk);
             if (transferred == 0)
                 return socketError(EIO);
             if (transferred > 0) {

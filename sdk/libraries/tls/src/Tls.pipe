@@ -221,7 +221,7 @@ public Class Tls {
 
     private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy, bool serverOnly) {
         var address = ByteBuffer.FromUtf8(serverIp);
-        if (address.Length > 45 || credentials.trustRootsPem.Length > 262144 ||
+        if (address.Length > 253 || credentials.trustRootsPem.Length > 262144 ||
             credentials.certificateChainPem.Length > 262144 || credentials.privateKeyPem.Length > 262144)
             return ByteBuffer.Empty();
 

@@ -5,9 +5,7 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include <pipelang/native/SocketPlatform.hpp>
 
 namespace pipelang::tls {
 
@@ -17,20 +15,20 @@ public:
     ~ConnectedTcpTransport() override
     {
         if (descriptor >= 0)
-            ::close(descriptor);
+            sockets::closeStream(descriptor);
     }
 
     pipelang::tls::IoResult read(std::span<std::byte> buffer,
                                   const pipelang::tls::Operation& operation) noexcept override
     {
-        return transfer(POLLIN, operation, [&] { return ::recv(descriptor, buffer.data(), buffer.size(), 0); });
+        return transfer(POLLIN, operation, [&] { return sockets::receive(descriptor, buffer.data(), buffer.size(), 0); });
     }
 
     pipelang::tls::IoResult write(std::span<const std::byte> bytes,
                                    const pipelang::tls::Operation& operation) noexcept override
     {
         return transfer(POLLOUT, operation, [&] {
-            return ::send(descriptor, bytes.data(), bytes.size(), MSG_NOSIGNAL);
+            return sockets::send(descriptor, bytes.data(), bytes.size());
         });
     }
 
@@ -57,11 +55,10 @@ private:
             if (errno != EAGAIN && errno != EWOULDBLOCK)
                 return {Status::TransportFailed};
 
-            pollfd pollDescriptor{descriptor, event, 0};
             const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
                 operation.deadline - std::chrono::steady_clock::now());
             const auto delay = std::clamp(remaining, 0ms, 20ms);
-            if (::poll(&pollDescriptor, 1, static_cast<int>(delay.count())) < 0 && errno != EINTR)
+            if (sockets::wait(descriptor, event, static_cast<int>(delay.count())) < 0 && errno != EINTR)
                 return {Status::TransportFailed};
         }
     }

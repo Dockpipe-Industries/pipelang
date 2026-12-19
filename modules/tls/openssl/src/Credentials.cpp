@@ -7,7 +7,8 @@ namespace pipelang::tls {
 namespace {
 
 using Certificate = std::unique_ptr<X509, decltype(&X509_free)>;
-constexpr std::size_t MaxCertificates = 64;
+constexpr std::size_t MaxIdentityCertificates = 64;
+constexpr std::size_t MaxTrustAnchors = 256;
 
 std::string_view trimStart(std::string_view text) {
     const auto first = text.find_first_not_of(" \t\r\n");
@@ -15,12 +16,12 @@ std::string_view trimStart(std::string_view text) {
 }
 
 template<class Consume>
-bool loadCertificates(std::string_view pem, Consume consume) {
+bool loadCertificates(std::string_view pem, std::size_t maximumCount, Consume consume) {
     constexpr std::string_view begin = "-----BEGIN CERTIFICATE-----";
     constexpr std::string_view end = "-----END CERTIFICATE-----";
     std::size_t count = 0;
     while (!(pem = trimStart(pem)).empty()) {
-        if (++count > MaxCertificates || !pem.starts_with(begin))
+        if (++count > maximumCount || !pem.starts_with(begin))
             return false;
         const auto boundary = pem.find(end, begin.size());
         if (boundary == std::string_view::npos)
@@ -68,7 +69,7 @@ bool loadCredentials(SSL_CTX& context, const Credentials& credentials, bool requ
     }
 
     auto* store = SSL_CTX_get_cert_store(&context);
-    if (verifyPeer && !loadCertificates(credentials.trustRootsPem, [store](X509& certificate, bool) {
+    if (verifyPeer && !loadCertificates(credentials.trustRootsPem, MaxTrustAnchors, [store](X509& certificate, bool) {
             return X509_STORE_add_cert(store, &certificate) == 1;
         })) {
         return false;
@@ -76,7 +77,7 @@ bool loadCredentials(SSL_CTX& context, const Credentials& credentials, bool requ
     if (!requireIdentity && credentials.certificateChainPem.empty() && credentials.privateKeyPem.empty())
         return true;
 
-    return loadCertificates(credentials.certificateChainPem, [&context](X509& certificate, bool leaf) {
+    return loadCertificates(credentials.certificateChainPem, MaxIdentityCertificates, [&context](X509& certificate, bool leaf) {
                if (leaf)
                    return SSL_CTX_use_certificate(&context, &certificate) == 1;
                return SSL_CTX_add1_chain_cert(&context, &certificate) == 1;

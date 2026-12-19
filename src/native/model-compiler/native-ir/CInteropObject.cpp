@@ -38,10 +38,18 @@ private:
 
 }
 
-std::string compileCInteropObject(const std::string& source, std::string_view entry,
-    std::string_view symbol, const fs::path& cxx, const fs::path& output, bool debug, const std::vector<std::string>& includes,
-    std::string_view operation, std::string_view module,
-    const std::vector<std::string>& requiredSources, bool hostedOwner)
+std::string compileCInteropObject(const std::string& source,
+    std::string_view entry,
+    std::string_view symbol,
+    const fs::path& cxx,
+    const fs::path& output,
+    bool debug,
+    const std::vector<std::string>& includes,
+    std::string_view operation,
+    std::string_view module,
+    const std::vector<std::string>& requiredSources,
+    bool hostedOwner,
+    BorrowedIdentifierAbi borrowed)
 {
     std::vector<std::pair<fs::path, std::string>> companions;
     std::set<std::string> requiredSymbols;
@@ -54,7 +62,7 @@ std::string compileCInteropObject(const std::string& source, std::string_view en
             requiredSymbols.insert(import.declaration.name);
     }
     tools::require(requiredSymbols.size() <= 256, "module preflight exceeds 256 symbols");
-    const auto generated = generateCInterop(parseCInterop(source), entry, symbol, operation, module, requiredSymbols, hostedOwner);
+    const auto generated = generateCInterop(parseCInterop(source), entry, symbol, operation, module, requiredSymbols, hostedOwner, borrowed);
     const auto compiler = tools::nativeExecutable(cxx);
     const ObjectStage stage(output);
     std::vector<std::string> arguments{

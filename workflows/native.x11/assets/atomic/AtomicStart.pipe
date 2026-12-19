@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Atomic;
+extern C {
+    include "TemporaryAtomicLease.h";
+    constant cint AtomicFailure;
+    acquire AtomicClose cint AtomicAcquire(Ref<cchar> name) succeeds != AtomicFailure;
+    release cint AtomicClose(cint handle);
+    release cint AtomicRemove(CString name);
+}
+public Class AtomicStart {
+    public static cint Run(LeaseStart<AtomicAcquire> lease, ByteView input) {
+        FixedArray<cchar, 32> name = copyCString(input);
+        cint result = 7;
+        using lease (lease, cint handle = AtomicAcquire(addressOf(name))) {
+            result = 0;
+        } finally {
+            AtomicClose(handle);
+            AtomicRemove(asCString(name));
+        }
+        return result;
+    }
+}

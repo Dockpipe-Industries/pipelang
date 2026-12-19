@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Retained;
+extern C {
+    include "TemporaryRetained.h";
+    acquire RetainedRemove cint RetainedBegin(CString name) succeeds == 0;
+    release cint RetainedRemove(CString name);
+}
+public Class UnretainedName {
+    public static cint Run() {
+        cint status = 1;
+        cint cleanup = 0;
+        using (status = RetainedBegin("unrelated")) {
+            status = 0;
+        } finally {
+            cleanup = RetainedRemove("unrelated");
+        }
+        if (cleanup != 0)
+            return cleanup;
+        return status;
+    }
+}

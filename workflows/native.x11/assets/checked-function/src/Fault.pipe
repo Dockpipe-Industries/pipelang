@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CheckedFunctionProof;
+
+public Enum Fault {
+    Invalid,
+    Cancelled
+}

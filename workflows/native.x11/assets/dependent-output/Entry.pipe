@@ -1,0 +1,103 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module DependentOutputProof;
+import PipeLang.Native;
+
+public Class Entry {
+    private static ByteBuffer Command(uint32 mode) {
+        var command = ByteBuffer.Empty();
+        for (int shift = 0; shift < 32; shift = shift + 8)
+            command.Add((mode >> shift) & 255u);
+        return command;
+    }
+
+    private static int Stats(int field) {
+        var result = Native.Call("dep_stats", NativePacket(field, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return -1;
+        return result.Value.scalar;
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        var denied = Native.Call("dep_parent_start", NativePacket(1, empty), 0, CancellationToken.None);
+        if (!denied.IsFailure || denied.Error.code != 5 || Stats(0) != 0)
+            return 1;
+        var opened = Native.Call("dep_parent_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!opened.IsSuccess || opened.Value.scalar <= 0)
+            return 2;
+        int parent = opened.Value.scalar;
+        var parentPacket = NativePacket(parent, Command(0u));
+        var initial = Native.Call("dep_parent_frame", parentPacket, 0, CancellationToken.None);
+        if (!initial.IsSuccess || initial.Value.scalar != 42)
+            return 3;
+
+        var failed = Native.Call("dep_child_start", NativePacket(parent, Command(1u)), 0, CancellationToken.None);
+        if (!failed.IsFailure || failed.Error.code != 7 || Stats(1) != 0 || Stats(0) != 0 || Stats(4) != 1)
+            return 4;
+        var rollback = Native.Call("dep_child_start", NativePacket(parent, Command(2u)), 0, CancellationToken.None);
+        if (!rollback.IsFailure || rollback.Error.code != 17 || Stats(1) != 1 || Stats(0) != 0 || Stats(4) != 1)
+            return 5;
+        var zero = Native.Call("dep_child_start", NativePacket(parent, Command(3u)), 0, CancellationToken.None);
+        if (!zero.IsFailure || zero.Error.code != 4294967302 || Stats(1) != 1 || Stats(0) != 0)
+            return 6;
+        var afterFailure = Native.Call("dep_parent_frame", parentPacket, 0, CancellationToken.None);
+        if (!afterFailure.IsSuccess || afterFailure.Value.scalar != 42)
+            return 7;
+
+        var first = Native.Call("dep_child_start", NativePacket(parent, Command(0u)), 0, CancellationToken.None);
+        var second = Native.Call("dep_child_start", NativePacket(parent, Command(0u)), 0, CancellationToken.None);
+        if (!first.IsSuccess || !second.IsSuccess || first.Value.scalar == second.Value.scalar || Stats(2) != 2)
+            return 8;
+        int firstTicket = first.Value.scalar;
+        int secondTicket = second.Value.scalar;
+        var blockedRead = Native.Call("dep_parent_frame", parentPacket, 0, CancellationToken.None);
+        var blockedClose = Native.CallCleanup("dep_parent_stop", parentPacket, 0, CancellationToken.None);
+        if (!blockedRead.IsFailure || blockedRead.Error.code != 4294967298 ||
+            !blockedClose.IsFailure || blockedClose.Error.code != 4294967298 || Stats(0) != 0 || Stats(2) != 2)
+            return 9;
+        var wrongParent = Native.Call("dep_parent_frame", NativePacket(firstTicket, Command(0u)), 0, CancellationToken.None);
+        var wrongChild = Native.Call("dep_child_frame", NativePacket(parent, Command(0u)), 0, CancellationToken.None);
+        var wrongSource = Native.Call("dep_child_start", NativePacket(firstTicket, Command(0u)), 0, CancellationToken.None);
+        if (!wrongParent.IsFailure || wrongParent.Error.code != 4294967299 ||
+            !wrongChild.IsFailure || wrongChild.Error.code != 4294967299 ||
+            !wrongSource.IsFailure || wrongSource.Error.code != 4294967299 || Stats(2) != 2)
+            return 10;
+        var firstRead = Native.Call("dep_child_frame", NativePacket(firstTicket, Command(0u)), 0, CancellationToken.None);
+        var secondRead = Native.Call("dep_child_frame", NativePacket(secondTicket, Command(0u)), 0, CancellationToken.None);
+        if (!firstRead.IsSuccess || firstRead.Value.scalar != 41 || !secondRead.IsSuccess || secondRead.Value.scalar != 42)
+            return 11;
+        var fault = Native.Call("dep_child_frame", NativePacket(firstTicket, Command(2u)), 0, CancellationToken.None);
+        if (!fault.IsFailure || fault.Error.code != 4294967302 || Stats(1) != 2 || Stats(0) != 0 || Stats(2) != 1)
+            return 12;
+        var staleChild = Native.Call("dep_child_frame", NativePacket(firstTicket, Command(0u)), 0, CancellationToken.None);
+        var stillBlocked = Native.Call("dep_parent_frame", parentPacket, 0, CancellationToken.None);
+        if (!staleChild.IsFailure || staleChild.Error.code != 4294967299 ||
+            !stillBlocked.IsFailure || stillBlocked.Error.code != 4294967298)
+            return 13;
+        var closedChild = Native.CallCleanup("dep_child_frame", NativePacket(secondTicket, Command(1u)), 0, CancellationToken.None);
+        if (!closedChild.IsSuccess || Stats(1) != 3 || Stats(2) != 0 || Stats(0) != 0)
+            return 14;
+        var admitted = Native.Call("dep_parent_frame", parentPacket, 0, CancellationToken.None);
+        var closedParent = Native.CallCleanup("dep_parent_stop", parentPacket, 0, CancellationToken.None);
+        if (!admitted.IsSuccess || admitted.Value.scalar != 42 || !closedParent.IsSuccess || Stats(0) != 1)
+            return 15;
+        var staleParent = Native.Call("dep_child_start", NativePacket(parent, Command(0u)), 0, CancellationToken.None);
+        if (!staleParent.IsFailure || staleParent.Error.code != 4294967299)
+            return 16;
+
+        // Leave one parent and two sibling children to real runtime disposal.
+        // The provider's exit assertion checks child2, child1, then parent.
+        if (Stats(8) != 0)
+            return 19;
+        var abandoned = Native.Call("dep_parent_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!abandoned.IsSuccess)
+            return 17;
+        var abandonedFirst = Native.Call("dep_child_start", NativePacket(abandoned.Value.scalar, Command(0u)), 0, CancellationToken.None);
+        var abandonedSecond = Native.Call("dep_child_start", NativePacket(abandoned.Value.scalar, Command(0u)), 0, CancellationToken.None);
+        if (!abandonedFirst.IsSuccess || !abandonedSecond.IsSuccess || Stats(2) != 2)
+            return 18;
+        if (Stats(9) != 0)
+            return 20;
+        return 0;
+    }
+}

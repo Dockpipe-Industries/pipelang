@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Atomic;
+extern C {
+    include "TemporaryAtomicLease.h";
+}
+public Class SignedIntProbe {
+    public static cint Run(clong value, Out<cint> observed) {
+        observed = toInt(value);
+        return 0;
+    }
+}

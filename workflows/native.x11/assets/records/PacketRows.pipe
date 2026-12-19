@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "Records.h";
+    layout Row(12, 4) {
+        cchar label[8] = 0;
+        cuint revision = 8;
+    }
+    cint queryRows(Ref<cuint> count, Ptr<Row>? rows);
+}
+
+public Class PacketRows {
+    public static cint Run(cint index) {
+        writeCInt(index);
+        FixedArray<Row, 2048> rows = packetScratch();
+        cuint count = toCUInt(rows.Length);
+        cint status = queryRows(addressOf(count), rows);
+        if (status != 0)
+            return status;
+        writeCUInt(rows.At(index).revision);
+        writeCString(rows.At(index).label);
+        return 0;
+    }
+}

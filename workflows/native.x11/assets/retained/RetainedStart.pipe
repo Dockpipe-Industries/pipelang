@@ -1,0 +1,33 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Retained;
+extern C {
+    include "TemporaryRetained.h";
+    constant cint RetainedFailure;
+    acquire RetainedClose cint RetainedAcquire(Ref<cchar> name) succeeds != RetainedFailure;
+    release cint RetainedClose(cint handle);
+    release cint RetainedRemove(CString name);
+    cint RetainedMode(cint handle);
+}
+public Class RetainedStart {
+    public static cint Run(LeaseStart<RetainedAcquire> lease, ByteView path) {
+        FixedArray<cchar, 32> name = copyCString(path);
+        cint result = 7;
+        using lease (lease, cint handle = RetainedAcquire(addressOf(name))) {
+            cint mode = RetainedMode(handle);
+            if (mode == 1)
+                return 17;
+            while (mode == 2) {
+                result = 9;
+            }
+            if (mode == 3 && operationCancelled())
+                return 19;
+            if (mode == 4)
+                writeCInt(123);
+            result = 0;
+        } finally {
+            RetainedClose(handle);
+            RetainedRemove(asCString(name));
+        }
+        return result;
+    }
+}

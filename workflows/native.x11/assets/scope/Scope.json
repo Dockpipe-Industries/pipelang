@@ -1,0 +1,30 @@
+{
+    "protocol": "pipelang.cpp-scope.v1",
+    "namespace": "meter",
+    "state": "ScopeState",
+    "symbol": "proof_scope",
+    "fault": "Meter.Scope.Fault",
+    "code": "FaultCode",
+    "result": "Reply",
+    "status": "Status",
+    "finish": "Finish",
+    "dispose": "Dispose",
+    "wrongThread": "Scope requires its owning thread",
+    "reentrant": "Scope operation is already active",
+    "scopes": [
+        {
+            "header": "TemporaryScope.h",
+            "class": "FirstScope",
+            "factory": "createExclusive",
+            "acquire": "Claim",
+            "cancelled": "first acquisition cancelled"
+        },
+        {
+            "header": "TemporaryScope.h",
+            "class": "SecondScope",
+            "factory": "ownCurrent",
+            "acquire": "Second",
+            "cancelled": "second acquisition cancelled"
+        }
+    ]
+}

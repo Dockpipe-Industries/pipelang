@@ -1,0 +1,83 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryPair.h";
+    opaque PairOwner;
+
+    layout PairNested(48, 8) {
+        culong child = 0;
+        clong words[5] from data.l = 8;
+    }
+    layout PairOuter(56, 8) {
+        culong marker = 0;
+        PairNested nested = 8;
+    }
+
+
+    acquire ParentClose Ptr<PairOwner> ParentOpen(cint mode) succeeds != null;
+    release cint ParentClose(Ptr<PairOwner> owner);
+    acquire ChildClose culong ChildAcquire(Ptr<PairOwner> owner, cint mode) succeeds != 0;
+    release cint ChildClose(Ptr<PairOwner> owner, culong child);
+    cint PairUse(Ptr<PairOwner> owner, culong child);
+    cint PairBind(Ptr<PairOwner> owner, Ref<PairOuter> record);
+    cint PairHints(Ptr<PairOwner> owner, ConstElements<culong> elements, cint count);
+    culong PairWord(Ptr<PairOwner> owner, cint mode);
+    culong PairIdentifier(Ptr<PairOwner> owner);
+    clong PairFlags(Ptr<PairOwner> owner);
+    cint PairFill(Ptr<PairOwner> owner, cuint mode, cuint word, Ref<cchar> buffer, cint capacity);
+
+    constant culong PairNoChild;
+    constant culong PairHint;
+    constant culong PairWideHint;
+    constant clong PairHighMask;
+    constant clong PairLowMask;
+}
+
+public Class PairFrame {
+    public static cint Run(Lease<ChildAcquire> lease, cint mode) {
+        cuint convertedMode = toCUInt(mode);
+        culong word = PairWord(lease.Owner, mode);
+        cuint convertedWord = toCUInt(word);
+        culong identifier = PairIdentifier(lease.Owner);
+        if (lease.Identifier != identifier || identifier != lease.Identifier || lease.Identifier == PairNoChild)
+            return 15;
+        clong flags = PairFlags(lease.Owner);
+        if ((flags & PairHighMask) != PairHighMask || (flags | PairLowMask) != flags ||
+            (flags ^ PairHighMask) != PairLowMask)
+            return 16;
+        PairOuter invalid = zeroed();
+        if (mode == 4)
+            invalid.nested.words.Set(5, toCLong(1));
+        if (mode == 5)
+            invalid.nested.words.Set(-1, toCLong(1));
+        if (mode == 6)
+            invalid.nested.words.Set(1, toCLong(identifier));
+        FixedArray<cchar, 4> buffer = zeroed();
+        cint count = PairFill(lease.Owner, convertedMode, convertedWord, addressOf(buffer), buffer.Length);
+        if (count != 4 || toInt(buffer.At(0)) != 0 || toInt(buffer.At(1)) != 127 ||
+            toInt(buffer.At(2)) != 128 || toInt(buffer.At(3)) != 255)
+            return 18;
+        if (mode == 3)
+            return toInt(buffer.At(4));
+        PairOuter record = zeroed();
+        record.nested.words.Set(0, toCLong(mode));
+        record.nested.words.Set(1, toCLong(-7));
+        record.nested.words.Set(2, toCLong(0));
+        record.nested.words.Set(3, toCLong(2147483647));
+        record.nested.words.Set(4, toCLong(17));
+        cint bound = PairBind(lease.Owner, addressWithIdentifier(record, record.nested.child, lease.Identifier));
+        if (bound != 0 || record.marker != PairNoChild || record.nested.child != PairNoChild ||
+            record.nested.words.At(0) != toCLong(mode) || record.nested.words.At(1) != toCLong(-7) ||
+            record.nested.words.At(2) != toCLong(0) || record.nested.words.At(3) != toCLong(2147483647) ||
+            record.nested.words.At(4) != toCLong(17))
+            return 19;
+        FixedArray<culong, 5> hints = [PairNoChild, PairHint, PairNoChild, PairWideHint, PairHint];
+        cint submitted = PairHints(lease.Owner, hints, hints.Length);
+        if (submitted != 0)
+            return 20;
+        cint value = PairUse(lease.Owner, lease.Identifier);
+        writeCInt(value);
+        return 0;
+    }
+}

@@ -1,0 +1,24 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryReference.h";
+    cint ReferenceAcquisitions();
+    cint ReferenceReleases();
+    cint ReferenceLive();
+}
+
+public Class ReferenceCounts {
+    public static cint Run(cint kind) {
+        if (kind == 0) {
+            cint acquisitions = ReferenceAcquisitions();
+            return acquisitions;
+        }
+        if (kind == 1) {
+            cint releases = ReferenceReleases();
+            return releases;
+        }
+        cint live = ReferenceLive();
+        return live;
+    }
+}

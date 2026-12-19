@@ -1,0 +1,8 @@
+name: byte-graph-test
+description: Verify explicit byte graph reservations, default caps and ownership retirement.
+docker_preflight: false
+steps:
+  - id: test
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/test/assets/scripts/byte-graph.sh

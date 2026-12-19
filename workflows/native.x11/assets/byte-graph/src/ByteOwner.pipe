@@ -1,0 +1,36 @@
+module ByteGraphProof;
+
+public Class ByteOwner {
+    private List<ByteChunk> chunks = List<ByteChunk>.Empty();
+
+    public ByteOwner() {}
+
+    public Result<int,ByteFault> Build(int count, CancellationToken token) {
+        if (count < 0 || count > 192)
+            return Result<int,ByteFault>.Failure(ByteFault("invalid chunk count"));
+        if (token.IsCancellationRequested)
+            return Result<int,ByteFault>.Cancelled(ByteFault("cancelled"));
+        string spaces = " ";
+        for (int index = 0; index < 20; index = index + 1)
+            spaces = spaces + spaces;
+        var candidate = List<ByteChunk>.Empty();
+        for (int index = 0; index < count; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<int,ByteFault>.Cancelled(ByteFault("cancelled"));
+            var bytes = ByteBuffer.FromUtf8(spaces).Slice(0, 1048575);
+            bytes.Add(uint32.FromInt(index));
+            candidate.Add(new ByteChunk(bytes));
+        }
+        chunks = candidate;
+        return Result<int,ByteFault>.Success(chunks.Count);
+    }
+
+    public int Count() => chunks.Count;
+
+    public int LastByte(int index) => int.FromUInt32(chunks.At(index).Bytes().At(1048575));
+
+    public int Clear() {
+        chunks = List<ByteChunk>.Empty();
+        return chunks.Count;
+    }
+}

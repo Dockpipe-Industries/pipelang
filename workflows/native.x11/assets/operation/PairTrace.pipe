@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryPair.h";
+    cint PairTrace();
+}
+
+public Class PairTrace {
+    public static cint Run() {
+        cint trace = PairTrace();
+        return trace;
+    }
+}

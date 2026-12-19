@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+
+public Class WorkerPolicy {
+    private static pure int Increment(int value) {
+        return value + 1;
+    }
+
+    public static pure Result<int,string> Advance(int value) {
+        if (value < 0)
+            return Result<int,string>.Failure("negative count");
+        return Result<int,string>.Success(WorkerPolicy.Increment(value));
+    }
+}

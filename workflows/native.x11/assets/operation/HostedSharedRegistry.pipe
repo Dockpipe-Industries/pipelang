@@ -1,0 +1,72 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.HostedSharedRegistry;
+
+public Class Registry {
+    private Lock gate = Lock.Shared();
+    private ConcurrentDictionary<int,int> values = ConcurrentDictionary<int,int>.Shared();
+    private ConcurrentDictionary<int,int> separate = ConcurrentDictionary<int,int>.Shared();
+    private ConcurrentDictionary<int,int> local = ConcurrentDictionary<int,int>.Empty();
+
+    /// Constructor and method invocations must resolve the same declaration cells.
+    public Registry(int initial) {
+        lock (gate) {
+            int total = initial;
+            var previous = values.TryGet(1);
+            if (previous.HasValue)
+                total = total + previous.Value;
+            values.Set(1, total);
+            int constructions = 1;
+            var count = values.TryGet(2);
+            if (count.HasValue)
+                constructions = constructions + count.Value;
+            values.Set(2, constructions);
+            local.Set(1, initial);
+        }
+    }
+
+    public int Shared() {
+        lock (gate) {
+            return values.At(1);
+        }
+    }
+
+    public int Constructors() {
+        lock (gate) {
+            return values.At(2);
+        }
+    }
+
+    public int Local() {
+        return local.At(1);
+    }
+
+    public int Separate() {
+        var value = separate.TryGet(1);
+        if (value.HasValue)
+            return value.Value;
+        return -1;
+    }
+
+    public int StoreSeparate(int value) {
+        separate.Set(1, value);
+        return value;
+    }
+
+    /// Shared lock identity must protect multi-operation updates from every binding.
+    public int Advance(int count) {
+        if (count < 0 || count > 128)
+            throw Error("hosted registry count outside fixture bounds");
+        Lock sharedGate = gate;
+        var sharedValues = values;
+        var items = List<int>.Empty();
+        for (int index = 0; index < count; index = index + 1)
+            items.Add(index);
+        parallel foreach (int item in items) {
+            lock (sharedGate) {
+                sharedValues.Set(1, sharedValues.At(1) + 1);
+            }
+        }
+        local.Set(1, local.At(1) + count);
+        return Shared();
+    }
+}

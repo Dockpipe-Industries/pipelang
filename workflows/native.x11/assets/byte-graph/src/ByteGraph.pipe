@@ -1,0 +1,27 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteGraphProof;
+
+// No JSON, files or foreign provider: independent hosted byte-graph admission.
+public Class ByteGraph {
+    public static int Run(int count) {
+        if (count < 1 || count > 192)
+            return -1;
+        string spaces = " ";
+        for (int index = 0; index < 20; index = index + 1)
+            spaces = spaces + spaces;
+        var chunks = List<ByteChunk>.Empty();
+        for (int index = 0; index < count; index = index + 1) {
+            var bytes = ByteBuffer.FromUtf8(spaces).Slice(0, 1048575);
+            bytes.Add(uint32.FromInt(index));
+            chunks.Add(new ByteChunk(bytes));
+        }
+        int total = 0;
+        for (int index = 0; index < chunks.Count; index = index + 1) {
+            var bytes = chunks.At(index).Bytes();
+            if (bytes.Length != 1048576 || bytes.At(0) != 32u || bytes.At(1048575) != uint32.FromInt(index))
+                return -2;
+            total = total + bytes.Length;
+        }
+        return total;
+    }
+}

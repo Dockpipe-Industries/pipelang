@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryStream.h";
+    layout StreamOptions(4, 2) {
+        cushort capacity = 0;
+        byte mode = 2;
+    }
+    acquire StreamRelease cuint StreamCreate(ConstRef<StreamOptions> options, cint value) succeeds != 0;
+    release void StreamRelease(cuint identifier);
+    cint StreamWrite(cuint identifier, ConstBytes data, cuint size);
+}
+
+public Class StreamFrame {
+    public static cint Run(Lease<StreamCreate> lease, ByteView block) {
+        writeCUInt(block.Length);
+        cint status = StreamWrite(lease.Owner, block, block.Length);
+        endLease(lease);
+        return status;
+    }
+}

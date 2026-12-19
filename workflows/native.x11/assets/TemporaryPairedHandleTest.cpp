@@ -173,6 +173,13 @@ void verifyEndpoint()
         assert(!rollback.token && rollback.result.outcome == 17 && disconnects == 1);
         const auto result = owner.start(endpoint_start, source, 0);
         assert(result.token && connected);
+        const auto verifySource = [](pthread_t, Independent::FrameContext* frame) noexcept {
+            assert(frame->matchesSource(&endpoints[1]));
+            assert(!frame->matchesSource(&endpoints[0]));
+            assert(!frame->matchesSource(&connection));
+            return 0;
+        };
+        assert(owner.frame(*result.token, verifySource).outcome == 0);
         assert(owner.close(*result.token).outcome == 0);
         assert(!connected && disconnects == 2);
         assert(owner.close(*result.token).outcome == Independent::Stale);

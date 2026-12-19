@@ -25,10 +25,14 @@ for source in TemporarySiblingProvider TemporaryReentryProbe; do
 done
 entries=(DeviceStart DeviceStop PoolStart PoolPrepare SemaphoreStart SemaphoreStop FenceStart FenceStop SingleFence ByteFence SampleFence LinkedStart LinkedStop CommandStart CommandStop RelatedStart RelatedStop PeerFrame BytePeerFrame JoinedFrame Stats)
 operations=(siblings_device_start siblings_device_stop siblings_pool_start siblings_pool_prepare siblings_semaphore_start siblings_semaphore_stop siblings_fence_start siblings_fence_stop siblings_single_fence siblings_byte_fence siblings_sample_fence siblings_linked_start siblings_linked_stop siblings_command_start siblings_command_stop siblings_related_start siblings_related_stop siblings_peer siblings_byte_peer siblings_submit_impl siblings_stats)
+entries+=(IndexedStageCommand IndexedReadCommand)
+operations+=(siblings_indexed_stage siblings_indexed_read)
 entries+=(StageCommand ReadCommand StageStop)
 operations+=(siblings_stage siblings_read_command siblings_stage_stop)
 entries+=(WordStart WordStop)
 operations+=(siblings_word_start siblings_word_stop)
+entries+=(BorrowingStart HandleArrayStart)
+operations+=(siblings_borrowing_start siblings_array_start)
 "$cxx" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
     "$assets/TemporaryWordCopy.cpp" -o "$work/word-copy"
 env -i "$work/word-copy"
@@ -52,7 +56,8 @@ for profile in debug release; do
             "siblings_device_start","siblings_device_stop","siblings_pool_start","siblings_pool_prepare",
             "siblings_semaphore_start","siblings_semaphore_stop","siblings_fence_start","siblings_fence_stop",
             "siblings_single_fence","siblings_byte_fence","siblings_sample_fence","siblings_word_start","siblings_word_stop",
-            "siblings_stage","siblings_read_command","siblings_stage_stop",
+            "siblings_indexed_stage","siblings_indexed_read","siblings_stage","siblings_read_command","siblings_stage_stop",
+            "siblings_borrowing_start","siblings_discard_start","siblings_array_start","siblings_array_discard",
             "siblings_linked_start","siblings_linked_stop","siblings_command_start","siblings_command_stop","siblings_related_start","siblings_related_stop","siblings_peer","siblings_byte_peer","siblings_submit_impl","siblings_submit","siblings_stats"]}]
     }' > "$work/native.json"
     "$sdk/bin/pipelang" build --project-root "$work/app" --source-root src --project-entry Entry.pipe \
@@ -93,6 +98,22 @@ reject_frame WordStart wrong-word-input 'requires a ByteView' \
     's/wordRef(payload, info.bytes)/wordRef(info.bytes, info.bytes)/'
 reject_frame WordStart wrong-word-type 'wordRef requires one cuint array' \
     's/ConstRef<cuint> words/ConstRef<cint> words/'
+reject_frame SingleFence record-field-type 'Set requires a cint index and exact element type' \
+    's/reading.samples.Set(1, result)/reading.samples.Set(1, reading)/'
+reject_frame SingleFence record-field-index 'Set requires a cint index and exact element type' \
+    's/reading.samples.Set(1, result)/reading.samples.Set(count, result)/'
+reject_frame SingleFence record-field-view 'Set requires a local scalar-only record element' \
+    's/reading.samples.Set(1, result)/reading.samples.Set(1, reading.samples.At(0))/'
+reject_frame SingleFence record-field-pointer 'scalar-only record elements' \
+    's/cint status = 0;/Ptr<Device> status = 0;/'
+reject_frame SingleFence scalar-count 'scalarRef requires the declared integer type and matching count' \
+    's/scalarRef(offset, count)/scalarRef(offset, mode)/'
+reject_frame SingleFence scalar-type 'scalarRef requires the declared integer type and matching count' \
+    's/scalarRef(offset, count)/scalarRef(count, count)/'
+reject_frame SingleFence scalar-address 'scalarRef requires a preceding counted handleRef' \
+    's/scalarRef(offset, count)/addressOf(offset)/'
+reject_frame SingleFence scalar-unpaired 'invalid or duplicate C parameter offsets' \
+    's/ConstRef<Ptr<Fence>> fences, ConstRef<culong> offsets/ConstRef<culong> offsets/'
 reject_frame SingleFence omitted-count 'handleRef requires a live borrowed handle' \
     's/handleRef(fence.Child, count)/handleRef(fence.Child)/'
 reject_frame SingleFence mismatched-count 'direct handleRef requires the matching preceding count' \
@@ -134,9 +155,9 @@ reject_frame ByteFence unsigned-offset 'scalar read requires a cint byte offset'
     's/input.ReadCUInt(0)/input.ReadCUInt(input.Length)/'
 reject_frame ByteFence missing-offset 'scalar read requires a ByteView and one cint byte offset' \
     's/input.ReadCUInt(0)/input.ReadCUInt()/'
-reject_frame LinkedStart missing-payload 'linked starts require one or two paired resources and ByteView payload' \
+reject_frame LinkedStart missing-payload 'linked starts require one through four paired resources and ByteView payload' \
     's/LeaseView<CreatePool> source, ByteView payload/LeaseView<CreatePool> source/'
-reject_frame LinkedStart unpaired-source 'linked starts require one or two paired resources and ByteView payload' \
+reject_frame LinkedStart unpaired-source 'linked starts require one through four paired resources and ByteView payload' \
     's/LeaseView<CreatePool> source/LeaseView<OpenDevice> source/'
 reject_frame LinkedStart wrong-field 'handle requires a matching opaque pointer field and live owner' \
     's/Ptr<Pool> pool = 0/Ptr<Fence> pool = 0/'
@@ -156,6 +177,38 @@ reject_frame CommandStart command-mutation 'linked slots are read-only' \
     '/layout CommandInfo(8, 8)/s/(8, 8)/(16, 8)/;
      /Ptr<Command> command = 0;/a\        cuint count = 8;
      /CommandInfo info = zeroed();/a\        info.count.SetOutputCount(commands);'
+reject_frame SingleFence reserved-numeric-parameter 'identifier is reserved' \
+    's/cint mode/cint float32/'
+reject_frame SingleFence reserved-unsigned-parameter 'identifier is reserved' \
+    's/cint mode/cint uint32/'
+reject_frame BorrowingStart reserved-parameter 'identifier is reserved' \
+    's/ByteView payload/ByteView module/'
+reject_frame BorrowingStart reserved-field 'identifier is reserved' \
+    's/Ptr<Semaphore> module = 8/Ptr<Semaphore> class = 8/'
+reject_frame BorrowingStart factory-cache 'optional factory handle requires the default null value' \
+    's/device.Owner, null, toCUInt(1)/device.Owner, source.Child, toCUInt(1)/'
+reject_frame BorrowingStart row-retained 'borrowed row requires a matching CallView child' \
+    's/first.Child, "begin"/signal.Child, "begin"/'
+reject_frame BorrowingStart row-type 'borrowed row requires a matching CallView child' \
+    's/first.Child, "begin"/source.Child, "begin"/'
+reject_frame BorrowingStart row-name 'borrowed row requires a constant string' \
+    's/"begin"/null/'
+reject_frame BorrowingStart borrowed-owner 'CallView requires a linked start with a retained sibling' \
+    's/LeaseView<OpenDevice>/CallView<OpenDevice>/'
+reject_frame BorrowingStart borrowed-order 'retained siblings must precede CallView parameters' \
+    's/CallView<CreateSemaphore> second/LeaseView<CreateSemaphore> second/'
+reject_frame BorrowingStart borrowed-limit 'linked starts support at most two CallView parameters' \
+    's/LeaseView<CreateSemaphore> signal/CallView<CreateSemaphore> signal/'
+reject_frame HandleArrayStart array-count 'handleArrayRef count must belong to its supplied record' \
+    's/third.Child, info.count/third.Child, toCUInt(3)/'
+reject_frame HandleArrayStart array-type 'handleArrayRef requires matching retained sibling children' \
+    's/third.Child, info.count/source.Child, info.count/'
+reject_frame HandleArrayStart array-alias 'handleArrayRef requires distinct sibling children' \
+    's/third.Child, info.count/first.Child, info.count/'
+reject_frame HandleArrayStart array-borrow 'handleArrayRef requires matching retained sibling children' \
+    's/LeaseView<CreateSemaphore> third/CallView<CreateSemaphore> third/'
+reject_frame HandleArrayStart array-limit 'linked starts require one through four paired resources' \
+    's/ByteView payload/LeaseView<CreateSemaphore> fourth, ByteView payload/'
 reject_frame RelatedStart related-handle-type 'pointer metadata requires a matching linked child handle' \
     's/info.pool, source.Child/info.pool, signal.Child/'
 reject_frame RelatedStart related-count 'metadata handleRef count must belong to its supplied record' \
@@ -175,6 +228,19 @@ reject_frame BytePeerFrame word-alias 'word output requires exclusive storage' \
     's/ErasedPtr<culong> words);/ErasedPtr<culong> words, culong extent, ErasedPtr<culong> second);/
      s/addressOf(words))/addressOf(words), words.ByteLength, addressOf(words))/'
 printf 'Bounded word output refusals passed.\n'
+reject_frame BytePeerFrame float-offset 'scalar read requires a cint byte offset' \
+    's/input.ReadFloat32(1)/input.ReadFloat32(toCUInt(1))/'
+reject_frame BytePeerFrame float-wide 'toFloat requires a cint or cuint scalar' \
+    's/toFloat(input.ReadCInt(8))/toFloat(input.ReadCULong(0))/'
+reject_frame BytePeerFrame float-direct 'toFloat32 requires a float scalar' \
+    's/toFloat32(toFloat(input.ReadCUInt(4)))/toFloat32(input.ReadCUInt(4))/'
+reject_frame BytePeerFrame snapshot-type 'table snapshot requires a matching local record' \
+    '/VectorSample first = zeroed();/i\        MeasuredRow otherRow = zeroed();
+     s/\[first, second\]/[first, otherRow]/'
+reject_frame BytePeerFrame snapshot-pointer 'table snapshot requires a matching local record' \
+    '/layout VectorSample(20, 4) {/a\        Ptr<Device> owner = 0;'
+reject_frame BytePeerFrame snapshot-reference 'table snapshot requires a matching local record' \
+    '/layout VectorSample(20, 4) {/a\        ConstRef<MeasuredRow> nested = 0;'
 reject_frame BytePeerFrame table-literal 'tableRef count must belong to its supplied record' \
     's/tableRef(rows, table.count)/tableRef(rows, toCUInt(2))/'
 reject_frame BytePeerFrame table-other 'tableRef count must belong to its supplied record' \
@@ -182,6 +248,32 @@ reject_frame BytePeerFrame table-other 'tableRef count must belong to its suppli
      s/tableRef(rows, table.count)/tableRef(rows, other.count)/'
 reject_frame BytePeerFrame table-shape 'tableRef requires a matching initialized record array' \
     's/ConstRef<MeasuredRow> rows/ConstRef<cuint> rows/'
+reject_frame BytePeerFrame slice-count 'byte input requires its matching Length argument' \
+    's/body.Length, body/input.Length, body/'
+reject_frame BytePeerFrame slice-offset 'ByteView slice requires a view, cint offset and cint length' \
+    's/input.Slice(4, 4)/input.Slice(input.Length, 4)/'
+reject_frame BytePeerFrame slice-local 'local ByteView requires a synchronous frame slice' \
+    's/input.Slice(4, 4)/input/'
+reject_frame WordStart slice-retained 'local ByteView requires a synchronous frame slice' \
+    '/WordInput info = zeroed();/a\        ByteView local = payload.Slice(0, 4);'
+reject_frame BytePeerFrame data-length 'byte data requires toInt of its matching Length' \
+    's/body, toInt(body.Length)/body, toInt(input.Length)/'
+reject_frame BytePeerFrame tail-swapped 'byte input requires its matching Length argument' \
+    's/toCUInt(4), input.Length, input/input.Length, toCUInt(4), input/'
+reject_frame BytePeerFrame tail-wide 'byte input requires its matching Length argument' \
+    's/toCULong(input.Length), input/toCULong(toCUInt(8)), input/'
+reject_frame BytePeerFrame tail-signed 'invalid or duplicate C parameter data' \
+    's/cuint length, ConstBytes data/cint length, ConstBytes data/'
+reject_frame BytePeerFrame tail-missing 'invalid or duplicate C parameter data' \
+    's/Ptr<Device> device, cuint offset, cuint length, ConstBytes data/ConstBytes data/'
+reject_frame BytePeerFrame bytes-first 'byte input requires its matching Length argument' \
+    's/input, input.Length, toCUInt(12)/input, toCUInt(8), toCUInt(12)/'
+reject_frame BytePeerFrame enum-value 'fixed scalar array requires its exact extent and element type' \
+    's/\[MeasureLast, MeasureFirst\]/[MeasureLast, toCUInt(3)]/'
+reject_frame BytePeerFrame enum-count 'fixed scalar array requires its exact extent and element type' \
+    's/FixedArray<MeasureMode,2>/FixedArray<MeasureMode,3>/'
+reject_frame BytePeerFrame enum-shape 'tableRef requires a matching initialized record array or enum array' \
+    's/ConstRef<MeasureMode> modes/ConstRef<cuint> modes/'
 printf 'Counted immutable record table refusals passed.\n'
 
 reject_frame BytePeerFrame unsigned-word-offset 'scalar read requires a cint byte offset' \
@@ -198,3 +290,14 @@ reject_frame StageCommand multiple-staged 'stagedSlot requires a checked single-
     's/Ptr<Command>,1/Ptr<Command>,2/g'
 reject_frame PoolPrepare discard-batch 'Discard requires a live writable staged slot' \
     '/retainedSlots(pool);/a\        commands.Discard();'
+
+reject_frame IndexedStageCommand indexed-zero 'stagedSlot capacity must be a literal' \
+    's/stagedSlot(pool, index, 2)/stagedSlot(pool, index, 0)/'
+reject_frame IndexedStageCommand indexed-wide 'stagedSlot capacity must be a literal' \
+    's/stagedSlot(pool, index, 2)/stagedSlot(pool, index, 65)/'
+reject_frame IndexedStageCommand indexed-runtime 'stagedSlot capacity must be a literal' \
+    's/stagedSlot(pool, index, 2)/stagedSlot(pool, index, mode)/'
+reject_frame IndexedReadCommand indexed-type 'stagedSlot index must be a cint' \
+    's/stagedSlot(pool, index, 2)/stagedSlot(pool, toCUInt(index), 2)/'
+reject_frame IndexedReadCommand indexed-readonly 'Discard requires a live writable staged slot' \
+    '/stagedSlot(pool, index, 2);/a\            slot.Discard();'

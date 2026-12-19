@@ -53,6 +53,8 @@ public:
         sets_.restore(checkpoint.sets);
         blocks_.resize(checkpoint.listBlocks);
         bytes_ = checkpoint.listBytes;
+        // Restoring the arena makes discarded version numbers reusable.
+        lastArrayWrite_.reset();
         arrays_.restore(checkpoint.arrays);
         byteBuffers_.restore(checkpoint.byteBlocks);
     }
@@ -149,7 +151,20 @@ public:
     {
         const auto previous = arrayItemCost(element, arrays_.at(view, element, index).data());
         const auto replacement = arrayItemCost(element, value);
-        return arrays_.replace(view, element, index, value, previous, replacement);
+        const auto updated = arrays_.replace(view, element, index, value, previous, replacement);
+        lastArrayWrite_ = ArrayWrite{view.version, updated.version, static_cast<std::size_t>(index)};
+        return updated;
+    }
+
+    // Only a direct update can share the previous snapshot's other elements.
+    // A different base, a second write or an imported array requires a full copy.
+    std::optional<std::size_t> singleArrayWrite(ArrayView before, ArrayView after) const noexcept
+    {
+        if (!lastArrayWrite_ || before.count != after.count ||
+            lastArrayWrite_->index >= after.count ||
+            lastArrayWrite_->base != before.version || lastArrayWrite_->result != after.version)
+            return std::nullopt;
+        return lastArrayWrite_->index;
     }
 
     template<class PackElement>
@@ -607,7 +622,14 @@ private:
     }
 
     std::vector<Block> blocks_;
+    struct ArrayWrite {
+        std::uint64_t base;
+        std::uint64_t result;
+        std::size_t index;
+    };
+
     NativeArrays arrays_;
+    std::optional<ArrayWrite> lastArrayWrite_;
     NativeSets sets_;
     NativeDictionaries dictionaries_;
     NativeBytes byteBuffers_;

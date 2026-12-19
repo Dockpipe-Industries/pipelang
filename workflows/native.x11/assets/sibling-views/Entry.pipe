@@ -169,6 +169,145 @@ public Class Entry {
         return result.IsFailure && result.Error.code == code;
     }
 
+    private static Result<NativePacket,NativeError> BorrowingStart(
+        int device, int source, int signal, int first, int second) {
+        var request = Ticket(source);
+        request.Append(Views(signal, first, second, 1u));
+        return Native.Call("siblings_borrowing_start", NativePacket(device, request), 0, CancellationToken.None);
+    }
+
+    private static bool ReleaseSemaphore(int ticket) {
+        var closed = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(ticket, Command(1u)), 0, CancellationToken.None);
+        return closed.IsSuccess;
+    }
+
+    private static Result<NativePacket,NativeError> StartArray(
+        int device, int source, int first, int second, int third, uint32 count) {
+        var bytes = Ticket(source);
+        bytes.Append(Views(first, second, third, count));
+        return Native.Call("siblings_array_start", NativePacket(device, bytes), 0, CancellationToken.None);
+    }
+
+    private static int CheckHandleArray(int device, int foreignDevice) {
+        int source = Pool(device);
+        int first = Semaphore(device);
+        int second = Semaphore(device);
+        int third = Semaphore(device);
+        int other = Semaphore(foreignDevice);
+        if (source <= 0 || first <= 0 || second <= 0 || third <= 0 || other <= 0)
+            return 101;
+
+        var shortRequest = Native.Call("siblings_array_start",
+            NativePacket(device, Views(source, first, second, 3u)), 0, CancellationToken.None);
+        if (!shortRequest.IsFailure || shortRequest.Error.code != 4294967296)
+            return 102;
+        var foreign = StartArray(device, source, first, second, other, 3u);
+        if (!foreign.IsFailure || foreign.Error.code != 4294967296)
+            return 103;
+        var repeated = StartArray(device, source, first, second, first, 3u);
+        if (!repeated.IsFailure || repeated.Error.code != 4294967298)
+            return 104;
+        var wrong = StartArray(device, source, first, second, source, 3u);
+        if (!wrong.IsFailure || wrong.Error.code != 4294967299)
+            return 105;
+        var shortCount = StartArray(device, source, first, second, third, 2u);
+        var longCount = StartArray(device, source, first, second, third, 4u);
+        if (!shortCount.IsFailure || shortCount.Error.code != 4294967302 ||
+            !longCount.IsFailure || longCount.Error.code != 4294967302)
+            return 106;
+        var denied = StartArray(device, source, first, second, third, 3u);
+        if (!denied.IsFailure || denied.Error.code != 12)
+            return 107;
+
+        int stopped = Stats(8);
+        var bytes = Ticket(source);
+        bytes.Append(Views(first, second, third, 3u));
+        var rolledBack = Native.Call("siblings_array_discard",
+            NativePacket(device, bytes), 0, CancellationToken.None);
+        if (!rolledBack.IsFailure || rolledBack.Error.code != 74 || Stats(8) != stopped + 1)
+            return 108;
+
+        var child = StartArray(device, source, first, second, third, 3u);
+        if (!child.IsSuccess)
+            return 109;
+        var pinned = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!pinned.IsFailure || pinned.Error.code != 4294967298 ||
+            ReleaseSemaphore(first) || ReleaseSemaphore(second) || ReleaseSemaphore(third))
+            return 110;
+        var released = Native.CallCleanup("siblings_related_stop",
+            NativePacket(child.Value.scalar, Command(1u)), 0, CancellationToken.None);
+        if (!released.IsSuccess || Stats(8) != stopped + 2 || !ReleaseSemaphore(third))
+            return 111;
+        var stale = StartArray(device, source, first, second, third, 3u);
+        if (!stale.IsFailure || stale.Error.code != 4294967299)
+            return 112;
+        if (!ReleaseSemaphore(second) || !ReleaseSemaphore(first) || !ReleaseSemaphore(other))
+            return 113;
+        var closed = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!closed.IsSuccess)
+            return 114;
+        return 0;
+    }
+
+    private static int CheckCallViews(int device, int foreignDevice) {
+        int source = Pool(device);
+        int signal = Semaphore(device);
+        int first = Semaphore(device);
+        int second = Semaphore(device);
+        int foreignSignal = Semaphore(foreignDevice);
+        if (source <= 0 || signal <= 0 || first <= 0 || second <= 0 || foreignSignal <= 0)
+            return 81;
+
+        var shortRequest = Views(source, signal, first, 0u);
+        var truncated = Native.Call("siblings_borrowing_start",
+            NativePacket(device, shortRequest), 0, CancellationToken.None);
+        if (!truncated.IsFailure || truncated.Error.code != 4294967296)
+            return 82;
+        var foreign = BorrowingStart(device, source, signal, first, foreignSignal);
+        if (!foreign.IsFailure || foreign.Error.code != 4294967296)
+            return 83;
+        var alias = BorrowingStart(device, source, signal, first, first);
+        if (!alias.IsFailure || alias.Error.code != 4294967298)
+            return 84;
+        var wrongType = BorrowingStart(device, source, signal, first, source);
+        if (!wrongType.IsFailure || wrongType.Error.code != 4294967299)
+            return 85;
+
+        var denied = BorrowingStart(device, source, signal, first, second);
+        if (!denied.IsFailure || denied.Error.code != 11)
+            return 91;
+        int retiredBefore = Stats(8);
+        var discard = Ticket(source);
+        discard.Append(Views(signal, first, second, 1u));
+        var discarded = Native.Call("siblings_discard_start",
+            NativePacket(device, discard), 0, CancellationToken.None);
+        if (!discarded.IsFailure || discarded.Error.code != 73 || Stats(8) != retiredBefore + 1)
+            return 92;
+        var started = BorrowingStart(device, source, signal, first, second);
+        if (!started.IsSuccess || !ReleaseSemaphore(second) || !ReleaseSemaphore(first))
+            return 86;
+        var stale = BorrowingStart(device, source, signal, first, second);
+        if (!stale.IsFailure || stale.Error.code != 4294967299)
+            return 87;
+        var pinned = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!pinned.IsFailure || pinned.Error.code != 4294967298 || ReleaseSemaphore(signal))
+            return 88;
+        var released = Native.CallCleanup("siblings_related_stop",
+            NativePacket(started.Value.scalar, Command(1u)), 0, CancellationToken.None);
+        if (!released.IsSuccess || Stats(8) != retiredBefore + 2 ||
+            !ReleaseSemaphore(signal) || !ReleaseSemaphore(foreignSignal))
+            return 89;
+        var closed = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!closed.IsSuccess)
+            return 90;
+        return 0;
+    }
+
     private static int CheckRelatedStart(int device, int foreignDevice) {
         int source = Pool(device);
         int signal = Semaphore(device);
@@ -236,6 +375,26 @@ public Class Entry {
         observer = Semaphore(device);
         if (observer == 0)
             return 51;
+        // The byte at offset four completes an unaligned binary32 half.
+        var numeric = packet.Slice(0, packet.Length);
+        numeric.Append(Command(63u));
+        numeric.Append(Command(4294967295u));
+        var widened = Native.Call("siblings_byte_peer", NativePacket(observer, numeric), 8, CancellationToken.None);
+        if (!widened.IsSuccess || widened.Value.bytes.Length != 8 || widened.Value.bytes.At(3) != 63u ||
+            widened.Value.bytes.At(6) != 124u || widened.Value.bytes.At(7) != 66u)
+            return 113;
+        for (int mode = 176; mode <= 179; mode = mode + 1) {
+            var invalid = packet.Slice(0, packet.Length);
+            invalid.Append(Command(uint32.FromInt(mode)));
+            var refusedSlice = Native.Call("siblings_byte_peer",
+                NativePacket(observer, invalid), 8, CancellationToken.None);
+            if (!refusedSlice.IsFailure || !NativeLeaseOutcome.IsRetired(refusedSlice.Error) ||
+                NativeLeaseOutcome.PrimaryCode(refusedSlice.Error) != 4294967302)
+                return 93;
+            observer = Semaphore(device);
+            if (observer == 0)
+                return 94;
+        }
         packet.Append(Command(173u));
         var viewed = Native.Call("siblings_byte_peer", NativePacket(observer, packet), 16, CancellationToken.None);
         if (!viewed.IsSuccess || viewed.Value.bytes.Length != 16 || viewed.Value.bytes.At(0) != 37u ||
@@ -322,6 +481,57 @@ public Class Entry {
         return 0;
     }
 
+    private static Result<NativePacket,NativeError> Indexed(int pool, int fence, uint32 mode, bool read) {
+        var payload = Ticket(fence);
+        if (read)
+            payload = Ticket(pool);
+        payload.Append(Command(mode));
+        if (read)
+            return Native.Call("siblings_indexed_read", NativePacket(fence, payload), 0, CancellationToken.None);
+        return Native.Call("siblings_indexed_stage", NativePacket(pool, payload), 0, CancellationToken.None);
+    }
+
+    private static int CheckIndexed(int device) {
+        int pool = Pool(device);
+        int fence = Fence(device);
+        if (!Indexed(pool, fence, 0u, false).IsSuccess || !Indexed(pool, fence, 1u, false).IsSuccess)
+            return 114;
+        if (!Indexed(pool, fence, 8u, true).IsSuccess)
+            return 115;
+
+        // Invalid lookups retire only the borrowing frame.
+        var rejected = ReadStage(fence, pool, 0u);
+        if (!rejected.IsFailure || !NativeLeaseOutcome.IsRetired(rejected.Error))
+            return 116;
+        fence = Fence(device);
+        for (int trial = 0; trial < 3; trial = trial + 1) {
+            uint32 index = 2u;
+            if (trial == 1)
+                index = 4294967295u;
+            if (trial == 2) {
+                if (!Indexed(pool, fence, 3u, false).IsSuccess)
+                    return 118;
+                index = 1u;
+            }
+            var missing = Indexed(pool, fence, index, true);
+            if (!missing.IsFailure || !NativeLeaseOutcome.IsRetired(missing.Error))
+                return 119;
+            fence = Fence(device);
+            if (!Indexed(pool, fence, 0u, true).IsSuccess)
+                return 120;
+        }
+        var stop = Native.CallCleanup("siblings_stage_stop",
+            NativePacket(pool, Command(1u)), 0, CancellationToken.None);
+        if (!stop.IsSuccess)
+            return 121;
+        var abandoned = Indexed(Pool(device), fence, 4u, false);
+        if (!abandoned.IsFailure || !NativeLeaseOutcome.IsRetired(abandoned.Error))
+            return 122;
+        if (!StopFence(fence))
+            return 123;
+        return 0;
+    }
+
     private static bool CheckWords(int device) {
         var empty = Native.Call("siblings_word_start", NativePacket(device, ByteBuffer.Empty()), 0, CancellationToken.None);
         var bytes = Command(17u);
@@ -342,6 +552,7 @@ public Class Entry {
         return closed.IsSuccess;
     }
 
+    /// Exercise sibling lifetime and publication rules, returning zero when all checks pass.
     public static int Run() {
         var empty = ByteBuffer.Empty();
         var first = Native.Call("siblings_device_start", NativePacket(0, empty), 0, CancellationToken.None);
@@ -399,6 +610,16 @@ public Class Entry {
             NativePacket(replacement, Command(2u)), 0, CancellationToken.None);
         if (!RetiredInvalidReference(invalidReference) || StopFence(replacement))
             return 15;
+        int pastEndFence = Fence(device);
+        var pastEnd = Native.Call("siblings_single_fence", NativePacket(pastEndFence, Command(3u)),
+            0, CancellationToken.None);
+        if (!RetiredInvalidReference(pastEnd) || StopFence(pastEndFence))
+            return 21;
+        int beforeStartFence = Fence(device);
+        var beforeStart = Native.Call("siblings_single_fence", NativePacket(beforeStartFence, Command(4u)),
+            0, CancellationToken.None);
+        if (!RetiredInvalidReference(beforeStart) || StopFence(beforeStartFence))
+            return 22;
         int byteFence = Fence(device);
         var unaligned = ByteBuffer.Empty();
         unaligned.Add(0u);
@@ -443,6 +664,15 @@ public Class Entry {
         int staged = CheckStaged(device, foreignDevice);
         if (staged != 0)
             return staged;
+        int indexed = CheckIndexed(device);
+        if (indexed != 0)
+            return indexed;
+        int borrowed = CheckCallViews(device, foreignDevice);
+        if (borrowed != 0)
+            return borrowed;
+        int handles = CheckHandleArray(device, foreignDevice);
+        if (handles != 0)
+            return handles;
         var closeFirst = Native.CallCleanup("siblings_device_stop", NativePacket(device, Command(1u)), 0, CancellationToken.None);
         var closeSecond = Native.CallCleanup("siblings_device_stop", NativePacket(foreignDevice, Command(1u)), 0, CancellationToken.None);
         if (!closeFirst.IsSuccess || !closeSecond.IsSuccess || Stats(5) != 2)

@@ -599,6 +599,14 @@ The evaluation budget has a small inline local-counter path. Cancellation,
 shared counters, cleanup and exhausted counters use the existing outlined path;
 this does not change work limits or combine source ticks.
 
+Linux x64 release functions with ordinary loop control flow lower checked signed
+integer arithmetic directly to LLVM overflow intrinsics and guarded division or
+remainder. Faulting operands use the existing runtime operation and source
+location; `MIN % -1` retains its successful zero result. Evaluation steps and
+cancellation checks keep their original runtime path and order. Debug, tracing,
+other targets and functions with cleanup or exception dispatch retain the existing
+arithmetic path.
+
 ### Pure synchronous host queries
 
 An injected host interface can explicitly declare `pure Result<T,string>`

@@ -232,6 +232,55 @@ bool shareStepRelocation(const Target& target, bool debug, bool hosted)
     return debug && hosted && target.name == "linux-x64";
 }
 
+// Avoid growing one-shot scalar functions. Kahn's traversal detects an actual
+// cycle without recursive compiler stack use; complex lifecycle CFGs retain the
+// existing lowering until they have their own qualification.
+bool hasSimpleLoop(const ScalarFunction& function)
+{
+    constexpr auto absent = std::numeric_limits<std::size_t>::max();
+    std::vector<std::array<std::size_t, 2>> successors(function.blocks.size(), {absent, absent});
+    std::vector<std::size_t> incoming(function.blocks.size());
+    for (std::size_t index = 0; index < function.blocks.size(); ++index) {
+        for (const auto& instruction : function.blocks[index].instructions) {
+            if (std::holds_alternative<BeginCleanup>(instruction.operation) ||
+                std::holds_alternative<EndCleanup>(instruction.operation))
+                return false;
+        }
+        const auto& exit = function.blocks[index].exit;
+        if (!exit)
+            return false;
+        auto& next = successors[index];
+        if (const auto* jump = std::get_if<Jump>(&*exit)) {
+            next[0] = jump->destination;
+        } else if (const auto* branch = std::get_if<Branch>(&*exit)) {
+            next = {branch->whenTrue, branch->whenFalse};
+        } else if (!(std::holds_alternative<Return>(*exit) || std::holds_alternative<Unreachable>(*exit))) {
+            return false;
+        }
+        for (const auto destination : next) {
+            if (destination != absent)
+                ++incoming.at(destination);
+        }
+    }
+
+    std::vector<std::size_t> ready;
+    for (std::size_t index = 0; index < incoming.size(); ++index) {
+        if (incoming[index] == 0)
+            ready.push_back(index);
+    }
+    std::size_t visited = 0;
+    while (!ready.empty()) {
+        const auto index = ready.back();
+        ready.pop_back();
+        ++visited;
+        for (const auto destination : successors[index]) {
+            if (destination != absent && --incoming[destination] == 0)
+                ready.push_back(destination);
+        }
+    }
+    return visited != function.blocks.size();
+}
+
 class LlvmIrEmitter final {
 public:
     LlvmIrEmitter(const ScalarFunction& function, std::string_view source, const Target& target, bool debug,
@@ -266,6 +315,8 @@ public:
                     (compare && isFloating(compare->left.type));
             });
         });
+        inlineIntegers_ = !debug_ && !sourceTrace && target_.name == "linux-x64" &&
+            function_.usesRuntime() && !hasFaultTargets_ && hasSimpleLoop(function_);
     }
 
     std::string emit()
@@ -1488,12 +1539,68 @@ private:
             return;
         }
         const auto sequence = runtimeCalls_++;
+        if (inlineIntegers_) {
+            emitInlineInteger(operation, sequence, offset);
+            return;
+        }
+        emitRuntimeInteger(operation, sequence, offset);
+        output_ << "  " << registerName(operation.result) << " = load i64, ptr %runtimeInteger";
+    }
+
+    void emitRuntimeInteger(const CheckedInteger& operation, std::size_t sequence, std::size_t offset)
+    {
         const auto* function = function_.usesRuntime() ? "integer(ptr %runtime" : "hosted_integer(ptr %arena";
         output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_" << function << ", i32 "
                 << static_cast<int>(nativeIntegerOperation(operation.operation)) << ", i64 " << operandName(operation.left)
                 << ", i64 " << operandName(operation.right) << ", ptr %runtimeInteger)";
         checkConstructionOperation(sequence, offset);
-        output_ << "  " << registerName(operation.result) << " = load i64, ptr %runtimeInteger";
+    }
+
+    void emitInlineInteger(const CheckedInteger& operation, std::size_t sequence, std::size_t offset)
+    {
+        const auto name = "%integer" + std::to_string(sequence);
+        const auto fast = "integer_fast" + std::to_string(sequence);
+        const auto slow = "integer_slow" + std::to_string(sequence);
+        const auto next = "integer_next" + std::to_string(sequence);
+        const auto left = operandName(operation.left);
+        const auto right = operandName(operation.right);
+        const auto division = operation.operation == IntegerOperation::Divide ||
+            operation.operation == IntegerOperation::Remainder;
+        if (division) {
+            // LLVM division/remainder must never see zero or MIN/-1. The latter
+            // remains a successful zero remainder through the ordinary runtime.
+            output_ << "  " << name << ".zero = icmp eq i64 " << right << ", 0\n"
+                    << "  " << name << ".minimum = icmp eq i64 " << left << ", -9223372036854775808\n"
+                    << "  " << name << ".negative = icmp eq i64 " << right << ", -1\n"
+                    << "  " << name << ".overflow = and i1 " << name << ".minimum, " << name << ".negative\n"
+                    << "  " << name << ".slow = or i1 " << name << ".zero, " << name << ".overflow\n";
+        } else {
+            const char* intrinsic;
+            switch (operation.operation) {
+            case IntegerOperation::Add: intrinsic = "sadd"; break;
+            case IntegerOperation::Subtract: intrinsic = "ssub"; break;
+            case IntegerOperation::Multiply: intrinsic = "smul"; break;
+            default: throw std::logic_error("unknown native checked integer operation");
+            }
+            output_ << "  " << name << ".checked = call {i64, i1} @llvm." << intrinsic
+                    << ".with.overflow.i64(i64 " << left << ", i64 " << right << ")\n"
+                    << "  " << name << ".slow = extractvalue {i64, i1} " << name << ".checked, 1\n";
+        }
+        output_ << "  br i1 " << name << ".slow, label %" << slow << ", label %" << fast << '\n'
+                << fast << ":\n"
+                << "  " << name << ".fast = ";
+        if (division) {
+            output_ << (operation.operation == IntegerOperation::Divide ? "sdiv" : "srem")
+                    << " i64 " << left << ", " << right << '\n';
+        } else {
+            output_ << "extractvalue {i64, i1} " << name << ".checked, 0\n";
+        }
+        output_ << "  br label %" << next << '\n' << slow << ":\n";
+        emitRuntimeInteger(operation, sequence, offset);
+        output_ << "  " << name << ".fallback = load i64, ptr %runtimeInteger\n"
+                << "  br label %" << next << '\n' << next << ":\n"
+                << "  " << registerName(operation.result) << " = phi i64 [ " << name << ".fast, %" << fast
+                << " ], [ " << name << ".fallback, %runtime_continue" << sequence << " ]";
     }
 
     void emitOperation(const UInt32Compute& compute, std::size_t offset)
@@ -3433,6 +3540,7 @@ private:
     const Target& target_;
     bool debug_;
     bool localStep_;
+    bool inlineIntegers_ = false;
     std::size_t metadataStart_;
     std::span<const ValueLayout> layouts_;
     std::span<const std::size_t> layoutMetadata_;
@@ -3863,6 +3971,10 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
         }
     }
     output << "declare void @llvm.memcpy.inline.p0.p0.i64(ptr, ptr, i64 immarg, i1 immarg)\n";
+    if (!debug && !sourceTrace && target.name == "linux-x64") {
+        for (const auto* operation : {"sadd", "ssub", "smul"})
+            output << "declare {i64, i1} @llvm." << operation << ".with.overflow.i64(i64, i64)\n";
+    }
     if (debug)
         output << "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n"
                   "declare void @llvm.dbg.value(metadata, metadata, metadata)\n"

@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ScalarLeaf;
+
+public Class Entry {
+    public pure int Run(int seed) {
+        int total = seed;
+        for (int index = 0; index < 9; index = index + 1) {
+            if (index == 3)
+                continue;
+            total = total + index;
+            if (total > 30)
+                break;
+        }
+        return total;
+    }
+
+    public pure int Arithmetic(int operation, int left, int right) {
+        int result = 0;
+        for (int index = 0; index < 1; index = index + 1) {
+            if (operation == 0)
+                result = left + right;
+            else if (operation == 1)
+                result = left - right;
+            else if (operation == 2)
+                result = left * right;
+            else if (operation == 3)
+                result = left / right;
+            else
+                result = left % right;
+        }
+        return result;
+    }
+
+    public pure int Empty(int seed) {
+        for (int index = 0; index < seed; index = index + 1) {
+        }
+        return seed;
+    }
+}

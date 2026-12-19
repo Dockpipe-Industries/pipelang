@@ -82,7 +82,8 @@ private:
     {
         static const std::map<std::string, std::string> conversions{
             {"int", "fromInteger"}, {"uint32", "fromUInt32"}, {"bool", "fromBoolean"},
-            {"float32", "fromFloat32"}, {"float", "fromFloat"}, {"string", "fromText"}};
+            {"float32", "fromFloat32"}, {"float", "fromFloat"}, {"string", "fromText"},
+            {"ByteBuffer", "fromBytes"}};
         return conversions;
     }
 
@@ -203,6 +204,13 @@ private:
             output_ << "    if (value.kind() != Hosted::Kind::Void)\n"
                     << "        throw std::invalid_argument(\"expected a hosted unit\");\n"
                     << "    return {};\n}\n\n";
+            return projected;
+        }
+        if (type.name == "ByteBuffer") {
+            const auto projected = add(type.name, "std::vector<std::uint8_t>");
+            begin(projected);
+            output_ << "    const auto bytes = value.bytes();\n"
+                    << "    return {bytes.begin(), bytes.end()};\n}\n\n";
             return projected;
         }
         static const std::map<std::string, std::pair<std::string, std::string>> scalars{

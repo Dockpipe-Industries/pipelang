@@ -334,6 +334,26 @@ private:
             wraps(array.arguments.front(), "Ptr") && opaque(array.arguments.front().arguments.front());
     }
 
+    static bool mappedOutput(const Type& type)
+    {
+        return wraps(type, "MappedOut") && is(type.arguments.front(), "byte");
+    }
+
+    bool mapsBytes(const CInteropImport& import) const
+    {
+        const auto& method = import.declaration;
+        const auto& parameters = method.parameters;
+        if (import.release.empty() || import.releases || parameters.size() != 6 ||
+            (method.result != cInt && !enumeration(method.result)))
+            return false;
+        const auto opaquePointer = [&](const Type& type) {
+            return wraps(type, "Ptr") && opaque(type.arguments.front());
+        };
+        return opaquePointer(parameters[0].type) && opaquePointer(parameters[1].type) &&
+            is(parameters[2].type, "culong") && is(parameters[3].type, "culong") &&
+            is(parameters[4].type, "cuint") && mappedOutput(parameters[5].type);
+    }
+
     bool fillsRetainedSlots(const CInteropImport& import) const
     {
         const auto& method = import.declaration;
@@ -427,6 +447,8 @@ private:
             return cppType(type.arguments.front(), offset) + '*';
         if (retainedOutput(type))
             return cppType(type.arguments.front().arguments.front(), offset) + '*';
+        if (mappedOutput(type))
+            return "void**";
         if (ownedOutput(type))
             return "unsigned char**";
         if (wraps(type, "ConstElements"))
@@ -603,6 +625,17 @@ Value pl_checked_slot_value(const std::variant<Value, Error>& result)
     if (!value)
         throw pl_invalid_access{};
     return *value;
+}
+
+template<class Storage, class Provider>
+int pl_map_range(Storage* storage, unsigned long offset, unsigned long length, unsigned int flags,
+                 Provider provider)
+{
+    if (!length || length > std::numeric_limits<unsigned long>::max() - offset)
+        throw pl_invalid_access{};
+    return pl_checked_slot_value(storage->map(length, [&](void** destination) {
+        return provider(offset, length, flags, destination);
+    }));
 }
 
 template<class Handle, std::size_t Extent, class Lease>
@@ -884,6 +917,7 @@ int pl_enum_status(Enum value) {
             name == "addressWithRecord" || name == "addressWithLease" || name == "addressWithHandle" || name == "addressWithIdentifier" || name == "handleRef" || name == "tableRef" || name == "ConstElements" || name == "ConstRef" || name == "ByteView" || name == "ConstBytes" ||
             name == "toCUInt" || name == "toByte" || name == "toCShort" || name == "toCUShort" || name == "toFloat32" || name == "writeCUInt" ||
             name == "CStringList" || name == "CStringTable" || name == "CString" || name == "asCString" || name == "copyCString" || name == "writeCString" || name == "writeCInt" ||
+            name == "MappedOut" || name == "mapBytes" || name == "copyMappedBytes" || name == "unmapBytes" ||
             name == "toCLong" || name == "OwnedOut" || name == "BorrowedOut" || name == "RetainedOut" || name == "retainedSlots" || name == "toCULong" || name == "hasCString" || name == "matchesHandle" ||
             name == "writeCULong" || name == "writeCLong" || name == "writeFloat32" || name == "writeFloat" ||
             name == "readErrno" || name == "operationCancelled" || name == "isNull" || name == "packetScratch" ||
@@ -985,7 +1019,7 @@ int pl_enum_status(Enum value) {
             if (!acquiresHandle && !borrowedResult && !is(method.result, "void") &&
                 !scalar(method.result) && !enumeration(method.result))
                 refuse(method.offset, "C imports return only scalars or void");
-            if (!acquiresHandle && !createsHandle(import) && !import.release.empty() && !unsignedHandle(method.result) &&
+            if (!acquiresHandle && !createsHandle(import) && !mapsBytes(import) && !import.release.empty() && !unsignedHandle(method.result) &&
                 !is(method.result, "void") && !is(method.result, "cint"))
                 refuse(method.offset, "C acquisition must return a cint status");
             output_ << "#if defined(" << method.name << ")\n#error C import names a macro: "
@@ -1017,7 +1051,7 @@ int pl_enum_status(Enum value) {
                 const bool optionalPointer = !import.releases && import.release.empty() &&
                     (nullableOpaque(parameter.type) || nullableRecordArray(parameter.type) ||
                      nullableHandleArray(parameter.type));
-                const bool output = (allocatesOutput(import) || createsHandle(import)) &&
+                const bool output = (allocatesOutput(import) || createsHandle(import) || mapsBytes(import)) &&
                     index + 1 == method.parameters.size();
                 const bool borrowed = lendsHandle(import) && index + 1 == method.parameters.size();
                 const bool retained = fillsRetainedSlots(import) && index + 1 == method.parameters.size();
@@ -1105,6 +1139,23 @@ int pl_enum_status(Enum value) {
                 if (import.successOperator != "==" || !statusConstant(import.successValue) ||
                     scalarValue(import.successValue, {}).type != import.declaration.result)
                     refuse(import.declaration.offset, "owned handle requires an exact success status");
+                continue;
+            }
+            if (mapsBytes(import)) {
+                const auto& cleanup = release->second->declaration;
+                const auto& parameters = import.declaration.parameters;
+                if (!is(cleanup.result, "void") || cleanup.parameters.size() != 2 ||
+                    cleanup.parameters[0].type != parameters[0].type ||
+                    cleanup.parameters[1].type != parameters[1].type ||
+                    !import.resourceKey.empty() || !release->second->resourceKey.empty())
+                    refuse(cleanup.offset, "mapped output requires a release on the exact owning pair");
+                if (import.successOperator != "==" || !statusConstant(import.successValue))
+                    refuse(import.declaration.offset, "mapped output requires zero success");
+                const auto success = scalarValue(import.successValue, {});
+                if (success.type != import.declaration.result)
+                    refuse(import.declaration.offset, "mapped output requires the provider status type");
+                output_ << "static_assert(static_cast<unsigned long long>(" << success.code
+                        << ") == 0, \"mapped output requires zero success\");\n";
                 continue;
             }
             if (allocatesOutput(import)) {
@@ -1591,7 +1642,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         } else {
             refuse(payload.offset, "checked frame operation requires integer fields, a ByteView or a record output");
         }
-        const bool reportsRetirement = usesRetainedSlots_ || usesHandleReference_ || joinedFrame_;
+        const bool reportsRetirement = usesMappedBytes_ || usesRetainedSlots_ || usesHandleReference_ || joinedFrame_;
         output_ << "(request, reply, &::" << symbol;
         if ((pairedOperation() && (endsLease_ || reportsChildLoss_)) || reportsRetainedCleanup_) {
             if (!scalarFrame || parameters[1].type != cInt || (endsLease_ && writesPacket_))
@@ -1601,7 +1652,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 output_ << ", true";
         } else if (reportsRetirement && (scalarFrame || joinedFrame_)) {
             output_ << ", false, true";
-        } else if (usesRetainedSlots_) {
+        } else if (usesMappedBytes_ && is(payload.type, "ByteView")) {
+            output_ << ", true";
+        } else if (usesMappedBytes_ || usesRetainedSlots_) {
             refuse(payload.offset, "retained slots require a checked scalar frame");
         } else if (usesHandleReference_ && wraps(parameters.front().type, "Lease")) {
             output_ << ", true";
@@ -2207,6 +2260,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         const auto& import = *found->second;
         const auto& method = import.declaration;
         const bool releaseCall = use == CallUse::Release || use == CallUse::RetainedRelease;
+        if (mapsBytes(import))
+            refuse(node->offset, "mapped output requires mapBytes on the owning lease");
         if ((use == CallUse::Acquire) != !import.release.empty() || releaseCall != import.releases)
             refuse(node->offset, "acquisition and release calls require their using and finally clauses");
         if (borrowDepth_ != 0)
@@ -2769,10 +2824,68 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             ">(" + std::to_string(*slots.type.arguments.front().fixedExtent) + ")", ValueKind::Void};
     }
 
+    Value mappingOperation(const Expr& node, const Locals& locals, const std::string& action)
+    {
+        const auto& arguments = node->children;
+        const bool mapping = action == "mapBytes";
+        const bool copying = action == "copyMappedBytes";
+        std::size_t count = 3;
+        if (mapping)
+            count = 6;
+        else if (copying)
+            count = 5;
+        if (arguments.size() != count || arguments[2]->kind != "name" || !operation_ ||
+            borrowDepth_ != 0 || endsLease_ || reportsChildLoss_ || joinedFrame_)
+            refuse(node->offset, "mapped bytes require an exclusive checked lease frame");
+        const auto lease = expression(arguments[1], locals);
+        if (lease.kind != ValueKind::LeaseFrame || !entryLease_ || !createsChild(*entryLease_))
+            refuse(node->offset, "mapped bytes require a paired owner and child");
+        const auto found = imports_.find(arguments[2]->text);
+        if (found == imports_.end() || !mapsBytes(*found->second))
+            refuse(node->offset, "expected a mapped output acquisition");
+        const auto& provider = *found->second;
+        const auto& parameters = provider.declaration.parameters;
+        const auto& child = entryLease_->declaration.parameters.back().type.arguments.front();
+        if (parameters[0].type != leaseOwnerType(*entryLease_) || parameters[1].type != child)
+            refuse(node->offset, "mapping requires the lease owner and child types");
+
+        usesMappedBytes_ = true;
+        const auto storage = "pl_checked_slot_value(" + lease.code + "->mappedBytes<" +
+            cppType(child.arguments.front(), node->offset) + ", &" + functionName(provider.release) + ">())";
+        if (!mapping && !copying)
+            return Value{cInt, "pl_checked_slot_value(" + storage + "->unmap())"};
+
+        const auto offset = scalarValue(arguments[3], locals);
+        if (!is(offset.type, "culong"))
+            refuse(node->offset, "mapping offset must be culong");
+        if (copying) {
+            const auto input = expression(arguments[4], locals);
+            if (input.kind != ValueKind::ByteView)
+                refuse(node->offset, "mapped copy requires a synchronous ByteView");
+            return Value{cInt, "pl_checked_slot_value(" + storage + "->copyFrom(" + offset.code +
+                ", " + input.code + ".data, " + input.code + ".length))"};
+        }
+
+        const auto length = scalarValue(arguments[4], locals);
+        const auto flags = scalarValue(arguments[5], locals);
+        if (!is(length.type, "culong") || !is(flags.type, "cuint"))
+            refuse(node->offset, "mapping requires culong length and cuint flags");
+        const auto call = functionName(provider.declaration.name) + "(" + lease.code +
+            "->owner(), static_cast<" + cppType(child, node->offset) + ">(" + lease.code +
+            "->child()), pl_offset, pl_length, pl_flags, pl_destination)";
+        const auto status = enumeration(provider.declaration.result) ? "pl_enum_status(" + call + ")" : call;
+        const auto operation = "pl_map_range(" + storage + ", " + offset.code + ", " +
+            length.code + ", " + flags.code + ", [&](unsigned long pl_offset, unsigned long pl_length, "
+            "unsigned int pl_flags, void** pl_destination) { return " + status + "; })";
+        return Value{cInt, operation};
+    }
+
     Value statementValue(const Expr& node, const Locals& locals)
     {
         if (node->kind == "call" && node->children.front()->kind == "name") {
             const auto& action = node->children.front()->text;
+            if (action == "mapBytes" || action == "copyMappedBytes" || action == "unmapBytes")
+                return mappingOperation(node, locals, action);
             if (action == "rememberEnum") {
                 if (node->children.size() != 3 || !operation_ || !entryLease_ || !createsChild(*entryLease_) ||
                     acquisitions_.empty() || acquisitions_.back().import != entryLease_)
@@ -3863,6 +3976,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     std::size_t localArrayBytes_ = 0;
     unsigned borrowDepth_ = 0;
     bool writesPacket_ = false;
+    bool usesMappedBytes_ = false;
     bool usesRetainedSlots_ = false;
     bool usesHandleReference_ = false;
     bool operation_ = false;

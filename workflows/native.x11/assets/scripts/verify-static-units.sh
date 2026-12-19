@@ -216,6 +216,19 @@ for profile in debug release; do
     printf 'Hosted immutable array versions and queue/stack prefixes passed (%s).\n' "$profile"
 done
 
+leaf="$(dirname "$assets")/scalar-leaf"
+for profile in debug release; do
+    "$compiler" --project-root "$leaf" --project-entry Entry.pipe --entry ScalarLeaf.Entry.Run \
+        --host-symbol proof_scalar_leaf --host-method Empty --host-method Arithmetic \
+        --target linux-x64 --llc "$llc" --profile "$profile" --output "$proof/scalar-leaf-$profile.o"
+    "$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
+        "$leaf/TemporaryScalarLeaf.cpp" "$proof/scalar-leaf-$profile.o" \
+        "$runtime/libpipelang_native_app_runtime.a" -ldl -o "$proof/scalar-leaf-$profile"
+    env -i /usr/bin/timeout 30 "$proof/scalar-leaf-$profile" > "$proof/scalar-leaf-$profile.out"
+done
+cmp "$proof/scalar-leaf-debug.out" "$proof/scalar-leaf-release.out"
+printf 'Scalar leaf ticks, empty loops, arithmetic failures and cancellation matched every budget.\n'
+
 modules="$proof/modules"
 mkdir -p "$modules/src"
 cp "$assets/modules/"*.pipe "$modules/src/"
@@ -269,4 +282,28 @@ for profile in debug release; do
     observed=$(env -i "$proof/copies-$profile")
     test "$observed" = 0
     printf 'Aggregate return and scratch reuse passed (%s).\n' "$profile"
+done
+
+# Generated snapshot sessions own input and output bytes independently of the
+# C++ caller, temporary HostedValue transport and hosted receiver lifetime.
+snapshot_bytes="$(dirname "$assets")/snapshot-bytes"
+"$compiler" --project-root "$snapshot_bytes" --project-entry TemporaryBufferSession.pipe \
+    --entry SnapshotBytes.TemporaryBufferSession \
+    --cpp-owner "$snapshot_bytes/TemporaryBufferSession.json" \
+    --output "$proof/TemporarySnapshotBytes.hpp"
+for profile in debug release; do
+    "$compiler" --project-root "$snapshot_bytes" --project-entry TemporaryBufferSession.pipe \
+        --entry SnapshotBytes.TemporaryBufferSession.Read --host-symbol snapshot_bytes_receiver \
+        --host-method Store --host-method Reject --target linux-x64 --llc "$llc" \
+        --profile "$profile" --output "$proof/snapshot-bytes-$profile.o"
+    flags=(-O0 -g)
+    if [[ $profile == release ]]; then
+        flags=(-O2)
+    fi
+    "$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread "${flags[@]}" \
+        -I"$sdk/include" -I"$proof" "$snapshot_bytes/TemporarySnapshotBytes.cpp" \
+        "$proof/snapshot-bytes-$profile.o" "$runtime/libpipelang_native_app_runtime.a" \
+        -ldl -o "$proof/snapshot-bytes-$profile"
+    env -i /usr/bin/timeout 30 "$proof/snapshot-bytes-$profile"
+    printf 'Owned snapshot byte parameters, results, outcomes and limits passed (%s).\n' "$profile"
 done

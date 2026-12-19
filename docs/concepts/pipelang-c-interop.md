@@ -624,6 +624,46 @@ must match the same frame's owner and identifier types. Both fields must
 belong to the supplied record. PairView exercises this with a full-width
 unsigned identifier and verifies the original pointer remains null.
 
+## Writable mappings on a paired lease
+
+Use a mapped output when an API lends writable memory and requires unmapping
+with the same two handles. The primary lease owns both handles. A mapped address
+cannot be returned, stored in a source variable or passed to another C call.
+The provider must guarantee that success exposes at least the requested number
+of writable bytes until unmap, and that a failed call acquired nothing.
+
+```pipe
+acquire Unmap MappingStatus Map(Ptr<Device> owner, Ptr<Allocation> allocation,
+    culong offset, culong length, cuint flags, MappedOut<byte> data) succeeds == MappingOk;
+release void Unmap(Ptr<Device> owner, Ptr<Allocation> allocation);
+```
+
+The mapper returns a C int or an imported enum whose success value is zero.
+The last parameter must be a C `void**`. The release returns void. Both
+handles come from a single live paired lease. Use the following operations
+in checked frame methods. Each statement illustrates a separate call.
+
+```pipe
+cint status = mapBytes(allocation, Map, offset, length, flags);
+cint written = copyMappedBytes(allocation, Map, destinationOffset, input);
+cint closed = unmapBytes(allocation, Map);
+```
+
+Use unsigned long offsets and length, unsigned int flags and a synchronous
+`ByteView` input. Check the returned status before using the mapping. The
+length is an explicit byte count. Zero and wrapping ranges are rejected.
+A failed provider status passes through unchanged. A successful provider
+must supply a non-null address. The new mapping becomes available to later
+frames only when its creating frame returns zero. A failed creating frame
+retires the allocation and unmaps before child cleanup.
+
+Copies use an offset relative to the start of the mapping. The entire input
+must fit before any bytes are written. A later frame failure cannot reverse
+writes already made to provider memory. Explicit unmap ends access. Closing
+an active lease implicitly unmaps first. Each allocation can map successfully
+once, and cannot also retain a batch of opaque handles. The provider remains
+responsible for memory coherence and any synchronization required by its API.
+
 ## Allocated output buffers
 
 Some C calls return a status and write a separate allocation to a trailing

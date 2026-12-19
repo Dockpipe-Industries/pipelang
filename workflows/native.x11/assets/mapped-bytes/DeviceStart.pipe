@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MappingProof;
+
+extern C {
+    include "TemporaryMapping.h";
+    opaque Device;
+    opaque Allocation;
+    opaque Allocator;
+    enum MappingStatus;
+    constant MappingStatus MappingOk;
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire Free cint Allocate(Ptr<Device> owner, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Allocation>> allocation) succeeds == 0;
+    release void Free(Ptr<Device> owner, Ptr<Allocation> allocation, ConstRef<Allocator>? allocator);
+    acquire Unmap MappingStatus Map(Ptr<Device> owner, Ptr<Allocation> allocation,
+        culong offset, culong length, cuint flags, MappedOut<byte> data) succeeds == MappingOk;
+    release void Unmap(Ptr<Device> owner, Ptr<Allocation> allocation);
+}
+
+public Class DeviceStart {
+    public static cint Run(LeaseStart<OpenDevice> lease, cint index) {
+        OwnedOut<Ptr<Device>> device = null;
+        cint status = 0;
+        using lease (lease, status = OpenDevice(index, device)) {
+        } finally {
+            CloseDevice(device);
+        }
+        return status;
+    }
+}

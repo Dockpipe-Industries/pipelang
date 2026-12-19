@@ -1,0 +1,28 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryAllocatedOutput.h";
+    layout AllocationRecord(4, 4) {
+        cint value = 0;
+    }
+    acquire FreeRecord Ptr<AllocationRecord> OpenRecord(cint mode) succeeds != null;
+    release void FreeRecord(Ptr<AllocationRecord> record);
+    cint QueryRecord(Ptr<AllocationRecord> record);
+}
+
+public Class RecordQuery {
+    public static cint Run(cint mode) {
+        cint status = 9;
+        using (Ptr<AllocationRecord> record = OpenRecord(mode)) {
+            cint value = QueryRecord(record);
+            if (mode == 1)
+                return 17;
+            writeCInt(value);
+            status = 0;
+        } finally {
+            FreeRecord(record);
+        }
+        return status;
+    }
+}

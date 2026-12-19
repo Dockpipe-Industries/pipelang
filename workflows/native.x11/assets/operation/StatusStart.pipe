@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryCounter.h";
+    opaque ProofCounter;
+    acquire CounterFinish Ptr<ProofCounter> CounterConnect(CString label, cint initial) succeeds != null;
+    release cint CounterFinish(Ptr<ProofCounter> handle);
+}
+
+public Class StatusStart {
+    public static cint Run(LeaseStart<CounterConnect> lease, cint initial) {
+        cint status = 9;
+        using lease (lease, Ptr<ProofCounter> handle = CounterConnect("primary", initial)) {
+            if (initial == 33)
+                return 17;
+            status = 0;
+        } finally {
+            CounterFinish(handle);
+        }
+        return status;
+    }
+}

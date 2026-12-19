@@ -1,0 +1,47 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class ReferenceProof {
+    private static bool Counts(int acquisitions, int releases, int live) {
+        var acquired = Native.Call("reference_counts", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        var released = Native.Call("reference_counts", NativePacket(1, ByteBuffer.Empty()), 0, CancellationToken.None);
+        var retained = Native.Call("reference_counts", NativePacket(2, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return acquired.IsSuccess && released.IsSuccess && retained.IsSuccess
+            && acquired.Value.scalar == acquisitions && released.Value.scalar == releases && retained.Value.scalar == live;
+    }
+
+    private static NativePacket Stop(int ticket) {
+        var arguments = ByteBuffer.Empty();
+        for (int index = 0; index < 4; index = index + 1)
+            arguments.Add(0u);
+        return NativePacket(ticket, arguments);
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        var mismatch = Native.Call("reference_mismatch", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!mismatch.IsFailure || !Counts(0, 0, 0))
+            return 1;
+        var first = Native.Call("reference_start", NativePacket(0, empty), 0, CancellationToken.None);
+        var second = Native.Call("reference_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!first.IsSuccess || !second.IsSuccess || first.Value.scalar == second.Value.scalar || !Counts(2, 0, 2))
+            return 2;
+        var rollback = Native.Call("reference_start", NativePacket(1, empty), 0, CancellationToken.None);
+        if (!rollback.IsFailure || rollback.Error.code != 17 || !Counts(3, 1, 2))
+            return 3;
+        var closedFirst = Native.Call("reference_stop", Stop(first.Value.scalar), 0, CancellationToken.None);
+        if (!closedFirst.IsSuccess || closedFirst.Value.scalar != 0 || !Counts(3, 2, 1))
+            return 4;
+        var staleFirst = Native.Call("reference_stop", Stop(first.Value.scalar), 0, CancellationToken.None);
+        if (!staleFirst.IsFailure || staleFirst.Error.code != 4294967299 || !Counts(3, 2, 1))
+            return 5;
+        var closedSecond = Native.Call("reference_stop", Stop(second.Value.scalar), 0, CancellationToken.None);
+        if (!closedSecond.IsSuccess || closedSecond.Value.scalar != 0 || !Counts(3, 3, 0))
+            return 6;
+        var staleSecond = Native.Call("reference_stop", Stop(second.Value.scalar), 0, CancellationToken.None);
+        if (!staleSecond.IsFailure || staleSecond.Error.code != 4294967299 || !Counts(3, 3, 0))
+            return 7;
+        return 0;
+    }
+}

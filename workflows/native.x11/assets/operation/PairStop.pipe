@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryPair.h";
+    opaque PairOwner;
+
+    acquire ParentClose Ptr<PairOwner> ParentOpen(cint mode) succeeds != null;
+    release cint ParentClose(Ptr<PairOwner> owner);
+    acquire ChildClose culong ChildAcquire(Ptr<PairOwner> owner, cint mode) succeeds != 0;
+    release cint ChildClose(Ptr<PairOwner> owner, culong child);
+}
+
+public Class PairStop {
+    public static cint Run(Lease<ChildAcquire> lease, cint command) {
+        endLease(lease);
+        if (command == 2)
+            return 17;
+        return 0;
+    }
+}

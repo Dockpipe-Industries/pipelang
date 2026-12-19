@@ -1,0 +1,79 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class AllocatedOutputProof {
+    private static bool Count(int selected, int expected) {
+        var result = Native.Call("allocated_counts", NativePacket(selected, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return result.IsSuccess && result.Value.scalar == expected;
+    }
+
+    private static bool Released(int expected) {
+        return Count(0, expected) && Count(1, expected) && Count(2, 0);
+    }
+
+    private static ByteBuffer Expected() {
+        var bytes = ByteBuffer.Empty();
+        for (int index = 0; index < 8; index = index + 1)
+            bytes.Add(255u);
+        for (int index = 0; index < 8; index = index + 1)
+            bytes.Add(0u);
+        bytes.Add(1u);
+        for (int index = 0; index < 14; index = index + 1)
+            bytes.Add(0u);
+        bytes.Add(128u);
+        return bytes;
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        var normal = Native.Call("allocated_output", NativePacket(0, empty), 32, CancellationToken.None);
+        if (!normal.IsSuccess || normal.Value.scalar != 0 || normal.Value.bytes != Expected() || !Released(1))
+            return 1;
+        var early = Native.Call("allocated_output", NativePacket(1, empty), 32, CancellationToken.None);
+        if (!early.IsSuccess || early.Value.scalar != 17 || !Released(2))
+            return 2;
+        var failed = Native.Call("allocated_output", NativePacket(2, empty), 32, CancellationToken.None);
+        if (!failed.IsSuccess || failed.Value.scalar != 23 || !Released(3))
+            return 3;
+        var nullNonempty = Native.Call("allocated_output", NativePacket(3, empty), 32, CancellationToken.None);
+        if (!nullNonempty.IsFailure || !Released(3))
+            return 4;
+        var excessive = Native.Call("allocated_output", NativePacket(4, empty), 32, CancellationToken.None);
+        if (!excessive.IsFailure || !Released(4))
+            return 5;
+        var narrowing = Native.Call("allocated_output", NativePacket(5, empty), 32, CancellationToken.None);
+        if (!narrowing.IsFailure || !Released(5))
+            return 6;
+        var emptyNull = Native.Call("allocated_output", NativePacket(6, empty), 0, CancellationToken.None);
+        if (!emptyNull.IsSuccess || emptyNull.Value.bytes.Length != 0 || !Released(5))
+            return 7;
+        var emptyAllocated = Native.Call("allocated_output", NativePacket(7, empty), 0, CancellationToken.None);
+        if (!emptyAllocated.IsSuccess || emptyAllocated.Value.bytes.Length != 0 || !Released(6))
+            return 8;
+        var failedNull = Native.Call("allocated_output", NativePacket(8, empty), 0, CancellationToken.None);
+        if (!failedNull.IsSuccess || failedNull.Value.scalar != 23 || !Released(6) || !Count(3, 9))
+            return 9;
+        var shortReply = Native.Call("allocated_output", NativePacket(0, empty), 31, CancellationToken.None);
+        if (!shortReply.IsFailure || !Released(7))
+            return 10;
+        var recovered = Native.Call("allocated_output", NativePacket(0, empty), 32, CancellationToken.None);
+        if (!recovered.IsSuccess || recovered.Value.bytes != Expected() || !Released(8))
+            return 11;
+
+        var queried = Native.Call("record_query", NativePacket(0, empty), 4, CancellationToken.None);
+        if (!queried.IsSuccess || queried.Value.bytes.Length != 4 || queried.Value.bytes.At(0) != 42u ||
+            !Count(4, 1) || !Count(5, 1) || !Count(6, 0))
+            return 12;
+        var recordEarly = Native.Call("record_query", NativePacket(1, empty), 4, CancellationToken.None);
+        if (!recordEarly.IsSuccess || recordEarly.Value.scalar != 17 || !Count(4, 2) || !Count(5, 2))
+            return 13;
+        var recordDenied = Native.Call("record_query", NativePacket(2, empty), 4, CancellationToken.None);
+        if (!recordDenied.IsSuccess || recordDenied.Value.scalar != 9 || !Count(4, 2) || !Count(5, 2))
+            return 14;
+        var recordShort = Native.Call("record_query", NativePacket(0, empty), 3, CancellationToken.None);
+        if (!recordShort.IsFailure || !Count(4, 3) || !Count(5, 3) || !Count(6, 0))
+            return 15;
+        return 0;
+    }
+}

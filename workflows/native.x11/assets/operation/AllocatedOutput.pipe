@@ -1,0 +1,34 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryAllocatedOutput.h";
+    constant culong AllocationZero;
+    acquire ReleaseBytes cint AllocateWords(cint mode, Ref<culong> count,
+        OwnedOut<byte,culong> data) succeeds == 0;
+    release void ReleaseBytes(ErasedPtr<byte> data);
+}
+
+public Class AllocatedOutput {
+    public static cint Run(cint mode) {
+        culong count = AllocationZero;
+        OwnedOut<byte,culong> data = null;
+        cint status = 1;
+        using (status = AllocateWords(mode, addressOf(count), data)) {
+            if (mode == 1)
+                return 17;
+            borrow (View<culong> words = data, toInt(toCUInt(count)), 4) {
+                cint index = 0;
+                while (index < words.Length) {
+                    writeCULong(words.At(index));
+                    index = index + 1;
+                }
+            }
+        } finally {
+            ReleaseBytes(data);
+        }
+        if (status != 0)
+            return 23;
+        return 0;
+    }
+}

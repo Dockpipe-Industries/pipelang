@@ -1,0 +1,11 @@
+module ByteGraphProof;
+
+public Class ByteChunk {
+    private ByteBuffer bytes;
+
+    public ByteChunk(ByteBuffer value) {
+        bytes = value;
+    }
+
+    public ByteBuffer Bytes() => bytes;
+}

@@ -21,7 +21,45 @@ public Class App {
         return Result<int,string>.Success(42);
     }
 
+    private static Result<int,string> Prefixes() {
+        var table = Dictionary<int,int>.Empty();
+        table.Add(7, 70);
+        var first = table;
+        table.Set(8, 80);
+        var second = table;
+        for (int index = 9; index <= 4102; index = index + 1)
+            table.Add(index, index);
+        if (table.Count != 4096 || table.At(4102) != 4102 || first.Count != 1 ||
+            first.ContainsKey(8) || first.TryGet(4102).HasValue || second.ContainsKey(9))
+            return Result<int,string>.Failure("later inserts changed a dictionary snapshot");
+
+        var branch = first;
+        branch.Add(8, 81);
+        var reordered = Dictionary<int,int>.Empty();
+        reordered.Add(8, 80);
+        reordered.Add(7, 70);
+        if (branch == second || reordered != second || second.At(8) != 80 || branch.At(8) != 81)
+            return Result<int,string>.Failure("branch changed snapshot identity or equality");
+        if (second.Keys.Count != 2 || second.Values.Count != 2 || second.Entries.Count != 2 ||
+            second.Keys.At(1) != 8 || second.Values.At(1) != 80)
+            return Result<int,string>.Failure("prefix projection exposed a later insert");
+        int visited = 0;
+        foreach (KeyValuePair<int,int> item in second) {
+            visited = visited + 1;
+            if (!second.ContainsKey(item.Key))
+                return Result<int,string>.Failure("iteration read beyond the prefix");
+        }
+        if (visited != 2 || first.Remove(8) || !second.Remove(7) || second.Count != 1)
+            return Result<int,string>.Failure("removal crossed snapshot boundaries");
+        second.Set(8, 82);
+        if (table.At(7) != 70 || table.At(8) != 80 || second.At(8) != 82)
+            return Result<int,string>.Failure("replacement changed an existing dictionary");
+        return Result<int,string>.Success(42);
+    }
+
     public static async Task<Result<int,string>> Run(int scenario) {
+        if (scenario == 4)
+            return Prefixes();
         Payload first = Payload("first", ByteBuffer.FromUtf8("é"));
         Payload other = Payload("second", ByteBuffer.FromUtf8("tail"));
         var items = Dictionary<string,Payload>.Empty();

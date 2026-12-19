@@ -24,6 +24,10 @@ done
 "$cxx" -std=c++20 -O2 -fPIE -pie -pthread -Wall -Wextra -Wpedantic -Werror -I "$sdk_include" \
     "$assets/DictionariesHosted.cpp" "$proof/hosted.o" "$sdk/libpipelang_native_app_runtime.a" -o "$proof/hosted"
 env -i "$proof/hosted"
+"$cxx" -std=c++20 -O2 -pthread -Wall -Wextra -Wpedantic -Werror \
+    -I "$sdk_include" -I "$assets/../../../sdk/pipeview/model/native/src" \
+    "$assets/DictionaryVersions.cpp" "$sdk/libpipelang_native_app_runtime.a" -o "$proof/versions"
+env -i "$proof/versions"
 jq -n --rawfile source "$source" '{
     protocol: "pipelang.native-model-project.v1",
     entry: "NativeProof.Dictionaries",
@@ -38,6 +42,7 @@ jq -er 'select(.ok) | .types_header' "$proof/reference.json" >"$proof/Types.hpp"
 failures=('dictionary key already exists' 'dictionary key was not found' 'collection owned byte limit exceeded')
 for backend in debug release reference; do
     test "$(env -i "$proof/$backend" 0)" = 42
+    test "$(env -i "$proof/$backend" 4)" = 42
     for index in "${!failures[@]}"; do
         scenario=$((index + 1))
         output="$proof/$backend.$scenario"

@@ -10,6 +10,9 @@ Program linkModules(const std::vector<ModuleSource>& sources, const std::string&
                     bool objectSyntax = false, bool projectSyntax = false,
                     bool standaloneJsonCodecs = false);
 
+Program linkModuleHeaders(const std::vector<ModuleSource>& sources, const std::string& entry,
+                          const std::string& module);
+
 // Bind independent value declarations with the consumer's nominal identities.
 Program linkStaticUnit(const std::vector<ModuleSource>& sources, const std::string& entry,
                        const Program& consumer);

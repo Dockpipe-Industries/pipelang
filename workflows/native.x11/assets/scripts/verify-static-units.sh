@@ -298,6 +298,139 @@ printf '{"expressions":32}\n' > "$proof/module-expressions.json"
 refuse module-expressions 'aggregate module expression resource budget exceeded' \
     --module-unit Totals --resource-budget "$proof/module-expressions.json"
 
+# The implementation owns 127 declarations and imports one. The consumer
+# imports only Accumulator from Totals and still pays for Arithmetic.
+bounded=(--bounded-module-unit Totals)
+refuse conflicting-units 'choose only one module unit' "${bounded[@]}" --module-unit Totals
+for number in {1..126}; do
+    printf 'public Class Detail%s { public static int Read() => %s; }\n' "$number" "$number"
+done >> "$modules/src/Accumulator.pipe"
+declaration_error='aggregate module declaration resource budget exceeded'
+refuse aggregate-declarations "$declaration_error" --module-unit Totals
+printf '{"declarations":127}\n' > "$proof/implementation-limit.json"
+refuse implementation-declarations "$declaration_error" "${bounded[@]}" \
+    --resource-budget "$proof/implementation-limit.json"
+for profile in debug release; do
+    "$compiler" "${common[@]}" "${bounded[@]}" --profile "$profile" --output "$proof/bounded-$profile"
+    observed=$(env -i "$proof/bounded-$profile")
+    test "$observed" = 0
+    actualSteps=$(minimum_steps "$proof/bounded-$profile")
+    expectedSteps=$(minimum_steps "$proof/ordinary-$profile")
+    test "$actualSteps" = "$expectedSteps"
+    printf 'Independent module closures preserved execution across 129 declarations (%s).\n' "$profile"
+done
+
+# A public return type contributes even if the caller never names it.
+cp "$assets/modules/Accumulator.pipe" "$modules/src/"
+printf 'public Class Detail { public int Read() => 1; }\n' >> "$modules/src/Accumulator.pipe"
+sed -i '/private int total;/a\    private Detail Create() => new Detail();' "$modules/src/Accumulator.pipe"
+printf '{"declarations":3}\n' > "$proof/interface-limit.json"
+bounded+=("--resource-budget" "$proof/interface-limit.json")
+"$compiler" "${common[@]}" "${bounded[@]}" --output "$proof/private-detail"
+sed -i 's/private Detail Create/public Detail Create/' "$modules/src/Accumulator.pipe"
+refuse interface-declarations "$declaration_error" "${bounded[@]}"
+cp "$assets/modules/Accumulator.pipe" "$modules/src/"
+sed -i 's/first.Advance(5)/first.Twice(5)/' "$modules/src/Entry.pipe"
+refuse bounded-private 'unknown or private object method' "${bounded[@]}"
+cp "$assets/modules/Entry.pipe" "$modules/src/"
+sed -i 's/return total;/return missingValue;/' "$modules/src/Accumulator.pipe"
+refuse bounded-body 'missingValue' "${bounded[@]}"
+
+# Source closures fit separately. Specialization inserts a concrete record
+# into the combined program alongside the three classes and the entry.
+verify_generic_budget() {
+    local project="$proof/generic-budget"
+    local budget="$proof/generic-limit.json"
+    local common=(--project-root "$project" --project-entry Entry.pipe --entry Client.Entry.Run
+        --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+        --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest"
+        --bounded-module-unit Totals --resource-budget "$budget")
+    mkdir -p "$project/src"
+    cat > "$project/src/Totals.pipe" <<'PIPE'
+module Totals;
+public Class First { public static int One() => 1; }
+public Class Second { public static int Two() => 2; }
+public Class Third { public static int Three() => 3; }
+PIPE
+    cat > "$project/src/Values.pipe" <<'PIPE'
+module Values;
+public Record Box<T> { public T Value; }
+PIPE
+    cat > "$project/src/Entry.pipe" <<'PIPE'
+module Client;
+import Totals;
+import Values;
+
+public Class Entry {
+    public static int Run() {
+        var item = new Box<int> { Value = 42 };
+        return item.Value - 42;
+    }
+}
+PIPE
+    printf '{"declarations":4}\n' > "$budget"
+    refuse generic-limit 'closed generic type limit exceeded'
+    printf '{"declarations":5}\n' > "$budget"
+    "$compiler" "${common[@]}" --output "$proof/generic-entry"
+    local observed
+    observed=$(env -i "$proof/generic-entry")
+    test "$observed" = 0
+    printf 'Bounded module generic specialization respected the combined declaration limit.\n'
+}
+verify_generic_budget
+
+# The two classes share a module identity and call across the implementation
+# boundary. Both groups pay for the imported arithmetic policy and signatures.
+cp "$assets/modules/Accumulator.pipe" "$modules/src/"
+sed -i 's/ArithmeticPolicy.Add(value, value)/Doubling.Apply(value)/' "$modules/src/Accumulator.pipe"
+cat > "$modules/src/Doubling.pipe" <<'PIPE'
+module Totals;
+import Arithmetic;
+
+public Class Doubling {
+    public static int Apply(int value) {
+        return ArithmeticPolicy.Add(value, value);
+    }
+}
+PIPE
+for attempt in {1..20}; do
+    sed -i '/return total;/i\        total = total + 0;' "$modules/src/Accumulator.pipe"
+    sed -i '/return ArithmeticPolicy/i\        value = value + 0;' "$modules/src/Doubling.pipe"
+done
+printf '{"tokens":280}\n' > "$proof/part-limit.json"
+unit=(--bounded-module-unit Totals)
+part=("${unit[@]}" --module-part Doubling)
+limit=(--resource-budget "$proof/part-limit.json")
+refuse part-unsplit 'aggregate module token resource budget exceeded' "${unit[@]}" "${limit[@]}"
+refuse part-orphan 'requires --bounded-module-unit' --module-part Doubling
+refuse part-missing 'must name a class' "${unit[@]}" --module-part ArithmeticPolicy
+refuse part-duplicate 'duplicate module part selector' "${part[@]}" --module-part Doubling
+refuse part-empty 'must leave a primary implementation' "${part[@]}" --module-part Accumulator
+for profile in debug release; do
+    "$compiler" "${common[@]}" --profile "$profile" --output "$proof/joint-$profile"
+    "$compiler" "${common[@]}" --profile "$profile" "${part[@]}" "${limit[@]}" --output "$proof/split-$profile"
+    observed=$(env -i "$proof/split-$profile")
+    test "$observed" = 0
+    steps=$(minimum_steps "$proof/joint-$profile")
+    actualSteps=$(minimum_steps "$proof/split-$profile")
+    test "$actualSteps" = "$steps"
+    printf 'Module implementation groups preserved %s steps (%s).\n' "$steps" "$profile"
+done
+for owner in Accumulator Doubling; do
+    file="$modules/src/$owner.pipe"
+    cp "$file" "$proof/$owner.original"
+    sed -i 's/ + 0;/ + missingValue;/' "$file"
+    refuse "part-invalid-$owner" "missingValue" "${part[@]}" "${limit[@]}"
+    cp "$proof/$owner.original" "$file"
+    for attempt in {1..14}; do
+        sed -i '/return /i\        int extra'"$attempt"' = 0;' "$file"
+    done
+    refuse "part-limit-$owner" 'aggregate module token resource budget exceeded' "${part[@]}" "${limit[@]}"
+    cp "$proof/$owner.original" "$file"
+done
+sed -i 's/public static int Apply/private static int Apply/' "$modules/src/Doubling.pipe"
+refuse part-private 'private' "${part[@]}" "${limit[@]}"
+
 # A returned aggregate owns its saved value across child scratch reuse.
 copies="$proof/copies"
 mkdir -p "$copies/src"

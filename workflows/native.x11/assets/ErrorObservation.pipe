@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "errno.h";
+    include "unistd.h";
+    constant cint EBADF;
+    cint close(cint descriptor);
+}
+
+public Class ErrorObservation {
+    public static cint Run() {
+        cint status = close(-1);
+        cint failure = readErrno();
+        if (status != -1 || failure != EBADF)
+            return 1;
+        return failure;
+    }
+}

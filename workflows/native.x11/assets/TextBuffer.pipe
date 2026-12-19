@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryTextBuffer.h";
+    opaque Context;
+    constant culong EmptyTag;
+
+    cint Fill(cint mode, Ref<cchar> data, cint capacity, Ref<culong> marker, Ptr<Context>? context);
+}
+
+public Class TextBuffer {
+    public static cint Run(cint mode, Out<FixedArray<cchar, 4> > buffer,
+        Out<cint> written,
+        Out<culong> tag) {
+        culong localTag = EmptyTag;
+        cint count = Fill(mode, addressOf(buffer), buffer.Length, addressOf(localTag), null);
+        written = count;
+        tag = localTag;
+        if (count < 0)
+            return 7;
+        if (mode == 2)
+            return toInt(buffer.At(4));
+        if (mode == 3)
+            return toInt(buffer.At(-1));
+        if (toInt(buffer.At(0)) != 0 || toInt(buffer.At(1)) != 127 ||
+            toInt(buffer.At(2)) != 128 || toInt(buffer.At(3)) != 255)
+            return 13;
+        return 0;
+    }
+}

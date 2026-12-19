@@ -1,0 +1,56 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryOutputHandle.h";
+    opaque Stream;
+    opaque Allocator;
+    enum StreamKind;
+    enum StreamStatus;
+    constant StreamKind Text;
+    constant StreamStatus Ready;
+    layout Version(16, 8) {
+        cuint revision = 0;
+        CString client = 8;
+    }
+    layout Options(32, 8) {
+        StreamKind kind = 0;
+        cint mode = 4;
+        cuint count = 8;
+        CStringList names = 16;
+        ConstRef<Version> version = 24;
+    }
+
+    acquire Disconnect StreamStatus Connect(ConstRef<Options> options,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Stream>> output) succeeds == Ready;
+    release void Disconnect(Ptr<Stream> stream, ConstRef<Allocator>? allocator);
+    cint Inspect(Ptr<Stream> stream);
+}
+
+public Class StreamStart {
+    public static cint Run(LeaseStart<Connect> lease, cint mode) {
+        Version version = zeroed();
+        version.revision = toCUInt(9);
+        version.client.SetString("proof");
+        Options options = zeroed();
+        options.kind = Text;
+        options.mode = mode;
+        options.names.SetStrings("sample", "buffered");
+        StreamStatus status = Ready;
+        OwnedOut<Ptr<Stream>> stream = null;
+        using lease (lease, status = Connect(addressWithRecord(options, options.version, version), null, stream)) {
+            cint value = Inspect(stream);
+            if (value != 42)
+                return 9;
+            if (mode == 1)
+                return 8;
+            if (mode == 4)
+                return value * 2147483647;
+        } finally {
+            Disconnect(stream, null);
+        }
+        if (status != Ready)
+            return 7;
+        return 0;
+    }
+}

@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryChild.h";
+    opaque Parent;
+    acquire RemoveKey culong RegisterKey(Ptr<Parent> owner) succeeds != 0;
+    release cint RemoveKey(Ptr<Parent> owner, culong identifier);
+}
+
+public Class ViewSource {
+    public static cint Run(LeaseStart<RegisterKey> lease, Ptr<Parent> owner) {
+        using lease (lease, culong identifier = RegisterKey(owner)) {
+        } finally {
+            RemoveKey(owner, identifier);
+        }
+        return 0;
+    }
+}

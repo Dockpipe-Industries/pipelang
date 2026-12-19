@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "stdio.h";
+    opaque FILE;
+    acquire fclose Ptr<FILE> fopen(CString path, CString mode) succeeds != null;
+    release cint fclose(Ptr<FILE> stream);
+    cint fgetc(Ptr<FILE> stream);
+    cint feof(Ptr<FILE> stream);
+    cint ferror(Ptr<FILE> stream);
+}
+
+public Class FileObservation {
+    public static cint Run() {
+        cint outcome = 1;
+        cint closed = 0;
+        using (Ptr<FILE> stream = fopen("/dev/null", "rb")) {
+            cint value = fgetc(stream);
+            cint ended = feof(stream);
+            cint failed = ferror(stream);
+            if (value < 0 && ended != 0 && failed == 0)
+                outcome = 0;
+        } finally {
+            closed = fclose(stream);
+        }
+        if (closed != 0)
+            return 2;
+        return outcome;
+    }
+}

@@ -127,6 +127,10 @@ if [[ "$provider" == openssl ]]; then
         }' > "$proof/openssl-native.json"
     if [[ "$target" == linux-x64 ]]; then
         unit stage-transfer /bin/bash "$assets/scripts/stage-transfer.sh"
+        unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
+            "$assets/handoff/ResolveIpv4.cpp" "$proof/provider/libPlatform.a" \
+            "$runtime/libpipelang_native_app_runtime.a" -pthread -o "$proof/resolve-ipv4"
+        unit check-ipv4-contract "$proof/resolve-ipv4"
     fi
     provider_manifest="$proof/openssl-native.json"
 else

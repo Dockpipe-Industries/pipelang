@@ -129,8 +129,21 @@ std::int64_t resolveHost(const Lookup& lookup)
     using namespace pipelang::native_app_v19;
     // Namespace-local hosts remain resolvable when loopback is the only interface.
     const std::array<std::string_view, 4> arguments{"-A", "ahostsv4", "--", lookup.host.data()};
+    const auto started = std::chrono::steady_clock::now();
     auto result = runProcess("/usr/bin/getent", arguments, "/", lookup.timeout,
         65536, 1024, lookup.stop.token());
+    // Older GNU getent rejects -A with EX_USAGE before attempting a lookup.
+    // Never retry a DNS failure or give the second process a fresh deadline.
+    if (result.outcome == ProcessOutcome::Exited && result.exitCode == 64 && !result.cleanupError &&
+        result.standardOutput.bytes.empty() && !result.standardOutput.truncated) {
+        const auto elapsed = std::chrono::ceil<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started);
+        if (elapsed.count() >= lookup.timeout)
+            return 0;
+
+        result = runProcess("/usr/bin/getent", std::span(arguments).subspan(1), "/",
+            lookup.timeout - elapsed.count(), 65536, 1024, lookup.stop.token());
+    }
     if (result.outcome != ProcessOutcome::Exited || result.exitCode || result.cleanupError ||
         result.standardOutput.truncated)
         return 0;

@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module JsonOwnerProof;
+import PipeLang.Json;
+
+public Class FailingReaderState {
+    private JsonReader reader;
+    private int marker;
+
+    public FailingReaderState(JsonReader input, int divisor) {
+        reader = input;
+        marker = 1 / divisor;
+    }
+}

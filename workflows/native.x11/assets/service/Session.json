@@ -1,0 +1,78 @@
+{
+    "protocol": "pipelang.cpp-service.v1",
+    "header": "TemporarySession.h",
+    "namespace": "meter",
+    "class": "Session",
+    "symbol": "proof_session",
+    "port": "Port",
+    "interface": "Meter.SessionPort",
+    "config": "Limit",
+    "getter": "value",
+    "fault": "Meter.Fault",
+    "code": "FaultCode",
+    "result": "Reply",
+    "status": "Status",
+    "wrongThread": "Session requires its owning thread",
+    "reentrant": "Session operation is already active",
+    "nullPort": "Session requires an owned port",
+    "records": [
+        {
+            "source": "Meter.Calibration",
+            "type": "Calibration",
+            "fields": {
+                "gain": {
+                    "member": "gain"
+                },
+                "offset": {
+                    "member": "offset"
+                }
+            }
+        },
+        {
+            "source": "Meter.Reading",
+            "type": "Reading",
+            "fields": {
+                "id": {
+                    "getter": "id"
+                },
+                "label": {
+                    "getter": "label"
+                },
+                "calibration": {
+                    "member": "calibration"
+                },
+                "samples": {
+                    "member": "samples"
+                },
+                "history": {
+                    "member": "history"
+                }
+            }
+        }
+    ],
+    "methods": [
+        {
+            "source": "Initialize",
+            "name": "initialize",
+            "callback": [
+                "token"
+            ]
+        },
+        {
+            "source": "Read",
+            "name": "read",
+            "argument": {
+                "type": "std::int32_t"
+            },
+            "callback": [
+                "value",
+                "token"
+            ]
+        },
+        {
+            "source": "Shutdown",
+            "name": "shutdown",
+            "callback": []
+        }
+    ]
+}

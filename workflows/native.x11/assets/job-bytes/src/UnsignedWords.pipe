@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+// Reuse the full-width counter convention: high limb, then low limb.
+public Record UnsignedWords {
+    public uint32 High;
+    public uint32 Low;
+}

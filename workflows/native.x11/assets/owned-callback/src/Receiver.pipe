@@ -1,0 +1,58 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class Receiver {
+    private ConcurrentQueue<CancellationCallback> workItems;
+    private ConcurrentQueue<CapturedException> failureItems;
+    private CancellationCallback? staged;
+
+    public Receiver(ConcurrentQueue<CancellationCallback> workItems,
+        ConcurrentQueue<CapturedException> failureItems) {
+        this.workItems = workItems;
+        this.failureItems = failureItems;
+        staged = null;
+    }
+
+    public Result<int,string> Post(CancellationCallback callback) {
+        workItems.Enqueue(callback);
+        return Result<int,string>.Success(workItems.Count);
+    }
+
+    public Result<int,string> Run(CancellationToken token) {
+        var next = workItems.TryDequeue();
+        if (next == null)
+            return Result<int,string>.Success(0);
+        try {
+            next.Value.Invoke(token);
+        } catch (Error primary) {
+            failureItems.Enqueue(CapturedException.Capture(primary));
+        }
+        return Result<int,string>.Success(1);
+    }
+
+    public Result<List<CapturedException>,string> Errors() {
+        return Result<List<CapturedException>,string>.Success(failureItems.ToList());
+    }
+
+    public Result<string,string> FirstMessage() {
+        var first = failureItems.TryPeek();
+        if (first == null)
+            return Result<string,string>.Failure("no captured exception");
+        return Result<string,string>.Success(first.Value.Message);
+    }
+
+    public Result<int,string> Forget() {
+        workItems.Clear();
+        failureItems.Clear();
+        return Result<int,string>.Success(workItems.Count);
+    }
+
+    public Result<int,string> FailStaging(CancellationCallback callback) {
+        staged = callback;
+        throw Error("staging declined");
+    }
+
+    public Result<bool,string> HasStaged() {
+        return Result<bool,string>.Success(staged != null);
+    }
+}

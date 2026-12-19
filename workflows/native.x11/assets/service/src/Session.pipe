@@ -1,0 +1,79 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public Class Session {
+    private SessionPort port;
+    private int limit;
+    private bool initialized;
+    private bool active;
+
+    public Session(SessionPort port, int limit) {
+        this.port = port;
+        this.limit = limit;
+    }
+
+    private Result<void,Fault> Admit(CancellationToken token) {
+        if (active)
+            return Result<void,Fault>.Failure(Fault(FaultCode.ReentrantCall, "Session operation is already active"));
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Session operation cancelled before admission"));
+        return Result<void,Fault>.Success();
+    }
+
+    /// Initialization does not inspect the read limit or acquire twice.
+    public Result<void,Fault> Initialize(CancellationToken token) {
+        try Admit(token);
+        if (initialized)
+            return Result<void,Fault>.Success();
+        active = true;
+        try {
+            var opened = port.Initialize(token);
+            if (!opened.IsSuccess)
+                return opened;
+            initialized = true;
+            if (token.IsCancellationRequested) {
+                // A failed rollback retains initialized state for Shutdown retry.
+                var rollback = port.Shutdown();
+                if (!rollback.IsSuccess)
+                    return rollback;
+                initialized = false;
+                return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Session initialization cancelled before publication"));
+            }
+            return opened;
+        } finally {
+            active = false;
+        }
+    }
+
+    /// Validate only the admitted read, then preserve the port's typed outcome.
+    public Result<Reading,Fault> Read(int id, CancellationToken token) {
+        try Admit(token);
+        if (!initialized)
+            return Result<Reading,Fault>.Failure(Fault(FaultCode.NotInitialized, "Session is not initialized"));
+        if (limit <= 0 || id < 0 || id >= limit)
+            return Result<Reading,Fault>.Failure(Fault(FaultCode.InvalidConfiguration, "Reading is outside the configured session limit"));
+        active = true;
+        try {
+            return port.Read(id, token);
+        } finally {
+            active = false;
+        }
+    }
+
+    /// Failed or cancelled shutdown retains ownership; success retires it once.
+    public Result<void,Fault> Shutdown(CancellationToken token) {
+        try Admit(token);
+        if (!initialized)
+            return Result<void,Fault>.Success();
+        active = true;
+        try {
+            var closed = port.Shutdown();
+            if (!closed.IsSuccess)
+                return closed;
+            initialized = false;
+            return closed;
+        } finally {
+            active = false;
+        }
+    }
+}

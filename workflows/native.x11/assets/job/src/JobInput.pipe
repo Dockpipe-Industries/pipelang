@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module QueueProof;
+
+public Interface JobInput {
+    Result<int,string> LabelByte(int offset);
+    Result<int,string> FindLabelByte(int value);
+    Result<int,string> Size();
+    Result<ByteBuffer,string> Read(int offset, int count);
+}

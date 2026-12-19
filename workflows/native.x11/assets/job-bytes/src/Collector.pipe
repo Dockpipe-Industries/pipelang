@@ -1,0 +1,113 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+public Class Collector {
+    private Input input;
+    private List<ByteChunk> retainedBytes;
+
+    public Collector(Input input) {
+        this.input = input;
+        retainedBytes = [];
+    }
+
+    private UnsignedWords Limit() {
+        var result = input.Limit();
+        if (!result.IsSuccess)
+            throw Error(result.Error);
+        return result.Value;
+    }
+
+    private int Size() {
+        var result = input.Size();
+        if (!result.IsSuccess)
+            throw Error(result.Error);
+        return result.Value;
+    }
+
+    public Result<void,Fault> Admit(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, 0, 0, "before queue"));
+        var bound = Limit();
+        if (bound.High != 0u || bound.Low == 0u || bound.Low > 16777216u || Size() > int.FromUInt32(bound.Low))
+            return Result<void,Fault>.Failure(Fault(FaultCode.Invalid,
+                int.FromUInt32(bound.High), int.FromUInt32(bound.Low), 0, "invalid limit"));
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<void,Fault> Rejected(int code, string message) {
+        var bound = Limit();
+        return Result<void,Fault>.Failure(Fault(FaultCode.Scheduler,
+            int.FromUInt32(bound.High), int.FromUInt32(bound.Low), code, message));
+    }
+
+    public Result<int,Fault> Inspect(CancellationToken token) {
+        var bound = Limit();
+        return Result<int,Fault>.Success(int.FromUInt32(bound.High) + int.FromUInt32(bound.Low));
+    }
+
+    public Result<int,Fault> Run(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, 0, 0, "before copy"));
+        List<ByteChunk> blocks = [];
+        int offset = 0;
+        int length = Size();
+        var bound = Limit();
+        bool repeatSeed = bound.Low == 16777216u && length == 1024;
+        var seed = ByteBuffer.Empty();
+        if (repeatSeed) {
+            var supplied = input.Read(0, 1024);
+            if (!supplied.IsSuccess || supplied.Value.Length != 1024)
+                throw Error("owned seed input failed");
+            seed = supplied.Value;
+            length = int.FromUInt32(bound.Low);
+        }
+        var partial = ByteBuffer.Empty();
+        while (offset < length) {
+            if (token.IsCancellationRequested)
+                return Result<int,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, 0, 0, "during copy"));
+            int count = length - offset;
+            if (count > 1024)
+                count = 1024;
+            var part = ByteBuffer.Empty();
+            if (repeatSeed) {
+                part.Append(seed.Slice(0, count));
+            } else {
+                var read = input.Read(offset, count);
+                if (!read.IsSuccess || read.Value.Length != count)
+                    throw Error("owned copy input failed");
+                part = read.Value;
+            }
+            partial.Append(part);
+            if (partial.Length == 65536) {
+                blocks.Add(new ByteChunk(partial));
+                partial = ByteBuffer.Empty();
+            }
+            offset = offset + count;
+        }
+        if (partial.Length != 0)
+            blocks.Add(new ByteChunk(partial));
+        retainedBytes = blocks;
+        if (bound.Low == 3u && length == 2)
+            return Result<int,Fault>.Success(1);
+        if (bound.Low == 4u && length == 3)
+            return Result<int,Fault>.Success(4);
+        return Result<int,Fault>.Success(length);
+    }
+
+    public Result<int,Fault> ChunkCount() {
+        if (Limit().Low == 5u)
+            return Result<int,Fault>.Success(-1);
+        return Result<int,Fault>.Success(retainedBytes.Count);
+    }
+
+    public Result<ByteBuffer,Fault> Chunk(int index) {
+        if (Limit().Low == 70000u && index == 1)
+            return Result<ByteBuffer,Fault>.Failure(Fault(FaultCode.Invalid, 0, 70000, 0, "chunk refused"));
+        if (Limit().Low == 70001u && index == 1)
+            return Result<ByteBuffer,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, 70001, 0, "chunk cancelled"));
+        if (index < 0 || index >= retainedBytes.Count)
+            throw Error("invalid chunk index");
+        return Result<ByteBuffer,Fault>.Success(retainedBytes.At(index).Bytes());
+    }
+
+}

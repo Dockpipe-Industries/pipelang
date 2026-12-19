@@ -1,0 +1,52 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module JsonOwnerProof;
+import PipeLang.Json;
+
+public Class ReaderState {
+    private JsonReader reader;
+    private int document;
+    private WriterState? writer;
+
+    public ReaderState(JsonReader input, int identity) {
+        reader = input;
+        document = identity;
+    }
+
+    public Result<int,string> Finish(CancellationToken token) {
+        try reader.AppendDocument(document, ByteBuffer.FromUtf8("7}"));
+        var root = try reader.CompleteDocument(document, token);
+        var field = try reader.FindMember(root, "value");
+        if (!field.HasValue)
+            return Result<int,string>.Failure("missing value");
+        int value = try reader.Int64Value(field.Value);
+        try reader.CloseDocument(document);
+        Json.ReleaseReader(reader);
+        return Result<int,string>.Success(value);
+    }
+    public Result<int,string> OpenWriter(CancellationToken token) {
+        try reader.AppendDocument(document, ByteBuffer.FromUtf8("7}"));
+        var root = try reader.CompleteDocument(document, token);
+        var output = Json.CreateValueOutput(reader, 65536);
+        try output.WriteValue(root, token);
+        writer = new WriterState(output);
+        return Result<int,string>.Success(1);
+    }
+
+    public Result<int,string> FinishWriter(CancellationToken token) {
+        if (!writer.HasValue)
+            return Result<int,string>.Failure("writer not started");
+        int length = try writer.Value.Finish(token);
+        writer = null;
+        try reader.CloseDocument(document);
+        Json.ReleaseReader(reader);
+        return Result<int,string>.Success(length);
+    }
+
+    public Result<int,string> Release() {
+        Json.ReleaseReader(reader);
+        return Result<int,string>.Success(1);
+    }
+
+
+
+}

@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module JsonOwnerProof;
+import PipeLang.Json;
+
+public Class AsyncReaderOwner {
+    private ReaderGate gate;
+
+    public AsyncReaderOwner(ReaderGate input) {
+        gate = input;
+    }
+
+    public async Task<Result<int,string>> Hold(CancellationToken token) {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        var awaited = await gate.Wait(token);
+        int resumed = try awaited;
+        try reader.AppendDocument(document, ByteBuffer.FromUtf8("{\"value\":7}"));
+        var root = try reader.CompleteDocument(document, token);
+        var field = try reader.FindMember(root, "value");
+        if (!field.HasValue)
+            return Result<int,string>.Failure("missing value");
+        int value = try reader.Int64Value(field.Value);
+        try reader.CloseDocument(document);
+        Json.ReleaseReader(reader);
+        return Result<int,string>.Success(value);
+    }
+
+    public Result<int,string> Ping() => Result<int,string>.Success(9);
+}

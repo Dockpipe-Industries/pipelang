@@ -254,6 +254,11 @@ public model Class Queries {
     generateCompiledProjectBindings(prefix, manifest, fileHash(manifest), compiler, output, "src", "Queries.pipe",
         "fixed_active_compiled", output / "active-compiled", activeInfo.at("plan_sha256").get<std::string>(), "active-host");
     const auto lean = readFile(output / "header/Numeric.hpp", 4U << 20);
+    const auto first = lean.find(" ReadFirst(");
+    require(first != std::string::npos, "fixed array read missing from numeric header");
+    const auto body = lean.substr(first, lean.find("\n    }", first) - first);
+    require(body.find("const auto& pl_array = values;") != std::string::npos,
+        "numeric read copied the fixed array before indexing");
     require(lean.find("runtime.hpp") == std::string::npos && lean.find("object.hpp") == std::string::npos,
         "fixed array numeric header imported an interpreter runtime");
     atomicWrite(output / "checks.hpp", R"cpp(#pragma once

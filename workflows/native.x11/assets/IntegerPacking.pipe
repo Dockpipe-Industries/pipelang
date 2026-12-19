@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "limits.h";
+    constant cint CHAR_BIT;
+}
+
+public Class IntegerPacking {
+    public static cint Run(cint value, cint amount) {
+        if (amount == -1)
+            return value * CHAR_BIT;
+        cuint shift = toCUInt(amount);
+        cuint packed = toCUInt(value) << shift;
+        return toInt(packed >> shift);
+    }
+}

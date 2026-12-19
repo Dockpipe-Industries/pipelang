@@ -1,0 +1,33 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryChild.h";
+    opaque Parent;
+    opaque Child;
+    opaque Allocator;
+    layout Request(16, 8) {
+        Ptr<Parent> source = 0;
+        cint mode = 8;
+    }
+    acquire Destroy cint Create(Ptr<Parent> parent, ConstRef<Request> request,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Child>> child) succeeds == 0;
+    release void Destroy(Ptr<Parent> parent, Ptr<Child> child, ConstRef<Allocator>? allocator);
+}
+
+public Class ChildLifetime {
+    public static cint Run(Ptr<Parent> parent, Ptr<Parent> source, cint mode) {
+        Request request = zeroed();
+        request.mode = mode;
+        OwnedOut<Ptr<Child>> child = null;
+        cint status = 0;
+        using (status = Create(parent, addressWithHandle(request, request.source, source), null, child)) {
+            if (!isNull(request.source))
+                return 1;
+            return 0;
+        } finally {
+            Destroy(parent, child, null);
+        }
+        return status;
+    }
+}

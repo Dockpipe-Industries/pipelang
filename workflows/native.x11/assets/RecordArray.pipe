@@ -1,0 +1,52 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryRecordArray.h";
+
+    layout Parent(16, 8) {
+        cint count = 0;
+        Ptr<Ptr<Base> > items = 8;
+    }
+    layout Base(4, 4) {
+        cint tag = 0;
+    }
+    layout Derived(16, 4) {
+        cint tag = 0;
+        cint key = 4;
+        cint x = 8;
+        cint y = 12;
+    }
+
+    constant cint Kind;
+    acquire Release Ptr<Parent> Get(Ref<cint> count) succeeds != null;
+    release void Release(Ptr<Parent> records);
+}
+
+public Class RecordArray {
+    public static cint Run(cint outcome, Out<Dictionary<cint, FixedArray<cint, 2> > > result) {
+        cint count = 0;
+        using (Ptr<Parent> records = Get(addressOf(count))) {
+            borrow (View<Parent> rows = records, count, 16) {
+                cint row = 0;
+                while (row < rows.Length) {
+                    borrow (View<Ptr<Base> > items = rows.At(row).items, rows.At(row).count, 8) {
+                        cint index = 0;
+                        while (index < items.Length) {
+                            borrow (Derived item = items.At(index) when tag == Kind) {
+                                result.Add(item.key, [item.x, item.y]);
+                                if (!result.ContainsKey(item.key))
+                                    return 12;
+                            }
+                            index = index + 1;
+                        }
+                    }
+                    row = row + 1;
+                }
+            }
+        } finally {
+            Release(records);
+        }
+        return outcome;
+    }
+}

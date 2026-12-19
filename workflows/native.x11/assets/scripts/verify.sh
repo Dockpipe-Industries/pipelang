@@ -10,7 +10,6 @@ compiler="$sdk/share/pipelang-model/native-application/pipelang-objectc"
 source="$assets/PointerSample.pipe"
 work="$proof/results"
 mkdir "$work"
-
 symbols=(XGrabPointer XUngrabPointer XGetEventData XFreeEventData)
 wrap_flags=()
 for symbol in "${symbols[@]}"; do
@@ -29,11 +28,7 @@ link() {
         "$work/capture-start-$profile.o" "$work/capture-frame-$profile.o" -o "$2"
 }
 
-compile_lease() {
-    "$compiler" --source "$1" --entry "NativeProof.X11.$2.Run" --target linux-x64 \
-        --c-interop-cxx "$cxx" --c-interop-symbol "$3" --c-interop-include "$sdk/include" \
-        --c-interop-include "$assets" --profile "$4" --output "$5"
-}
+source "$assets/scripts/lease-compiler.sh"
 
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -pthread -fPIE \
     -I "$assets" -I "$sdk/include" -c "$assets/PointerSample.cpp" -o "$work/fixture.o"
@@ -49,6 +44,18 @@ for profile in debug release; do
     link "$stem.o" "$stem" "$profile"
     env -i "$stem"
 done
+
+source "$assets/scripts/verify-fixed-fields.sh"
+source "$assets/scripts/verify-unsigned-owner.sh"
+source "$assets/scripts/verify-dictionary.sh"
+source "$assets/scripts/verify-scalar-references.sh"
+source "$assets/scripts/verify-record-array.sh"
+source "$assets/scripts/verify-local-table.sh"
+source "$assets/scripts/verify-identifier-lease.sh"
+source "$assets/scripts/verify-text-buffer.sh"
+source "$assets/scripts/verify-file-observation.sh"
+source "$assets/scripts/verify-integer-packing.sh"
+source "$assets/scripts/verify-error-observation.sh"
 
 # This link uses the actual Xlib library and the same objects. The call
 # uses invalid storage and therefore performs no display I/O.
@@ -158,3 +165,78 @@ for invalid_index in -1 mask.Length; do
     env -i "$stem" --invalid-range
 done
 printf '%s\n' 'All checked C import and borrow controls passed'
+
+for profile in debug release; do
+    compile_lease "$assets/OwnedHandle.pipe" OwnedHandle checked_owned_handle "$profile" "$work/owned-$profile.o"
+    compile_lease "$assets/OwnedHandleStart.pipe" OwnedHandleStart owned_start "$profile" "$work/start.o"
+    compile_lease "$assets/OwnedHandleFrame.pipe" OwnedHandleFrame owned_frame "$profile" "$work/frame.o"
+    "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread \
+        -I "$sdk/include" "$work/start.o" "$work/frame.o" \
+        "$assets/TemporaryOwnedHandleTest.cpp" "$work/owned-$profile.o" \
+        -o "$work/owned-$profile"
+    env -i "$work/owned-$profile"
+done
+
+check_lease_refusal opaque-null OwnedHandle 'opaque acquisition requires succeeds != null' \
+    's/succeeds != null/succeeds == null/'
+check_lease_refusal opaque-alias OwnedHandle 'finally must release the returned opaque handle' \
+    's/Run(cint mode)/Run(cint mode, Ptr<ProofHandle> other)/;s/ProofClose(stream)/ProofClose(other)/'
+check_lease_refusal opaque-expired OwnedHandle 'unknown or expired C interop name stream' \
+    's/return result;/result = ProofRead(stream); return result;/'
+check_lease_refusal opaque-escape OwnedHandle 'C local requires its exact scalar type' \
+    's/result = ProofRead(stream);/Ptr<ProofHandle> escaped = stream;/'
+check_lease_refusal opaque-early-close OwnedHandle 'acquisition and release calls require' \
+    's/result = ProofRead(stream);/result = ProofClose(stream);/'
+check_lease_refusal opaque-unguarded OwnedHandle 'acquisition and release calls require' \
+    's/result = ProofRead(stream);/ProofOpen(mode);/'
+check_lease_refusal opaque-incorrect-type OwnedHandle 'opaque acquisition requires a scoped local' \
+    's/using (Ptr<ProofHandle> stream/using (cint stream/'
+printf '%s\n' 'Scoped opaque acquisition controls passed'
+
+check_lease_refusal opaque-borrowed-owner OwnedHandleStart 'native lease requires one opaque owner' \
+    's/ProofOpen(cint mode)/ProofOpen(Ptr<ProofHandle> parent)/'
+check_lease_refusal opaque-lease-context OwnedHandleStart 'using lease requires a matching LeaseStart context' \
+    's/using lease (lease,/using lease (mode,/'
+check_lease_refusal opaque-lease-status OwnedHandleStart 'native lease cleanup status is returned separately' \
+    's/ProofClose(stream);/result = ProofClose(stream);/'
+check_lease_refusal opaque-lease-reacquire OwnedHandleStart 'a lease entry cannot acquire its leased resource lexically' \
+    's/using lease (lease, /using (/'
+printf '%s\n' 'Persistent opaque acquisition controls passed'
+
+check_lease_refusal enum-wrong-argument OwnedHandleFrame 'C argument type mismatch for ProofSample' \
+    's/lease.Owner, channel/lease.Owner, ProofOnline/'
+check_lease_refusal enum-order OwnedHandleFrame 'C enum values support only equality and inequality' \
+    's/state != ProofOnline/state < ProofOnline/'
+check_lease_refusal enum-integer OwnedHandleFrame 'C interop operands must have the same type' \
+    's/state != ProofOnline/state != 1/'
+check_lease_refusal enum-constant OwnedHandleFrame 'C enum constant type mismatch: ProofCenter' \
+    '/constant ProofChannel ProofLeft;/a\    constant ProofState ProofCenter;'
+check_lease_refusal enum-class OwnedHandleFrame 'expected C enum ProofHandleAlias' \
+    '/enum ProofState;/a\    enum ProofHandleAlias;'
+check_lease_refusal short-signature OwnedHandleFrame 'C signature mismatch for ProofSample' \
+    's/cshort ProofSample/cint ProofSample/;s/cshort sample/cint sample/;s/toInt(sample)/sample/'
+printf '%s\n' 'Typed C enum and signed short controls passed'
+
+check_lease_refusal view-mixed OwnedHandleFrame 'constantView requires imported constants of the exact element type' \
+    's/constantView(ProofLeft, ProofRight)/constantView(ProofLeft, ProofOnline)/'
+check_lease_refusal view-dynamic OwnedHandleFrame 'constantView requires imported constants of the exact element type' \
+    's/constantView(ProofLeft, ProofRight)/constantView(ProofLeft, mode)/'
+check_lease_refusal view-empty OwnedHandleFrame 'constantView requires between 1 and 4096 imported constants' \
+    's/constantView(ProofLeft, ProofRight)/constantView()/'
+printf '%s\n' 'Constant view controls passed'
+
+check_lease_refusal lock-parameters OwnedHandleFrame 'unconditional acquisition requires parameterless void calls' \
+    's/void ProofLock()/void ProofLock(cint mode)/'
+check_lease_refusal lock-assign OwnedHandleFrame 'unconditional acquisition requires lexical calls without assignment' \
+    's/using (ProofLock())/using (value = ProofLock())/'
+check_lease_refusal lock-unpaired OwnedHandleFrame 'unconditional acquisition requires its declared release' \
+    's/^            ProofUnlock();/            ProofClose(lease.Owner);/'
+check_lease_refusal lock-nested OwnedHandleFrame 'the same native resource is already acquired' \
+    '/using (ProofLock()) {/a\            using (ProofLock()) {} finally { ProofUnlock(); }'
+printf '%s\n' 'Unconditional scope controls passed'
+
+if [[ -n "$4$5$6" ]]; then
+    /bin/bash "$assets/scripts/verify-operation.sh" "$sdk" "$cxx" "$work/operation" "$4" "$5" "$6"
+else
+    printf '%s\n' 'Ordinary operation consumer skipped without a selected link SDK and LLVM compiler'
+fi

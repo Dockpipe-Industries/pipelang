@@ -1,0 +1,45 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryIdentifierLease.h";
+    opaque Owner;
+
+    layout Record(16, 8) {
+        culong marker = 0;
+        cint count = 8;
+    }
+
+    acquire Dispose culong Create(Ptr<Owner> parent, cint mode) succeeds != 0;
+    release cint Dispose(Ptr<Owner> parent, culong temporary);
+    acquire Release culong AcquireLexical(Ptr<Owner> parent, culong source, culong mask,
+        Ref<Record> foreground, Ref<Record> background, cint mode) succeeds != 0;
+    release cint Release(Ptr<Owner> parent, culong identifier);
+}
+
+public Class LexicalIdentifier {
+    public static cint Run(Ptr<Owner> parent, Ptr<Owner> other, cint mode) {
+        cint status = 1;
+        cint released = 0;
+        cint childReleased = 0;
+        using (culong temporary = Create(parent, mode)) {
+            Record foreground = zeroed();
+            Record background = zeroed();
+            using (culong identifier = AcquireLexical(parent, temporary, temporary,
+                    addressOf(foreground), addressOf(background), mode)) {
+                if (mode == 2)
+                    return 23;
+                status = 0;
+            } finally {
+                childReleased = Release(parent, identifier);
+            }
+        } finally {
+            released = Dispose(parent, temporary);
+        }
+        if (childReleased != 0)
+            return 32;
+        if (released != 0)
+            return 31;
+        return status;
+    }
+}

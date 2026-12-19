@@ -1098,7 +1098,8 @@ order. A negative checked status becomes 2^32 + 4 plus its absolute value.
 Run the native.x11 workflow with `PIPELANG_X11_LINK_SDK`,
 `PIPELANG_X11_LINK_SHA256` and `PIPELANG_X11_LLC` alongside the exact
 compiler SDK and proof settings to include the installed application test.
-Without the link inputs the workflow reports that test as skipped.
+Without the link inputs a focused legacy run reports that test as skipped.
+The default workflow and the hosted services group require all three inputs.
 
 ### Local buffers for synchronous calls
 

@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryAllocatedOutput.h";
+    cint AllocationCounts(cint selected);
+}
+
+public Class AllocatedCounts {
+    public static cint Run(cint selected) {
+        cint count = AllocationCounts(selected);
+        return count;
+    }
+}

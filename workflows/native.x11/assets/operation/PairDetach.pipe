@@ -1,0 +1,32 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryPair.h";
+    opaque PairOwner;
+
+    opaque Binding;
+    opaque Attachment;
+    layout BindingRequest(40, 8) {
+        Ptr<PairOwner> parent = 0;
+        culong identifier = 8;
+        CString label = 16;
+        cuint count = 24;
+        CStringList features = 32;
+    }
+    acquire ChildClose culong ChildAcquire(Ptr<PairOwner> owner, cint mode) succeeds != 0;
+    release cint ChildClose(Ptr<PairOwner> owner, culong child);
+    acquire FreeBinding cint NewBinding(cint mode, OwnedOut<Ptr<Binding>> output) succeeds == 0;
+    release void FreeBinding(Ptr<Binding> value);
+    acquire Detach cint Attach(Ptr<Binding> value, ConstRef<BindingRequest> request,
+        OwnedOut<Ptr<Attachment>> output) succeeds == 0;
+    release void Detach(Ptr<Binding> value, Ptr<Attachment> attachment);
+}
+
+public Class PairDetach {
+    public static cint Run(Lease<Attach> lease, cint command) {
+        if (command == 1)
+            endLease(lease);
+        return 0;
+    }
+}

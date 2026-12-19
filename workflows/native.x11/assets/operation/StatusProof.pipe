@@ -1,0 +1,143 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class StatusProof {
+    private static bool Check(int input, uint32 reason, int expected) {
+        var opened = Native.Call("status_start", NativePacket(input, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!opened.IsSuccess)
+            return false;
+        var command = ByteBuffer.Empty();
+        command.Add(reason);
+        command.Add(0u);
+        command.Add(0u);
+        command.Add(0u);
+        var close = NativePacket(opened.Value.scalar, command);
+        var mismatch = Native.Call("counter_stop", close, 0, CancellationToken.None);
+        if (!mismatch.IsFailure || mismatch.Error.code != 4294967299)
+            return false;
+        var result = Native.Call("status_stop", close, 0, CancellationToken.None);
+        if (!result.IsSuccess || result.Value.scalar != expected)
+            return false;
+        var stale = Native.Call("status_stop", close, 0, CancellationToken.None);
+        return stale.IsFailure && stale.Error.code == 4294967299;
+    }
+
+    private static ByteBuffer Terminated(string label) {
+        var bytes = ByteBuffer.FromUtf8(label);
+        bytes.Add(0u);
+        return bytes;
+    }
+
+    private static int OpenNamed() {
+        var opened = Native.Call("named_start", NativePacket(0, Terminated("primary")), 4, CancellationToken.None);
+        if (!opened.IsSuccess || opened.Value.bytes.Length != 4 || opened.Value.bytes.At(0) != 27u)
+            return 0;
+        return opened.Value.scalar;
+    }
+
+    private static bool Reject(ByteBuffer name, int scalar, int expected) {
+        var opened = Native.Call("named_start", NativePacket(scalar, name), 4, CancellationToken.None);
+        return opened.IsFailure && opened.Error.code == expected;
+    }
+
+    private static bool CheckNamed() {
+        var embedded = Terminated("primary");
+        embedded.Add(0u);
+        if (!Reject(ByteBuffer.Empty(), 0, 4294967302) ||
+            !Reject(ByteBuffer.FromUtf8("primary"), 0, 4294967302) ||
+            !Reject(embedded, 0, 4294967302) ||
+            !Reject(Terminated("primary"), 1, 4294967296) ||
+            !Reject(Terminated("other"), 0, 9))
+            return false;
+        var rollback = Native.Call("named_start", NativePacket(0, Terminated("primary")), 3, CancellationToken.None);
+        if (!rollback.IsFailure)
+            return false;
+        int ticket = OpenNamed();
+        if (ticket == 0)
+            return false;
+        var command = ByteBuffer.Empty();
+        for (int index = 0; index < 4; index = index + 1)
+            command.Add(0u);
+        var packet = NativePacket(ticket, command);
+        var closed = Native.Call("status_stop", packet, 0, CancellationToken.None);
+        var stale = Native.Call("status_stop", packet, 0, CancellationToken.None);
+        var total = Native.Call("close_count", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return closed.IsSuccess && closed.Value.scalar == 7 && stale.IsFailure && stale.Error.code == 4294967299 &&
+            total.IsSuccess && total.Value.scalar == 7;
+    }
+
+    private static void Retire(NativePacket packet) {
+        var result = Native.CallCleanup("status_stop", packet, 0, CancellationToken.None);
+        if (!result.IsSuccess || result.Value.scalar != 7)
+            throw Error("synchronous release lost provider status");
+    }
+
+    private static Result<int,string> Leave(NativePacket packet, int mode) {
+        try {
+            if (mode == 1)
+                return Result<int,string>.Failure("failed");
+            if (mode == 2)
+                return Result<int,string>.Cancelled("cancelled");
+            return Result<int,string>.Success(19);
+        } finally {
+            Retire(packet);
+        }
+    }
+
+    private static bool CheckCleanup() {
+        for (int mode = 0; mode < 3; mode = mode + 1) {
+            var opened = Native.Call("status_start", NativePacket(27, ByteBuffer.Empty()), 0, CancellationToken.None);
+            if (!opened.IsSuccess)
+                return false;
+            var command = ByteBuffer.Empty();
+            for (int index = 0; index < 4; index = index + 1)
+                command.Add(0u);
+            var packet = NativePacket(opened.Value.scalar, command);
+            var result = Leave(packet, mode);
+            if (mode == 0 && (!result.IsSuccess || result.Value != 19))
+                return false;
+            if (mode == 1 && (!result.IsFailure || result.Error != "failed"))
+                return false;
+            if (mode == 2 && (!result.IsCancelled || result.Error != "cancelled"))
+                return false;
+            var stale = Native.CallCleanup("status_stop", packet, 0, CancellationToken.None);
+            if (!stale.IsFailure || stale.Error.code != 4294967299)
+                return false;
+        }
+        var count = Native.Call("close_count", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!count.IsSuccess || count.Value.scalar != 10)
+            return false;
+
+        // Misclassified providers cannot return success by publishing a new
+        // ticket or skipping the terminal operation altogether.
+        var publication = Native.CallCleanup("status_start", NativePacket(27, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (!publication.IsFailure || !publication.Error.enteredProvider)
+            return false;
+        var ignored = Native.CallCleanup("close_count", NativePacket(0, ByteBuffer.Empty()), 0,
+            CancellationToken.None);
+        if (!ignored.IsFailure || !ignored.Error.enteredProvider)
+            return false;
+        var after = Native.Call("close_count", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return after.IsSuccess && after.Value.scalar == 11;
+    }
+
+    public static int Run() {
+        if (!Check(19, 0u, -1) || !Check(20, 0u, 0) || !Check(27, 0u, 7))
+            return 1;
+        if (!Check(27, 13u, 13))
+            return 2;
+        var rollback = Native.Call("status_start", NativePacket(33, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!rollback.IsFailure || rollback.Error.code != 17)
+            return 3;
+        var count = Native.Call("close_count", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!count.IsSuccess || count.Value.scalar != 5)
+            return 4;
+        if (!CheckNamed())
+            return 5;
+        if (!CheckCleanup())
+            return 6;
+        return 0;
+    }
+}

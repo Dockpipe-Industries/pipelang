@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+
+public Class SegmentProof {
+    /// Count a finite ordinary source loop that exceeds the default segment allowance.
+    public static int Run(int iterations) {
+        int completed = 0;
+        for (int index = 0; index < iterations; index = index + 1)
+            completed = completed + 1;
+        return completed;
+    }
+}

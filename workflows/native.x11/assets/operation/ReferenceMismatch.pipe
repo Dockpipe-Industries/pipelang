@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Operation;
+
+extern C {
+    include "TemporaryReference.h";
+    constant cuint REF_A;
+    constant cuint REF_B;
+    acquire ReleaseReference cint AcquireReference(cuint key) succeeds == 0;
+    release void ReleaseReference(cuint key) identifies(key);
+}
+
+public Class ReferenceMismatch {
+    public static cint Run(LeaseStart<AcquireReference> lease, cint command) {
+        if (command != 0)
+            return 18;
+        cint status = 9;
+        using lease (lease, status = AcquireReference(REF_A)) {
+        } finally {
+            ReleaseReference(REF_B);
+        }
+        return status;
+    }
+}

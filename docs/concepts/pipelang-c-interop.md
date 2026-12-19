@@ -970,6 +970,24 @@ attempted once even if it reports failure. A frame-local cookie still uses
 can leave a borrow. Lease contexts cannot be stored in PipeLang locals,
 passed to C imports, or used across suspension.
 
+### Exclusive final cleanup of a numeric pair
+
+When the external API explicitly permits both releases on another thread,
+a direct host may use `NativeTransferablePair<Owner, &Acquire, &Release>`
+from `<pipelang/native_transferable_pair.hpp>`. The host must serialize all
+access and keep the provider loaded through cleanup. Construct, start and
+borrow on one thread. A failed start rolls back before retry. A successful
+start publishes exactly one owned parent and unsigned child. Other shapes
+are unwound. No ordinary lease token escapes.
+
+Finish all borrows before transferring exclusive ownership for final cleanup.
+The receiving thread may only close or destroy the pair. A confirmed external
+destruction on the original thread must be reported with
+`childDestroyed(identifier)` before handoff. This invalidates both borrows,
+keeps the parent alive and prevents duplicate child release. Close returns
+independent cleanup statuses and cannot be repeated. Ordinary lease, frame
+and ticket thread checks are unchanged.
+
 The X11 workflow provides an installed-SDK reference. It exercises the C
 calls, caller-owned output, sparse valuators, cancellation, partial failure,
 and capture across bounded frames without requiring a running display.
@@ -1201,6 +1219,46 @@ local record of the exact element type with only scalar or enum fields.
 The operation checks the index once and copies the declared fields by
 value. Other elements and undeclared fields stay unchanged. A borrowed
 element obtained through `At` cannot serve as the source.
+
+A Linux x64 host that already owns a parent and numeric child can compile a
+direct `Lease<F>` frame with `--c-interop-borrow-identifier`. After the owner
+thread, pass the opaque parent pointer and the exact `cuint` or `culong` child
+from the acquisition signature, then up to four integer inputs or one ByteView. The caller
+must verify the association and keep both alive throughout the call. The
+entry returns -1 on another thread and -2 for a null parent or zero child.
+It exposes only `Owner` and `Identifier`, never adopts or releases the pair,
+and cannot end a lease. Checked operations still require managed tickets.
+
+Direct `Lease<F>` frames with a single `ByteView` payload take
+`const void *data, unsigned int size` after the frame context or borrowed
+pair. The caller keeps the input readable and stable throughout the call.
+The view and its checked slices expire on return. A nonempty null view,
+more than 1 MiB or overlap with reply storage returns -2 before provider
+access. An empty view may have a null pointer. `asCString` requires one
+final zero byte and no earlier zero bytes. The usual negative frame outcome
+retires an owned lease. A borrowed frame never releases the caller's pair.
+
+For a fixed signed integer reply, also pass `--c-interop-output-words N`
+and append an `int (*reply)[N]` argument to the direct entry. The caller
+provides aligned writable storage for exactly N integers, separate from the
+parent. The compiler charges four bytes per word against the existing
+16,384-byte local storage limit. A null or misaligned destination returns
+-2 before provider access. Each `writeCInt` stages one word. Only a zero
+status with exactly N words publishes the reply after lexical cleanup.
+Overflow and short success return -2. Provider errors preserve their status
+and leave the destination untouched. Without either reply option the
+borrowed entry retains its status-only ABI.
+
+For a variable number of mixed scalars, use `--c-interop-output-bytes N`
+instead of the word count. Append `unsigned char (*reply)[N]` and
+`size_t *length` as separate writable destinations, disjoint from the
+parent. A null destination, an unaligned length or overlapping destinations
+return -2 before provider access. The positive byte capacity counts against
+the same local storage limit. Scalar writes pack native values in order
+without padding. Read potentially unaligned fields using memcpy. A zero
+status after lexical cleanup publishes only the written prefix and its
+byte length, which can be zero. Overflow returns -2. Errors leave both
+destinations unchanged. The caller owns the buffers for the entire call.
 
 For a synchronous `Ref<T>` argument that requires a paired lease identifier,
 pass `addressWithIdentifier(record, record.nested.child, lease.Identifier)`.

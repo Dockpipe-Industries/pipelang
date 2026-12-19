@@ -33,6 +33,22 @@ struct ByteView {
     unsigned int length;
 };
 
+inline constexpr std::size_t maximumWordInputBytes = 4 * 1024 * 1024;
+
+// Do not reinterpret an arbitrary byte address as a typed array. The
+// acquisition expression owns this copy until the provider returns.
+inline std::unique_ptr<unsigned int[]> copyWords(ByteView input, unsigned long bytes)
+{
+    static_assert(sizeof(unsigned int) == 4);
+    if (!input.data || !bytes || bytes != input.length || bytes > maximumWordInputBytes ||
+        bytes % sizeof(unsigned int) != 0)
+        return {};
+
+    auto words = std::make_unique_for_overwrite<unsigned int[]>(bytes / sizeof(unsigned int));
+    std::memcpy(words.get(), input.data, bytes);
+    return words;
+}
+
 /// A start-only view into one retained, NUL-delimited request. The owner
 /// keeps the characters and the pointer vector alive through final release.
 struct CStringTable {
@@ -267,6 +283,19 @@ public:
     template<class Source, bool dependent = false, class Entry>
     static void startFrom(const Request* request, Reply* reply, Entry entry) noexcept
     {
+        startFromInput<Source, dependent, false>(request, reply, entry);
+    }
+
+    template<class Source, class Entry>
+    static void startFromWords(const Request* request, Reply* reply, Entry entry) noexcept
+    {
+        startFromInput<Source, true, true>(request, reply, entry);
+    }
+
+private:
+    template<class Source, bool dependent, bool words, class Entry>
+    static void startFromInput(const Request* request, Reply* reply, Entry entry) noexcept
+    {
         using Start = typename Owner::StartContext*;
         using View = const typename Source::FrameContext*;
         constexpr bool withArgument = std::is_invocable_v<Entry, pthread_t, Start, View, int>;
@@ -285,10 +314,12 @@ public:
         constexpr auto prefixSize = std::tuple_size_v<decltype(arguments)> * sizeof(int);
         constexpr bool strings = prefixSize != 0 || std::is_invocable_v<Entry, pthread_t, Start, View, CStringTable>;
         constexpr bool withBytes = strings || std::is_invocable_v<Entry, pthread_t, Start, View, ByteView>;
+        static_assert(!words || (withBytes && !strings));
         if constexpr (withBytes) {
             if (!request || !reply || request->request_size != sizeof(Request) || request->reply_size != sizeof(Reply))
                 return;
-            if (request->size > 1048576) {
+            if (request->size > 1048576 && (!words || request->size > maximumWordInputBytes ||
+                !OperationScope::onHostedOwner(request))) {
                 *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, invalidRequest, 0};
                 return;
             }
@@ -306,7 +337,7 @@ public:
             return;
         }
 
-        if constexpr (withBytes) {
+        if constexpr (withBytes && !words) {
             Request payload = *request;
             if constexpr (prefixSize != 0) {
                 if (payload.size <= prefixSize) {
@@ -329,6 +360,9 @@ public:
                 result = std::apply([&](auto... fields) {
                     return lease->owner_.start(entry, view, fields..., lease->stringTable());
                 }, arguments);
+            } else if constexpr (words) {
+                const ByteView input{request->bytes, static_cast<unsigned int>(request->size)};
+                result = lease->owner_.start(entry, view, input);
             } else if constexpr (withBytes) {
                 const ByteView input{lease->input_.get(), static_cast<unsigned int>(request->size)};
                 result = lease->owner_.start(entry, view, input);
@@ -355,6 +389,7 @@ public:
         publish(request, reply, std::move(lease), result);
     }
 
+public:
     /// A single link can cross ownership domains. Two links form a set
     /// of siblings of the new child and must both belong to its owner.
     template<class Source, class... Dependencies, class Entry>
@@ -445,7 +480,8 @@ public:
     template<class... Fields>
     static void frame(const Request* request, Reply* reply,
                       int (*entry)(pthread_t, typename Owner::FrameContext*, Fields...) noexcept,
-                      bool closesPair = false, bool reportsRetirement = false) noexcept
+                      bool closesPair = false, bool reportsRetirement = false,
+                      bool allowsParentCleanup = false) noexcept
     {
         static_assert(sizeof...(Fields) >= 1 && sizeof...(Fields) <= 4);
         constexpr auto inputSize = (sizeof(Fields) + ...);
@@ -464,6 +500,8 @@ public:
         };
         const auto result = std::apply([&](auto&... fields) {
             (read(fields), ...);
+            if (closesPair && allowsParentCleanup)
+                return lease->owner_.template frame<true>(*lease->token_, entry, fields...);
             return lease->owner_.frame(*lease->token_, entry, fields...);
         }, arguments);
         lease->finish(request, reply, result, reportsRetirement);

@@ -80,6 +80,42 @@ extern "C" int AllocateCommands(Device* device, const AllocationInfo* info, Comm
     }
     return 0;
 }
+extern "C" int AllocateCommand(Device* device, const StageInfo* info, Command** output)
+{
+    assert(info && info->pool && info->pool->open && info->pool->device == device);
+    assert(info->fence && info->fence->open && info->fence->device == device);
+    assert(info->count == 1 && output && !*output);
+    if (info->mode == 2) {
+        *output = &info->pool->commands[0];
+        return 9;
+    }
+    if (info->mode == 5)
+        return 0;
+    const unsigned index = info->mode == 1 ? 1 : 0;
+    auto& command = info->pool->commands[index];
+    assert(!command.active);
+    if (index == 1)
+        assert(info->pool->commands[0].active);
+    command = {device, info->pool, false};
+    *output = &command;
+    return 0;
+}
+
+extern "C" void UpdateCommand(Device* device, const CommandUpdate* update)
+{
+    assert(update && update->command && update->command->device == device);
+    assert(!update->command->active);
+    update->command->active = true;
+}
+
+extern "C" int ReadCommandIndex(Device* device, unsigned count, Command* const* commands)
+{
+    assert(count == 1 && commands && *commands);
+    const auto* command = *commands;
+    assert(command->active && command->device == device && command->pool->open);
+    return static_cast<int>(command - command->pool->commands.data());
+}
+
 extern "C" int CreateSemaphore(Device* device, const Allocator* allocator, Semaphore** output)
 {
     assert(device && device->open && !allocator && output && !*output);
@@ -109,6 +145,14 @@ extern "C" int CreateFence(Device* device, const Allocator* allocator, Fence** o
     }
     return 1;
 }
+extern "C" int CreateWordFence(Device* device, const WordInput* input,
+    const Allocator* allocator, Fence** output)
+{
+    assert(input && input->bytes == 8 && input->words);
+    assert(input->words[0] == 17 && input->words[1] == 0x80000000u);
+    return CreateFence(device, allocator, output);
+}
+
 extern "C" void DestroyFence(Device* device, Fence* value, const Allocator* allocator)
 {
     assert(device && device->open && value && value->open && value->device == device && !allocator);
@@ -122,6 +166,15 @@ extern "C" void GetQueue(Device* device, unsigned family, unsigned index, Queue*
     queues[selected] = {device, true};
     *output = &queues[selected];
 }
+extern "C" QueueStatus SelectQueue(Device* device, const QueueRequest* request, Queue** output)
+{
+    assert(request && request->count == 1 && request->fence && request->waits);
+    assert(request->fence->open && request->fence->device == device);
+    assert(request->waits[0]->open && request->waits[0]->device == device);
+    GetQueue(device, 0, 0, output);
+    return QueueReady;
+}
+
 extern "C" int Submit(Queue* queue, unsigned count, const Submission* info, Fence* fence)
 {
     assert(queue && queue->open && queue->device->open && count == 1 && info && fence && fence->open);
@@ -157,6 +210,19 @@ extern "C" int ResetFences(Device* device, unsigned count, Fence* const* values)
     ++resets;
     return 0;
 }
+extern "C" void CheckOffsets(Device* device, unsigned count, const unsigned* offsets)
+{
+    assert(device && device->open && count == 0 && !offsets);
+}
+
+extern "C" void CheckInputs(Device* device, int readings, const FenceReading* samples,
+    unsigned offsets, const unsigned* positions, const FenceReading* result)
+{
+    assert(device && device->open);
+    assert(readings == 0 && !samples && offsets == 0 && !positions);
+    assert(result && result->status == 37);
+}
+
 extern "C" int SiblingStats(int field)
 {
     switch (field) {

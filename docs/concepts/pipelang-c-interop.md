@@ -381,8 +381,32 @@ GetChild(lease.Owner, toCUInt(0), toCUInt(0), child);
 cint status = InspectChild(child);
 ```
 
-The compiler clears the native slot before entry and refuses a null provider
-result before any subsequent child use or output publication. Once initialized,
+A provider returning a C integer or enum status can take an opaque parent,
+a read-only request record and one borrowed output. Bind the record field
+that the provider uses for its output count. The compiler sets it to one,
+requires the same local record in the call and checks the count again before
+entry. The author must identify the correct count field in the external API.
+
+```pipe
+BorrowedOut<Ptr<Child>> child = null;
+Request request = zeroed();
+request.count.SetOutputCount(child);
+cint status = RequestChild(lease.Owner, addressOf(request), child);
+if (status != 0)
+    return status;
+cint value = InspectChild(child);
+```
+
+Initialize a local with the exact provider status type. A nonzero status
+discards any output even if the provider wrote a handle. Report the status
+through the owning operation's existing error convention. For a checked
+packet that permits retry, write the signed status to the packet and return
+zero from the frame. A later attempt to use a failed output faults even if
+the status local was reassigned. A request may also use `addressWithRecord`
+to borrow fields from live sibling views for the duration of the call.
+
+The compiler clears the native slot before entry and refuses a null result
+on success before any subsequent child use or output publication. Once initialized,
 the slot is a non-owning borrow for that frame, not a pointer value available to
 Source. It cannot be copied into scalars, returned, written to output, used as
 an acquisition owner, released, initialized twice or consumed after an explicit
@@ -403,6 +427,14 @@ The `borrowedoutput` native.x11 group exercises a synthetic void provider in
 debug and release, including null results, output rollback, retry, wrong-thread
 and stale-parent rejection, ordered parent retirement and malformed declarations.
 This is local Linux x64 interop qualification, not Vulkan or interactive proof.
+
+### Empty trailing inputs
+
+An ordinary synchronous import can end in a count followed by
+`ConstRef<T>?` for a scalar or declared record. The empty form accepts
+only `0, null` for a `cint` count or `toCUInt(0), null` for a `cuint`
+count. A variable count, a nonzero count or a supplied address is rejected.
+This preserves the C signature for APIs with an unused final input array.
 
 ### Creating a child that retains a second dependency
 
@@ -570,6 +602,34 @@ out-of-range index fails before provider entry. Use the element only in a
 checked argument, for example
 `addressWithHandle(info, info.command, commands.At(index))`. The new
 resource pins the dependency until its own release.
+
+### Staging one pool-owned handle
+
+A pool that keeps previously allocated children alive can expose its most
+recent child to another synchronous frame. Declare the same single-slot
+schema in both frames.
+
+```pipe
+RetainedOut<FixedArray<Ptr<Command>,1>> current = stagedSlot(pool);
+```
+
+In the owning frame, call `current.Discard()` before replacing the reference.
+Discard does not free a child, reset the pool or undo work that already uses
+the child. It refuses to discard a pending allocation. After a successful
+native reset, discard the reference before returning from the frame. If
+allocation fails after discard, no earlier reference becomes visible again.
+
+Use the fixed-count form of `SetOutputCount`. For `addressWithRecord`, bind
+the first pointer field to `pool.Child` and supply any additional checked
+fields in the same call. A successful allocation permits `current.At(0)`
+inside a synchronous record argument in the creating frame. Publication
+requires successful frame completion. A malformed success or a later frame
+failure with an allocation pending retires the pool.
+
+A joined frame may use a matching `LeaseView` to read the published slot.
+It cannot discard or populate it. The ordinary write-once batch and staged
+slot have distinct schemas, even for the same type and extent. Neither
+exports a pointer or creates another resource ticket.
 
 These checked frames distinguish retirement on failure from pre-entry
 refusal without changing `NativeError` or the C dependency ABI. Bit 40 of the
@@ -1037,6 +1097,16 @@ The runtime requires that capacity before entering the provider even on paths
 that might return an ordinary packet. Use normal `endLease` when the child
 is still owned.
 
+When a dependent resource still needs the parent, return
+`retainParentAfterChildLoss(lease, 17)` instead. This form has the same
+admission checks. The returned scalar identifies the loss, with no
+parent cleanup status yet. The ticket remains live for cleanup only.
+Ordinary frames and borrowed views cannot access the lost identifier.
+Use a paired scalar frame with `endLease(lease)` and no lease member
+access to finish cleanup. Its four-byte output reports the signed parent
+status. There is no child status because the child was already lost.
+Abandonment also retires the remaining parent without releasing the child.
+
 ### Identifier and buffer arguments
 
 During lexical acquisition of an unsigned identifier, the constructor can
@@ -1255,6 +1325,17 @@ call expression; the callee may retain none of their addresses. Every referenced
 local remains protected from mutation throughout the acquisition scope. The
 compiler limits nested bindings to 32 records and includes all temporary record
 copies in the existing 16 KiB aggregate record/array allowance.
+
+In a checked dependent start with one parent, use
+`addressWithRecord(info, info.words, wordRef(input, info.bytes))` to pass a
+ByteView as an aligned, read-only array of native unsigned 32-bit words.
+The direct field must be `ConstRef<cuint>`. The byte length must come from
+a `cuint` or `culong` field on the same record. It must equal the full input
+length and be a nonzero multiple of four. The provider sees one typed copy
+through the synchronous acquisition call only. There is no byte swapping.
+One such field is permitted per entry. The input cannot also back a retained
+string. Owned packets keep their 1 MiB limit. A hosted-owner operation can
+accept a borrowed input through 4 MiB. The copy is released on either outcome.
 
 Use `float32 priority = toFloat32(1.0);` for a C `const float*` leaf.
 The explicit conversion accepts a binary64 scalar, refuses non-finite values

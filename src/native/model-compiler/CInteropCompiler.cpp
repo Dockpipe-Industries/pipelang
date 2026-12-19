@@ -68,6 +68,9 @@ struct Value {
     ValueKind kind = ValueKind::Scalar;
     std::string path = {};
     bool writable = false;
+    std::string countRecord = {};
+    std::string countField = {};
+    bool staged = false;
 };
 
 using Locals = std::map<std::string, Value>;
@@ -300,6 +303,23 @@ private:
         return wraps(pointer, "ConstRef") && opaque(pointer.arguments.front());
     }
 
+    bool optionalInputArray(const Type& type) const
+    {
+        if (!wraps(type, "Optional") || !wraps(type.arguments.front(), "ConstRef"))
+            return false;
+        const auto& element = type.arguments.front().arguments.front();
+        return scalar(element) || layout(element);
+    }
+
+    static bool explicitZeroCount(const Expr& count)
+    {
+        if (count->kind == "integer")
+            return count->text == "0";
+        return count->kind == "call" && count->children.size() == 2 &&
+            count->children.front()->kind == "name" && count->children.front()->text == "toCUInt" &&
+            count->children[1]->kind == "integer" && count->children[1]->text == "0";
+    }
+
     bool handleOutput(const Type& type) const
     {
         if (!wraps(type, "OwnedOut"))
@@ -317,12 +337,17 @@ private:
     bool lendsHandle(const CInteropImport& import) const
     {
         const auto& method = import.declaration;
-        return import.release.empty() && !import.releases && is(method.result, "void") &&
-            method.parameters.size() >= 2 && wraps(method.parameters.front().type, "Ptr") &&
-            opaque(method.parameters.front().type.arguments.front()) &&
-            borrowedOutput(method.parameters.back().type) &&
-            std::ranges::all_of(method.parameters.begin() + 1, method.parameters.end() - 1,
+        const auto& parameters = method.parameters;
+        if (!import.release.empty() || import.releases || parameters.size() < 2 ||
+            !wraps(parameters.front().type, "Ptr") || !opaque(parameters.front().type.arguments.front()) ||
+            !borrowedOutput(parameters.back().type))
+            return false;
+        if (is(method.result, "void"))
+            return std::ranges::all_of(parameters.begin() + 1, parameters.end() - 1,
                 [](const Field& parameter) { return scalar(parameter.type); });
+
+        return (method.result == cInt || enumeration(method.result)) && parameters.size() == 3 &&
+            wraps(parameters[1].type, "ConstRef") && layout(parameters[1].type.arguments.front());
     }
 
     bool retainedOutput(const Type& type) const
@@ -460,7 +485,8 @@ private:
                 return cppType(type.arguments.front(), offset) + " const*";
             return "const " + cppType(type.arguments.front(), offset) + '*';
         }
-        if (nullableOpaque(type) || nullableRecordArray(type) || nullableHandleArray(type) || nullableConstContext(type))
+        if (nullableOpaque(type) || nullableRecordArray(type) || nullableHandleArray(type) ||
+            nullableConstContext(type) || optionalInputArray(type))
             return cppType(type.arguments.front(), offset);
         if (layout(type) || opaque(type) || enumeration(type))
             return "::" + type.name;
@@ -570,6 +596,14 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 namespace {
 struct pl_invalid_access {};
+
+template<class Handle>
+Handle* pl_checked_borrow(Handle* handle)
+{
+    if (!handle)
+        throw pl_invalid_access{};
+    return handle;
+}
 
 template<class Lease, class Enum>
 void pl_remember_enum(Lease* lease, Enum value)
@@ -690,7 +724,7 @@ struct pl_output_table {
             publish(count, requested);
         } else {
             const auto status = query(rows);
-            if (static_cast<int>(status) == 0)
+            if (status == decltype(status){})
                 publish(count, requested);
             return status;
         }
@@ -910,15 +944,19 @@ int pl_enum_status(Enum value) {
     {
         if (scalarTypes.contains(name) || name == "Ptr" || name == "Ref" || name == "View" || name == "ErasedPtr" ||
             name == "rememberEnum" || name == "readEnum" ||
-            name == "LeaseStart" || name == "Lease" || name == "LeaseView" || name == "endLease" || name == "endLeaseAfterChildLoss" ||
+            name == "LeaseStart" || name == "Lease" || name == "LeaseView" || name == "endLease" ||
+            name == "endLeaseAfterChildLoss" || name == "retainParentAfterChildLoss" ||
             name == "endLeaseWithCleanupStatus" ||
             name == "closeLeaseHandle" || name == "removeLeaseStorage" || name == "commitLeaseStorage" ||
             name == "hasLeaseHandle" || name == "hasLeaseStorage" || name == "leaseCString" ||
-            name == "addressWithRecord" || name == "addressWithLease" || name == "addressWithHandle" || name == "addressWithIdentifier" || name == "handleRef" || name == "tableRef" || name == "ConstElements" || name == "ConstRef" || name == "ByteView" || name == "ConstBytes" ||
+            name == "addressWithRecord" || name == "addressWithLease" || name == "addressWithHandle" || name == "addressWithIdentifier" || name == "handleRef" || name == "tableRef" || name == "wordRef" ||
+            name == "ConstElements" || name == "ConstRef" || name == "ByteView" || name == "ConstBytes" ||
             name == "toCUInt" || name == "toByte" || name == "toCShort" || name == "toCUShort" || name == "toFloat32" || name == "writeCUInt" ||
             name == "CStringList" || name == "CStringTable" || name == "CString" || name == "asCString" || name == "copyCString" || name == "writeCString" || name == "writeCInt" ||
             name == "MappedOut" || name == "mapBytes" || name == "copyMappedBytes" || name == "unmapBytes" ||
-            name == "toCLong" || name == "OwnedOut" || name == "BorrowedOut" || name == "RetainedOut" || name == "retainedSlots" || name == "toCULong" || name == "hasCString" || name == "matchesHandle" ||
+            name == "toCLong" || name == "OwnedOut" || name == "BorrowedOut" || name == "RetainedOut" ||
+            name == "retainedSlots" || name == "stagedSlot" || name == "toCULong" || name == "hasCString" ||
+            name == "matchesHandle" ||
             name == "writeCULong" || name == "writeCLong" || name == "writeFloat32" || name == "writeFloat" ||
             name == "readErrno" || name == "operationCancelled" || name == "isNull" || name == "packetScratch" ||
             name == "zeroed" || name == "bitMask" || name == "constantView" || name == "addressOf" || name == "popCount" || name == "toInt" || !names_.insert(name).second)
@@ -1055,6 +1093,11 @@ int pl_enum_status(Enum value) {
                     index + 1 == method.parameters.size();
                 const bool borrowed = lendsHandle(import) && index + 1 == method.parameters.size();
                 const bool retained = fillsRetainedSlots(import) && index + 1 == method.parameters.size();
+                // Each nullable input has its own immediately preceding count.
+                // The call checks that exact operand before emitting nullptr.
+                const bool countedInput = optionalInputArray(parameter.type) && index > 0 &&
+                    import.release.empty() && !import.releases &&
+                    (method.parameters[index - 1].type == cInt || is(method.parameters[index - 1].type, "cuint"));
                 const bool defaultContext = nullableConstContext(parameter.type) &&
                     ((createsHandle(import) && index + 2 == method.parameters.size()) ||
                      (import.releases && index + 1 == method.parameters.size() &&
@@ -1065,7 +1108,8 @@ int pl_enum_status(Enum value) {
                 const bool freeOutput = import.releases && method.parameters.size() == 1 &&
                     wraps(parameter.type, "ErasedPtr") && is(parameter.type.arguments.front(), "byte");
                 if ((!abiArgument(parameter.type) && !readOnlyRecord && !readOnlyHandle && !elementInput && !byteInput && !output && !borrowed && !retained && !freeOutput &&
-                     !wordOutput && !optionalPointer && !defaultContext && !textInput && !localReference && !recordHandle) ||
+                     !wordOutput && !optionalPointer && !defaultContext && !textInput && !localReference &&
+                     !recordHandle && !countedInput) ||
                     !names.insert(parameter.name).second)
                     refuse(parameter.offset, "invalid or duplicate C parameter " + parameter.name);
                 if (index != 0)
@@ -1501,6 +1545,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if (!dependentView_.empty())
             output_ << "auto* const pl_dependent_parent = " << locals.at(dependentView_).code << "->owner();\n";
         emitBlock(method.body, locals);
+        if (usesWordInput_ && retainsInputString_)
+            refuse(method.offset, "wordRef cannot share a transient ByteView with a retained string");
         if (entryLease_ && createsChild(*entryLease_) && wraps(method.parameters.front().type, "LeaseStart") &&
             !pairedSite_ && (dependentView_.empty() || !leaseSite_))
             refuse(method.offset, "output lease requires a standalone handle without a borrowed parent or an owned pair");
@@ -1610,8 +1656,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             output_ << ">";
         } else if (viewedStart) {
             const auto& view = leaseAcquisition(parameters[1].type, parameters[1].offset);
-            output_ << (linkedViews_.empty() ? "startFrom<" : "startLinked<")
-                    << "pipelang::native::NativeLeaseOwner<"
+            if (usesWordInput_)
+                output_ << "startFromWords<";
+            else if (linkedViews_.empty())
+                output_ << "startFrom<";
+            else
+                output_ << "startLinked<";
+            output_ << "pipelang::native::NativeLeaseOwner<"
                     << cppType(leaseOwnerType(view).arguments.front(), method.offset)
                     << ", &" << functionName(view.declaration.name) << ", &" << functionName(view.release) << ">";
             for (std::size_t index = 0; index < linkedViews_.size(); ++index) {
@@ -1621,7 +1672,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                         << cppType(leaseOwnerType(link).arguments.front(), method.offset)
                         << ", &" << functionName(link.declaration.name) << ", &" << functionName(link.release) << ">";
             }
-            if (linkedViews_.empty() && !dependentView_.empty()) {
+            if (!usesWordInput_ && linkedViews_.empty() && !dependentView_.empty()) {
                 output_ << ", true";
             }
             output_ << ">";
@@ -1648,7 +1699,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             if (!scalarFrame || parameters[1].type != cInt || (endsLease_ && writesPacket_))
                 refuse(payload.offset, "paired retirement requires a cint command and exclusive cleanup output");
             output_ << ", true";
-            if (reportsRetirement)
+            if (pairedOperation() && endsLease_ && !reportsChildLoss_ && !readsFrameResource_)
+                output_ << ", " << (reportsRetirement ? "true" : "false") << ", true";
+            else if (reportsRetirement)
                 output_ << ", true";
         } else if (reportsRetirement && (scalarFrame || joinedFrame_)) {
             output_ << ", false, true";
@@ -1685,6 +1738,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     Value member(const Expr& node, const Locals& locals)
     {
         auto receiver = expression(node->children.front(), locals);
+        if (receiver.kind == ValueKind::LeaseFrame)
+            readsFrameResource_ = true;
         if (receiver.kind == ValueKind::RetainedSlots) {
             if (node->text == "IsPublished")
                 return Value{cBool, receiver.code + ".isPublished()"};
@@ -2189,9 +2244,34 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     linkedChildHandle(value);
                 const bool borrowedChild = use == CallUse::Ordinary && joinedFrame_ &&
                     value.kind == ValueKind::HandleElement && frameViewNames_.contains(value.path);
-                if ((!pinnedChild && !borrowedChild) || !opaque(reference.arguments.front()) || reference != value.type)
+                const bool allocatingChild = use == CallUse::Ordinary && depth == 0 && index == 2 &&
+                    fillsRetainedSlots(*call.import) && value.kind == ValueKind::Handle &&
+                    value.path.ends_with(".Child");
+                const auto source = locals.find(value.path);
+                const bool stagedChild = use == CallUse::Ordinary && value.kind == ValueKind::BorrowedHandle &&
+                    source != locals.end() && source->second.staged;
+                if ((!pinnedChild && !borrowedChild && !allocatingChild && !stagedChild) ||
+                    !opaque(reference.arguments.front()) || reference != value.type)
                     refuse(operand->offset, "pointer metadata requires a matching linked child handle");
                 address = value.code;
+            } else if (operand->kind == "call" && operand->children.front()->kind == "name" &&
+                       operand->children.front()->text == "wordRef") {
+                if (use != CallUse::Acquire || call.import != entryLease_ || !byteStart_ ||
+                    dependentView_.empty() || !linkedViews_.empty() || depth != 0 || usesWordInput_ ||
+                    operand->children.size() != 3 || !is(reference.arguments.front(), "cuint"))
+                    refuse(operand->offset, "wordRef requires one cuint array in a dependent byte-view acquisition");
+                const auto view = expression(operand->children[1], locals);
+                const auto& count = operand->children[2];
+                if (view.kind != ValueKind::ByteView || count->kind != "member" ||
+                    count->children.front()->kind != "name" || count->children.front()->text != outer.path)
+                    refuse(operand->offset, "wordRef requires a ByteView and its record's byte length field");
+                const auto bytes = scalarValue(count, locals);
+                if (!is(bytes.type, "culong") && !is(bytes.type, "cuint"))
+                    refuse(count->offset, "wordRef byte length must be cuint or culong");
+                usesWordInput_ = true;
+                // The temporary owns aligned words until the full call expression ends.
+                address = "pl_checked_borrow(pipelang::native::checked::copyWords(" +
+                    view.code + ", " + bytes.code + ").get())";
             } else if (operand->kind == "call" && operand->children.front()->kind == "name" &&
                        operand->children.front()->text == "tableRef") {
                 if (operand->children.size() != 3 || operand->children[1]->kind != "name")
@@ -2276,6 +2356,12 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 result.value.code += ", ";
             const auto& operand = node->children[index + 1];
             const auto& expected = method.parameters[index].type;
+            if (optionalInputArray(expected)) {
+                if (use != CallUse::Ordinary || operand->kind != "null" || !explicitZeroCount(node->children[index]))
+                    refuse(operand->offset, "empty input array requires null after an explicit zero count");
+                result.value.code += "nullptr";
+                continue;
+            }
             if (operand->kind == "call" && operand->children.front()->kind == "name" &&
                 operand->children.front()->text == "handleRef") {
                 const auto reference = handleReference(operand, locals);
@@ -2325,6 +2411,15 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 const auto parent = locals.find(std::string(storageRoot(result.owners.front())));
                 if (parent == locals.end() || parent->second.kind != ValueKind::LeaseFrame)
                     refuse(operand->offset, "borrowed output requires a live primary lease frame");
+                if (!is(method.result, "void")) {
+                    const auto& request = node->children[2];
+                    if (slot.countRecord.empty() || request->kind != "call" ||
+                        request->children.size() < 2 || request->children.front()->kind != "name" ||
+                        (request->children.front()->text != "addressOf" &&
+                         request->children.front()->text != "addressWithRecord") ||
+                        request->children[1]->kind != "name" || request->children[1]->text != slot.countRecord)
+                        refuse(operand->offset, "borrowed output requires its count-bound request record");
+                }
                 result.borrowedOutput = slot.path;
                 result.storage.push_back(slot.path);
                 result.value.code += "&" + slot.code;
@@ -2341,6 +2436,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     owner == retainedSlotOwners_.end() || endsLease_ || reportsChildLoss_)
                     refuse(operand->offset, "retained output requires its owning frame and checked count binding");
                 if (method.parameters.size() == 4) {
+                    if (slots.staged)
+                        refuse(operand->offset, "staged output requires a fixed count-bound record");
                     const auto& address = node->children[3];
                     if (result.owners != std::vector<std::string>{owner->second + ".Owner", owner->second + ".Child"} ||
                         address->kind != "call" || address->children.size() != 2 ||
@@ -2356,8 +2453,11 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     result.owners != std::vector<std::string>{owner->second + ".Owner"})
                     refuse(operand->offset, "retained output requires its owning frame and checked count binding");
                 const auto& metadata = node->children[2];
-                if (metadata->kind != "call" || metadata->children.size() != 4 ||
-                    metadata->children.front()->kind != "name" || metadata->children.front()->text != "addressWithHandle" ||
+                const bool boundChild = metadata->kind == "call" && metadata->children.size() >= 4 &&
+                    metadata->children.front()->kind == "name" &&
+                    (metadata->children.front()->text == "addressWithHandle" ||
+                     (slots.staged && metadata->children.front()->text == "addressWithRecord"));
+                if (!boundChild ||
                     metadata->children[1]->kind != "name" || metadata->children[1]->text != count->second.first ||
                     metadata->children[3]->kind != "member" || metadata->children[3]->text != "Child" ||
                     metadata->children[3]->children.front()->kind != "name" ||
@@ -2738,6 +2838,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             const auto view = expression(argument->children[1], locals);
             if (view.kind != ValueKind::ByteView)
                 refuse(argument->offset, "SetString requires a retained start ByteView");
+            retainsInputString_ = true;
             text = "pl_checked_text(" + view.code + ".data, " + view.code + ".length)";
         }
         return Value{Type{"void", {}}, receiver.code + '.' + target->text + " = " + text, ValueKind::Void};
@@ -2803,7 +2904,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         return lease;
     }
 
-    Value setOutputCount(const Expr& node, const Locals& locals)
+    Value setOutputCount(const Expr& node, Locals& locals)
     {
         const auto& target = node->children.front()->children.front();
         if (node->children.size() != 2 || target->kind != "member" ||
@@ -2814,7 +2915,17 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         const auto slots = expression(node->children[1], locals);
         if (record.kind != ValueKind::Storage || !localRecords_.contains(record.code) ||
             storageProtected(record.path) || field.kind != ValueKind::Scalar || !field.writable ||
-            (field.type != cInt && !is(field.type, "cuint")) || slots.kind != ValueKind::RetainedSlots)
+            (field.type != cInt && !is(field.type, "cuint")))
+            refuse(node->offset, "SetOutputCount requires a direct local count field and retained slots");
+        if (slots.kind == ValueKind::BorrowedOutput && node->children[1]->kind == "name") {
+            auto& output = locals.at(slots.path);
+            if (!output.countRecord.empty())
+                refuse(node->offset, "borrowed output requires exactly one count binding");
+            output.countRecord = record.path;
+            output.countField = field.code;
+            return Value{Type{"void", {}}, field.code + " = 1", ValueKind::Void};
+        }
+        if (slots.kind != ValueKind::RetainedSlots)
             refuse(node->offset, "SetOutputCount requires a direct local count field and retained slots");
         if (linkedSlotViews_.contains(slots.path))
             refuse(node->offset, "linked slots are read-only");
@@ -2880,7 +2991,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         return Value{cInt, operation};
     }
 
-    Value statementValue(const Expr& node, const Locals& locals)
+    Value statementValue(const Expr& node, Locals& locals)
     {
         if (node->kind == "call" && node->children.front()->kind == "name") {
             const auto& action = node->children.front()->text;
@@ -2904,6 +3015,15 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 const auto method = action == "closeLeaseHandle" ? "releaseHandle" : "releaseStorage";
                 return Value{cInt, "pl_release_status(" + lease.code + "->" + method + "())"};
             }
+        }
+        if (node->kind == "call" && node->children.front()->kind == "member" &&
+            node->children.front()->text == "Discard") {
+            const auto slot = expression(node->children.front()->children.front(), locals);
+            if (node->children.size() != 1 || !slot.staged || linkedSlotViews_.contains(slot.path) ||
+                endsLease_ || reportsChildLoss_)
+                refuse(node->offset, "Discard requires a live writable staged slot");
+            return Value{Type{"void", {}}, "if (!" + slot.code +
+                ".discard()) throw pl_invalid_access{}", ValueKind::Void};
         }
         if (node->kind == "call" && node->children.front()->kind == "member" &&
             node->children.front()->text == "SetOutputCount")
@@ -2947,6 +3067,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 name == "writeCULong" || name == "writeFloat32" || name == "writeFloat" || name == "writeCString" || name == "hasCString" || name == "matchesHandle")
                 return consumeReturn(node, locals);
             if (imports_.contains(name)) {
+                if (lendsHandle(*imports_.at(name)))
+                    refuse(node->offset, "borrowed output status requires a local initializer");
                 const auto value = foreignCall(node, locals, CallUse::Ordinary).value;
                 if (is(value.type, "CString") || wraps(value.type, "Ptr"))
                     refuse(node->offset, "borrowed C return requires immediate consumption");
@@ -3225,17 +3347,37 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             refuse(call->offset, "child loss requires a paired frame and a nonnegative cint result");
         const auto outcome = scalarValue(call->children[2], locals);
         reportsChildLoss_ = true;
-        output_ << "return " << lease.code << "->endAfterChildLoss(" << outcome.code << ");\n";
+        output_ << "return " << lease.code << "->endAfterChildLoss(" << outcome.code;
+        if (call->children.front()->text == "retainParentAfterChildLoss")
+            output_ << ", true";
+        output_ << ");\n";
     }
 
-    /// Publish a non-owning local borrow only after its synchronous void provider
-    /// returned a nonnull handle. Parent retirement invalidates further use.
-    void emitBorrowedOutput(const Expr& expression, Locals& locals)
+    /// Keep failed outputs inaccessible even when the caller overwrites the
+    /// status local or the provider writes a nonnull handle before failing.
+    void emitBorrowedOutput(const Statement& statement, Locals& locals)
     {
-        const auto call = foreignCall(expression, locals, CallUse::Ordinary);
+        const auto call = foreignCall(statement.expression, locals, CallUse::Ordinary);
         auto& slot = locals.at(call.borrowedOutput);
-        output_ << slot.code << " = nullptr;\n" << call.value.code << ";\n"
-                << "if (!" << slot.code << ") throw pl_invalid_access{};\n";
+        output_ << slot.code << " = nullptr;\n";
+        if (call.value.kind == ValueKind::Void) {
+            if (statement.kind != "expression" || !slot.countRecord.empty())
+                refuse(statement.offset, "void borrowed output requires an uncounted query statement");
+            output_ << call.value.code << ";\n"
+                    << "if (!" << slot.code << ") throw pl_invalid_access{};\n";
+        } else {
+            if (statement.kind != "local" || statement.type != call.value.type)
+                refuse(statement.offset, "borrowed output status requires an exact local initializer");
+            const auto status = localName(statement.name);
+            bind(locals, statement.name,
+                Value{statement.type, status, ValueKind::Scalar, statement.name, true}, statement.offset);
+            output_ << "if (" << slot.countField << " != 1) throw pl_invalid_access{};\n"
+                    << cppType(statement.type, statement.offset) << ' ' << status << " = " << call.value.code << ";\n"
+                    << "if (" << status << " != " << cppType(statement.type, statement.offset)
+                    << "{}) " << slot.code << " = nullptr;\n"
+                    << "else if (!" << slot.code << ") throw pl_invalid_access{};\n";
+            slot.code = "pl_checked_borrow(" + slot.code + ")";
+        }
         const auto handleType = slot.type.arguments.front();
         slot.type = handleType;
         slot.kind = ValueKind::BorrowedHandle;
@@ -3245,16 +3387,21 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     {
         const auto& initializer = statement.expression;
         if (!initializer || initializer->kind != "call" || initializer->children.size() != 2 ||
-            initializer->children.front()->kind != "name" || initializer->children.front()->text != "retainedSlots" ||
+            initializer->children.front()->kind != "name" ||
+            (initializer->children.front()->text != "retainedSlots" && initializer->children.front()->text != "stagedSlot") ||
             initializer->children[1]->kind != "name")
             refuse(statement.offset, "retained output locals require retainedSlots with a live owning frame");
         const auto lease = expression(initializer->children[1], locals);
-        const bool linked = lease.kind == ValueKind::LeaseView && std::ranges::find(linkedViews_, lease.path) != linkedViews_.end();
+        const bool staged = initializer->children.front()->text == "stagedSlot";
+        const auto extent = *statement.type.arguments.front().fixedExtent;
+        if (staged && (extent != 1 || !operation_ || !entryLease_))
+            refuse(statement.offset, "stagedSlot requires a checked single-handle frame");
+        const bool linked = lease.kind == ValueKind::LeaseView &&
+            (staged ? joinedFrame_ : std::ranges::find(linkedViews_, lease.path) != linkedViews_.end());
         if ((!linked && lease.kind != ValueKind::LeaseFrame) ||
             !createsChild(leaseAcquisition(lease.type, statement.offset)) || endsLease_ || reportsChildLoss_)
             refuse(statement.offset, "retained output locals require a paired owning lease frame");
-        const auto extent = *statement.type.arguments.front().fixedExtent;
-        const auto bytes = extent * sizeof(void*) * 2 + 2 * sizeof(std::size_t);
+        const auto bytes = extent * sizeof(void*) * 2 + 2 * sizeof(std::size_t) + (staged ? sizeof(void*) : 0);
         if (bytes > 16384 - localArrayBytes_)
             refuse(statement.offset, "retained slots exceed the native 16384-byte storage limit");
         localArrayBytes_ += bytes;
@@ -3264,9 +3411,19 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             usesRetainedSlots_ = true;
         const auto name = localName(statement.name);
         const auto& handle = statement.type.arguments.front().arguments.front();
-        bind(locals, statement.name, Value{statement.type, name, ValueKind::RetainedSlots, statement.name}, statement.offset);
+        Value binding{statement.type, name, ValueKind::RetainedSlots, statement.name};
+        binding.staged = staged;
+        bind(locals, statement.name, std::move(binding), statement.offset);
         if (!linked)
             retainedSlotOwners_.emplace(statement.name, lease.path);
+        if (staged) {
+            const auto type = cppType(handle, statement.offset);
+            output_ << "static_assert(sizeof(pipelang::native::NativeStagedSlot<" << type
+                    << ">) <= " << bytes << ");\n"
+                    << "auto& " << name << " = *pl_checked_slot_value(" << lease.code
+                    << "->stagedSlot<" << type << ">());\n";
+            return;
+        }
         output_ << "static_assert(sizeof(pipelang::native::NativeRetainedSlots<" << cppType(handle, statement.offset)
                 << ", " << extent << ">) <= " << bytes << ");\n"
                 << "auto& " << name << " = pl_retained_slots<" << cppType(handle, statement.offset) << ", "
@@ -3275,6 +3432,15 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 
     void emitStatement(const Statement& statement, Locals& locals)
     {
+        const auto& initializer = statement.expression;
+        if ((statement.kind == "local" || statement.kind == "expression") && initializer &&
+            initializer->kind == "call" && initializer->children.front()->kind == "name") {
+            const auto import = imports_.find(initializer->children.front()->text);
+            if (import != imports_.end() && lendsHandle(*import->second)) {
+                emitBorrowedOutput(statement, locals);
+                return;
+            }
+        }
         if (statement.kind == "local" && retainedOutput(statement.type)) {
             emitRetainedSlots(statement, locals);
         } else if (statement.kind == "local" && borrowedOutput(statement.type)) {
@@ -3311,7 +3477,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         } else if (statement.kind == "return" && statement.expression) {
             const auto& result = statement.expression;
             if (result->kind == "call" && result->children.front()->kind == "name" &&
-                result->children.front()->text == "endLeaseAfterChildLoss") {
+                (result->children.front()->text == "endLeaseAfterChildLoss" ||
+                 result->children.front()->text == "retainParentAfterChildLoss")) {
                 emitChildLoss(result, locals);
                 return;
             }
@@ -3341,14 +3508,6 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         } else if (statement.kind == "native_borrow") {
             emitBorrow(statement, locals);
         } else if (statement.kind == "expression") {
-            const auto& expression = statement.expression;
-            if (expression->kind == "call" && expression->children.front()->kind == "name") {
-                const auto import = imports_.find(expression->children.front()->text);
-                if (import != imports_.end() && lendsHandle(*import->second)) {
-                    emitBorrowedOutput(expression, locals);
-                    return;
-                }
-            }
             const auto value = statementValue(statement.expression, locals);
             if (value.kind != ValueKind::Void)
                 refuse(statement.offset, "C interop expression statements must return void");
@@ -3401,7 +3560,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 
     void emitAcquiredBody(const Statement& statement, const Locals& locals,
         const ForeignCall& acquire, const Statement& cleanup, const ForeignCall& release,
-        const Value* lease, const std::string& ownerName, const std::string& resourceKey)
+        const Value* lease, const std::string& ownerName, const std::string& resourceKey,
+        const std::string& notification = {})
     {
         if (lease) {
             if (createsChild(*acquire.import)) {
@@ -3429,10 +3589,17 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 output_ << ' ' << localName(statement.initialization.front().name);
             if (!createsChild(*acquire.import))
                 output_ << ") noexcept -> pipelang::native::lease_detail::ReleaseStatus {\n";
-            if (release.value.kind == ValueKind::Void)
+            if (!notification.empty()) {
+                // Retirement is already committed. The owner notification cannot
+                // replace the release status or consume another evaluation step.
+                output_ << "const auto pl_cleanup_status = " << release.value.code << ";\n"
+                        << "static_cast<void>(" << notification << ");\n"
+                        << "return {true, pl_cleanup_status};\n";
+            } else if (release.value.kind == ValueKind::Void) {
                 output_ << release.value.code << ";\nreturn {false, 0};\n";
-            else
+            } else {
                 output_ << "return {true, " << release.value.code << "};\n";
+            }
             output_ << "}";
             if (!createsChild(*acquire.import))
                 output_ << ", " << resourceKey;
@@ -3726,11 +3893,15 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     {
         const auto& acquisition = statement.initialization.front();
         const auto acquire = foreignCall(acquisition.expression, locals, CallUse::Acquire);
-        if (statement.cleanup.size() == 2) {
+        const bool notifyOwner = statement.cleanup.size() == 2 && statement.kind == "native_lease" &&
+            acquisition.kind == "assign" && acquire.value.type == cInt && acquire.owners.size() == 1 &&
+            acquire.storage.empty() && acquire.ownedOutput.empty() && !createsHandle(*acquire.import) &&
+            !numericHandle(*acquire.import) && !createsChild(*acquire.import);
+        if (statement.cleanup.size() == 2 && !notifyOwner) {
             emitRetainedHandleScope(statement, locals, acquire);
             return;
         }
-        if (statement.cleanup.size() != 1)
+        if (statement.cleanup.size() != 1 && !notifyOwner)
             refuse(statement.offset, "finally must contain exactly one C release call");
         const auto& cleanup = statement.cleanup.front();
         if ((cleanup.kind != "assign" && cleanup.kind != "expression") || !cleanup.expression)
@@ -3783,6 +3954,18 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 
         const auto* lease = beginLease(statement, locals, acquire, cleanup);
 
+        std::string notification;
+        if (notifyOwner) {
+            const auto& followup = statement.cleanup.back();
+            if (release.value.type != cInt || followup.kind != "expression" || !followup.expression)
+                refuse(followup.offset, "lease notification requires a status release and a standalone call");
+            const auto call = foreignCall(followup.expression, locals, CallUse::Ordinary);
+            if (call.import->declaration.parameters.size() != 1 || call.owners != acquire.owners ||
+                (call.value.type != cInt && call.value.kind != ValueKind::Void))
+                refuse(followup.offset, "lease notification must take only the same owner and return void or cint");
+            notification = call.value.code;
+        }
+
         std::string resourceKey = "{}";
         if (!release.import->resourceKey.empty()) {
             const auto& name = release.import->resourceKey;
@@ -3804,7 +3987,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         const auto success = scalarValue(acquire.import->successValue, {});
         output_ << "if (" << status.code << ' ' << acquire.import->successOperator << ' ' << success.code << ") {\n";
         emitAcquiredBody(statement, locals, acquire, cleanup, release, lease,
-            lease && !acquire.owners.empty() ? acquire.owners.front() : "", resourceKey);
+            lease && !acquire.owners.empty() ? acquire.owners.front() : "", resourceKey, notification);
     }
 
     void emitRetainedHandleScope(const Statement& statement, Locals locals, const ForeignCall& acquire)
@@ -3983,7 +4166,10 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     bool dynamic_ = false;
     bool leaseSite_ = false;
     bool byteStart_ = false;
+    bool usesWordInput_ = false;
+    bool retainsInputString_ = false;
     bool endsLease_ = false;
+    bool readsFrameResource_ = false;
     bool reportsChildLoss_ = false;
     bool reportsRetainedCleanup_ = false;
     unsigned retainedScopeCount_ = 0;

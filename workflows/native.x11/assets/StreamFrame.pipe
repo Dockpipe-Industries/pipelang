@@ -7,6 +7,9 @@ extern C {
     opaque Allocator;
     enum StreamKind;
     enum StreamStatus;
+    enum PeerStatus;
+    constant PeerStatus PeersFailed;
+    PeerStatus FailedPeers(Ptr<Stream> stream, Ref<cuint> count, Ptr<Ptr<Stream>>? peers);
     constant StreamKind Text;
     constant StreamStatus Ready;
     layout Version(16, 8) {
@@ -58,6 +61,13 @@ public Class StreamFrame {
         if (command == 6) {
             cint beyond = Inspect(peers.At(3));
             return beyond;
+        }
+        if (command == 8) {
+            PeerStatus status = FailedPeers(lease.Owner, addressOf(count), peers);
+            if (status != PeersFailed)
+                return 13;
+            cint invalid = Inspect(peers.At(0));
+            return invalid;
         }
         if (command == 7) {
             count = toCUInt(0);

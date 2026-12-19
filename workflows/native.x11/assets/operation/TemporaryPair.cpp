@@ -32,6 +32,8 @@ struct ShutdownWitness {
         require(!parentLive && !childLive);
         if (expectAbandoned)
             require(trace == 1234);
+        if (owner.mode == 10)
+            require(trace == 1254);
     }
 };
 

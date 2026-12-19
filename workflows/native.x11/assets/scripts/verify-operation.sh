@@ -190,6 +190,9 @@ MANIFEST
         printf 'Paired parent/child lease failed at step %s in %s\n' "$pair_result" "$profile" >&2
         exit 1
     fi
+    "${build[@]}" --entry OperationProof.PairProof.AbandonParent --output "$work/abandon-parent-$profile"
+    expect_zero env -i "$work/abandon-parent-$profile"
+    printf "Parent-only abandonment passed in %s\n" "$profile"
     printf 'Paired acquisition, rollback, signed cleanup and abandoned retirement passed in %s\n' "$profile"
     "${build[@]}" --entry OperationProof.StatusProof.Run --output "$work/status-$profile"
     status_result=$(env -i "$work/status-$profile")

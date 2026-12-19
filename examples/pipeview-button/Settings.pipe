@@ -1,0 +1,9 @@
+public Class Settings {
+    public const string ControlId = "save";
+    public const string Label = "Save";
+    public int Saves = 0;
+
+    public void Save() {
+        Saves = Saves + 1;
+    }
+}

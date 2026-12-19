@@ -1,0 +1,23 @@
+function(check_form expected_count)
+    execute_process(COMMAND "${PROGRAM}" ${ARGN} OUTPUT_VARIABLE page COMMAND_ERROR_IS_FATAL ANY)
+    foreach(fragment IN ITEMS "<form method=\"post\">"
+            "<button type=\"submit\" name=\"action\" id=\"save\" value=\"save\">Save</button>"
+            "<output>Saves: ${expected_count}</output>" "button:focus" "prefers-color-scheme: dark")
+        string(FIND "${page}" "${fragment}" position)
+        if(position EQUAL -1)
+            message(FATAL_ERROR "Missing ${fragment}")
+        endif()
+    endforeach()
+    if(page MATCHES "<script|onclick|javascript:")
+        message(FATAL_ERROR "Expected a script-free form")
+    endif()
+endfunction()
+
+check_form(0)
+check_form(1 action=save)
+foreach(body IN ITEMS "action=other" "action=save&action=save")
+    execute_process(COMMAND "${PROGRAM}" "${body}" RESULT_VARIABLE status OUTPUT_VARIABLE page)
+    if(NOT status STREQUAL "2" OR NOT page STREQUAL "")
+        message(FATAL_ERROR "Unexpected dispatch for ${body}")
+    endif()
+endforeach()

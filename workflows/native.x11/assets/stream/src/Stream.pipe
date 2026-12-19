@@ -1,0 +1,108 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StreamProof;
+
+public Class Stream {
+    private StreamPort port;
+    private bool ready;
+    private bool active;
+    private BorrowedSamples previousInput;
+
+    public Stream(StreamPort port) {
+        this.port = port;
+    }
+
+    private Result<void,Fault> Admit(CancellationToken token) {
+        if (active)
+            return Result<void,Fault>.Failure(Fault(FaultCode.ReentrantCall, "Stream operation is already active"));
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Stream operation cancelled before admission"));
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<Observation,Fault> Start(Configuration configuration, CancellationToken token) {
+        try Admit(token);
+        if (configuration.rate < 1 || configuration.rate > 192000)
+            return Result<Observation,Fault>.Failure(Fault(FaultCode.InvalidConfiguration, "Stream rate is outside 1..192000"));
+        active = true;
+        try {
+            var state = try port.SetFormat(configuration, token);
+            ready = true;
+            return Result<Observation,Fault>.Success(state);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<void,Fault> Enable(bool enabled, CancellationToken token) {
+        try Admit(token);
+        if (!ready)
+            return Result<void,Fault>.Failure(Fault(FaultCode.NotInitialized, "Stream is not configured"));
+        active = true;
+        try {
+            return port.Toggle(enabled, token);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<int,Fault> Write(Array<float32> samples, CancellationToken token) {
+        try Admit(token);
+        if (!ready)
+            return Result<int,Fault>.Failure(Fault(FaultCode.NotInitialized, "Stream is not configured"));
+        if (samples.Length == 0)
+            return Result<int,Fault>.Failure(Fault(FaultCode.InvalidConfiguration, "Stream block must not be empty"));
+        active = true;
+        try {
+            return port.Accept(samples, token);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<int,Fault> Borrow(BorrowedSamples samples, CancellationToken token) {
+        try Admit(token);
+        if (!ready)
+            return Result<int,Fault>.Failure(Fault(FaultCode.NotInitialized, "Stream is not configured"));
+        active = true;
+        try {
+            previousInput = samples;
+            return port.Borrow(samples, token);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<int,Fault> Stale(BorrowedSamples samples, CancellationToken token) {
+        try Admit(token);
+        active = true;
+        try {
+            return port.Borrow(previousInput, token);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<int,Fault> Altered(BorrowedSamples samples, CancellationToken token) {
+        try Admit(token);
+        active = true;
+        try {
+            return port.Borrow(BorrowedSamples(samples.ticket, samples.length + 1), token);
+        } finally {
+            active = false;
+        }
+    }
+
+    public Result<void,Fault> Close(CancellationToken token) {
+        try Admit(token);
+        if (!ready)
+            return Result<void,Fault>.Success();
+        active = true;
+        try {
+            try port.Finish();
+            ready = false;
+            return Result<void,Fault>.Success();
+        } finally {
+            active = false;
+        }
+    }
+}

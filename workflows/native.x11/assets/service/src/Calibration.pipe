@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public Record Calibration {
+    public float32 gain;
+    public float32 offset;
+}

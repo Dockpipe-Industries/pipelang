@@ -1,0 +1,128 @@
+{
+  "protocol": "pipelang.cpp-service.v1",
+  "header": "TemporaryStream.h",
+  "namespace": "flow",
+  "class": "Stream",
+  "symbol": "proof_stream",
+  "port": "Port",
+  "interface": "StreamProof.StreamPort",
+  "fault": "StreamProof.Fault",
+  "code": "FaultCode",
+  "result": "Reply",
+  "status": "Status",
+  "wrongThread": "Stream requires its owning thread",
+  "reentrant": "Stream operation is already active",
+  "nullPort": "Stream requires an owned port",
+  "records": [
+    {
+      "source": "StreamProof.Configuration",
+      "type": "Configuration",
+      "factory": "Configuration::create",
+      "fields": {
+        "rate": {
+          "getter": "rate",
+          "integerType": "std::uint32_t"
+        },
+        "enabled": {
+          "getter": "enabled"
+        }
+      }
+    },
+    {
+      "source": "StreamProof.Observation",
+      "type": "Observation",
+      "fields": {
+        "active": {
+          "member": "active"
+        },
+        "accepted": {
+          "member": "accepted",
+          "integerType": "std::uint32_t"
+        }
+      }
+    }
+  ],
+  "methods": [
+    {
+      "source": "Start",
+      "name": "configure",
+      "callbackSource": "SetFormat",
+      "callbackName": "configure",
+      "argument": {
+        "type": "Configuration",
+        "byReference": true
+      },
+      "callback": [
+        "value",
+        "token"
+      ]
+    },
+    {
+      "source": "Enable",
+      "name": "setEnabled",
+      "callbackSource": "Toggle",
+      "callbackName": "setEnabled",
+      "argument": {
+        "type": "bool"
+      },
+      "callback": [
+        "value",
+        "token"
+      ]
+    },
+    {
+      "source": "Write",
+      "name": "submit",
+      "callbackSource": "Accept",
+      "callbackName": "write",
+      "argument": {
+        "type": "float"
+      },
+      "resultType": "std::uint32_t",
+      "callback": [
+        "value",
+        "token"
+      ]
+    },
+    {
+      "source": "Close",
+      "name": "close",
+      "callbackSource": "Finish",
+      "callbackName": "close",
+      "callback": []
+    },
+    {
+      "source": "Borrow",
+      "name": "submitBorrowed",
+      "callbackSource": "Borrow",
+      "callbackName": "writeBorrowed",
+      "argument": {
+        "type": "float",
+        "borrowed": true
+      },
+      "resultType": "std::uint32_t",
+      "callback": [
+        "value",
+        "token"
+      ]
+    },
+    {
+      "source": "Stale",
+      "name": "submitStale",
+      "argument": {
+        "type": "float",
+        "borrowed": true
+      },
+      "resultType": "std::uint32_t"
+    },
+    {
+      "source": "Altered",
+      "name": "submitAltered",
+      "argument": {
+        "type": "float",
+        "borrowed": true
+      },
+      "resultType": "std::uint32_t"
+    }
+  ]
+}

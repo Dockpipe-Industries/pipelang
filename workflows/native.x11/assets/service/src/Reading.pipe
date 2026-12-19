@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public Record Reading {
+    public int id;
+    public string label;
+    public Calibration calibration;
+    public List<int> samples;
+    public List<Calibration> history;
+}

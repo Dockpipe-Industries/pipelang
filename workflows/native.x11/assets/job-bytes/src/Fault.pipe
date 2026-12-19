@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ByteQueueProof;
+
+public Record Fault {
+    public FaultCode Code;
+    public int High;
+    public int Low;
+    public int QueueCode;
+    public string Message;
+}

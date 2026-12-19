@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter.History;
+
+public Record Reading {
+    public string label;
+    public int index;
+    public int start;
+    public int end;
+    public int minimum;
+    public int maximum;
+    public int total;
+}

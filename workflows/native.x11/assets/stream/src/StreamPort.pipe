@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StreamProof;
+
+public Interface StreamPort {
+    Result<Observation,Fault> SetFormat(Configuration configuration, CancellationToken token);
+    Result<void,Fault> Toggle(bool enabled, CancellationToken token);
+    Result<int,Fault> Accept(Array<float32> samples, CancellationToken token);
+    Result<int,Fault> Borrow(BorrowedSamples samples, CancellationToken token);
+    Result<void,Fault> Finish();
+}

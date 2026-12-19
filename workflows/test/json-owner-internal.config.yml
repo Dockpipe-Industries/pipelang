@@ -1,0 +1,8 @@
+name: json-owner-internal
+description: Qualify JSON owner runtime changes against the exact installed unchanged compiler before SDK assembly.
+docker_preflight: false
+steps:
+  - id: qualify
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/test/assets/scripts/json-owner.sh --internal

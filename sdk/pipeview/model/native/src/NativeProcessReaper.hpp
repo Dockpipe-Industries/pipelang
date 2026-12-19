@@ -12,6 +12,9 @@
 #include <span>
 #include <sys/wait.h>
 #include <thread>
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 
 namespace pipelang::native_app_v19 {
 
@@ -39,10 +42,30 @@ struct ProcessKillErrors {
     int first() const noexcept { return child ? child : group; }
 };
 
+#ifdef __APPLE__
+// Darwin can return EPERM for a group containing only its unreaped leader.
+// Keep the PID reserved until the exit and group membership are both proven.
+inline bool onlyExitedLeader(pid_t pid) noexcept
+{
+    siginfo_t observed{};
+    if (::waitid(P_PID, static_cast<id_t>(pid), &observed, WEXITED | WNOHANG | WNOWAIT) != 0 ||
+        observed.si_pid != pid)
+        return false;
+
+    std::array<pid_t, 2> members{};
+    const auto count = ::proc_listpgrppids(pid, members.data(), sizeof(members));
+    return count == 1 && members.front() == pid;
+}
+#endif
+
 inline ProcessKillErrors killOwnedProcess(pid_t pid) noexcept
 {
     const int groupResult = ::kill(-pid, SIGKILL);
-    const int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
+    int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
+#ifdef __APPLE__
+    if (groupError == EPERM && onlyExitedLeader(pid))
+        groupError = 0;
+#endif
     // The direct child can leave its original group.
     const int childResult = ::kill(pid, SIGKILL);
     const int childError = childResult < 0 && errno != ESRCH ? errno : 0;

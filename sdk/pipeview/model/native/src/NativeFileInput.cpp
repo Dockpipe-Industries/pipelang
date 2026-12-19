@@ -5,6 +5,9 @@
 #include <array>
 #include <cerrno>
 #include <vector>
+#ifdef _WIN32
+#include "WindowsFiles.hpp"
+#endif
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -51,7 +54,22 @@ model::Result<model::ByteBuffer> readFileBytes(
         return ReadResult::Failure("file.invalid_path");
 
 #ifdef _WIN32
-    return ReadResult::Failure("file.unsupported");
+    const auto filename = windows_files::absolutePath(path);
+    if (filename.empty())
+        return ReadResult::Failure("file.invalid_path");
+    windows_files::File file(CreateFileW(filename.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                                        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (cancellation.is_cancelled())
+        return ReadResult::Cancelled(cancelled);
+    if (!file.valid())
+        return ReadResult::Failure("file.open_failed");
+    BY_HANDLE_FILE_INFORMATION metadata{};
+    if (!GetFileInformationByHandle(file.get(), &metadata))
+        return ReadResult::Failure("file.stat_failed");
+    if (GetFileType(file.get()) != FILE_TYPE_DISK ||
+        (metadata.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        return ReadResult::Failure("file.not_regular");
+    const auto size = (static_cast<std::uint64_t>(metadata.nFileSizeHigh) << 32) | metadata.nFileSizeLow;
 #else
     const std::string filename(path);
     const InputFile file(::open(filename.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW));
@@ -65,17 +83,27 @@ model::Result<model::ByteBuffer> readFileBytes(
         return ReadResult::Failure("file.stat_failed");
     if (!S_ISREG(metadata.st_mode))
         return ReadResult::Failure("file.not_regular");
-    if (metadata.st_size > maximumBytes)
+    const auto size = static_cast<std::uint64_t>(metadata.st_size);
+#endif
+    if (size > static_cast<std::uint64_t>(maximumBytes))
         return ReadResult::Failure("file.input_limit");
 
     const auto limit = static_cast<std::size_t>(maximumBytes);
     std::vector<std::uint8_t> bytes;
-    if (metadata.st_size > 0)
-        bytes.reserve(static_cast<std::size_t>(metadata.st_size));
+    if (size > 0)
+        bytes.reserve(static_cast<std::size_t>(size));
     std::array<std::uint8_t, 8192> chunk;
     while (!cancellation.is_cancelled()) {
         // One extra byte distinguishes a complete exact-limit file from growth.
         const auto requested = std::min(chunk.size(), limit - bytes.size() + 1);
+#ifdef _WIN32
+        DWORD count = 0;
+        const bool read = ReadFile(file.get(), chunk.data(), static_cast<DWORD>(requested), &count, nullptr);
+        if (cancellation.is_cancelled())
+            break;
+        if (!read)
+            return ReadResult::Failure("file.read_failed");
+#else
         const auto count = ::read(file.descriptor(), chunk.data(), requested);
         if (cancellation.is_cancelled())
             break;
@@ -83,6 +111,7 @@ model::Result<model::ByteBuffer> readFileBytes(
             continue;
         if (count < 0)
             return ReadResult::Failure("file.read_failed");
+#endif
         if (count == 0)
             return ReadResult::Success(model::ByteBuffer(std::move(bytes)));
         if (static_cast<std::size_t>(count) > limit - bytes.size())
@@ -91,7 +120,6 @@ model::Result<model::ByteBuffer> readFileBytes(
         bytes.insert(bytes.end(), chunk.begin(), chunk.begin() + count);
     }
     return ReadResult::Cancelled(cancelled);
-#endif
 }
 
 }

@@ -125,6 +125,9 @@ if [[ "$provider" == openssl ]]; then
                 {path: "libcrypto.a", sha256: $crypto, operations: []}
             ]
         }' > "$proof/openssl-native.json"
+    if [[ "$target" == linux-x64 ]]; then
+        unit stage-transfer /bin/bash "$assets/scripts/stage-transfer.sh"
+    fi
     provider_manifest="$proof/openssl-native.json"
 else
     rustls="$PIPELANG_TLS_RUSTLS_PREFIX"

@@ -2,6 +2,10 @@
 #include "NativeLinkedSignatures.hpp"
 #include "../NativeDependencySignature.hpp"
 
+#include <charconv>
+#include <limits>
+#include <sstream>
+
 namespace pipelang::models::native_ir {
 namespace {
 
@@ -13,7 +17,7 @@ using tools::require;
 std::string_view range(std::string_view input, std::uint64_t offset, std::uint64_t size)
 {
     require(offset <= input.size() && size <= input.size() - offset,
-        "native dependency signature verification found an invalid ELF range");
+        "native dependency signature verification found an invalid image range");
     return input.substr(static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
 }
 
@@ -53,6 +57,115 @@ void verifySignature(std::string_view image, std::string_view sections, std::str
     require(position < bytes.size() && bytes[position] == '\x01', message);
 }
 
+}
+
+// The Windows PDB build strips COFF symbols. Use the private link map
+// for addresses only and read each marker value from the executable.
+std::uint64_t hexField(std::string_view field)
+{
+    if (field.starts_with("0x"))
+        field.remove_prefix(2);
+    std::uint64_t value = 0;
+    const auto end = field.data() + field.size();
+    const auto parsed = std::from_chars(field.data(), end, value, 16);
+    require(parsed.ec == std::errc{} && parsed.ptr == end, "invalid native link map address");
+    return value;
+}
+
+bool peMarker(std::string_view image, std::uint64_t address)
+{
+    const auto header = littleEndian(image, 60, 4);
+    const auto count = littleEndian(image, header + 6, 2);
+    const auto optionalSize = littleEndian(image, header + 20, 2);
+    const auto base = littleEndian(image, header + 24 + 24, 8);
+    if (address < base)
+        return false;
+    const auto relative = address - base;
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto section = range(image, header + 24 + optionalSize + index * 40, 40);
+        const auto start = littleEndian(section, 12, 4);
+        if (relative < start || relative - start >= littleEndian(section, 8, 4))
+            continue;
+        const auto flags = littleEndian(section, 36, 4);
+        constexpr unsigned initializedData = 0x40;
+        constexpr unsigned readable = 0x40000000;
+        constexpr unsigned executable = 0x20000000;
+        if ((flags & (initializedData | readable | executable)) != (initializedData | readable))
+            return false;
+        const auto data = range(image, littleEndian(section, 20, 4), littleEndian(section, 16, 4));
+        return relative - start < data.size() && data[relative - start] == 1;
+    }
+    return false;
+}
+
+bool machMarker(std::string_view image, std::uint64_t address)
+{
+    constexpr unsigned segment64 = 0x19;
+    const auto count = littleEndian(image, 16, 4);
+    auto commands = range(image, 32, littleEndian(image, 20, 4));
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto size = littleEndian(commands, 4, 4);
+        require(size >= 8, "invalid Mach-O load command");
+        const auto command = range(commands, 0, size);
+        commands.remove_prefix(size);
+        if (littleEndian(command, 0, 4) != segment64)
+            continue;
+        const auto sectionCount = littleEndian(command, 64, 4);
+        for (std::size_t sectionIndex = 0; sectionIndex < sectionCount; ++sectionIndex) {
+            const auto section = range(command, 72 + sectionIndex * 80, 80);
+            const auto start = littleEndian(section, 32, 8);
+            const auto length = littleEndian(section, 40, 8);
+            if (address < start || address - start >= length)
+                continue;
+            constexpr unsigned sectionTypeAndCode = 0x800004ff;
+            if ((littleEndian(section, 64, 4) & sectionTypeAndCode) != 0)
+                return false;
+            return range(image, littleEndian(section, 48, 4), length)[address - start] == 1;
+        }
+    }
+    return false;
+}
+
+void verifyMappedSignatures(const tools::fs::path& executable, const tools::fs::path& mapPath,
+                            const std::set<std::string>& operations, bool windows)
+{
+    const auto image = tools::readFile(executable, 64U << 20);
+    std::istringstream map(tools::readFile(mapPath, 64U << 20));
+    std::set<std::string> pending;
+    for (const auto& operation : operations)
+        pending.insert(nativeOperationSignatureSymbol(operation));
+
+    std::string line;
+    while (std::getline(map, line)) {
+        if (line.starts_with("# Dead Stripped Symbols:"))
+            break;
+        if (line.find(nativeOperationSignaturePrefix) == std::string::npos)
+            continue;
+        std::istringstream fields(line);
+        std::string name;
+        std::string address;
+        std::string size;
+        if (windows) {
+            std::string position;
+            if (!(fields >> position >> name >> address) || position.find(':') == std::string::npos)
+                continue;
+        } else {
+            if (!line.starts_with("0x") || !(fields >> address >> size))
+                continue;
+            fields.ignore(std::numeric_limits<std::streamsize>::max(), ']');
+            if (!(fields >> name) || !name.starts_with('_'))
+                continue;
+            name.erase(0, 1);
+        }
+        if (!pending.contains(name))
+            continue;
+        const auto location = hexField(address);
+        const bool valid = windows ? peMarker(image, location) : machMarker(image, location);
+        require(valid, "invalid linked native dependency ABI marker: " + name);
+        pending.erase(name);
+    }
+    if (!pending.empty())
+        throw std::runtime_error("missing linked native dependency ABI marker: " + *pending.begin());
 }
 
 void verifySharedRuntimeReference(const tools::fs::path& executable, std::string_view runtimeName)

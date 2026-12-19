@@ -71,3 +71,12 @@ resource-budget field or promise of a complete consumer policy migration.
 selection names. New behavior requires those source/generated/runtime/DI and
 regression checks to pass under unchanged containment; authoring alone is not
 qualification.
+
+## Native application launcher
+
+For argument-taking programs the standalone launcher accepts `PIPELANG_APPLICATION_STEPS` as a positive
+decimal integer up to 33554432. A malformed value fails before entry.
+The installed package command selects 33554432 steps for dependency graphs
+unless the host supplied an explicit value. This selection is confined to
+the package subprocess. Ordinary application defaults and embedded host
+policy are unchanged.

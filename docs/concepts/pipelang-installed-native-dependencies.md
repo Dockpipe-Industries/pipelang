@@ -1,6 +1,6 @@
 # Installed native dependencies
 
-On Linux x64 and ARM64, an ordinary direct-native executable or hosted receiver
+An ordinary direct-native executable or a Linux hosted receiver
 can call a pinned static native provider with `Native.Call`. Import the installed `PipeLang.Native` source
 library through a checksum-pinned source library reference. The signature is
 `Native.Call(string operation, NativePacket request, int maximumBytes, CancellationToken token)`
@@ -68,6 +68,26 @@ Handle failure and cancellation after entry as possible external changes. Receiv
 rollback cannot undo an already performed operation such as consuming an
 event or closing a device.
 
+## Portable runtime checks
+
+From a source checkout, select an absolute C++ compiler and a new scratch
+directory. The test compiles and runs the socket handoff, file replacement,
+range and lease, and child process fixtures. These checks use no provider
+account.
+
+```bash
+PIPELANG_PLATFORM_CXX=/usr/bin/c++ \
+PIPELANG_PLATFORM_PROOF="$(mktemp -d)/runtime" \
+bash workflows/native.debug/assets/scripts/verify-platform-runtime.sh
+```
+
+For Windows, select the LLVM-MinGW C++ compiler and pass `--build-only`.
+Run `tcp.exe`, `files.exe`, `range.exe` and `process.exe` in a fresh
+directory on Windows with `INHERIT_TEST=parent`. The managed child must
+receive only the environment its caller supplies. Also run the storage
+package's receipt test against the pinned file provider before qualifying
+a new platform for uploads.
+
 ## Install and select a provider
 
 Install a manifest beside GNU-format static archives. List each operation once.
@@ -116,19 +136,67 @@ not change the archive limits, manifest checks or required ABI markers.
 ```
 
 The manifest pin is a consumer input. The compiler checks the ABI profile,
-target, operation declarations, archive digests and each member's ELF target.
+target, operation declarations, archive digests and each member's object format
+and architecture. Linux uses ELF, LLVM-MinGW uses COFF, and Darwin uses
+Mach-O with a BSD archive index. A native provider must be built for the exact
+application target.
 The admitted archive index must place each declared C entry and its versioned
 signature symbol in the same member of the named archive. Archives may not
 export undeclared operations or ABI signature symbols. The
 linker consumes private snapshots of the verified archive bytes, and the
-compiler checks that every linked ABI marker is a one-byte object with the
-expected value. It re-verifies the install before publishing an executable. Static
+compiler checks each linked ABI marker. ELF includes symbol sizes and must
+describe a one-byte object. COFF and Mach-O use a private linker map to
+locate the marker in a data section of the final executable. The compiler
+requires the expected marker byte before publication on every platform. It re-verifies the install before publishing an executable. Static
 archives contribute executable code to the application. These checks establish
 identity and ABI selection at a trusted provider boundary. The provider owns
 the safety of its machine code and its handling of borrowed memory.
 
 The existing [checked synchronous C object profile](pipelang-c-interop.md)
 continues to support its distinct `extern C` grammar and resource scopes.
+
+## Platform operations for transfer workers
+
+The [transfer staging script](../../workflows/tls.stream/assets/scripts/stage-transfer.sh)
+builds the platform archive for the selected target. Pin the generated
+`provider/transfer-native.json` alongside its archives. Static Linux applications use the SDK process supervisor to call the host's
+`/usr/bin/getent ahostsv4`. This keeps dynamic name-service modules in
+the host libc process. A missing helper fails the lookup.
+
+| Operation | Inputs and result |
+| --- | --- |
+| `write_stdout` | Write and flush 1 to 1,048,576 bytes to the process output. Supply the line ending when needed. Treat failure as a potentially partial write. |
+| `host_target` | Return the supported native target as UTF-8. Unsupported hosts fail. |
+| `archive_program` | Return the absolute system tar path. The caller selects arguments and verifies the archive. |
+| `physical_directory` | Create missing directories. Scalar 1 requires a new final directory under an existing parent. |
+| `physical_stat` | Return file size, -1 for a missing leaf or -2 for a directory. Reject links and special files. |
+| `copy_exclusive` | Copy a regular file into a new path within the scalar byte limit. |
+| `rename_exclusive` | Move a file or directory without replacing an existing destination. |
+| `same_tree` | Require identical names, entry types and file bytes, up to 8,192 entries per tree. |
+| `scratch_tree` | Supply an existing parent. Receive a private directory path and an invocation-owned ticket. |
+| `release_tree` | Remove the scratch directory using the ticket. The runtime also retires abandoned tickets. |
+| `executable_target` | Check the host executable header and architecture, plus execute access on Unix. Verify trusted digests separately. |
+| `unlink_regular` | Remove one regular file. |
+| `create_output` | Create an exclusive regular file at an absolute path. Returns an invocation-owned ticket. |
+| `write_output` | Supply the ticket and up to 1 MiB of bytes. Discard partial output after failure or cancellation. |
+| `finish_output` | Flush and retire the ticket. Verify the file before moving it into the cache. |
+| `resolve_ipv4` | Supply a hostname of 1–253 bytes and a timeout of 1–30,000 ms. Returns the first IPv4 address in host byte order. |
+| `wait_milliseconds` | Supply a delay from zero through 60,000 ms. Cancellation interrupts the wait. |
+| `current_executable` | Returns the canonical executable path as UTF-8 with forward slashes. |
+| `system_root` | Returns the Windows system directory root for an isolated child environment. Other systems return an empty buffer. |
+| `temporary_directory` | Creates a private directory and returns its UTF-8 path and an invocation-owned ticket. |
+| `release_directory` | Supply the ticket after reaping the children. Removes regular files and the directory. Links and subdirectories prevent cleanup. |
+
+A timed-out resolver call can continue inside the operating system. It retains
+only copied query data and occupies one of 16 lookup slots until it finishes.
+The HTTP client must still authenticate the original hostname through TLS.
+Only the caller selects which environment entries to forward to children.
+
+Use absolute UTF-8 physical paths with forward slashes for the filesystem
+operations. Separate the two paths of `copy_exclusive`, `rename_exclusive`
+and `same_tree` with a single LF. Keep staging directories private to the
+invocation. Path checks cannot prevent a concurrent writer from changing a
+directory between checks.
 
 ## Qualification
 

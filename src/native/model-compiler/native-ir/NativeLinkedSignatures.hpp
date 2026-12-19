@@ -5,6 +5,8 @@
 
 namespace pipelang::models::native_ir {
 
+void verifyMappedSignatures(const tools::fs::path& executable, const tools::fs::path& mapPath,
+                            const std::set<std::string>& operations, bool windows);
 void verifySharedRuntimeReference(const tools::fs::path& executable, std::string_view runtimeName);
 void verifyNativeLinkedSignatures(const tools::fs::path& executable, const std::set<std::string>& operations);
 

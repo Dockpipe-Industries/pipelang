@@ -18,7 +18,7 @@ effect. It can be called from a native entry or a regular effectful method.
 Cancellation may come from the caller's token or the owning invocation. Use
 `CancellationToken.None` when no additional token is needed.
 
-Linux x86-64 with glibc 2.34 or later supplies the process implementation.
+Linux x86-64 with glibc 2.34 or later, macOS and Windows provide native process execution.
 Other native targets return `Unsupported`. The generated C++ backend rejects
 the operation. Executable selection uses the supplied path directly, including
 normal OS symlink and executable-format handling. The child inherits the
@@ -67,7 +67,7 @@ The 128 wait slots for blocking calls are independent of managed child admission
 
 ## Managed children
 
-The direct native SDK on Linux x64 also provides three blocking effects for
+These direct native targets also provide three blocking effects for
 managing a child while it is live.
 
 ```pipelang
@@ -135,7 +135,12 @@ window, it gives up group signaling permanently and waits only for the direct
 child to exit. An exited child is then reaped and releases the slot even if
 signaling was refused. The reaper issues no further group signals after giving
 up the leader's PID. Descendants may outlive the managed child if the OS
-continues to refuse termination or if they leave the process group. Other
+continues to refuse termination or if they leave the process group. On Windows, the SDK assigns the suspended child to a kill-on-close job
+before resuming it. Use absolute drive paths and a command line shorter than
+32,767 UTF-16 code units. Environment names compare case-insensitively.
+Windows drains output during the grace period, then terminates the job.
+Console-free Windows children receive no POSIX termination signal.
+The Windows implementation limits a frame to 64 live children. Other
 direct native platforms report `Unsupported` for the managed operations.
 
 The independent Linux proof uses two fixture services and a small native HTTP

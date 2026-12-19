@@ -33,7 +33,7 @@ cmake --build "$runtime_build" --parallel 1 --target pipelang_native_app_runtime
 install -m 0644 "$runtime_build/libpipelang_native_app_runtime.a" "$sdk/link/libpipelang_native_app_runtime.a"
 
 inputs=(crt2.o crtbegin.o crtend.o libc++.a libmingw32.a libunwind.a libmoldname.a
-    libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a libuser32.a libkernel32.a libws2_32.a)
+    libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a libuser32.a libkernel32.a libws2_32.a libntdll.a libcrypt32.a)
 for input in "${inputs[@]}"; do
     resolved=$("$cxx" "-print-file-name=$input")
     if [[ "$resolved" != /* || ! -f "$resolved" ]]; then

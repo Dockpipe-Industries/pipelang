@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "CppSnapshot.hpp"
+#include "native_app_abi.hpp"
 #include "CppSnapshotPublication.hpp"
 #include "CppContract.hpp"
 #include "CppServiceModel.hpp"
@@ -22,10 +23,11 @@ class SnapshotEmitter {
 public:
     explicit SnapshotEmitter(const Program& program) : program_(program) {}
 
-    std::string generate(const std::string& entry, const Json& descriptor)
+    std::string generate(const std::string& entry, Json descriptor)
     {
         tools::exactObject(descriptor, {"protocol", "namespace", "method"},
-            {"methods", "evaluationSteps", "publication", "borrowedBytes"}, "C++ snapshot");
+            {"methods", "methodGroups", "evaluationSteps", "publication", "borrowedBytes"}, "C++ snapshot");
+        collectSessionMethods(descriptor);
         if (descriptor.contains("borrowedBytes")) {
             const auto& names = descriptor.at("borrowedBytes");
             require(descriptor.contains("methods") && names.is_array() && !names.empty() && names.size() <= 63,
@@ -65,6 +67,32 @@ public:
     }
 
 private:
+    // Keep one ordered method table for lookup, publication and byte loans.
+    // The primary entry consumes one position in the native ABI.
+    static void collectSessionMethods(Json& descriptor)
+    {
+        constexpr std::size_t groupLimit = 63;
+        if (descriptor.contains("methods")) {
+            const auto& methods = descriptor.at("methods");
+            require(methods.is_array() && methods.size() <= groupLimit, "invalid snapshot method count");
+        }
+        if (!descriptor.contains("methodGroups"))
+            return;
+        require(descriptor.contains("methods"), "snapshot methodGroups requires a session");
+        auto& methods = descriptor.at("methods");
+        const auto& groups = descriptor.at("methodGroups");
+        require(groups.is_array() && !groups.empty() && groups.size() < native_app_v19::maximumHostedMethods,
+                "invalid snapshot method groups");
+        for (const auto& group : groups) {
+            require(group.is_array() && !group.empty() && group.size() <= groupLimit,
+                    "invalid snapshot method group size");
+            require(methods.size() + group.size() < native_app_v19::maximumHostedMethods,
+                    "snapshot session exceeds hosted method limit");
+            for (const auto& method : group)
+                methods.push_back(method);
+        }
+    }
+
     std::string evaluationArgument_;
     std::set<std::string> byteMethods_;
 
@@ -187,7 +215,6 @@ private:
 
     void emitSession(const Declaration& owner, const std::string& primary, const Json& methods)
     {
-        require(methods.is_array() && methods.size() <= 63, "invalid snapshot method count");
         require(std::ranges::any_of(owner.methods, [](const Method& method) {
             return method.visible && method.constructor && method.parameters.empty();
         }), "snapshot session requires a public parameterless constructor");

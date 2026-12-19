@@ -1431,6 +1431,17 @@ bool NativeNumericExports::expression(const Expr& node, const OutcomeFlow& flow,
             if (!supported.contains(node->children.front()->text))
                 return false;
         }
+        // Keep the checked conversion in generated code. The header may call it
+        // from a noexcept method only when every reachable argument fits.
+        if (standaloneHeader_ && node->resolution == "unsigned_conversion" &&
+            node->type == Type{"uint32", {}} && node->children.size() == 2 &&
+            node->children.front()->text == "FromInt" && node->children.at(1)->type == Type{"int", {}}) {
+            const auto& argument = node->children.at(1);
+            const auto range = integerRange(argument, flow);
+            return range && range->minimum >= 0 && range->maximum <= std::numeric_limits<std::uint32_t>::max() &&
+                expression(argument, flow);
+        }
+
         const bool fixedConstruction = node->type.name == "FixedArray" &&
             node->resolution == "collection_construct" && node->children.size() == 2;
         if (!fixedConstruction && node->resolution != "string_byte_length_is" && node->resolution != "string_byte_at_or" &&

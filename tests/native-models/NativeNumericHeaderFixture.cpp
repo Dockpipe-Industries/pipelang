@@ -98,6 +98,20 @@ public model Class Queries {
     public pure Result<int, NumericError> Forward(Result<int, NumericError> value) => value;
     public pure int Composed(int value) => Helpers.Project(value);
     public pure uint32 Wrap(uint32 value) => uint32.WrappingAdd(value, 1u);
+    public pure uint32 ToWord(int value) {
+        if (value < 0 || value > 4294967295)
+            return 7u;
+        return uint32.FromInt(value);
+    }
+    public pure uint32 RoundTrip(uint32 value) => uint32.FromInt(int.FromUInt32(value));
+    public pure uint32 NoLowerBound(int value) => value <= 4294967295 ? uint32.FromInt(value) : 0u;
+    public pure uint32 NoUpperBound(int value) => value >= 0 ? uint32.FromInt(value) : 0u;
+    public pure uint32 PastLimit(int value) {
+        if (value < 0 || value > 4294967295)
+            return 0u;
+        return uint32.FromInt(value + 1);
+    }
+    public pure uint32 OverflowBeforeConversion(int value) => uint32.FromInt(value + 1);
     public pure Result<void, NumericError> Complete(bool enabled)
         => enabled ? Result<void, NumericError>.Success() : Result<void, NumericError>.Failure(NumericError.Invalid);
     public pure int ReadUnsafe(UnsafeDefaults value) => value.Value;
@@ -130,6 +144,8 @@ public model Class Helpers {
     generateCompiledProjectBindings(prefix, manifest, checksum, compiler, output, "src", "Queries.pipe",
         "caller_compiled", output / "active-compiled", activeInformation.at("plan_sha256").get<std::string>(), "active-host");
     const auto header = readFile(output / "default/Numeric.hpp", 4U << 20);
+    for (const auto& method : {"NoLowerBound(", "NoUpperBound(", "PastLimit(", "OverflowBeforeConversion("})
+        require(header.find(method) == std::string::npos, "standalone header admitted unproved uint32 narrowing");
     require(header.find("static constexpr std::int64_t Expand(") != std::string::npos,
         "proved integer closure lost constexpr emission");
     require(header.find("static constexpr float Third(") == std::string::npos,
@@ -204,6 +220,11 @@ using ConstantError = constant_header::numeric_header::source::Header::NumericEr
 using ConstantResult = pipelang::model::Result<std::int64_t, ConstantError>;
 static_assert(ConstantHeader::Expand(255) == 65535);
 static_assert(ConstantHeader::Wrap(UINT32_MAX) == 0u);
+static_assert(ConstantHeader::ToWord(-1) == 7u);
+static_assert(ConstantHeader::ToWord(0) == 0u);
+static_assert(ConstantHeader::ToWord(4294967295LL) == UINT32_MAX);
+static_assert(ConstantHeader::ToWord(4294967296LL) == 7u);
+static_assert(ConstantHeader::RoundTrip(UINT32_MAX) == UINT32_MAX);
 static_assert(ConstantHeader::Complete(true).is_success());
 static_assert(ConstantHeader::Complete(false).error() == ConstantError::Invalid);
 static_assert(ConstantHeader::Narrow(65535) == 255);

@@ -124,6 +124,29 @@ Private access, evaluation steps, object lifetime and lowering limits are
 shared with ordinary compilation. The native.x11 staticunits witness compares
 the results and minimum evaluation steps of both modes in debug and release.
 
+Use `--bounded-module-unit Totals` to apply source declaration and
+expression limits independently during binding. The implementation pays for its full import closure.
+The consumer pays for every other module, all compositions, and the selected
+declarations it references, including base types and types reached through
+public and protected signatures. All retained header expressions count in
+the consumer. Source bytes remain limited across the project. Both closures
+share the same runtime and lowering limits.
+
+After binding, generic record specialization checks the declaration limit
+against the combined program. Each new closed record needs a free slot
+alongside the ordinary declarations from both closures. For example, three
+implementation classes and one entry class need a limit of at least five
+to instantiate one `Box<int>`. Reusing that same type takes no extra slot.
+
+With `--bounded-module-unit Totals`, add `--module-part Doubling` to put
+the implementation of `Totals.Doubling` in a second group. Repeat the
+option for other classes in that same group. Leave at least one implemented
+class in the primary group. Each group must fit the token limit with all
+transitive imports, declarations, initializers and signatures. Individual
+source limits and the combined implementation expression budget still
+apply. The compiler binds both groups with the same nominal identities
+and checks the combined program before lowering.
+
 ## Bundled runtime experiment
 
 The experimental `--runtime` mode lowers admitted synchronous and async

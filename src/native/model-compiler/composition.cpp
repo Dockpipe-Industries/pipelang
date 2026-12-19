@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../support/profiling/CompilerProfile.hpp"
 #include "composition.hpp"
+#include "ModuleInterfaceBudget.hpp"
 #include "CheckedProgram.hpp"
 #include "JsonCodecExpansion.hpp"
 #include "ProjectModelFacets.hpp"
@@ -321,7 +322,11 @@ std::vector<std::reference_wrapper<const Field>> fieldsAndConstants(const Declar
 }
 
 class ModuleLinker {
+    ModuleInterfaceBudget* interface_ = nullptr;
+
 public:
+    explicit ModuleLinker(ModuleInterfaceBudget* budget = nullptr) : interface_(budget) {}
+
     Program run(const std::vector<ModuleSource>& sources, const std::string& entry, bool objectSyntax,
                 bool projectSyntax, bool standaloneJsonCodecs, const Program* consumer = nullptr) {
         DiagnosticOriginScope compilationOrigin(std::string{});
@@ -340,6 +345,7 @@ public:
         std::size_t sourceBytes = 0;
         std::size_t originBytes = 0;
         std::size_t declarationCount = 0;
+        std::size_t headerCount = 0;
         std::size_t tokenCount = 0;
         std::size_t expressionCount = 0;
         std::set<std::string> sourcePaths;
@@ -382,9 +388,10 @@ public:
             if (budgetExceeded(expressionCount, program.expressionCount, budget.expressions))
                 fail("aggregate module expression resource budget exceeded; configure expressions", 0, source.name);
             expressionCount += program.expressionCount;
-            if (budgetExceeded(declarationCount, program.declarations.size(), budget.declarations))
+            auto& count = interface_ && interface_->owns(source.name) ? headerCount : declarationCount;
+            if (budgetExceeded(count, program.declarations.size(), budget.declarations))
                 fail("aggregate module declaration resource budget exceeded; configure declarations", 0, source.name);
-            declarationCount += program.declarations.size();
+            count += program.declarations.size();
             if (budgetExceeded(declarationCount, program.compositions.size(), budget.declarations))
                 fail("aggregate module declaration resource budget exceeded; configure declarations", 0, source.name);
             declarationCount += program.compositions.size();
@@ -613,6 +620,9 @@ public:
                 linked.compositions.push_back(std::move(composition));
             }
         }
+        if (interface_ && budgetExceeded(declarationCount, interface_->reachableDeclarations(linked),
+                                         budget.declarations))
+            fail("aggregate module declaration resource budget exceeded; configure declarations", 0, entry);
         return linked;
     }
 
@@ -744,6 +754,13 @@ private:
 
     std::string resolve(const std::string& name, std::size_t offset, bool required,
                         bool composition = false) const {
+        const auto canonical = resolveName(name, offset, required, composition);
+        if (interface_ && !composition && !interface_->owns(current_->module))
+            interface_->reference(canonical);
+        return canonical;
+    }
+
+    std::string resolveName(const std::string& name, std::size_t offset, bool required, bool composition) const {
         const auto& identities = composition ? compositionNames_ : names_;
         const std::string kind = composition ? "composition" : "type";
         const auto local = current_->module + '.' + name;
@@ -1768,6 +1785,12 @@ Program linkModules(const std::vector<ModuleSource>& sources, const std::string&
                     bool projectSyntax, bool standaloneJsonCodecs) {
     const profiling::Span phase(profiling::Phase::Binding);
     return ModuleLinker().run(sources, entry, objectSyntax, projectSyntax, standaloneJsonCodecs);
+}
+
+Program linkModuleHeaders(const std::vector<ModuleSource>& sources, const std::string& entry,
+                          const std::string& module) {
+    ModuleInterfaceBudget budget(module);
+    return ModuleLinker(&budget).run(sources, entry, true, true, true);
 }
 
 Program linkStaticUnit(const std::vector<ModuleSource>& sources, const std::string& entry,

@@ -1079,9 +1079,14 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::byte* pay
         node->number = static_cast<std::int64_t>(outcome);
         const bool hasPayload = outcome == model::Outcome::Success && shape.fieldCount == 3;
         reserve(hasPayload ? 2 : 1);
-        field(1);
-        if (hasPayload)
-            field(2);
+        if (outcome == model::Outcome::Success) {
+            // Match fromResult without reading the inactive error storage.
+            node->children.emplace_back();
+            if (hasPayload)
+                field(2);
+        } else {
+            field(1);
+        }
         break;
     }
     case OwnedKind::ResultInterface: {

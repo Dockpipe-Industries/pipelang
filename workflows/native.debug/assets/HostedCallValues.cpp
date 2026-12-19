@@ -106,6 +106,7 @@ int main()
         const auto success = check(model.value(), scope, 0);
         const auto cancelled = check(model.value(), scope, 2);
         if (success.outcome() != Outcome::Success || success.value().integer() != 2 ||
+            success.error().kind() != HostedValue::Kind::Void ||
             failure.outcome() != Outcome::Failure || failure.error().field("code").text() != "request rejected" ||
             cancelled.outcome() != Outcome::Cancelled || cancelled.error().field("code").text() != "request retired")
             throw std::runtime_error("typed hosted result lost its outcome or value");

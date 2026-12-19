@@ -2,6 +2,7 @@
 #pragma once
 
 #include "result.hpp"
+#include "byte_graph.hpp"
 #include "cancellation.hpp"
 #include "context.hpp"
 #include "limits.hpp"
@@ -34,6 +35,7 @@ struct TaskOptions {
     std::size_t capacity = 4;
     std::size_t initializationSteps = defaultEvaluationSteps;
     std::size_t evaluationStepsPerSegment = defaultEvaluationSteps;
+    std::size_t byteGraphBytes = ByteGraphBudget::defaultMaximumBytes;
     static constexpr std::size_t maximumCapacity = 32;
     static constexpr std::size_t maximumEvaluationStepsPerSegment = pipelang::model::maximumEvaluationStepsPerSegment;
     static constexpr std::size_t maximumInitializationSteps = pipelang::model::maximumInitializationSteps;
@@ -42,6 +44,7 @@ struct TaskOptions {
 template<class T>
 struct TaskState {
     std::optional<T> result;
+    std::exception_ptr contextualFailure;
     CancellationSource cancellation;
     std::thread::id owner = std::this_thread::get_id();
 };
@@ -59,6 +62,13 @@ public:
         if (!state_->result)
             throw ExecutionFailure("task is pending");
         return *state_->result;
+    }
+    // Available alongside the ordinary failure Result after final publication.
+    std::exception_ptr contextualFailure() const {
+        requireOwner();
+        if (!state_->result)
+            throw ExecutionFailure("task is pending");
+        return state_->contextualFailure;
     }
     // Cancellation request is thread-safe; result observation is owner-only.
     void cancel() const { state_->cancellation.cancel(); }
@@ -106,6 +116,10 @@ struct Coroutine {
                 throw;
             } catch (const OperationCancelled& error) {
                 pendingResult = T::Cancelled(safeErrorMessage(error));
+            } catch (const ContextualFailure& error) {
+                terminalFailure = std::current_exception();
+                state->contextualFailure = terminalFailure;
+                pendingResult = T::Failure(safeErrorMessage(error));
             } catch (const EvaluationLimitFailure& error) {
                 terminalFailure = std::current_exception();
                 pendingResult = T::Failure(safeErrorMessage(error));
@@ -305,6 +319,7 @@ public:
     bool abandoningFrames() const noexcept;
     void requireOwner() const;
     std::size_t evaluationStepsPerSegment() const;
+    ByteGraphBudget byteGraphBudget() const;
     std::size_t pending() const;
     std::shared_ptr<TaskGroup> createGroup(std::shared_ptr<TaskGroup> parent = {});
     void closeGroup(const std::shared_ptr<TaskGroup>& group);
@@ -631,6 +646,7 @@ private:
     std::unique_ptr<ContextOwner> contextRoot_;
     std::size_t capacity_;
     const std::size_t evaluationStepsPerSegment_;
+    ByteGraphBudget byteGraphBudget_;
     std::thread worker_;
     std::vector<Entry> entries_;
     std::array<std::shared_ptr<PollState>, maximumPollingWaits> polling_{};

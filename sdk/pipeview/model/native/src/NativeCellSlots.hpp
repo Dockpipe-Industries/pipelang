@@ -4,11 +4,44 @@
 #include <pipelang/model/object.hpp>
 
 #include <algorithm>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
 
 namespace pipelang::native_app_v19 {
+
+// The application owns these cells until shutdown. Retain only
+// synchronization values here. Invocation-local handles still belong to the
+// ordinary bounded slot table and are never published to a different frame.
+template<class Cell>
+class ApplicationCells {
+public:
+    template<class Factory>
+    static Cell acquire(const void* site, Factory create)
+    {
+        auto& registry = applicationRegistry();
+        std::lock_guard guard(registry.mutex_);
+        if (const auto found = registry.entries_.find(site); found != registry.entries_.end())
+            return found->second;
+        if (!site || registry.entries_.size() >= model::ObjectDomain::maximumCells)
+            throw model::ExecutionFailure("native application synchronization storage limit exceeded");
+        return registry.entries_.emplace(site, create()).first->second;
+    }
+
+private:
+    // Hosted construction and ordinary execution supply different factory
+    // types. Both must enter the same registry for a given cell type.
+    static ApplicationCells& applicationRegistry()
+    {
+        static ApplicationCells instance;
+        return instance;
+    }
+
+    std::mutex mutex_;
+    std::map<const void*, Cell> entries_;
+};
 
 template<class Cell>
 class NativeCellSlots {

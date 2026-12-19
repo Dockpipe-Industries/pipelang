@@ -57,16 +57,26 @@ public:
         using pipelang::model::ownedElements;
         using pipelang::model::validate;
         validate(value);
-        std::size_t bytes = sizeof(FixedArray);
-        std::size_t elements = 0;
-        for (std::size_t item = 0; item < N; ++item) {
-            const auto& prospective = item == position ? value : values_[item];
-            bytes = boundedOwnedSum(bytes, ownedBytes(prospective), maximumListBytes);
-            const auto count = boundedOwnedSum(1, ownedElements(prospective), maximumListElements);
-            elements = boundedOwnedSum(elements, count, maximumListElements);
+        if constexpr (hasClosedScalarOwnership) {
+            // These exact built-in types use the runtime's fixed sizeof(T)/zero
+            // ownership functions and have no associated namespace for ADL.
+            // Enums, wrappers and user records retain the checked dynamic path.
+            constexpr auto payloadBytes = N > maximumListBytes / sizeof(T)
+                ? maximumListBytes + 1 : N * sizeof(T);
+            constexpr auto bytes = boundedOwnedSum(sizeof(FixedArray), payloadBytes, maximumListBytes);
+            requireOwnership(bytes, N);
+        } else {
+            std::size_t bytes = sizeof(FixedArray);
+            std::size_t elements = 0;
+            for (std::size_t item = 0; item < N; ++item) {
+                const auto& prospective = item == position ? value : values_[item];
+                bytes = boundedOwnedSum(bytes, ownedBytes(prospective), maximumListBytes);
+                const auto count = boundedOwnedSum(1, ownedElements(prospective), maximumListElements);
+                elements = boundedOwnedSum(elements, count, maximumListElements);
+            }
+            // Expected ownership failures leave the previous value intact.
+            requireOwnership(bytes, elements);
         }
-        // Expected ownership failures leave the previous value intact.
-        requireOwnership(bytes, elements);
         values_[position] = std::move(value);
     }
 
@@ -104,6 +114,15 @@ public:
     bool operator==(const FixedArray&) const = default;
 
 private:
+    static constexpr bool hasClosedScalarOwnership =
+        std::is_same_v<T, bool>
+        || std::is_same_v<T, std::int32_t>
+        || std::is_same_v<T, std::uint32_t>
+        || std::is_same_v<T, std::int64_t>
+        || std::is_same_v<T, std::uint64_t>
+        || std::is_same_v<T, float>
+        || std::is_same_v<T, double>;
+
     static constexpr T defaultElement(std::size_t& bytes, std::size_t& elements) {
         T value{};
         using pipelang::model::ownedBytes;

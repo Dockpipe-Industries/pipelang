@@ -116,7 +116,7 @@ HostedValue processArguments(int argc, char** argv)
 
 Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mode,
                std::int64_t* output, SourceTrace* trace, std::optional<int> bodyCancellationFd,
-               std::chrono::milliseconds cancellationDelay)
+               std::chrono::milliseconds cancellationDelay, TaskOptions taskOptions)
 {
     const auto& entry = pipelang_native_v19_entry;
     const bool takesInteger = takesIntegerArgument(entry);
@@ -193,7 +193,7 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     if (commandLine)
         arguments.front().cancellation = commandLine;
     std::uint64_t waits = 0;
-    TaskScope scope;
+    TaskScope scope(taskOptions);
     const auto project = [](void* destination, const std::uint64_t* payload, const NativeLists&) {
         if (destination)
             std::memcpy(destination, payload, sizeof(std::int64_t));
@@ -254,6 +254,33 @@ int main(int argc, char** argv)
     StartMode mode = StartMode::Normal;
     std::optional<int> bodyCancellationFd;
     std::chrono::milliseconds cancellationDelay{};
+    TaskOptions taskOptions;
+    bool explicitBudget = false;
+    std::vector<char*> forwardedArguments;
+    if (!takesArguments) {
+        bool selectedByteGraph = false;
+        forwardedArguments.reserve(static_cast<std::size_t>(argc));
+        for (int index = 0; index < argc; ++index) {
+            const std::string_view option(argv[index]);
+            constexpr std::string_view prefix = "--byte-graph-bytes=";
+            if (index < required || !option.starts_with(prefix)) {
+                forwardedArguments.push_back(argv[index]);
+                continue;
+            }
+            const auto text = option.substr(prefix.size());
+            std::size_t bytes = 0;
+            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), bytes);
+            if (selectedByteGraph || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()
+                || bytes == 0 || bytes > ByteGraphBudget::maximumReservationBytes) {
+                std::cerr << "expected between 1 and 536870912 byte graph bytes\n";
+                return 64;
+            }
+            taskOptions.byteGraphBytes = bytes;
+            selectedByteGraph = true;
+        }
+        argc = static_cast<int>(forwardedArguments.size());
+        argv = forwardedArguments.data();
+    }
     bool showSourceTrace = takesArguments && hasSourceTrace;
     if (!takesArguments && argc == required + 1) {
         const std::string_view option(argv[required]);
@@ -297,11 +324,24 @@ int main(int argc, char** argv)
             bodyCancellationFd = fd;
         }
 #endif
+        else if (option.starts_with("--evaluation-steps-per-segment=")) {
+            constexpr std::string_view prefix = "--evaluation-steps-per-segment=";
+            constexpr std::size_t maximumLauncherSteps = 33554432;
+            const auto argument = option.substr(prefix.size());
+            auto& steps = taskOptions.evaluationStepsPerSegment;
+            const auto end = argument.data() + argument.size();
+            const auto parsed = std::from_chars(argument.data(), end, steps);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || steps == 0 || steps > maximumLauncherSteps) {
+                std::cerr << "expected between 1 and 33554432 evaluation steps per segment\n";
+                return 64;
+            }
+            explicitBudget = true;
+        }
         else if (option == "--source-trace")
             showSourceTrace = true;
     }
     if (!takesArguments && argc != required && mode == StartMode::Normal && !showSourceTrace &&
-        !bodyCancellationFd && cancellationDelay.count() == 0) {
+        !bodyCancellationFd && !explicitBudget && cancellationDelay.count() == 0) {
         std::cerr << "usage: app" << (takesInteger ? " INTEGER" : "")
                   << " [--cancel|--require-suspension|--require-two-suspensions"
                      "|--cancel-after-suspension|--cancel-after-second-suspension|--cancel-body-after-suspension"
@@ -309,7 +349,7 @@ int main(int argc, char** argv)
 #ifdef __linux__
                      "|--cancel-body-after-ms=MS|--cancel-body-on-readable-fd=FD"
 #endif
-                     "|--source-trace]\n";
+                     "|--evaluation-steps-per-segment=COUNT|--byte-graph-bytes=COUNT|--source-trace]\n";
         return 64;
     }
     if (showSourceTrace && !hasSourceTrace) {
@@ -337,7 +377,7 @@ int main(int argc, char** argv)
         std::int64_t value = 0;
         const bool hasValue = entry.resultWords == resultHeaderWords + 1;
         const auto result = run(input, arguments ? &*arguments : nullptr, mode, hasValue ? &value : nullptr,
-                                trace ? &*trace : nullptr, bodyCancellationFd, cancellationDelay);
+                                trace ? &*trace : nullptr, bodyCancellationFd, cancellationDelay, taskOptions);
         if (result.is_success()) {
             if (hasValue)
                 std::cout << value << '\n';

@@ -748,6 +748,7 @@ public:
         // A synchronous child cannot outlive its parent. Borrow the original
         // lease instead of incrementing a shared_ptr for every source call.
         child.borrowedCallbacks_ = &callbackOwner();
+        child.modelCallbacks_ = modelCallbacks_;
         child.borrowedCancellation_ = &cancellationToken();
         child.calls_ = entered;
         child.maximumDegree = maximumDegree;
@@ -784,7 +785,7 @@ public:
     }
 
     void commitSegment() {
-        const auto& callbacks = callbackOwner();
+        const auto* callbacks = rootCallbacks();
         if (callbacks && callbacks->commit)
             callbacks->commit(callbacks->context);
         else
@@ -792,7 +793,7 @@ public:
     }
 
     void refreshSegment() {
-        const auto& callbacks = callbackOwner();
+        const auto* callbacks = rootCallbacks();
         if (callbacks && callbacks->refresh)
             callbacks->refresh(callbacks->context);
         else
@@ -806,10 +807,22 @@ public:
     GraphTransaction& transaction;
 
 private:
+    template<class State>
+    friend class GraphModelTransaction;
+
+    const ObjectRootCallbacks* rootCallbacks() const noexcept {
+        if (modelCallbacks_)
+            return modelCallbacks_;
+        return callbackOwner().get();
+    }
+
     const std::shared_ptr<ObjectRootCallbacks>& callbackOwner() const noexcept {
         return borrowedCallbacks_ ? *borrowedCallbacks_ : callbacks_;
     }
 
+    // Model hooks live beside the graph transaction already referenced by
+    // this execution. No execution frame may outlive that transaction.
+    const ObjectRootCallbacks* modelCallbacks_ = nullptr;
     std::shared_ptr<ObjectRootCallbacks> callbacks_;
     const std::shared_ptr<ObjectRootCallbacks>* borrowedCallbacks_ = nullptr;
     const CancellationToken* borrowedCancellation_ = nullptr;

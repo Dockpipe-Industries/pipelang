@@ -45,6 +45,12 @@ PIPELANG_MODEL_RUNTIME_INLINE TaskScope::TaskScope(TaskOptions options)
         throw ExecutionFailure("task capacity must be between 1 and 32");
     requireInitializationSteps(options.initializationSteps);
     requireEvaluationStepsPerSegment(evaluationStepsPerSegment_);
+    if (options.byteGraphBytes != ByteGraphBudget::defaultMaximumBytes) {
+        auto reservation = ByteGraphBudget::reserve(options.byteGraphBytes);
+        if (!reservation.is_success())
+            throw ExecutionFailure(reservation.error());
+        byteGraphBudget_ = reservation.value();
+    }
 }
 
 PIPELANG_MODEL_RUNTIME_INLINE TaskScope::~TaskScope() {
@@ -115,6 +121,11 @@ PIPELANG_MODEL_RUNTIME_INLINE void TaskScope::requireOwner() const {
 PIPELANG_MODEL_RUNTIME_INLINE std::size_t TaskScope::evaluationStepsPerSegment() const {
     requireOwner();
     return evaluationStepsPerSegment_;
+}
+
+PIPELANG_MODEL_RUNTIME_INLINE ByteGraphBudget TaskScope::byteGraphBudget() const {
+    requireOwner();
+    return byteGraphBudget_;
 }
 
 PIPELANG_MODEL_RUNTIME_INLINE std::size_t TaskScope::pending() const {

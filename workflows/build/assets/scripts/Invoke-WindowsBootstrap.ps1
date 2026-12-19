@@ -183,10 +183,24 @@ try {
         if ($peak -ge 838860800) {
             throw 'Bootstrap proactive memory stop'
         }
-        Assert-Native ($kernel::QueryInformationJobObject($job, 3, $members, (8 + 129 * 8), [IntPtr]::Zero)) 'Cannot inspect bootstrap members'
-        $count = $native::ReadInt32($members, 4)
-        if ($count -gt 128 -or $count -ne $native::ReadInt32($members, 0)) {
-            throw 'Bootstrap member inventory exceeds capacity'
+        # A member can exit while the kernel enumerates the job. Retry only a
+        # partial snapshot and retain the hard cap and the original deadline.
+        for ($attempt = 0; $attempt -lt 8; $attempt++) {
+            if ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                throw 'Bootstrap deadline exceeded'
+            }
+            Assert-Native ($kernel::QueryInformationJobObject($job, 3, $members, (8 + 129 * 8), [IntPtr]::Zero)) 'Cannot inspect bootstrap members'
+            $assigned = $native::ReadInt32($members, 0)
+            $count = $native::ReadInt32($members, 4)
+            if ($assigned -gt 128 -or $count -gt 128) {
+                throw 'Bootstrap member inventory exceeds capacity'
+            }
+            if ($count -eq $assigned) {
+                break
+            }
+            if ($attempt -eq 7) {
+                throw 'Bootstrap member inventory did not stabilize'
+            }
         }
         $threads = 0
         for ($index = 0; $index -lt $count; $index++) {

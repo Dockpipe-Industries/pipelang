@@ -1,0 +1,373 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module SiblingProof;
+import PipeLang.Native;
+
+public Class Entry {
+    private static ByteBuffer Command(uint32 value) {
+        var bytes = ByteBuffer.Empty();
+        for (int shift = 0; shift < 32; shift = shift + 8)
+            bytes.Add((value >> shift) & 255u);
+        return bytes;
+    }
+    private static ByteBuffer Ticket(int value) {
+        var bytes = ByteBuffer.Empty();
+        int remaining = value;
+        for (int index = 0; index < 8; index = index + 1) {
+            bytes.Add(uint32.FromInt(remaining % 256));
+            remaining = remaining / 256;
+        }
+        return bytes;
+    }
+    private static ByteBuffer Views(int wait, int signal, int fence, uint32 slot) {
+        var bytes = Ticket(wait);
+        bytes.Append(Ticket(signal));
+        bytes.Append(Ticket(fence));
+        bytes.Append(Command(slot));
+        return bytes;
+    }
+    private static int Stats(int field) {
+        var result = Native.Call("siblings_stats", NativePacket(field, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return -1;
+        return result.Value.scalar;
+    }
+    private static int Pool(int device) {
+        var result = Native.Call("siblings_pool_start", NativePacket(device, Command(0u)), 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return 0;
+        return result.Value.scalar;
+    }
+    private static int Semaphore(int device) {
+        var result = Native.Call("siblings_semaphore_start", NativePacket(device, Command(0u)), 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return 0;
+        return result.Value.scalar;
+    }
+    private static int Fence(int device) {
+        var result = Native.Call("siblings_fence_start", NativePacket(device, Command(0u)), 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return 0;
+        return result.Value.scalar;
+    }
+    private static bool Submit(int pool, int wait, int signal, int fence) {
+        var result = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, fence, 0u)), 0, CancellationToken.None);
+        return result.IsSuccess && result.Value.scalar == 0;
+    }
+    private static bool StopFence(int fence) {
+        var result = Native.CallCleanup("siblings_fence_stop", NativePacket(fence, Command(1u)), 0, CancellationToken.None);
+        return result.IsSuccess;
+    }
+    private static bool RetiredInvalidReference(Result<NativePacket,NativeError> reply) {
+        return reply.IsFailure && NativeLeaseOutcome.IsRetired(reply.Error) &&
+            NativeLeaseOutcome.PrimaryCode(reply.Error) == 4294967302 && Stats(1) == 2 && Stats(2) == 2;
+    }
+
+
+    private static bool CheckLinkedStart(int owner, int otherDevice) {
+        int source = Pool(otherDevice);
+        if (source == 0)
+            return false;
+
+        var shortPacket = Native.Call("siblings_linked_start",
+            NativePacket(owner, Command(1u)), 0, CancellationToken.None);
+        var wrongType = Native.Call("siblings_linked_start",
+            NativePacket(owner, Ticket(otherDevice)), 0, CancellationToken.None);
+        if (!shortPacket.IsFailure || !wrongType.IsFailure || Stats(7) != 0)
+            return false;
+
+        var clipped = Ticket(source);
+        clipped.Add(4u);
+        var truncated = Native.Call("siblings_linked_start",
+            NativePacket(owner, clipped), 0, CancellationToken.None);
+        if (!truncated.IsFailure || truncated.Error.code != 4294967302 || Stats(7) != 0)
+            return false;
+
+        var mismatched = Ticket(source);
+        mismatched.Append(Command(8u));
+        var wrongEnum = Native.Call("siblings_linked_start",
+            NativePacket(owner, mismatched), 0, CancellationToken.None);
+        if (!wrongEnum.IsFailure || wrongEnum.Error.code != 4294967302 || Stats(7) != 0)
+            return false;
+
+        var rejected = Native.Call("siblings_linked_start",
+            NativePacket(owner, Ticket(source)), 0, CancellationToken.None);
+        if (!rejected.IsFailure || rejected.Error.code != 4294967307 || Stats(7) != 1)
+            return false;
+
+        var payload = Ticket(source);
+        payload.Append(Command(4u));
+        var linked = Native.Call("siblings_linked_start",
+            NativePacket(owner, payload), 0, CancellationToken.None);
+        if (!linked.IsSuccess || Stats(7) != 2)
+            return false;
+
+        var earlyOwner = Native.CallCleanup("siblings_device_stop",
+            NativePacket(owner, Command(1u)), 0, CancellationToken.None);
+        var earlyPool = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!earlyOwner.IsFailure || earlyOwner.Error.code != 4294967298 ||
+            !earlyPool.IsFailure || earlyPool.Error.code != 4294967298 || Stats(8) != 0)
+            return false;
+
+        var stop = Native.CallCleanup("siblings_linked_stop",
+            NativePacket(linked.Value.scalar, Command(1u)), 0, CancellationToken.None);
+        var closePool = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!stop.IsSuccess || !closePool.IsSuccess || Stats(8) != 1)
+            return false;
+
+        var stale = Native.Call("siblings_linked_start",
+            NativePacket(owner, payload), 0, CancellationToken.None);
+        return stale.IsFailure && stale.Error.code == 4294967299 && Stats(7) == 2;
+    }
+
+    private static bool CheckPublishedSlots(int owner, int otherDevice) {
+        int source = Pool(otherDevice);
+        if (source == 0)
+            return false;
+
+        var request = Ticket(source);
+        request.Append(Command(1u));
+        var empty = Native.Call("siblings_command_start", NativePacket(owner, request), 0, CancellationToken.None);
+        if (!empty.IsFailure || empty.Error.code != 4294967302)
+            return false;
+        var prepared = Native.Call("siblings_pool_prepare",
+            NativePacket(source, Command(0u)), 0, CancellationToken.None);
+        if (!prepared.IsSuccess)
+            return false;
+
+        var outside = Ticket(source);
+        outside.Append(Command(2u));
+        var invalid = Native.Call("siblings_command_start", NativePacket(owner, outside), 0, CancellationToken.None);
+        if (!invalid.IsFailure || invalid.Error.code != 4294967302)
+            return false;
+        var linked = Native.Call("siblings_command_start", NativePacket(owner, request), 0, CancellationToken.None);
+        if (!linked.IsSuccess)
+            return false;
+        var early = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        if (!early.IsFailure || early.Error.code != 4294967298)
+            return false;
+        var stop = Native.CallCleanup("siblings_command_stop",
+            NativePacket(linked.Value.scalar, Command(1u)), 0, CancellationToken.None);
+        if (!stop.IsSuccess)
+            return false;
+        var closed = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        return closed.IsSuccess && Stats(8) == 2;
+    }
+
+    private static ByteBuffer RelatedRequest(int source, int signal, uint32 count) {
+        var bytes = Ticket(source);
+        bytes.Append(Ticket(signal));
+        bytes.Append(Command(count));
+        return bytes;
+    }
+
+    private static bool Refused(int device, ByteBuffer bytes, int code) {
+        var result = Native.Call("siblings_related_start", NativePacket(device, bytes), 0, CancellationToken.None);
+        return result.IsFailure && result.Error.code == code;
+    }
+
+    private static int CheckRelatedStart(int device, int foreignDevice) {
+        int source = Pool(device);
+        int signal = Semaphore(device);
+        int foreignSignal = Semaphore(foreignDevice);
+        if (source <= 0 || signal <= 0 || foreignSignal <= 0)
+            return 22;
+
+        var request = RelatedRequest(source, signal, 1u);
+        if (!Refused(device, request.Slice(0, 15), 4294967296))
+            return 23;
+        if (!Refused(device, RelatedRequest(source, foreignSignal, 1u), 4294967296))
+            return 24;
+        if (!Refused(foreignDevice, request, 4294967296))
+            return 25;
+        if (!Refused(device, RelatedRequest(source, source, 1u), 4294967299))
+            return 26;
+        if (!Refused(device, RelatedRequest(source, signal, 0u), 4294967302))
+            return 27;
+        if (!Refused(device, RelatedRequest(source, signal, 2u), 4294967302))
+            return 28;
+
+        var linked = Native.Call("siblings_related_start", NativePacket(device, request), 0, CancellationToken.None);
+        if (!linked.IsSuccess)
+            return 29;
+        var earlyPool = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        var earlySignal = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(signal, Command(1u)), 0, CancellationToken.None);
+        if (!earlyPool.IsFailure || earlyPool.Error.code != 4294967298 ||
+            !earlySignal.IsFailure || earlySignal.Error.code != 4294967298)
+            return 30;
+
+        int observer = Semaphore(device);
+        var packet = Ticket(source);
+        packet.Append(Command(0u));
+        var pinned = Native.Call("siblings_peer", NativePacket(signal, packet), 4, CancellationToken.None);
+        if (!pinned.IsFailure || pinned.Error.code != 4294967298 || NativeLeaseOutcome.IsRetired(pinned.Error))
+            return 43;
+        var observed = Native.Call("siblings_peer", NativePacket(observer, packet), 4, CancellationToken.None);
+        if (!observed.IsSuccess || observed.Value.bytes.Length != 4 || observed.Value.bytes.At(0) != 37u)
+            return 41;
+        var shortView = Native.Call("siblings_byte_peer",
+            NativePacket(observer, packet.Slice(0, 7)), 4, CancellationToken.None);
+        if (!shortView.IsFailure || shortView.Error.code != 4294967296 || NativeLeaseOutcome.IsRetired(shortView.Error))
+            return 44;
+        var wrongCount = packet.Slice(0, packet.Length);
+        wrongCount.Append(Command(174u));
+        var countRejected = Native.Call("siblings_byte_peer", NativePacket(observer, wrongCount), 8, CancellationToken.None);
+        if (!countRejected.IsFailure || !NativeLeaseOutcome.IsRetired(countRejected.Error) ||
+            NativeLeaseOutcome.PrimaryCode(countRejected.Error) != 4294967302)
+            return 46;
+        var staleObserver = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(observer, Command(1u)), 0, CancellationToken.None);
+        if (!staleObserver.IsFailure || staleObserver.Error.code != 4294967299)
+            return 47;
+        observer = Semaphore(device);
+        if (observer == 0)
+            return 48;
+        var truncated = packet.Slice(0, packet.Length);
+        truncated.Append(Command(175u));
+        var shortWord = Native.Call("siblings_byte_peer", NativePacket(observer, truncated), 8, CancellationToken.None);
+        if (!shortWord.IsFailure || !NativeLeaseOutcome.IsRetired(shortWord.Error) ||
+            NativeLeaseOutcome.PrimaryCode(shortWord.Error) != 4294967302)
+            return 50;
+        observer = Semaphore(device);
+        if (observer == 0)
+            return 51;
+        packet.Append(Command(173u));
+        var viewed = Native.Call("siblings_byte_peer", NativePacket(observer, packet), 16, CancellationToken.None);
+        if (!viewed.IsSuccess || viewed.Value.bytes.Length != 16 || viewed.Value.bytes.At(0) != 37u ||
+            viewed.Value.bytes.At(4) != 0u || viewed.Value.bytes.At(5) != 0u ||
+            viewed.Value.bytes.At(6) != 0u || viewed.Value.bytes.At(7) != 63u)
+            return 45;
+        for (int index = 0; index < 8; index = index + 1) {
+            if (viewed.Value.bytes.At(8 + index) != packet.At(8 + index))
+                return 49;
+        }
+        var observerClose = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(observer, Command(1u)), 0, CancellationToken.None);
+        if (!observerClose.IsSuccess)
+            return 42;
+
+        var released = Native.CallCleanup("siblings_related_stop",
+            NativePacket(linked.Value.scalar, Command(1u)), 0, CancellationToken.None);
+        if (!released.IsSuccess || Stats(8) != 3)
+            return 31;
+        var closed = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(signal, Command(1u)), 0, CancellationToken.None);
+        if (!closed.IsSuccess || !Refused(device, request, 4294967299))
+            return 32;
+        var poolClose = Native.CallCleanup("siblings_pool_prepare",
+            NativePacket(source, Command(1u)), 0, CancellationToken.None);
+        var otherClose = Native.CallCleanup("siblings_semaphore_stop",
+            NativePacket(foreignSignal, Command(1u)), 0, CancellationToken.None);
+        if (!poolClose.IsSuccess || !otherClose.IsSuccess)
+            return 40;
+        return 0;
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        var first = Native.Call("siblings_device_start", NativePacket(0, empty), 0, CancellationToken.None);
+        var second = Native.Call("siblings_device_start", NativePacket(1, empty), 0, CancellationToken.None);
+        if (!first.IsSuccess || !second.IsSuccess)
+            return 1;
+        int device = first.Value.scalar;
+        int foreignDevice = second.Value.scalar;
+        int pool = Pool(device);
+        int wait = Semaphore(device);
+        int signal = Semaphore(device);
+        int fence = Fence(device);
+        int foreignFence = Fence(foreignDevice);
+        if (pool == 0 || wait == 0 || signal == 0 || fence == 0 || foreignFence == 0)
+            return 2;
+        var prepared = Native.Call("siblings_pool_prepare", NativePacket(pool, Command(0u)), 0, CancellationToken.None);
+        if (!prepared.IsSuccess)
+            return 3;
+        var direct = Native.Call("siblings_single_fence", NativePacket(fence, Command(0u)), 0, CancellationToken.None);
+        if (!direct.IsSuccess || Stats(1) != 1 || Stats(2) != 1)
+            return 4;
+        var foreign = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, foreignFence, 0u)), 0, CancellationToken.None);
+        var alias = Native.Call("siblings_submit", NativePacket(pool, Views(wait, wait, fence, 0u)), 0, CancellationToken.None);
+        var wrong = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, signal, 0u)), 0, CancellationToken.None);
+        if (!foreign.IsFailure || foreign.Error.code != 4294967296 ||
+            !alias.IsFailure || alias.Error.code != 4294967298 ||
+            !wrong.IsFailure || wrong.Error.code != 4294967299 || Stats(0) != 0 || Stats(3) != 0)
+            return 5;
+        var shortInput = Views(wait, signal, fence, 0u).Slice(0, 20);
+        var truncated = Native.Call("siblings_submit", NativePacket(pool, shortInput), 0, CancellationToken.None);
+        if (!truncated.IsFailure || NativeLeaseOutcome.IsRetired(truncated.Error))
+            return 6;
+        if (!Submit(pool, wait, signal, fence) || Stats(6) != 0)
+            return 95;
+        var next = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, fence, 1u)), 0, CancellationToken.None);
+        if (!next.IsSuccess || Stats(0) != 2 || Stats(4) != 2 || Stats(6) != 1)
+            return 7;
+        if (!StopFence(fence))
+            return 8;
+        var stale = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, fence, 0u)), 0, CancellationToken.None);
+        if (!stale.IsFailure || stale.Error.code != 4294967299 || Stats(0) != 2)
+            return 9;
+        int replacement = Fence(device);
+        if (replacement <= 0 || replacement == fence || !Submit(pool, wait, signal, replacement))
+            return 10;
+        var badCount = Native.Call("siblings_submit", NativePacket(pool, Views(wait, signal, replacement, 2u)), 0, CancellationToken.None);
+        if (!badCount.IsFailure || !NativeLeaseOutcome.IsRetired(badCount.Error) || Stats(0) != 3 || Stats(4) < 4)
+            return 11;
+        var peerAlive = Native.Call("siblings_single_fence", NativePacket(replacement, Command(0u)), 0, CancellationToken.None);
+        if (!peerAlive.IsSuccess || Stats(1) != 2 || Stats(2) != 2)
+            return 12;
+        var invalidReference = Native.Call("siblings_single_fence",
+            NativePacket(replacement, Command(2u)), 0, CancellationToken.None);
+        if (!RetiredInvalidReference(invalidReference) || StopFence(replacement))
+            return 15;
+        int byteFence = Fence(device);
+        var unaligned = ByteBuffer.Empty();
+        unaligned.Add(0u);
+        unaligned.Append(Command(0xffffffffu));
+        unaligned.Append(Command(1u));
+        var checked = Native.Call("siblings_byte_fence",
+            NativePacket(byteFence, unaligned), 0, CancellationToken.None);
+        if (!checked.IsSuccess || checked.Value.scalar != 0)
+            return 19;
+
+
+        var bytes = Native.Call("siblings_byte_fence",
+            NativePacket(byteFence, Command(0u)), 0, CancellationToken.None);
+        if (!RetiredInvalidReference(bytes) || StopFence(byteFence))
+            return 16;
+
+        int negativeFence = Fence(device);
+        var negative = Native.Call("siblings_byte_fence",
+            NativePacket(negativeFence, unaligned.Slice(0, 1)), 0, CancellationToken.None);
+        if (!RetiredInvalidReference(negative) || StopFence(negativeFence))
+            return 20;
+
+        int sampleFence = Fence(device);
+        var sample = Native.Call("siblings_sample_fence",
+            NativePacket(sampleFence, ByteBuffer.Empty()), 4, CancellationToken.None);
+        if (!RetiredInvalidReference(sample) || StopFence(sampleFence))
+            return 17;
+
+
+        var waitClose = Native.CallCleanup("siblings_semaphore_stop", NativePacket(wait, Command(1u)), 0, CancellationToken.None);
+        var signalClose = Native.CallCleanup("siblings_semaphore_stop", NativePacket(signal, Command(1u)), 0, CancellationToken.None);
+        if (!waitClose.IsSuccess || !signalClose.IsSuccess || !StopFence(foreignFence))
+            return 13;
+        if (!CheckLinkedStart(device, foreignDevice))
+            return 18;
+        if (!CheckPublishedSlots(device, foreignDevice))
+            return 21;
+        int related = CheckRelatedStart(device, foreignDevice);
+        if (related != 0)
+            return related;
+
+        var closeFirst = Native.CallCleanup("siblings_device_stop", NativePacket(device, Command(1u)), 0, CancellationToken.None);
+        var closeSecond = Native.CallCleanup("siblings_device_stop", NativePacket(foreignDevice, Command(1u)), 0, CancellationToken.None);
+        if (!closeFirst.IsSuccess || !closeSecond.IsSuccess || Stats(5) != 2)
+            return 14;
+        return 0;
+    }
+}

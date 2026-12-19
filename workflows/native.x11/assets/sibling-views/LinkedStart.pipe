@@ -1,0 +1,50 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    enum Channel;
+    enum AlternateChannel;
+    constant AlternateChannel AlternateRight;
+    constant Channel ChannelLeft;
+    constant Channel ChannelRight;
+    opaque Device;
+    opaque Pool;
+    opaque Fence;
+    opaque Allocator;
+    layout AllocationInfo(16, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroyLinkedFence cint CreateLinkedFence(Ptr<Device> device, ConstRef<AllocationInfo> info,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyLinkedFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class LinkedStart {
+    public static cint Run(LeaseStart<CreateLinkedFence> lease, LeaseView<OpenDevice> device,
+        LeaseView<CreatePool> source, ByteView payload) {
+        if (readEnum(source, ChannelLeft) != ChannelRight)
+            return 1;
+        AllocationInfo info = zeroed();
+        if (payload.Length == toCUInt(0))
+            info.count = toCUInt(0);
+        else
+            info.count = payload.ReadCUInt(0);
+        if (info.count == toCUInt(8) && readEnum(source, AlternateRight) == AlternateRight)
+            return 1;
+        OwnedOut<Ptr<Fence>> fence = null;
+        cint status = 0;
+        using lease (lease, status = CreateLinkedFence(device.Owner,
+            addressWithHandle(info, info.pool, source.Child), null, fence)) {
+        } finally {
+            DestroyLinkedFence(device.Owner, fence, null);
+        }
+        return status;
+    }
+}

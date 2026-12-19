@@ -1,0 +1,44 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Semaphore;
+    opaque Device;
+    opaque Pool;
+    opaque Fence;
+    opaque Allocator;
+    layout RelatedInfo(24, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+        ConstRef<Ptr<Semaphore>> waits = 16;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroySemaphore cint CreateSemaphore(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Semaphore>> semaphore) succeeds == 0;
+    release void DestroySemaphore(Ptr<Device> device, Ptr<Semaphore> semaphore, ConstRef<Allocator>? allocator);
+    acquire DestroyLinkedFence cint CreateRelatedFence(Ptr<Device> device, ConstRef<RelatedInfo> info,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyLinkedFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class RelatedStart {
+    public static cint Run(LeaseStart<CreateRelatedFence> lease, LeaseView<OpenDevice> device,
+        LeaseView<CreatePool> source, LeaseView<CreateSemaphore> signal, ByteView payload) {
+        RelatedInfo info = zeroed();
+        info.count = payload.ReadCUInt(0);
+        OwnedOut<Ptr<Fence>> fence = null;
+        cint status = 0;
+        using lease (lease, status = CreateRelatedFence(device.Owner,
+            addressWithRecord(info, info.pool, source.Child,
+                info.waits, handleRef(signal.Child, info.count)), null, fence)) {
+        } finally {
+            DestroyLinkedFence(device.Owner, fence, null);
+        }
+        return status;
+    }
+}

@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CallbackProjectionProof;
+
+public Record Envelope {
+    public CancellationCallback? callback;
+    public CapturedException? primary;
+    public List<CapturedException> faults;
+}

@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    cint SiblingStats(cint field);
+}
+public Class Stats {
+    public static cint Run(cint field) {
+        cint value = SiblingStats(field);
+        return value;
+    }
+}

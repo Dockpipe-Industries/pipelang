@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module AggregateReferenceRefusal;
+
+public Class WidgetOwner {
+    private WidgetPort port;
+
+    public WidgetOwner(WidgetPort port) {
+        this.port = port;
+    }
+
+    public Result<Widget,string> Fetch(CancellationToken token) {
+        return port.Fetch(token);
+    }
+}

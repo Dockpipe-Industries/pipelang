@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module AggregateProjectionProof;
+
+public Interface Port {
+    Result<void,Fault> Ping(CancellationToken token);
+    Result<List<CapturedException>,Fault> Faults(CancellationToken token);
+    Result<CancellationCallback?,Fault> Callback(CancellationToken token);
+    Result<void,Fault> Accept(CancellationCallback? callback,
+        CancellationToken token);
+}

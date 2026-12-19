@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../../support/profiling/CompilerProfile.hpp"
+#include "HostedDebugCalls.hpp"
 #include "IntegerInitializerRuns.hpp"
 #include "ScalarFunction.hpp"
 #include "../compiler.hpp"
@@ -224,9 +225,9 @@ std::string ownedShapeName(NativeType type)
 // IDs up to 30 are reserved for module flags and built-in debug types.
 constexpr std::size_t compilationUnit = 31;
 
-// One local tail jump shares the external relocation across all plain
-// evaluation steps in hosted ELF debug code. The caller still charges
-// every step at its original source location and checks its own status.
+// Share external relocations with local tail jumps in hosted ELF debug
+// code. The caller still charges every step at its original source location,
+// supplies its live byte roots and checks its own status.
 bool shareStepRelocation(const Target& target, bool debug, bool hosted)
 {
     return debug && hosted && target.name == "linux-x64";
@@ -287,14 +288,16 @@ public:
                   std::size_t metadataStart, std::span<const ValueLayout> layouts,
                   std::span<const std::size_t> layoutMetadata, bool tracksSourceCallDepth, bool sourceTrace,
                   bool retainsObjectGraphs, bool allowsMultipleTasks, bool activeHostFloating, bool retainsScopedBytes,
-                  bool standalone, IntegerInitializerRuns& integerInitializers)
+                  bool standalone, bool sharedPoll, IntegerInitializerRuns& integerInitializers,
+                  HostedDebugCalls& debugCalls)
         : function_(function), target_(target), debug_(debug),
-          localStep_(shareStepRelocation(target, debug, !standalone)), metadataStart_(metadataStart),
+          localStep_(shareStepRelocation(target, debug, !standalone)), sharedPoll_(sharedPoll),
+          metadataStart_(metadataStart),
           layouts_(layouts), layoutMetadata_(layoutMetadata), tracksSourceCallDepth_(tracksSourceCallDepth),
           retainsObjectGraphs_(retainsObjectGraphs), allowsMultipleTasks_(allowsMultipleTasks),
           activeHostFloating_(activeHostFloating), retainsScopedBytes_(retainsScopedBytes),
           collectsSynchronousBytes_((standalone || retainsObjectGraphs) && function.usesRuntime() && !function.construction()),
-          integerInitializers_(integerInitializers)
+          integerInitializers_(integerInitializers), debugCalls_(debugCalls)
     {
         if (sourceTrace && function_.usesRuntime()) {
             traceFunction_ = hostString("trace.function", function_.name, 0);
@@ -364,22 +367,26 @@ public:
             for (std::size_t index = 0; index < sourceGuards_.size(); ++index) {
                 const auto& guard = sourceGuards_[index];
                 output_ << "source_guard_" << index << ":\n"
-                        << "  call void @pipelang_native_v19_" << guard.diagnostic << "(ptr %runtime)";
+                        << "  call void @";
+                debugCalls_.writeTarget(output_, guard.diagnostic, "ptr %runtime", false);
+                output_ << "(ptr %runtime)";
                 location(guard.offset);
                 output_ << '\n';
                 emitSourceNote("failure", guard.offset);
                 output_ << "  br label %runtime_failure\n";
             }
-            output_ << "invalid_result_value:\n  call void @pipelang_native_v19_invalid_result_value(ptr %runtime)\n"
-                       "  br label %runtime_failure\n"
-                       "invalid_optional_value:\n  call void @pipelang_native_v19_invalid_optional_value(ptr %runtime)\n"
-                       "  br label %runtime_failure\n"
-                       "invalid_fixed_array_index:\n  call void @pipelang_native_v19_invalid_fixed_array_index(ptr %runtime)\n"
-                       "  br label %runtime_failure\n"
-                       "uninitialized_receiver:\n  call void @pipelang_native_v19_uninitialized_receiver(ptr %runtime)\n"
-                       "  br label %runtime_failure\n"
-                       "uninitialized_context_owner:\n  call void @pipelang_native_v19_uninitialized_context_owner(ptr %runtime)\n"
-                       "  br label %runtime_failure\nruntime_failure:\n";
+            for (const auto* diagnostic : {"invalid_result_value", "invalid_optional_value",
+                                           "invalid_fixed_array_index", "uninitialized_receiver",
+                                           "uninitialized_context_owner"}) {
+                // A dead guard block would still register a private tail
+                // jump and make its external diagnostic an import.
+                if (localStep_ && !directGuards_.contains(diagnostic))
+                    continue;
+                output_ << diagnostic << ":\n  call void @";
+                debugCalls_.writeTarget(output_, diagnostic, "ptr %runtime", false);
+                output_ << "(ptr %runtime)\n  br label %runtime_failure\n";
+            }
+            output_ << "runtime_failure:\n";
             if (!function_.continuation()) {
                 emitContextualFailure();
             } else {
@@ -581,8 +588,9 @@ private:
         if (!function_.continuation()) {
             emitStackSlots();
             if (collectsSynchronousBytes_) {
+                const auto enter = localStep_ ? ".pipe.enter.bytes" : "pipelang_native_v19_enter_byte_frame";
                 output_ << "  %byteFrame = alloca {ptr, ptr, i64, i64}, align 8\n"
-                        << "  call void @pipelang_native_v19_enter_byte_frame(ptr %runtime, ptr %byteFrame, ptr "
+                        << "  call void @" << enter << "(ptr %runtime, ptr %byteFrame, ptr "
                         << (function_.receiverStorageWords ? "%stackReceivers" : "null") << ", i64 "
                         << function_.receiverStorageWords << ")\n";
             }
@@ -658,8 +666,48 @@ private:
 
     void leaveByteFrame()
     {
-        if (collectsSynchronousBytes_ && !function_.continuation())
-            output_ << "  call void @pipelang_native_v19_leave_byte_frame(ptr %runtime, ptr %byteFrame)\n";
+        if (!collectsSynchronousBytes_ || function_.continuation())
+            return;
+        const auto leave = localStep_ ? ".pipe.leave.bytes" : "pipelang_native_v19_leave_byte_frame";
+        output_ << "  call void @" << leave << "(ptr %runtime, ptr %byteFrame)\n";
+    }
+
+    void clearRootStorage(std::string_view storage, std::size_t words)
+    {
+        // Debug lowering otherwise emits an immediate store for each word.
+        // Keep tiny spans inline and share a bounded loop for larger frames.
+        if (localStep_ && words >= 4) {
+            output_ << "  call void @.pipe.clear.words(ptr " << storage << ", i64 " << words << ")\n";
+            return;
+        }
+        output_ << "  store [" << words << " x i64] zeroinitializer, ptr " << storage << ", align 8\n";
+    }
+
+    const std::vector<std::size_t>& slotWords()
+    {
+        if (slotWords_.empty()) {
+            slotWords_.reserve(function_.slots.size());
+            std::size_t word = 0;
+            for (const auto& slot : function_.slots) {
+                slotWords_.push_back(word);
+                word += valueWords(slot.type, layouts_);
+            }
+        }
+        return slotWords_;
+    }
+
+    // At -O0 an entry-block address can stay live across every checked
+    // call. Keep the declaration's location but let SelectionDAG fold each
+    // access into a stack displacement in its own basic block.
+    std::string slotAddress(std::size_t slot)
+    {
+        if (!localStep_ || !collectsSynchronousBytes_ || function_.mode != FunctionMode::Contextual)
+            return "%slot" + std::to_string(slot);
+
+        const auto address = "%slotAddress" + std::to_string(slotAddresses_++);
+        output_ << "  " << address << " = getelementptr i64, ptr %byteSlots, i64 "
+                << slotWords().at(slot) << '\n';
+        return address;
     }
 
     void emitPackedByteSlots()
@@ -667,13 +715,11 @@ private:
         if (function_.slots.empty())
             return;
         const auto words = slotStorageWords(function_, layouts_);
-        output_ << "  %byteSlots = alloca [" << words << " x i64], align 8\n"
-                << "  store [" << words << " x i64] zeroinitializer, ptr %byteSlots, align 8\n";
-        std::size_t word = 0;
-        for (std::size_t slot = 0; slot < function_.slots.size(); ++slot) {
-            output_ << "  %slot" << slot << " = getelementptr i64, ptr %byteSlots, i64 " << word << '\n';
-            word += valueWords(function_.slots[slot].type, layouts_);
-        }
+        output_ << "  %byteSlots = alloca [" << words << " x i64], align 8\n";
+        clearRootStorage("%byteSlots", words);
+        const auto& offsets = slotWords();
+        for (std::size_t slot = 0; slot < offsets.size(); ++slot)
+            output_ << "  %slot" << slot << " = getelementptr i64, ptr %byteSlots, i64 " << offsets[slot] << '\n';
     }
 
     void emitStackSlots()
@@ -681,8 +727,7 @@ private:
         if (function_.receiverStorageWords != 0) {
             output_ << "  %stackReceivers = alloca [" << function_.receiverStorageWords << " x i64], align 8\n";
             if (collectsSynchronousBytes_)
-                output_ << "  store [" << function_.receiverStorageWords
-                        << " x i64] zeroinitializer, ptr %stackReceivers, align 8\n";
+                clearRootStorage("%stackReceivers", function_.receiverStorageWords);
         }
         if (collectsSynchronousBytes_) {
             emitPackedByteSlots();
@@ -796,7 +841,7 @@ private:
 
         if (const auto* loaded = returnedSlot(block)) {
             emitInstructions(std::span<const Instruction>(block.instructions).first(block.instructions.size() - 1));
-            copyAggregate("%resultOutput", "%slot" + std::to_string(loaded->slot),
+            copyAggregate("%resultOutput", slotAddress(loaded->slot),
                           function_.result, block.instructions.back().offset);
             emitExit(Return{}, block.exitOffset);
             return;
@@ -907,13 +952,13 @@ private:
                 function_.slots.at(load->slot).type != store->value.type)
                 return false;
             emitInstruction(*load, producer.offset);
-            source = "%slot" + std::to_string(load->slot);
+            source = slotAddress(load->slot);
         } else {
             return false;
         }
         if (store->declaration)
             declare(store->slot, consumer.offset);
-        const auto destination = "%slot" + std::to_string(store->slot);
+        const auto destination = slotAddress(store->slot);
         if (collectsSynchronousBytes_ && hasPackedByteRoots(store->value.type))
             emitByteRootInvalidation(destination, valueWords(store->value.type, layouts_), consumer.offset);
         copyAggregate(destination, source, store->value.type, consumer.offset);
@@ -940,16 +985,7 @@ private:
         if (words > maximumWord)
             return 0;
 
-        if (slotWords_.empty()) {
-            slotWords_.reserve(function_.slots.size());
-            std::size_t word = 0;
-            for (const auto& slot : function_.slots) {
-                slotWords_.push_back(word);
-                word += valueWords(slot.type, layouts_);
-            }
-        }
-
-        const auto table = integerInitializers_.emitTable(textGlobals_, initializers, slotWords_);
+        const auto table = integerInitializers_.emitTable(textGlobals_, initializers, slotWords());
         const auto sequence = runtimeCalls_++;
         const auto continuation = function_.continuation();
         output_ << "  %status" << sequence << " = call i32 @.pipe.run.integer.initializers(ptr %runtime, ptr "
@@ -1313,8 +1349,11 @@ private:
     {
         if (traceFunction_.empty() &&
             (function_.usesRuntime() || (currentFaultTarget_ == 0 &&
-             diagnostic != "invalid_optional_value" && diagnostic != "invalid_fixed_array_index")))
+             diagnostic != "invalid_optional_value" && diagnostic != "invalid_fixed_array_index"))) {
+            if (localStep_ && function_.usesRuntime())
+                directGuards_.insert(diagnostic);
             return std::string(diagnostic);
+        }
         const auto index = sourceGuards_.size();
         sourceGuards_.push_back({diagnostic, offset, currentFaultTarget_});
         return "source_guard_" + std::to_string(index);
@@ -1376,24 +1415,26 @@ private:
         if (step.count == 0 && !collectsSynchronousBytes_)
             return;
         const auto sequence = runtimeCalls_++;
-        if (localStep_ && function_.usesRuntime() && step.count == 1 &&
+        if (sharedPoll_ && function_.usesRuntime() && step.count == 1 &&
             !(collectsSynchronousBytes_ && step.atStatementBoundary)) {
             output_ << "  %status" << sequence << " = call i32 @.pipe.step(ptr %runtime)";
             checkConstructionOperation(sequence, offset);
             return;
         }
-        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_";
-        if (!function_.usesRuntime())
-            output_ << "charge_hosted_initialization(ptr %arena, i64 " << step.count << ')';
-        else if (collectsSynchronousBytes_ && step.atStatementBoundary) {
+        output_ << "  %status" << sequence << " = call i32 @";
+        if (!function_.usesRuntime()) {
+            debugCalls_.writeTarget(output_, "charge_hosted_initialization", "ptr %arena, i64 %count");
+            output_ << "(ptr %arena, i64 " << step.count << ')';
+        } else if (collectsSynchronousBytes_ && step.atStatementBoundary) {
             const auto slotWords = !function_.continuation() || debug_ ? slotStorageWords(function_, layouts_) : 0;
-            output_ << "step_with_byte_roots(ptr %runtime, ptr " << (slotWords ? "%byteSlots" : "null")
+            const auto charge = localStep_ ? ".pipe.step.bytes" : "pipelang_native_v19_step_with_byte_roots";
+            output_ << charge << "(ptr %runtime, ptr " << (slotWords ? "%byteSlots" : "null")
                     << ", i64 " << slotWords << ", i64 " << step.count << ')';
+        } else if (step.count == 1) {
+            output_ << "pipelang_native_v19_step(ptr %runtime)";
+        } else {
+            output_ << "pipelang_native_v19_charge(ptr %runtime, i64 " << step.count << ')';
         }
-        else if (step.count == 1)
-            output_ << "step(ptr %runtime)";
-        else
-            output_ << "charge(ptr %runtime, i64 " << step.count << ')';
         checkConstructionOperation(sequence, offset);
     }
 
@@ -1549,9 +1590,11 @@ private:
 
     void emitRuntimeInteger(const CheckedInteger& operation, std::size_t sequence, std::size_t offset)
     {
-        const auto* function = function_.usesRuntime() ? "integer(ptr %runtime" : "hosted_integer(ptr %arena";
-        output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_" << function << ", i32 "
-                << static_cast<int>(nativeIntegerOperation(operation.operation)) << ", i64 " << operandName(operation.left)
+        output_ << "  %status" << sequence << " = call i32 @";
+        const auto* name = function_.usesRuntime() ? "integer" : "hosted_integer";
+        debugCalls_.writeTarget(output_, name, "ptr %context, i32 %operation, i64 %left, i64 %right, ptr %result");
+        output_ << (function_.usesRuntime() ? "(ptr %runtime" : "(ptr %arena")
+                << ", i32 " << static_cast<int>(nativeIntegerOperation(operation.operation)) << ", i64 " << operandName(operation.left)
                 << ", i64 " << operandName(operation.right) << ", ptr %runtimeInteger)";
         checkConstructionOperation(sequence, offset);
     }
@@ -2187,8 +2230,9 @@ private:
 
     void emitOperation(const Load& load, std::size_t offset)
     {
+        const auto address = slotAddress(load.slot);
         if (function_.slots.at(load.slot).type == ScalarType::Boolean) {
-            output_ << "  %byte" << load.result.index << " = load i8, ptr %slot" << load.slot;
+            output_ << "  %byte" << load.result.index << " = load i8, ptr " << address;
             location(offset);
             output_ << '\n';
             output_ << "  " << registerName(load.result) << " = trunc i8 %byte" << load.result.index << " to i1";
@@ -2196,7 +2240,7 @@ private:
         }
 
         output_ << "  " << registerName(load.result) << " = load "
-                << llvmType(function_.slots.at(load.slot).type) << ", ptr %slot" << load.slot;
+                << llvmType(function_.slots.at(load.slot).type) << ", ptr " << address;
     }
 
     void emitOperation(const Store& store, std::size_t offset)
@@ -2204,19 +2248,20 @@ private:
         if (store.declaration)
             declare(store.slot, offset);
 
+        const auto address = slotAddress(store.slot);
         if (store.value.type == ScalarType::Boolean) {
             const auto temporary = booleanStores_++;
             output_ << "  %boolean" << temporary << " = zext i1 " << operandName(store.value) << " to i8";
             location(offset);
             output_ << '\n';
-            output_ << "  store i8 %boolean" << temporary << ", ptr %slot" << store.slot;
+            output_ << "  store i8 %boolean" << temporary << ", ptr " << address;
             return;
         }
 
         if (collectsSynchronousBytes_ && hasPackedByteRoots(store.value.type))
-            emitByteRootInvalidation("%slot" + std::to_string(store.slot), valueWords(store.value.type, layouts_), offset);
+            emitByteRootInvalidation(address, valueWords(store.value.type, layouts_), offset);
         output_ << "  store " << llvmType(store.value.type) << ' ' << operandName(store.value)
-                << ", ptr %slot" << store.slot;
+                << ", ptr " << address;
     }
 
     bool hasPackedByteRoots(NativeType type) const
@@ -2231,7 +2276,8 @@ private:
 
     void emitByteRootInvalidation(std::string_view address, std::size_t words, std::size_t offset)
     {
-        output_ << "  call void @pipelang_native_v19_invalidate_byte_roots(ptr %runtime, ptr " << address
+        const auto invalidate = localStep_ ? ".pipe.invalidate.bytes" : "pipelang_native_v19_invalidate_byte_roots";
+        output_ << "  call void @" << invalidate << "(ptr %runtime, ptr " << address
                 << ", i64 " << words << ')';
         location(offset);
         output_ << '\n';
@@ -2740,8 +2786,9 @@ private:
         }
         if (journal) {
             const auto status = runtimeCalls_++;
-            output_ << "  %status" << status << " = call i32 @pipelang_native_v19_track_receiver(ptr %runtime, ptr "
-                    << operandName(write.receiver) << ')';
+            output_ << "  %status" << status << " = call i32 @";
+            debugCalls_.writeTarget(output_, "track_receiver", "ptr %context, ptr %receiver");
+            output_ << "(ptr %runtime, ptr " << operandName(write.receiver) << ')';
             checkRuntimeStatus(status, offset);
         }
         const auto address = fieldAddress(write.receiver, write.field, offset);
@@ -2749,8 +2796,9 @@ private:
             emitByteRootInvalidation(address, valueWords(write.value.type, layouts_), offset);
         if (function_.mode == FunctionMode::Construction) {
             const auto status = runtimeCalls_++;
-            output_ << "  %status" << status << " = call i32 @pipelang_native_v19_hosted_track_receiver(ptr %arena, ptr "
-                    << operandName(write.receiver) << ')';
+            output_ << "  %status" << status << " = call i32 @";
+            debugCalls_.writeTarget(output_, "hosted_track_receiver", "ptr %context, ptr %receiver");
+            output_ << "(ptr %arena, ptr " << operandName(write.receiver) << ')';
             checkConstructionOperation(status, offset);
         }
         if (usesAggregateLayout(write.value.type) || write.value.type == ScalarType::Text ||
@@ -3540,6 +3588,7 @@ private:
     const Target& target_;
     bool debug_;
     bool localStep_;
+    bool sharedPoll_;
     bool inlineIntegers_ = false;
     std::size_t metadataStart_;
     std::span<const ValueLayout> layouts_;
@@ -3551,6 +3600,7 @@ private:
     bool retainsScopedBytes_;
     bool collectsSynchronousBytes_;
     IntegerInitializerRuns& integerInitializers_;
+    HostedDebugCalls& debugCalls_;
     std::vector<std::size_t> slotWords_;
     bool hasFaultTargets_ = false;
     bool hasHostedResultGuard_ = false;
@@ -3562,10 +3612,12 @@ private:
         std::size_t handler;
     };
     std::vector<SourceGuard> sourceGuards_;
+    std::set<std::string_view> directGuards_;
     std::string traceFunction_;
     std::string traceFile_;
     std::vector<std::size_t> newlines_;
     std::map<std::size_t, std::size_t> locations_;
+    std::size_t slotAddresses_ = 0;
     std::size_t booleanStores_ = 0;
     std::size_t runtimeCalls_ = 0;
     std::size_t runtimeBooleans_ = 0;
@@ -3933,12 +3985,26 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
+    // Each direct poll normally costs one 24-byte ELF64 relocation. Use
+    // a private tail call above 24 KiB of repeated poll references. Small
+    // release receivers keep direct calls on their hot paths.
+    constexpr std::size_t directPollLimit = 1024;
+    const bool shareDebugCalls = shareStepRelocation(target, debug, program.hosted.has_value());
+    const bool countPolls = !debug && program.hosted && target.name == "linux-x64";
+    std::size_t directPolls = 0;
+
     // Each declaration gets an address-significant, module-private token.
     // Never use a source-controlled string or an instance handle as the key.
     std::set<std::size_t> sharedSites;
     for (const auto& function : functions) {
         for (const auto& block : function.blocks) {
             for (const auto& instruction : block.instructions) {
+                if (countPolls && directPolls <= directPollLimit && function.usesRuntime()) {
+                    const auto* step = std::get_if<BudgetStep>(&instruction.operation);
+                    if (step && step->count == 1 &&
+                        (!step->atStatementBoundary || !program.hosted->retainsObjectGraphs || function.construction()))
+                        ++directPolls;
+                }
                 const auto* synchronization = std::get_if<SynchronizationOperation>(&instruction.operation);
                 if (!synchronization)
                     continue;
@@ -3954,6 +4020,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
             }
         }
     }
+    const bool sharedPoll = shareDebugCalls || directPolls > directPollLimit;
     if (!sharedSites.empty())
         output << "declare i32 @pipelang_native_v19_shared_lock(ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_shared_dictionary(ptr, ptr, ptr, ptr, ptr)\n"
@@ -4301,11 +4368,44 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_read_receiver_atomic(ptr, ptr, i64, i32, ptr)\n"
                << "declare i32 @pipelang_native_v19_release_semaphore(ptr, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_release_semaphore(ptr, i64, i64, ptr)\n";
-        if (shareStepRelocation(target, debug, program.hosted.has_value())) {
+        if (sharedPoll) {
             output << "define private i32 @.pipe.step(ptr %runtime) {\n"
                       "  %status = musttail call i32 @pipelang_native_v19_step(ptr %runtime)\n"
                       "  ret i32 %status\n"
                       "}\n";
+            if (shareDebugCalls && program.hosted->retainsObjectGraphs) {
+                output << R"IR(define private void @.pipe.clear.words(ptr %base, i64 %count) {
+entry:
+  br label %clear
+clear:
+  %index = phi i64 [ 0, %entry ], [ %next, %clear ]
+  %word = getelementptr i64, ptr %base, i64 %index
+  store i64 0, ptr %word, align 8
+  %next = add i64 %index, 1
+  %more = icmp ult i64 %next, %count
+  br i1 %more, label %clear, label %done
+done:
+  ret void
+}
+define private void @.pipe.enter.bytes(ptr %runtime, ptr %frame, ptr %slots, i64 %words) {
+  musttail call void @pipelang_native_v19_enter_byte_frame(ptr %runtime, ptr %frame, ptr %slots, i64 %words)
+  ret void
+}
+define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %words) {
+  musttail call void @pipelang_native_v19_invalidate_byte_roots(ptr %runtime, ptr %address, i64 %words)
+  ret void
+}
+)IR";
+                output << "define private i32 @.pipe.step.bytes(ptr %runtime, ptr %slots, i64 %words, i64 %count) {\n"
+                          "  %status = musttail call i32 @pipelang_native_v19_step_with_byte_roots("
+                          "ptr %runtime, ptr %slots, i64 %words, i64 %count)\n"
+                          "  ret i32 %status\n"
+                          "}\n"
+                          "define private void @.pipe.leave.bytes(ptr %runtime, ptr %frame) {\n"
+                          "  musttail call void @pipelang_native_v19_leave_byte_frame(ptr %runtime, ptr %frame)\n"
+                          "  ret void\n"
+                          "}\n";
+            }
         }
         for (const auto& function : functions) {
             if (!function.continuation())
@@ -4586,6 +4686,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
 
     IntegerInitializerRuns::emitTableType(output);
     IntegerInitializerRuns integerInitializers;
+    HostedDebugCalls debugCalls(shareDebugCalls);
     std::size_t metadata = compilationUnit + 1;
     std::vector<std::size_t> layoutMetadata;
     for (const auto& layout : program.layouts) {
@@ -4606,11 +4707,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                              program.hosted && program.hosted->retainsObjectGraphs,
                              program.hosted && program.hosted->retainsObjectGraphs && program.hosted->allowsMultipleTasks,
                              activeHostFloating, program.hosted && !program.hosted->recipes.empty(), !program.hosted,
-                             integerInitializers);
+                             sharedPoll, integerInitializers, debugCalls);
         output << emitter.emit() << '\n';
         metadata = emitter.nextMetadata();
     }
     integerInitializers.emitLoop(output);
+    debugCalls.emit(output);
     if (program.numericExport)
         emitNumericExport(output, functions.back(), *program.numericExport, program.layouts);
     // LLVM emits the reachable debug type graph once per compilation

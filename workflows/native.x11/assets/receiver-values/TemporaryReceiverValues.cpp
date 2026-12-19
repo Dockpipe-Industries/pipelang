@@ -33,4 +33,6 @@ int main()
 
     const auto final = instance.startMethod(tasks, "Check", {}).result();
     assert(final.is_success() && final.value().integer() == 0);
+    const auto persisted = instance.startMethod(tasks, "CheckBranch", {}).result();
+    assert(persisted.is_success() && persisted.value().integer() == 0);
 }

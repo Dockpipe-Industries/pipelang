@@ -85,7 +85,8 @@ public:
         Call* previous_;
         std::int64_t published_ = 0;
         std::int64_t borrowed_ = 0;
-        std::array<std::int64_t, 3> peers_{};
+        // Linked starts can admit two pinned siblings and two call-only views.
+        std::array<std::int64_t, 4> peers_{};
         std::size_t peerCount_ = 0;
         bool committed_ = false;
         bool retire_ = false;

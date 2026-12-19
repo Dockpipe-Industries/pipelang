@@ -166,7 +166,7 @@ public:
                     CInteropField field{};
                     field.declaration.offset = current().start;
                     field.declaration.type = type();
-                    field.declaration.name = identifier();
+                    field.declaration.name = memberIdentifier();
                     if (take("[")) {
                         field.arrayLength = cInteropExtent(4096);
                         if (!field.arrayLength)
@@ -174,9 +174,9 @@ public:
                         expect("]");
                         field.arrayMember = field.declaration.name;
                         if (take("from")) {
-                            field.arrayMember = identifier();
+                            field.arrayMember = memberIdentifier();
                             while (take(".")) {
-                                field.arrayMember += "." + identifier();
+                                field.arrayMember += "." + memberIdentifier();
                                 if (field.arrayMember.size() > 192)
                                     fail("C array field path exceeds 192 bytes");
                             }
@@ -401,6 +401,18 @@ private:
     [[noreturn]] void fail(const std::string& message) const {
         throw Diagnostic(message, current().start);
     }
+    std::string memberIdentifier() {
+        // C fields can share names with PipeLang directives and numeric types.
+        // Ordinary declarations and C++ keywords still use the strict path.
+        if (cInteropSyntax_ && current().kind == "identifier" &&
+            (is("module") || is("import") || is("float32") || is("uint32"))) {
+            const auto name = current().literal;
+            advance();
+            return name;
+        }
+        return identifier();
+    }
+
     std::string identifier() {
         if (current().kind != "identifier")
             fail("expected identifier");
@@ -988,7 +1000,7 @@ private:
             }
             if (take(".")) {
                 const auto offset = current().start;
-                result = make("member", identifier(), offset, {result});
+                result = make("member", memberIdentifier(), offset, {result});
             } else if (take("(")) {
                 std::vector<Expr> arguments{result};
                 if (!is(")")) {

@@ -11,6 +11,7 @@
 #include <new>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <unistd.h>
 
 namespace pipelang::native::checked {
@@ -390,13 +391,22 @@ private:
     }
 
 public:
-    /// A single link can cross ownership domains. Two links form a set
-    /// of siblings of the new child and must both belong to its owner.
+    /// A single link can cross ownership domains. Multiple links must
+    /// all be siblings of the new child and belong to its owner.
     template<class Source, class... Dependencies, class Entry>
     static void startLinked(const Request* request, Reply* reply, Entry entry) noexcept
     {
+        startWithViews<sizeof...(Dependencies), Source, Dependencies...>(request, reply, entry);
+    }
+
+    /// The retained prefix becomes parent pins. Remaining peers are held
+    /// only by this request, including rollback on failed publication.
+    template<std::size_t Retained, class Source, class... Dependencies, class Entry>
+    static void startWithViews(const Request* request, Reply* reply, Entry entry) noexcept
+    {
         constexpr auto count = sizeof...(Dependencies);
-        static_assert(count == 1 || count == 2);
+        static_assert(Retained >= 1 && Retained <= 4);
+        static_assert(count >= Retained && count <= 4 && count <= Retained + 2);
         constexpr auto prefix = count * sizeof(std::int64_t);
         if (!request || !reply || request->request_size != sizeof(Request) || request->reply_size != sizeof(Reply))
             return;
@@ -422,7 +432,7 @@ public:
                 return false;
             }
             link = static_cast<OperationLease<Dependency>*>(peer.resource);
-            if (count == 2 && link->parent_.identity() != &source->children_) {
+            if (count > 1 && link->parent_.identity() != &source->children_) {
                 reply->scalar = invalidRequest;
                 return false;
             }
@@ -431,7 +441,14 @@ public:
         if (!std::apply([&](auto*&... link) { return (read(link) && ...); }, dependencies))
             return;
 
-        std::unique_ptr<OperationLease> lease(new (std::nothrow) OperationLease);
+        // Keep the ordinary lease layout and ticket identity unchanged.
+        // Destroy the lease (including its owner) before the extra pins.
+        struct AdditionalPins {
+            ParentPin extra[2];
+        };
+        struct ExtendedLease final : AdditionalPins, OperationLease {};
+        using Storage = std::conditional_t<(Retained > 2), ExtendedLease, OperationLease>;
+        std::unique_ptr<Storage> lease(new (std::nothrow) Storage);
         if (!lease) {
             reply->scalar = unavailable;
             return;
@@ -469,10 +486,17 @@ public:
         }
         if (result.token) {
             lease->parent_.attach(source->children_);
-            std::size_t index = 0;
-            std::apply([&](auto*... link) {
-                (lease->dependencies_[index++].attach(link->children_), ...);
-            }, dependencies);
+            const auto pin = [&]<std::size_t... Index>(std::index_sequence<Index...>) {
+                (lease->dependencies_[Index].attach(std::get<Index>(dependencies)->children_), ...);
+            };
+            if constexpr (Retained <= 2) {
+                pin(std::make_index_sequence<Retained>{});
+            } else {
+                pin(std::make_index_sequence<2>{});
+                lease->extra[0].attach(std::get<2>(dependencies)->children_);
+                if constexpr (Retained == 4)
+                    lease->extra[1].attach(std::get<3>(dependencies)->children_);
+            }
         }
         publish(request, reply, std::move(lease), result);
     }
@@ -667,7 +691,8 @@ private:
     template<class>
     friend class OperationLease;
 
-    static void publish(const Request* request, Reply* reply, std::unique_ptr<OperationLease> lease,
+    template<class Storage>
+    static void publish(const Request* request, Reply* reply, std::unique_ptr<Storage> lease,
                         const typename Owner::StartResult& result) noexcept
     {
         if (!result.token) {
@@ -679,17 +704,16 @@ private:
         }
         lease->token_ = result.token;
         std::int64_t ticket = 0;
-        if (!pipelang_dependency_publish_v1(request, &type_, lease.get(), dispose, &ticket)) {
+        OperationLease* resource = lease.get();
+        const auto dispose = [](void* value) noexcept {
+            delete static_cast<Storage*>(static_cast<OperationLease*>(value));
+        };
+        if (!pipelang_dependency_publish_v1(request, &type_, resource, dispose, &ticket)) {
             reply->scalar = unavailable;
             return;
         }
         lease.release();
         *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, ticket, 0};
-    }
-
-    static void dispose(void* resource) noexcept
-    {
-        delete static_cast<OperationLease*>(resource);
     }
 
     static OperationLease* borrow(const Request* request, Reply* reply, bool startingChild = false) noexcept

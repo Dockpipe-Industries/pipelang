@@ -197,7 +197,7 @@ receiver="$(dirname "$assets")/receiver-values"
 for profile in debug release; do
     "$compiler" --project-root "$receiver" --project-entry Entry.pipe \
         --entry ReceiverValues.Entry.Run --host-symbol proof_receiver_values \
-        --host-method Sequences --host-method Check --target linux-x64 --llc "$llc" \
+        --host-method Sequences --host-method Check --host-method CheckBranch --target linux-x64 --llc "$llc" \
         --profile "$profile" --output "$proof/receiver-$profile.o"
     "$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
         "$receiver/TemporaryReceiverValues.cpp" "$proof/receiver-$profile.o" \
@@ -215,6 +215,34 @@ for profile in debug release; do
     printf 'Hosted %s step relocations: %d\n' "$profile" "$steps"
     printf 'Hosted immutable array versions and queue/stack prefixes passed (%s).\n' "$profile"
 done
+
+# Large release receivers share only the external poll relocation.
+# Execute the same receiver witness with a long, checked prefix.
+large="$proof/large-receiver"
+mkdir -p "$large/src"
+cp "$receiver/src/"*.pipe "$large/src/"
+awk '
+    { print }
+    /public int Run\(\)/ {
+        print "        int prefix = 0;"
+        for (i = 0; i < 1050; ++i)
+            print "        prefix = prefix + 1;"
+        print "        if (prefix != 1050)"
+        print "            return -3;"
+    }
+' "$receiver/src/Entry.pipe" > "$large/src/Entry.pipe"
+"$compiler" --project-root "$large" --project-entry Entry.pipe \
+    --entry ReceiverValues.Entry.Run --host-symbol proof_receiver_values \
+    --host-method Sequences --host-method Check --host-method CheckBranch --target linux-x64 --llc "$llc" \
+    --profile release --output "$proof/large-release.o"
+readelf -rW "$proof/large-release.o" > "$proof/large-release.relocations"
+test "$(awk '$5 == "pipelang_native_v19_step" { count++ } END { print count + 0 }' \
+    "$proof/large-release.relocations")" -eq 1
+"$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
+    "$receiver/TemporaryReceiverValues.cpp" "$proof/large-release.o" \
+    "$runtime/libpipelang_native_app_runtime.a" -ldl -o "$proof/large-release"
+env -i /usr/bin/timeout 30 "$proof/large-release"
+printf 'Hosted large release receiver shared one step relocation.\n'
 
 leaf="$(dirname "$assets")/scalar-leaf"
 for profile in debug release; do

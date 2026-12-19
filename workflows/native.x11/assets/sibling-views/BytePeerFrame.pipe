@@ -6,10 +6,17 @@ extern C {
     opaque Pool;
     opaque Semaphore;
     opaque Allocator;
-    layout RelatedInfo(24, 8) {
+    layout CallRow(24, 8) {
+        cuint stage = 0;
+        Ptr<Semaphore> module = 8;
+        CString label = 16;
+    }
+    layout RelatedInfo(40, 8) {
         Ptr<Pool> pool = 0;
         cuint count = 8;
         ConstRef<Ptr<Semaphore>> waits = 16;
+        cuint import = 24;
+        ConstRef<CallRow> rows = 32;
     }
     acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
     release void CloseDevice(Ptr<Device> device);
@@ -21,19 +28,65 @@ extern C {
         cuint index = 0;
         cuint length = 4;
     }
-    layout MeasuredTable(16, 8) {
+    enum MeasureMode;
+    constant MeasureMode MeasureFirst;
+    constant MeasureMode MeasureLast;
+    layout VectorSample(20, 4) {
+        float32 channels[4] from data.values = 0;
+        cuint tag = 16;
+    }
+    layout MeasuredTable(32, 8) {
+        ConstRef<VectorSample> samples = 24;
         cuint count = 0;
         ConstRef<MeasuredRow> rows = 8;
+        ConstRef<MeasureMode> modes = 16;
     }
+    void CheckByteData(Ptr<Device> device, ConstByteData bytes, cint count);
+    void CheckBytes(Ptr<Device> device, ConstBytes first, cuint bytes,
+        cuint offset, culong length, ConstBytes last);
+    void SubmitBytes(Ptr<Device> device, cuint offset, cuint length, ConstBytes data);
     cint ObserveTable(Ptr<Device> device, ConstRef<MeasuredTable> table);
     cint ReadWords(Ptr<Device> device, culong bytes, ErasedPtr<culong> words);
     cint ObserveRelated(Ptr<Device> device, ConstRef<RelatedInfo> info);
 }
 
 public Class BytePeerFrame {
+    /// Check borrowed byte ranges and numeric reads against the provider fixture.
     public static cint Run(Lease<CreateSemaphore> lease, LeaseView<CreatePool> source, ByteView input) {
+        if (input.Length == toCUInt(12)) {
+            float32 unaligned = input.ReadFloat32(1);
+            if (unaligned != toFloat32(0.5) || toFloat(input.ReadCInt(8)) != -1.0 ||
+                toFloat(input.ReadCUInt(8)) != 4294967295.0)
+                return 8;
+            writeFloat32(unaligned);
+            writeFloat32(toFloat32(toFloat(input.ReadCUInt(4))));
+            return 0;
+        }
         if (input.Length != toCUInt(8) || input.ReadCInt(0) != 0 || input.ReadCUInt(4) < toCUInt(173))
             return 1;
+        CheckBytes(lease.Owner, input, input.Length, toCUInt(12), toCULong(input.Length), input);
+        SubmitBytes(lease.Owner, toCUInt(4), input.Length, input);
+        ByteView body = input.Slice(4, 4);
+        CheckByteData(lease.Owner, body, toInt(body.Length));
+        SubmitBytes(lease.Owner, toCUInt(8), body.Length, body);
+        ByteView empty = body.Slice(4, 0);
+        SubmitBytes(lease.Owner, toCUInt(12), empty.Length, empty);
+        if (input.ReadCUInt(4) == toCUInt(178)) {
+            writeFloat32(input.ReadFloat32(5));
+            return 9;
+        }
+        if (input.ReadCUInt(4) == toCUInt(179)) {
+            writeFloat32(input.ReadFloat32(-1));
+            return 10;
+        }
+        if (input.ReadCUInt(4) >= toCUInt(176)) {
+            cint start = 1;
+            if (input.ReadCUInt(4) == toCUInt(177))
+                start = -1;
+            ByteView invalid = body.Slice(start, 4);
+            SubmitBytes(lease.Owner, toCUInt(16), invalid.Length, invalid);
+            return 7;
+        }
         if (input.ReadCUInt(4) == toCUInt(175)) {
             writeCULong(input.ReadCULong(1));
             return 0;
@@ -42,12 +95,24 @@ public Class BytePeerFrame {
             MeasuredRow(toCUInt(7), toCUInt(11)),
             MeasuredRow(toCUInt(8), toCUInt(13))
         ];
+        FixedArray<MeasureMode,2> modes = [MeasureLast, MeasureFirst];
+        VectorSample first = zeroed();
+        first.channels.Set(1, toFloat32(0.25));
+        first.tag = toCUInt(73);
+        VectorSample second = zeroed();
+        second.channels.Set(3, toFloat32(1.0));
+        FixedArray<VectorSample,2> samples = [first, second];
+        first.channels.Set(1, toFloat32(0.75));
+        first.tag = toCUInt(17);
+
         MeasuredTable table = zeroed();
         table.count = toCUInt(rows.Length);
         if (input.ReadCUInt(4) != toCUInt(173))
             table.count = toCUInt(3);
         cint checked = ObserveTable(lease.Owner,
-            addressWithRecord(table, table.rows, tableRef(rows, table.count)));
+            addressWithRecord(table, table.samples, tableRef(samples, table.count),
+                table.modes, tableRef(modes, table.count),
+                table.rows, tableRef(rows, table.count)));
         if (checked != 0)
             return 4;
 

@@ -50,6 +50,40 @@ void refuses(const std::string& name, Action action) {
     require(refused, "package oracle expected refusal: " + name);
     cases.push_back({{"id", "package/" + name}, {"outcome", "refused"}});
 }
+void testPublicationRetries()
+{
+    using namespace std::chrono_literals;
+    int calls = 0;
+    auto waited = 0ms;
+    const auto wait = [&](auto delay) { waited += delay; };
+    const auto transient = [&] {
+        ++calls;
+        if (calls == 1)
+            return std::make_error_code(std::errc::permission_denied);
+        if (calls == 2)
+            return std::make_error_code(std::errc::device_or_resource_busy);
+        return std::error_code{};
+    };
+    const auto recovered = package_detail::publishWindowsDirectory(transient, wait);
+    require(!recovered && calls == 3 && waited == 75ms, "publication did not recover from a temporary lock");
+
+    calls = 0;
+    waited = 0ms;
+    const auto denied = std::make_error_code(std::errc::permission_denied);
+    const auto locked = package_detail::publishWindowsDirectory([&] {
+        ++calls;
+        return denied;
+    }, wait);
+    require(locked == denied && calls == 6 && waited == 775ms, "publication retry limit changed");
+
+    const auto occupied = std::make_error_code(std::errc::file_exists);
+    const auto conflict = package_detail::publishWindowsDirectory([&] {
+        ++calls;
+        return occupied;
+    }, wait);
+    require(conflict == occupied && calls == 7 && waited == 775ms, "existing output was retried");
+}
+
 void test(const fs::path& output) {
     const auto sdk = output / "sdk";
     atomicWrite(sdk / "bin/tool", std::string("native\0binary", 13));
@@ -151,6 +185,7 @@ int main(int argc, char** argv) {
         const fs::path output = argv[1];
         require(output.is_absolute() && !fs::exists(output), "package proof must be fresh and absolute");
         fs::create_directories(output);
+        testPublicationRetries();
         testHashes(output);
         test(output);
         std::cout << cases.size() << " C++ package cases passed\n";

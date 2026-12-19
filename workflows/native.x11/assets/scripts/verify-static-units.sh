@@ -209,6 +209,21 @@ for profile in debug release; do
         "$proof/receiver-$profile.relocations")
     if [[ "$profile" == debug ]]; then
         test "$steps" -eq 1
+
+        # Inspect the prelink object. The linked runtime has its own debug data.
+        readelf -SW "$proof/receiver-debug.o" > "$proof/receiver.sections"
+        if grep -Eq '[.]debug_pub(names|types)[[:space:]]' "$proof/receiver.sections"; then
+            echo "Hosted receiver duplicated DWARF names in the bounded object" >&2
+            exit 1
+        fi
+        readelf --debug-dump=info "$proof/receiver-debug.o" > "$proof/receiver.info"
+        readelf --debug-dump=decodedline "$proof/receiver-debug.o" > "$proof/receiver.lines"
+        grep -q 'DW_AT_name.*ReceiverValues.Entry.Run$' "$proof/receiver.info"
+        grep -q 'DW_TAG_formal_parameter' "$proof/receiver.info"
+        grep -q 'DW_AT_name.*[[:space:]]before$' "$proof/receiver.info"
+        grep -Eq 'Entry[.]pipe[[:space:]]+[1-9][0-9]*[[:space:]]+0x' "$proof/receiver.lines"
+        printf 'Hosted debug retained parameters, locals and lines without duplicate name indexes.\n'
+
     else
         test "$steps" -gt 1
     fi

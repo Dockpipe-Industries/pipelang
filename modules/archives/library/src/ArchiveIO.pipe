@@ -1,0 +1,63 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Archives;
+
+import PipeLang.Native;
+
+/// <summary>Bounded operations for physical inputs and exclusive archive output.</summary>
+public Class ArchiveIO {
+    public static Result<NativePacket,string> Require(Result<NativePacket,NativeError> result, string operation) {
+        if (result.IsCancelled)
+            return Result<NativePacket,string>.Cancelled("archive.cancelled");
+        if (result.IsFailure)
+            return Result<NativePacket,string>.Failure("archive." + operation);
+        return Result<NativePacket,string>.Success(result.Value);
+    }
+
+    public static Result<string,string> Files(string root, CancellationToken token) {
+        var path = NativePacket(0, ByteBuffer.FromUtf8(root));
+        var result = try Require(Native.Call("physical_files", path, 1048576, token), "inventory " + root);
+        return Result<string,string>.Success(result.bytes.DecodeUtf8());
+    }
+
+    public static Result<int,string> Size(string path, int maximum, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var result = try Require(Native.Call("physical_stat", input, 0, token), "stat " + path);
+        if (result.scalar < 0 || result.scalar > maximum)
+            return Result<int,string>.Failure("archive.size " + path);
+        return Result<int,string>.Success(result.scalar);
+    }
+
+    public static Result<ByteBuffer,string> Read(string path, int offset, int capacity, CancellationToken token) {
+        var input = NativePacket(offset, ByteBuffer.FromUtf8(path));
+        var block = try Require(Native.Call("read_range", input, capacity, token), "read " + path);
+        return Result<ByteBuffer,string>.Success(block.bytes);
+    }
+
+    /// <summary>Require exactly one complete gzip member including trailer and exact expanded length.</summary>
+    public static Result<void,string> Check(string path, int expanded, CancellationToken token) {
+        int size = try Size(path, expanded + 1048576, token);
+        var start = NativePacket(expanded, ByteBuffer.Empty());
+        var opened = try Require(Native.Call("gzip_open", start, 0, token), "inflate");
+        var result = Scan(path, size, opened.scalar, token);
+        var close = NativePacket(opened.scalar, ByteBuffer.Empty());
+        var closed = Native.Call("gzip_close", close, 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return result;
+        var checked = try Require(closed, "truncated");
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Scan(string path, int size, int ticket, CancellationToken token) {
+        int offset = 0;
+        while (offset < size) {
+            var block = try Read(path, offset, 131072, token);
+            if (block.Length == 0 || block.Length > size - offset)
+                return Result<void,string>.Failure("archive.changed");
+            var verified = try Require(Native.Call("gzip_step", NativePacket(ticket, block), 0, token), "invalid_gzip");
+            offset = offset + block.Length;
+        }
+        if (try Size(path, size, token) != size)
+            return Result<void,string>.Failure("archive.changed");
+        return Result<void,string>.Success();
+    }
+}

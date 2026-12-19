@@ -1,0 +1,94 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Archives;
+
+import PipeLang.Native;
+
+/// <summary>Compare a bounded raw DEFLATE or gzip range with expected bytes without extracting untrusted paths.</summary>
+public Class InflateReader {
+    private string path = "";
+    private int position = 0;
+    private int remaining = 0;
+    private int ticket = 0;
+    private bool ended = false;
+
+    public Result<void,string> Open(string source, int offset, int count, bool gzip, CancellationToken token) {
+        if (ticket != 0 || offset < 0 || count <= 0)
+            return Result<void,string>.Failure("archive.range");
+        int format = -15;
+        if (gzip)
+            format = 31;
+
+        var packet = NativePacket(format, ByteBuffer.Empty());
+        var opened = try ArchiveIO.Require(Native.Call("codec_open", packet, 0, token), "inflate_open");
+        ticket = opened.scalar;
+        path = source;
+        position = offset;
+        remaining = count;
+        ended = false;
+        return Result<void,string>.Success();
+    }
+
+    private Result<ByteBuffer,string> Next(int limit, CancellationToken token) {
+        if (ended)
+            return Result<ByteBuffer,string>.Failure("archive.short_payload");
+
+        int count = remaining;
+        if (count > 131072)
+            count = 131072;
+        var input = ByteBuffer.Empty();
+        if (count > 0) {
+            input = try ArchiveIO.Read(path, position, count, token);
+            if (input.Length != count)
+                return Result<ByteBuffer,string>.Failure("archive.short_input");
+        }
+
+        var packet = NativePacket(ticket, input);
+        var part = try ArchiveIO.Require(Native.Call("codec_step", packet, limit, token), "inflate");
+        int consumed = part.scalar;
+        if (consumed == -1) {
+            ended = true;
+            consumed = count;
+        }
+        position = position + consumed;
+        remaining = remaining - consumed;
+        return Result<ByteBuffer,string>.Success(part.bytes);
+    }
+
+    public Result<void,string> Match(ByteBuffer expected, CancellationToken token) {
+        int offset = 0;
+        while (offset < expected.Length) {
+            int limit = expected.Length - offset;
+            if (limit > 131072)
+                limit = 131072;
+            var block = try Next(limit, token);
+            if (block != expected.Slice(offset, block.Length))
+                return Result<void,string>.Failure("archive.content_mismatch");
+            offset = offset + block.Length;
+        }
+        return Result<void,string>.Success();
+    }
+
+    private Result<void,string> End(CancellationToken token) {
+        while (!ended) {
+            var extra = try Next(1, token);
+            if (extra.Length != 0)
+                return Result<void,string>.Failure("archive.extra_payload");
+        }
+        if (remaining != 0)
+            return Result<void,string>.Failure("archive.trailing_data");
+        return Result<void,string>.Success();
+    }
+
+    public Result<int,string> Close(Result<void,string> comparison, CancellationToken token) {
+        var outcome = comparison;
+        if (comparison.IsSuccess)
+            outcome = End(token);
+
+        var packet = NativePacket(ticket, ByteBuffer.Empty());
+        var closed = Native.Call("codec_close", packet, 0, CancellationToken.None);
+        ticket = 0;
+        try outcome;
+        var result = try ArchiveIO.Require(closed, "inflate_close");
+        return Result<int,string>.Success(result.scalar);
+    }
+}

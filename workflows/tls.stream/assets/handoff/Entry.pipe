@@ -152,9 +152,9 @@ public Class Entry {
         ExpectUpgradeFailure(refused, "tls.invalid_argument", false);
 
         // The same ticket must still be usable after the pre-handoff failure.
-        var invalidIp = Tls.Connect(connected.handle, "not-an-ip", credentials,
+        var invalidIdentity = Tls.Connect(connected.handle, "bad..example", credentials,
                                     TlsKeyExchange.RequireX25519MLKEM768, token);
-        ExpectUpgradeFailure(invalidIp, "tls.invalid_argument", true);
+        ExpectUpgradeFailure(invalidIdentity, "tls.invalid_argument", true);
         ExpectConsumed(connected);
     }
 

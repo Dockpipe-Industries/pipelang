@@ -59,7 +59,12 @@ bool within(std::string_view path, std::string_view owner)
     return path == owner || path.starts_with(std::string(owner) + '.');
 }
 
-enum class ValueKind { ByteView, CStringTable, Buffer, RecordTable, HandleTable, HandleElement, HandleReference, BorrowedOwner, BorrowedOutput, BorrowedHandle, RetainedSlots, Table, Scalar, Dictionary, Handle, Storage, OwnedOutput, BorrowedRecord, Pointer, View, Address, LeaseStart, LeaseFrame, LeaseView, Void };
+enum class ValueKind {
+    ByteView, CStringTable, Buffer, RecordTable, HandleTable, HandleElement, HandleReference,
+    BorrowedOwner, BorrowedOutput, BorrowedHandle, RetainedSlots, Table, EnumTable, CallTable, Scalar,
+    Dictionary, Handle, Storage, OwnedOutput, BorrowedRecord, Pointer, View, Address,
+    LeaseStart, LeaseFrame, LeaseView, Void
+};
 enum class CallUse { Ordinary, Acquire, Release, RetainedRelease };
 
 struct Value {
@@ -210,7 +215,7 @@ private:
         const auto first = parameters.begin() + (createsChild(acquire) || createsFromElement(acquire) ? 1 : 0);
         return std::ranges::all_of(first, parameters.end() - 1, [&](const auto& parameter) {
             const auto& input = parameter.type;
-            return scalar(input) || is(input, "CString") || nullableConstContext(input) ||
+            return scalar(input) || is(input, "CString") || nullableConstContext(input) || nullableOpaque(input) ||
                 (wraps(input, "ConstRef") && layout(input.arguments.front()));
         });
     }
@@ -494,12 +499,13 @@ private:
             return "void*";
         if (wraps(type, "Ptr") || wraps(type, "Ref"))
             return cppType(type.arguments.front(), offset) + '*';
-        if (wraps(type, "LeaseStart") || wraps(type, "Lease") || wraps(type, "LeaseView")) {
+        const bool readOnlyView = wraps(type, "LeaseView") || wraps(type, "CallView");
+        if (wraps(type, "LeaseStart") || wraps(type, "Lease") || readOnlyView) {
             const auto& acquire = leaseAcquisition(type, offset);
             const auto owner = ownerlessLease(acquire) ? "void" :
                 cppType(leaseOwnerType(acquire).arguments.front(), offset);
             const auto context = type.name == "LeaseStart" ? "NativeLeaseStart" : "NativeLeaseFrame";
-            const std::string qualifier = wraps(type, "LeaseView") ? "const " : "";
+            const std::string qualifier = readOnlyView ? "const " : "";
             return qualifier + "pipelang::native::" + std::string(context) + '<' + owner +
                 ", &" + functionName(acquire.declaration.name) + ", &" + functionName(acquire.release) + ">*";
         }
@@ -536,7 +542,7 @@ private:
         if (is(type, "CString"))
             return true;
         if (wraps(type, "ConstRef"))
-            return layout(type.arguments.front()) || scalar(type.arguments.front()) ||
+            return layout(type.arguments.front()) || scalar(type.arguments.front()) || enumeration(type.arguments.front()) ||
                 (wraps(type.arguments.front(), "Ptr") && opaque(type.arguments.front().arguments.front()));
         if (wraps(type, "ErasedPtr"))
             return layout(type.arguments.front()) != nullptr;
@@ -597,6 +603,20 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 namespace {
 struct pl_invalid_access {};
 
+template<class View>
+View pl_byte_slice(const View& source, int offset, int length)
+{
+    if (offset < 0 || length < 0 || static_cast<unsigned>(offset) > source.length ||
+        static_cast<unsigned>(length) > source.length - static_cast<unsigned>(offset))
+        throw pl_invalid_access{};
+    if (length == 0)
+        return {nullptr, 0};
+    if (!source.data)
+        throw pl_invalid_access{};
+    const auto* bytes = static_cast<const unsigned char*>(source.data);
+    return {bytes + offset, static_cast<unsigned>(length)};
+}
+
 template<class Handle>
 Handle* pl_checked_borrow(Handle* handle)
 {
@@ -641,6 +661,12 @@ const Row* pl_checked_table(const Row (&rows)[Count], unsigned int count)
     return rows;
 }
 
+template<class Scalar> struct pl_scalar_reference {
+    Scalar value;
+
+    const Scalar* address() const { return &value; }
+};
+
 template<class Handle> struct pl_handle_reference {
     Handle value;
 
@@ -649,6 +675,21 @@ template<class Handle> struct pl_handle_reference {
         if (!value || count != 1)
             throw pl_invalid_access{};
         return &value;
+    }
+};
+
+template<class Handle, std::size_t Size> struct pl_handle_array {
+    Handle values[Size];
+
+    const Handle* checked(unsigned int count) const
+    {
+        if (count != Size)
+            throw pl_invalid_access{};
+        for (const auto value : values) {
+            if (!value)
+                throw pl_invalid_access{};
+        }
+        return values;
     }
 };
 
@@ -764,11 +805,15 @@ template<class T, class U> T pl_narrow(U value)
         throw pl_invalid_access{};
     return static_cast<float>(value);
 }
-template<class T, std::size_t N> void pl_set_field(T (&field)[N], int index, T value)
+template<class T, std::size_t N> T& pl_field_at(T (&field)[N], int index)
 {
     if (index < 0 || static_cast<std::size_t>(index) >= N)
         throw pl_invalid_access{};
-    field[index] = value;
+    return field[index];
+}
+template<class T, std::size_t N> void pl_set_field(T (&field)[N], int index, T value)
+{
+    pl_field_at(field, index) = value;
 }
 
 // The identifier only lives in this argument copy through the foreign call.
@@ -944,14 +989,17 @@ int pl_enum_status(Enum value) {
     {
         if (scalarTypes.contains(name) || name == "Ptr" || name == "Ref" || name == "View" || name == "ErasedPtr" ||
             name == "rememberEnum" || name == "readEnum" ||
-            name == "LeaseStart" || name == "Lease" || name == "LeaseView" || name == "endLease" ||
+            name == "LeaseStart" || name == "Lease" || name == "LeaseView" || name == "CallView" ||
+            name == "scalarRef" || name == "endLease" ||
             name == "endLeaseAfterChildLoss" || name == "retainParentAfterChildLoss" ||
             name == "endLeaseWithCleanupStatus" ||
             name == "closeLeaseHandle" || name == "removeLeaseStorage" || name == "commitLeaseStorage" ||
             name == "hasLeaseHandle" || name == "hasLeaseStorage" || name == "leaseCString" ||
-            name == "addressWithRecord" || name == "addressWithLease" || name == "addressWithHandle" || name == "addressWithIdentifier" || name == "handleRef" || name == "tableRef" || name == "wordRef" ||
+            name == "addressWithRecord" || name == "addressWithLease" || name == "addressWithHandle" || name == "addressWithIdentifier" || name == "handleRef" ||
+            name == "handleArrayRef" || name == "tableRef" || name == "wordRef" ||
             name == "ConstElements" || name == "ConstRef" || name == "ByteView" || name == "ConstBytes" ||
-            name == "toCUInt" || name == "toByte" || name == "toCShort" || name == "toCUShort" || name == "toFloat32" || name == "writeCUInt" ||
+            name == "toCUInt" || name == "toByte" || name == "toCShort" || name == "toCUShort" || name == "toFloat" ||
+            name == "toFloat32" || name == "writeCUInt" ||
             name == "CStringList" || name == "CStringTable" || name == "CString" || name == "asCString" || name == "copyCString" || name == "writeCString" || name == "writeCInt" ||
             name == "MappedOut" || name == "mapBytes" || name == "copyMappedBytes" || name == "unmapBytes" ||
             name == "toCLong" || name == "OwnedOut" || name == "BorrowedOut" || name == "RetainedOut" ||
@@ -1020,6 +1068,17 @@ int pl_enum_status(Enum value) {
         return is(type, "cuint") || is(type, "culong");
     }
 
+    // Existing pointer-first calls always consume the next argument. Only
+    // a final ConstBytes can use its preceding count, leaving offsets alone.
+    static std::size_t byteCountIndex(std::size_t index, std::size_t arity)
+    {
+        if (index + 1 < arity)
+            return index + 1;
+        if (index > 0)
+            return index - 1;
+        return arity;
+    }
+
     void declareSymbols()
     {
         for (const auto& constant : source_.constants) {
@@ -1071,12 +1130,18 @@ int pl_enum_status(Enum value) {
                 const bool readOnlyHandle = wraps(parameter.type, "ConstRef") &&
                     wraps(parameter.type.arguments.front(), "Ptr") &&
                     opaque(parameter.type.arguments.front().arguments.front()) && !import.releases;
+                const bool pairedScalar = !import.releases && import.release.empty() && index >= 2 &&
+                    wraps(parameter.type, "ConstRef") && elementInteger(parameter.type.arguments.front()) &&
+                    wraps(method.parameters[index - 1].type, "ConstRef") &&
+                    wraps(method.parameters[index - 1].type.arguments.front(), "Ptr") &&
+                    (method.parameters[index - 2].type == cInt || is(method.parameters[index - 2].type, "cuint"));
                 const bool elementInput = wraps(parameter.type, "ConstElements") &&
                     elementInteger(parameter.type.arguments.front()) && import.release.empty() && !import.releases &&
                     index + 1 < method.parameters.size() && method.parameters[index + 1].type == cInt;
+                const auto byteCount = byteCountIndex(index, method.parameters.size());
                 const bool byteInput = is(parameter.type, "ConstBytes") && !import.releases &&
-                    import.release.empty() && index + 1 < method.parameters.size() &&
-                    (is(method.parameters[index + 1].type, "cuint") || is(method.parameters[index + 1].type, "culong"));
+                    import.release.empty() && byteCount < method.parameters.size() &&
+                    (is(method.parameters[byteCount].type, "cuint") || is(method.parameters[byteCount].type, "culong"));
                 const bool textInput = is(parameter.type, "CString");
                 const bool localReference = wraps(parameter.type, "Ref") &&
                     scalar(parameter.type.arguments.front()) &&
@@ -1086,9 +1151,10 @@ int pl_enum_status(Enum value) {
                 // Borrowed rows and local layouts never become handles.
                 const bool recordHandle = wraps(parameter.type, "Ptr") && layout(parameter.type.arguments.front()) &&
                     (import.releases || returnsRecords || import.release.empty());
-                const bool optionalPointer = !import.releases && import.release.empty() &&
+                const bool defaultHandle = createsHandle(import) && index > 0 && nullableOpaque(parameter.type);
+                const bool optionalPointer = defaultHandle || (!import.releases && import.release.empty() &&
                     (nullableOpaque(parameter.type) || nullableRecordArray(parameter.type) ||
-                     nullableHandleArray(parameter.type));
+                     nullableHandleArray(parameter.type)));
                 const bool output = (allocatesOutput(import) || createsHandle(import) || mapsBytes(import)) &&
                     index + 1 == method.parameters.size();
                 const bool borrowed = lendsHandle(import) && index + 1 == method.parameters.size();
@@ -1109,7 +1175,7 @@ int pl_enum_status(Enum value) {
                     wraps(parameter.type, "ErasedPtr") && is(parameter.type.arguments.front(), "byte");
                 if ((!abiArgument(parameter.type) && !readOnlyRecord && !readOnlyHandle && !elementInput && !byteInput && !output && !borrowed && !retained && !freeOutput &&
                      !wordOutput && !optionalPointer && !defaultContext && !textInput && !localReference &&
-                     !recordHandle && !countedInput) ||
+                     !recordHandle && !countedInput && !pairedScalar) ||
                     !names.insert(parameter.name).second)
                     refuse(parameter.offset, "invalid or duplicate C parameter " + parameter.name);
                 if (index != 0)
@@ -1374,7 +1440,10 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         for (const auto& parameter : method.parameters) {
             const bool startsLease = wraps(parameter.type, "LeaseStart");
             const bool usesLease = wraps(parameter.type, "Lease");
-            const bool readsLease = wraps(parameter.type, "LeaseView");
+            const bool callOnly = wraps(parameter.type, "CallView");
+            if (callOnly && (dependentView_.empty() || linkedViews_.empty()))
+                refuse(parameter.offset, "CallView requires a linked start with a retained sibling");
+            const bool readsLease = wraps(parameter.type, "LeaseView") || callOnly;
             if (readsLease) {
                 if (joinedFrame_) {
                     const auto& viewed = leaseAcquisition(parameter.type, parameter.offset);
@@ -1386,12 +1455,21 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 } else if (!dependentView_.empty()) {
                     const auto& dependency = leaseAcquisition(parameter.type, parameter.offset);
                     const auto count = method.parameters.size();
-                    if ((count != 4 && count != 5) || !is(method.parameters.back().type, "ByteView") ||
+                    if (count < 4 || count > 7 || !is(method.parameters.back().type, "ByteView") ||
                         &parameter != &method.parameters[2 + linkedViews_.size()] ||
-                        !wraps(method.parameters[count - 2].type, "LeaseView") || !createsChild(dependency))
-                        refuse(parameter.offset, "linked starts require one or two paired resources and ByteView payload");
-                    if (count == 5 && leaseOwnerType(dependency) != leaseOwnerType(*entryLease_))
-                        refuse(parameter.offset, "both linked views must share the acquisition owner type");
+                        !std::ranges::all_of(method.parameters.begin() + 2, method.parameters.end() - 1,
+                            [](const Field& field) {
+                                return wraps(field.type, "LeaseView") || wraps(field.type, "CallView");
+                            }) || !createsChild(dependency))
+                        refuse(parameter.offset, "linked starts require one through four paired resources and ByteView payload");
+                    if (count > 4 && leaseOwnerType(dependency) != leaseOwnerType(*entryLease_))
+                        refuse(parameter.offset, "linked views must share the acquisition owner type");
+                    if (callOnly) {
+                        if (++callViewCount_ > 2)
+                            refuse(parameter.offset, "linked starts support at most two CallView parameters");
+                    } else if (callViewCount_ != 0) {
+                        refuse(parameter.offset, "retained siblings must precede CallView parameters");
+                    }
                     linkedViews_.push_back(parameter.name);
                 } else {
                     if (!entryLease_ || &parameter != &method.parameters[1] ||
@@ -1448,7 +1526,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     Value{payload, storage, ValueKind::Dictionary, parameter.name, staged}, parameter.offset);
                 continue;
             }
-            const bool viewedPayload = method.parameters.size() >= 3 && method.parameters.size() <= 6 &&
+            const bool viewedPayload = method.parameters.size() >= 3 && method.parameters.size() <= 7 &&
                 wraps(method.parameters[1].type, "LeaseView") && &parameter == &method.parameters.back() &&
                 (method.parameters.size() == 3 || joinedFrame_ || !linkedViews_.empty() || is(parameter.type, "CStringTable"));
             if (operation_ && is(parameter.type, "CStringTable") && entryLease_ &&
@@ -1504,7 +1582,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             }
             if (directOutput(parameter.type) || wraps(parameter.type, "Ptr") || wraps(parameter.type, "Ref") ||
                 wraps(parameter.type, "LeaseStart") || wraps(parameter.type, "Lease") ||
-                wraps(parameter.type, "LeaseView"))
+                wraps(parameter.type, "LeaseView") || wraps(parameter.type, "CallView"))
                 output_ << "    if (" << localName(parameter.name) << " == nullptr) return -2;\n";
             if (wraps(parameter.type, "Ref") || directOutput(parameter.type)) {
                 const auto name = localName(parameter.name);
@@ -1660,6 +1738,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 output_ << "startFromWords<";
             else if (linkedViews_.empty())
                 output_ << "startFrom<";
+            else if (callViewCount_ != 0)
+                output_ << "startWithViews<" << linkedViews_.size() - callViewCount_ << ", ";
             else
                 output_ << "startLinked<";
             output_ << "pipelang::native::NativeLeaseOwner<"
@@ -1793,7 +1873,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             return Value{cInt, receiver.code + ".count"};
         if (receiver.kind == ValueKind::ByteView && node->text == "Length")
             return Value{Type{"cuint", {}}, receiver.code + ".length"};
-        if ((receiver.kind == ValueKind::Table || receiver.kind == ValueKind::Buffer ||
+        if ((receiver.kind == ValueKind::Table || receiver.kind == ValueKind::EnumTable ||
+             receiver.kind == ValueKind::CallTable ||
+             receiver.kind == ValueKind::Buffer ||
              receiver.kind == ValueKind::RecordTable || receiver.kind == ValueKind::HandleTable) && node->text == "Length")
             return Value{cInt, std::to_string(*receiver.type.fixedExtent)};
         if (receiver.kind == ValueKind::Buffer && receiver.writable &&
@@ -1939,7 +2021,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             return Value{cBool, "pipelang::native::checked::OperationScope::cancelled()"};
         }
         if (callee->kind == "member" && (callee->text == "ReadCInt" || callee->text == "ReadCUInt" ||
-                                          callee->text == "ReadCULong")) {
+                                          callee->text == "ReadCULong" || callee->text == "ReadFloat32")) {
             const auto view = expression(callee->children.front(), locals);
             if (view.kind != ValueKind::ByteView || node->children.size() != 2)
                 refuse(node->offset, "scalar read requires a ByteView and one cint byte offset");
@@ -1951,6 +2033,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 type = Type{"cuint", {}};
             else if (callee->text == "ReadCULong")
                 type = Type{"culong", {}};
+            else if (callee->text == "ReadFloat32")
+                type = Type{"float32", {}};
             return Value{type, "pl_read_scalar<" + cppType(type, node->offset) +
                 ">(" + view.code + ", " + offset.code + ')'};
         }
@@ -2002,6 +2086,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             return Value{element, access};
         }
         if (callee->kind == "name" && node->children.size() == 2) {
+            if (callee->text == "toFloat") {
+                const auto value = scalarValue(node->children[1], locals);
+                // Binary64 represents every signed and unsigned 32-bit integer exactly.
+                if (value.type != cInt && !is(value.type, "cuint"))
+                    refuse(node->offset, "toFloat requires a cint or cuint scalar");
+                return Value{Type{"float", {}}, "static_cast<double>(" + value.code + ')'};
+            }
             if (callee->text == "toFloat32") {
                 const auto value = scalarValue(node->children[1], locals);
                 if (!is(value.type, "float"))
@@ -2184,6 +2275,52 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             });
     }
 
+    std::string handleArrayReference(const Expr& node, const Locals& locals, const Type& reference,
+                                     const Value& record, CallUse use, const ForeignCall& call)
+    {
+        if (use != CallUse::Acquire || call.import != entryLease_ || node->children.size() < 4 ||
+            node->children.size() > 6 || !wraps(reference, "ConstRef"))
+            refuse(node->offset, "handleArrayRef requires two through four retained children in an acquisition");
+
+        const auto& type = reference.arguments.front();
+        if (!wraps(type, "Ptr") || !opaque(type.arguments.front()))
+            refuse(node->offset, "handleArrayRef requires a read-only handle pointer field");
+
+        const auto& field = node->children.back();
+        if (field->kind != "member" || field->children.front()->kind != "name" ||
+            field->children.front()->text != record.path)
+            refuse(field->offset, "handleArrayRef count must belong to its supplied record");
+        const auto count = scalarValue(field, locals);
+        if (!is(count.type, "cuint"))
+            refuse(field->offset, "handleArrayRef requires a cuint count");
+
+        const auto size = node->children.size() - 2;
+        if (size * sizeof(void*) > 16384 - localArrayBytes_)
+            refuse(node->offset, "handle references exceed the native 16384-byte storage limit");
+        localArrayBytes_ += size * sizeof(void*);
+
+        std::set<std::string> seen;
+        std::string arguments;
+        for (std::size_t index = 1; index <= size; ++index) {
+            const auto& child = node->children[index];
+            const auto value = expression(child, locals);
+            const auto retainedEnd = linkedViews_.end() - callViewCount_;
+            if (value.type != type || value.kind != ValueKind::HandleElement ||
+                std::none_of(linkedViews_.begin(), retainedEnd, [&](const auto& name) {
+                    return value.path == name + ".Child";
+                }))
+                refuse(child->offset, "handleArrayRef requires matching retained sibling children");
+            if (!seen.insert(value.path).second)
+                refuse(child->offset, "handleArrayRef requires distinct sibling children");
+            if (!arguments.empty())
+                arguments += ", ";
+            arguments += value.code;
+        }
+        usesHandleReference_ = true;
+        return "pl_handle_array<" + cppType(type, node->offset) + ", " + std::to_string(size) +
+            ">{{" + arguments + "}}.checked(" + count.code + ')';
+    }
+
     /// Bind a bounded immutable metadata tree for this synchronous C call.
     /// Argument temporaries survive the whole C-call expression; source pointer
     /// fields remain null, and every referenced local stays protected in its scope.
@@ -2277,14 +2414,14 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 if (operand->children.size() != 3 || operand->children[1]->kind != "name")
                     refuse(operand->offset, "tableRef requires a local record array and a direct count field");
                 const auto table = expression(operand->children[1], locals);
-                if (table.kind != ValueKind::Table || table.type.arguments != reference.arguments)
-                    refuse(operand->offset, "tableRef requires a matching initialized record array");
-                const auto& rows = *layout(table.type.arguments.front());
-                for (const auto& rowField : rows.fields) {
-                    const auto& type = rowField.declaration.type;
-                    if (rowField.arrayLength || (!scalar(type) && !enumeration(type)))
-                        refuse(operand->offset, "tableRef rows require only scalar and enum fields");
-                }
+                if ((table.kind != ValueKind::Table && table.kind != ValueKind::EnumTable &&
+                     table.kind != ValueKind::CallTable) ||
+                    table.type.arguments != reference.arguments)
+                    refuse(operand->offset, "tableRef requires a matching initialized record array or enum array");
+                if (table.kind == ValueKind::CallTable && (use != CallUse::Acquire || call.import != entryLease_))
+                    refuse(operand->offset, "borrowed rows require the linked acquisition");
+                if (table.kind == ValueKind::Table && !snapshotRow(*layout(table.type.arguments.front())))
+                    refuse(operand->offset, "tableRef rows require scalar, enum or fixed scalar array fields");
                 const auto& count = operand->children[2];
                 if (count->kind != "member" || count->children.front()->kind != "name" ||
                     count->children.front()->text != outer.path)
@@ -2294,6 +2431,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     refuse(count->offset, "tableRef requires a cuint count");
                 protect(table);
                 address = "pl_checked_table(" + table.code + ", " + extent.code + ')';
+            } else if (operand->kind == "call" && operand->children.front()->kind == "name" &&
+                operand->children.front()->text == "handleArrayRef") {
+                address = handleArrayReference(operand, locals, reference, outer, use, call);
             } else if (operand->kind == "call" && operand->children.front()->kind == "name" &&
                 operand->children.front()->text == "handleRef") {
                 const auto value = handleReference(operand, locals);
@@ -2356,6 +2496,28 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 result.value.code += ", ";
             const auto& operand = node->children[index + 1];
             const auto& expected = method.parameters[index].type;
+            if (wraps(expected, "ConstRef") && elementInteger(expected.arguments.front())) {
+                // The preceding handleRef has already checked its type and count
+                // argument. Its runtime guard rejects non-unit counts before entry.
+                const auto& preceding = node->children[index];
+                if (use != CallUse::Ordinary || index < 2 || preceding->kind != "call" ||
+                    preceding->children.front()->text != "handleRef" || operand->kind != "call" ||
+                    operand->children.size() != 3 || operand->children.front()->kind != "name" ||
+                    operand->children.front()->text != "scalarRef")
+                    refuse(operand->offset, "scalarRef requires a preceding counted handleRef");
+                const auto value = scalarValue(operand->children[1], locals);
+                const auto count = scalarValue(operand->children[2], locals);
+                if (value.type != expected.arguments.front() ||
+                    count.code != scalarValue(node->children[index - 1], locals).code)
+                    refuse(operand->offset, "scalarRef requires the declared integer type and matching count");
+                const auto bytes = integerBytes(value.type);
+                if (bytes > 16384 - localArrayBytes_)
+                    refuse(operand->offset, "scalar references exceed the native 16384-byte storage limit");
+                localArrayBytes_ += bytes;
+                result.value.code += "pl_scalar_reference<" + cppType(value.type, operand->offset) +
+                    ">{" + value.code + "}.address()";
+                continue;
+            }
             if (optionalInputArray(expected)) {
                 if (use != CallUse::Ordinary || operand->kind != "null" || !explicitZeroCount(node->children[index]))
                     refuse(operand->offset, "empty input array requires null after an explicit zero count");
@@ -2382,6 +2544,12 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                  operand->children.front()->text == "addressWithIdentifier" ||
                  operand->children.front()->text == "addressWithHandle")) {
                 result.value.code += boundArgument(operand, locals, expected, use, import);
+                continue;
+            }
+            if (createsHandle(import) && nullableOpaque(expected)) {
+                if (operand->kind != "null")
+                    refuse(operand->offset, "optional factory handle requires the default null value");
+                result.value.code += "nullptr";
                 continue;
             }
             if (nullableConstContext(expected)) {
@@ -2527,9 +2695,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             }
             if (is(expected, "ConstBytes")) {
                 const auto view = expression(operand, locals);
-                const auto& lengthType = method.parameters[index + 1].type;
-                if (view.kind != ValueKind::ByteView || index + 2 >= node->children.size() ||
-                    !byteLengthOf(node->children[index + 2], view.path, lengthType))
+                const auto count = byteCountIndex(index, method.parameters.size());
+                if (view.kind != ValueKind::ByteView || count >= method.parameters.size() ||
+                    !byteLengthOf(node->children[count + 1], view.path, method.parameters[count].type))
                     refuse(operand->offset, "byte input requires its matching Length argument");
                 result.value.code += view.code + ".data";
                 continue;
@@ -2763,12 +2931,31 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if (field == fields.end())
             refuse(node->offset, "Set requires a local fixed array field");
         const auto index = scalarValue(node->children[1], locals);
-        const auto value = scalarValue(node->children[2], locals);
+        const auto value = expression(node->children[2], locals);
         if (index.type != cInt || value.type != field->declaration.type)
             refuse(node->offset, "Set requires a cint index and exact element type");
         const auto array = receiver.code + '.' + field->arrayMember;
-        return Value{Type{"void", {}}, "pl_set_field(" + array + ", " + index.code + ", " +
-            value.code + ')', ValueKind::Void};
+        const auto element = "pl_field_at(" + array + ", " + index.code + ')';
+        if (scalar(value.type)) {
+            if (value.kind != ValueKind::Scalar)
+                refuse(node->offset, "native references and borrows cannot escape as values");
+            return Value{Type{"void", {}}, "pl_set_field(" + array + ", " + index.code + ", " +
+                value.code + ')', ValueKind::Void};
+        }
+        if (!fixedRecordElement(value.type) || value.kind != ValueKind::Storage ||
+            !localRecords_.contains(value.code) || storageProtected(value.path))
+            refuse(node->offset, "Set requires a local scalar-only record element");
+
+        // Check the index once. The layout may expose only part of a C
+        // record, so never copy undeclared members from foreign storage.
+        std::ostringstream code;
+        code << "{\nauto& pl_element = " << element << ";\n";
+        for (const auto& member : layout(value.type)->fields) {
+            const auto& name = member.declaration.name;
+            code << "pl_element." << name << " = " << value.code << '.' << name << ";\n";
+        }
+        code << '}';
+        return Value{Type{"void", {}}, code.str(), ValueKind::Void};
     }
 
     Value addDictionaryRow(const Expr& node, const Locals& locals)
@@ -3078,6 +3265,26 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         return expression(node, locals);
     }
 
+    void emitByteSlice(const Statement& statement, Locals& locals)
+    {
+        const auto& call = statement.expression;
+        if (!operation_ || byteStart_ || !call || call->kind != "call" || call->children.size() != 3 ||
+            call->children.front()->kind != "member" || call->children.front()->text != "Slice")
+            refuse(statement.offset, "local ByteView requires a synchronous frame slice");
+
+        const auto source = expression(call->children.front()->children.front(), locals);
+        const auto offset = scalarValue(call->children[1], locals);
+        const auto length = scalarValue(call->children[2], locals);
+        if (source.kind != ValueKind::ByteView || offset.type != cInt || length.type != cInt)
+            refuse(statement.offset, "ByteView slice requires a view, cint offset and cint length");
+
+        const auto name = localName(statement.name);
+        bind(locals, statement.name, Value{statement.type, name, ValueKind::ByteView, statement.name},
+             statement.offset);
+        output_ << "const auto " << name << " = pl_byte_slice(" << source.code << ", " << offset.code
+                << ", " << length.code << ");\n";
+    }
+
     void emitLocalView(const Statement& statement, Locals& locals)
     {
         const auto& call = statement.expression;
@@ -3133,9 +3340,45 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             lengthOf(node->children[1], name);
     }
 
-    void emitTableRow(const Expr& row, const CInteropLayout& record, const Locals& locals,
-                      const std::string& destination)
+    bool snapshotRow(const CInteropLayout& record) const
     {
+        return !record.fields.empty() && std::ranges::all_of(record.fields, [&](const auto& field) {
+            const auto& type = field.declaration.type;
+            return scalar(type) || (!field.arrayLength && enumeration(type));
+        });
+    }
+
+    void emitRowSnapshot(const Expr& row, const CInteropLayout& record, const Locals& locals,
+                         const std::string& destination)
+    {
+        const auto value = expression(row, locals);
+        if (value.kind != ValueKind::Storage || !is(value.type, record.name) ||
+            !localRecords_.contains(value.code) || storageProtected(value.path) || !snapshotRow(record))
+            refuse(row->offset, "table snapshot requires a matching local record with value fields");
+
+        // A layout may omit native members. Leave them zeroed and copy
+        // only the declared values, including checked array member paths.
+        for (const auto& field : record.fields) {
+            if (!field.arrayLength) {
+                const auto& name = field.declaration.name;
+                output_ << destination << '.' << name << " = " << value.code << '.' << name << ";\n";
+                continue;
+            }
+
+            output_ << "for (std::size_t pl_column = 0; pl_column < " << field.arrayLength << "; ++pl_column)\n"
+                    << "    " << destination << '.' << field.arrayMember << "[pl_column] = "
+                    << value.code << '.' << field.arrayMember << "[pl_column];\n";
+        }
+    }
+
+    void emitTableRow(const Expr& row, const CInteropLayout& record, const Locals& locals,
+                      const std::string& destination, bool callTable)
+    {
+        if (row->kind == "name") {
+            emitRowSnapshot(row, record, locals, destination);
+            return;
+        }
+
         if (row->kind != "call" || row->children.front()->kind != "name" ||
             row->children.front()->text != record.name || row->children.size() != record.fields.size() + 1)
             refuse(row->offset, "table field list must match the declared layout");
@@ -3145,7 +3388,18 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             const auto& expected = field.declaration.type;
             const auto& item = row->children[index + 1];
             output_ << destination << '.' << field.declaration.name << " = ";
-            if (wraps(expected, "Ptr") && is(expected.arguments.front(), "byte")) {
+            if (callTable && wraps(expected, "Ptr")) {
+                const auto value = expression(item, locals);
+                if (field.arrayLength || !linkedChildHandle(value) || value.type != expected ||
+                    item->kind != "member" || item->children.front()->kind != "name" ||
+                    !wraps(locals.at(item->children.front()->text).type, "CallView"))
+                    refuse(item->offset, "borrowed row requires a matching CallView child");
+                output_ << value.code;
+            } else if (callTable && is(expected, "CString")) {
+                if (field.arrayLength || item->kind != "text")
+                    refuse(item->offset, "borrowed row requires a constant string");
+                output_ << stringArgument(item);
+            } else if (wraps(expected, "Ptr") && is(expected.arguments.front(), "byte")) {
                 if (item->kind != "call" || item->children.size() != 2 ||
                     item->children.front()->kind != "name" || item->children.front()->text != "addressOf")
                     refuse(item->offset, "table field requires addressOf a byte buffer");
@@ -3165,17 +3419,22 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         }
     }
 
+    static std::size_t integerBytes(const Type& type)
+    {
+        if (is(type, "cshort") || is(type, "cushort"))
+            return 2;
+        if (is(type, "cint") || is(type, "cuint"))
+            return 4;
+        return 8;
+    }
+
     void emitScalarArray(const Statement& statement, const Type& element, std::size_t count, Locals& locals)
     {
         const auto& initializer = statement.expression;
         if (initializer->kind != "collection_literal" || initializer->children.size() != count)
             refuse(statement.offset, "fixed scalar array requires its exact extent and element type");
 
-        std::size_t bytes = 8;
-        if (is(element, "cshort") || is(element, "cushort"))
-            bytes = 2;
-        else if (is(element, "cint") || is(element, "cuint"))
-            bytes = 4;
+        const auto bytes = enumeration(element) ? 4 : integerBytes(element);
         if (count > (16384 - localArrayBytes_) / bytes)
             refuse(statement.offset, "native local arrays exceed 16384 bytes");
         localArrayBytes_ += count * bytes;
@@ -3191,7 +3450,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             output_ << value.code << ',';
         }
         output_ << "};\n";
-        bind(locals, statement.name, Value{statement.type, name, ValueKind::Buffer, statement.name}, statement.offset);
+        const auto kind = enumeration(element) ? ValueKind::EnumTable : ValueKind::Buffer;
+        bind(locals, statement.name, Value{statement.type, name, kind, statement.name}, statement.offset);
     }
 
     void emitLocalArray(const Statement& statement, Locals& locals)
@@ -3200,7 +3460,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         const auto* record = layout(element);
         const auto count = statement.type.fixedExtent.value_or(0);
         const auto& initializer = statement.expression;
-        if (initializer && count && elementInteger(element) && initializer->kind == "collection_literal") {
+        if (initializer && count && (elementInteger(element) || enumeration(element)) &&
+            initializer->kind == "collection_literal") {
             emitScalarArray(statement, element, count, locals);
             return;
         }
@@ -3282,12 +3543,22 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 
         const auto name = localName(statement.name);
         output_ << cppType(element, statement.offset) << ' ' << name << '[' << count << "]{};\n";
+        // Keep borrowed rows out of the mutable addressOf and output table paths.
+        const bool callTable = record && std::ranges::any_of(record->fields, [&](const auto& field) {
+            const auto& type = field.declaration.type;
+            return wraps(type, "Ptr") && opaque(type.arguments.front());
+        });
         if (record) {
             if (initializer->kind != "collection_literal" || initializer->children.size() != count)
                 refuse(statement.offset, "table extent must match the number of rows");
             for (std::size_t index = 0; index < count; ++index)
                 emitTableRow(initializer->children[index], *record, locals,
-                             name + '[' + std::to_string(index) + ']');
+                             name + '[' + std::to_string(index) + ']', callTable);
+            if (callTable) {
+                bind(locals, statement.name, Value{statement.type, name, ValueKind::CallTable, statement.name},
+                     statement.offset);
+                return;
+            }
         } else if (characters) {
             if (initializer->kind == "call" && initializer->children.size() == 2 &&
                 initializer->children.front()->kind == "name" && initializer->children.front()->text == "copyCString") {
@@ -3386,9 +3657,11 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     void emitRetainedSlots(const Statement& statement, Locals& locals)
     {
         const auto& initializer = statement.expression;
-        if (!initializer || initializer->kind != "call" || initializer->children.size() != 2 ||
+        if (!initializer || initializer->kind != "call" || initializer->children.size() < 2 ||
             initializer->children.front()->kind != "name" ||
             (initializer->children.front()->text != "retainedSlots" && initializer->children.front()->text != "stagedSlot") ||
+            (initializer->children.size() != 2 &&
+             (initializer->children.front()->text != "stagedSlot" || initializer->children.size() != 4)) ||
             initializer->children[1]->kind != "name")
             refuse(statement.offset, "retained output locals require retainedSlots with a live owning frame");
         const auto lease = expression(initializer->children[1], locals);
@@ -3401,7 +3674,23 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if ((!linked && lease.kind != ValueKind::LeaseFrame) ||
             !createsChild(leaseAcquisition(lease.type, statement.offset)) || endsLease_ || reportsChildLoss_)
             refuse(statement.offset, "retained output locals require a paired owning lease frame");
-        const auto bytes = extent * sizeof(void*) * 2 + 2 * sizeof(std::size_t) + (staged ? sizeof(void*) : 0);
+        auto bytes = extent * sizeof(void*) * 2 + 2 * sizeof(std::size_t) + (staged ? sizeof(void*) : 0);
+        std::size_t capacity = 0;
+        std::string selection;
+        if (initializer->children.size() == 4) {
+            const auto index = scalarValue(initializer->children[2], locals);
+            if (index.type != cInt)
+                refuse(statement.offset, "stagedSlot index must be a cint");
+            const auto& bound = initializer->children[3];
+            const auto& literal = bound->text;
+            const auto end = literal.data() + literal.size();
+            const auto parsed = std::from_chars(literal.data(), end, capacity);
+            if (bound->kind != "integer" || parsed.ec != std::errc{} || parsed.ptr != end ||
+                !capacity || capacity > 64)
+                refuse(statement.offset, "stagedSlot capacity must be a literal from 1 to 64");
+            selection = index.code;
+            bytes = sizeof(void*) + capacity * bytes;
+        }
         if (bytes > 16384 - localArrayBytes_)
             refuse(statement.offset, "retained slots exceed the native 16384-byte storage limit");
         localArrayBytes_ += bytes;
@@ -3418,6 +3707,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             retainedSlotOwners_.emplace(statement.name, lease.path);
         if (staged) {
             const auto type = cppType(handle, statement.offset);
+            if (capacity) {
+                output_ << "static_assert(sizeof(pipelang::native::NativeStagedSlots<" << type
+                        << ", " << capacity << ">) <= " << bytes << ");\n"
+                        << "auto& " << name << " = *pl_checked_slot_value(" << lease.code
+                        << "->stagedSlot<" << type << ", " << capacity << ">(" << selection << "));\n";
+                return;
+            }
             output_ << "static_assert(sizeof(pipelang::native::NativeStagedSlot<" << type
                     << ">) <= " << bytes << ");\n"
                     << "auto& " << name << " = *pl_checked_slot_value(" << lease.code
@@ -3463,6 +3759,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             emitLocalRecord(statement, locals);
         } else if (statement.kind == "local" && wraps(statement.type, "FixedArray")) {
             emitLocalArray(statement, locals);
+        } else if (statement.kind == "local" && is(statement.type, "ByteView")) {
+            emitByteSlice(statement, locals);
         } else if (statement.kind == "local" && wraps(statement.type, "View")) {
             emitLocalView(statement, locals);
         } else if (statement.kind == "local") {
@@ -4177,6 +4475,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     std::string pairedParent_;
     std::string dependentView_;
     std::vector<std::string> linkedViews_;
+    std::size_t callViewCount_ = 0;
     std::set<std::string> frameViewNames_;
     bool joinedFrame_ = false;
     std::vector<const CInteropImport*> frameViews_;

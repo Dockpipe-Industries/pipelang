@@ -6,6 +6,26 @@
 
 namespace checked = pipelang::native::checked;
 extern "C" pipelang_dependency_function_v1 pipelang_dependency_v1_siblings_submit_impl;
+extern "C" pipelang_dependency_function_v1 pipelang_dependency_v1_siblings_borrowing_start;
+
+extern "C" pipelang_dependency_function_v1 pipelang_dependency_v1_siblings_array_start;
+
+PIPELANG_DEFINE_DEPENDENCY_V1(siblings_array_discard)
+{
+    pipelang_dependency_v1_siblings_array_start(request, reply);
+    assert(reply->outcome == PIPELANG_DEPENDENCY_SUCCESS_V1 && reply->scalar > 0);
+    *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 74, 0};
+}
+
+// Fail after the real factory publishes its ticket. The registry must
+// retire the unpublished child before the caller can reuse its parents.
+PIPELANG_DEFINE_DEPENDENCY_V1(siblings_discard_start)
+{
+    pipelang_dependency_v1_siblings_borrowing_start(request, reply);
+    assert(reply->outcome == PIPELANG_DEPENDENCY_SUCCESS_V1 && reply->scalar > 0);
+    *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 73, 0};
+}
+
 namespace {
 thread_local const checked::Request* active = nullptr;
 thread_local bool probing = false;

@@ -423,6 +423,18 @@ public:
         receiverValueWords_ = receiverValueWords_ - oldWords + shape.words;
     }
 
+    std::optional<ArrayView> cachedArray(const std::uint64_t* source, const OwnedShape& shape,
+                                         const NativeReceiverValues::Value& snapshot) const
+    {
+        const auto found = receiverValues_.find(source);
+        if (found == receiverValues_.end() || !found->second.matches(shape, snapshot) ||
+            found->second.words.size() * sizeof(std::uint64_t) != sizeof(ArrayView))
+            return std::nullopt;
+        ArrayView view;
+        std::memcpy(&view, found->second.words.data(), sizeof(view));
+        return view;
+    }
+
     std::uint64_t receiverValueCheckpoint() const noexcept { return receiverValueRevision_; }
 
     void restoreReceiverValues(std::uint64_t checkpoint) noexcept
@@ -1652,7 +1664,18 @@ std::vector<ValueReplacement> prepareReceiverValues(const NativeLists& lists, Re
     HostedProjection projection(lists, receiverStorage.referenceDomain());
     visitReceiverValues(shape, 0, [&](const OwnedShape& leaf, std::size_t offset) {
         const auto before = projection.bytes();
-        auto owned = projection.copy(leaf, value + offset);
+        const auto project = [&] {
+            if (invocation && leaf.kind == OwnedKind::Array) {
+                const auto previous = owner.read(receiver, storage + offset);
+                if (previous) {
+                    const auto cached = invocation->cachedArray(storage + offset, leaf, previous);
+                    if (cached)
+                        return projection.copyArrayUpdate(leaf, value + offset, *cached, previous->value, previous->bytes);
+                }
+            }
+            return projection.copy(leaf, value + offset);
+        };
+        auto owned = project();
         const auto bytes = projection.bytes() - before;
         newBytes += bytes;
         auto& field = owner.field(receiver, storage + offset);

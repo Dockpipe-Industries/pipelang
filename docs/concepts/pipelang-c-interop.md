@@ -455,22 +455,68 @@ Both parents stay pinned through child destruction. A refused start returns
 no child, and a failed publication destroys the child before releasing the
 pins. Close the child first, then close either parent.
 
-When a child depends on two siblings, add a third view before the
-`ByteView`. Both dependencies must be distinct paired children of the
-first view's exact owner. Supply their signed 64-bit tickets in declaration
-order before the remaining payload. The runtime checks both links before
-entry and pins all three resources until the new child's release.
+A child may depend on two through four siblings. Add a `LeaseView` for
+each sibling before the `ByteView`. All dependencies must be distinct
+paired children of the first view's exact owner. Supply their signed
+64-bit tickets in declaration order before the remaining payload.
+The runtime checks every link before entry and pins the owner and each
+retained sibling until the new child's release.
 A linked acquisition may combine a direct opaque pointer and a counted
 reference in one temporary record, for example
 `addressWithRecord(info, info.pool, pool.Child, info.waits, handleRef(signal.Child, info.count))`.
 The direct field must match the linked handle type and the count in the
 same record must be one. Neither binding changes the source record.
 
-For scalar fields in a byte payload, `input.ReadCInt(offset)` and
-`input.ReadCUInt(offset)` copy one native 32-bit value at a signed C integer
+Use `handleArrayRef(first.Child, second.Child, third.Child, info.count)`
+inside an acquisition's `addressWithRecord` to bind a read-only array of
+two through four distinct retained sibling handles. Each must match
+the field's opaque pointer type. The final argument must be a direct
+`cuint` field of that record and equal the number of handles. The provider
+can retain the handles but must consume the array itself during the call.
+The temporary array counts against the 16 KiB native local storage limit.
+
+For scalar fields in a byte payload, `input.ReadCInt(offset)`,
+`input.ReadCUInt(offset)` and `input.ReadFloat32(offset)` copy one native
+32-bit integer or IEEE binary32 value at a signed C integer
 byte offset. Offsets may be unaligned. Negative offsets and incomplete
 fields fail with the checked invalid-access outcome before the value can
 be consumed. These reads do not return a pointer.
+
+Use `toFloat(value)` to widen a `cint` or `cuint` exactly to binary64.
+For a binary32 field, `toFloat32(toFloat(width))` makes the potentially
+rounded conversion explicit. Direct integer arguments to `toFloat32`
+remain invalid.
+
+For synchronous inputs that the provider does not retain, append one or
+two `CallView<T>` parameters after the retained sibling views and before
+the `ByteView`. The total number of retained and call-only siblings
+cannot exceed four. Supply their tickets after the retained tickets.
+All siblings must be distinct children of the owner. The runtime holds
+every sibling through provider return and publication or rollback. Only
+the retained siblings stay pinned by the published child. A provider that
+keeps a handle beyond the call requires a retained `LeaseView<T>`.
+
+An owned-output factory can also take a nullable opaque handle after
+the owner, for example an optional cache. Pass the literal `null` for
+that parameter. Use checked sibling bindings for live resources.
+
+Native layouts may use `module`, `import`, `float32` and `uint32` as C field
+names. For example, a layout may declare `float32 float32[4] = 0;` and a
+caller can write `color.float32.Set(3, toFloat32(1.0));` before passing the
+record to C. Ordinary declarations keep the usual identifier restrictions.
+
+An initialized record array can bind a `CallView<T>` child to a matching
+opaque pointer field in each row. Supply the child directly as a constructor
+argument. The other fields may be scalars, enum values or string literals
+without embedded NUL bytes for `CString` fields. Use `tableRef` with a direct
+count in the linked acquisition record. These rows cannot be passed as a
+mutable table or used by an unrelated import.
+
+For an ordinary import taking one handle and a parallel integer array,
+pass `count, handleRef(buffer.Child, count), scalarRef(offset, count)`.
+The final field is a `ConstRef` to the exact signed or unsigned C short,
+int or long type. The same count must be one before provider entry.
+The scalar copy counts against local storage and expires on return.
 
 ### Checked sibling frames and single-handle references
 
@@ -630,6 +676,18 @@ A joined frame may use a matching `LeaseView` to read the published slot.
 It cannot discard or populate it. The ordinary write-once batch and staged
 slot have distinct schemas, even for the same type and extent. Neither
 exports a pointer or creates another resource ticket.
+
+For a bounded set of independent references, use
+`RetainedOut<FixedArray<Ptr<Command>,1>> slot = stagedSlot(pool, index, 6);`.
+The signed `cint` index selects one slot. The capacity must be a literal
+from 1 through 64. The handle type and capacity identify the schema, which
+is distinct from the unindexed form. Each slot still holds one child.
+The full capacity counts against the existing storage budget.
+
+Discarding a selected reference leaves the others intact. Discard every
+affected reference when the pool resets. Joined frames may read only a
+published selection. A successful owner frame publishes its pending slots
+together. Failure with a pending allocation still retires the owner.
 
 These checked frames distinguish retirement on failure from pre-entry
 refusal without changing `NativeError` or the C dependency ABI. Bit 40 of the
@@ -1138,6 +1196,12 @@ match the declared element type. A negative or oversized index fails the
 operation before the write. `toCLong` checks that a `culong` fits the signed
 destination before conversion.
 
+For a fixed array of records, `record.samples.Set(index, sample)` accepts a
+local record of the exact element type with only scalar or enum fields.
+The operation checks the index once and copies the declared fields by
+value. Other elements and undeclared fields stay unchanged. A borrowed
+element obtained through `At` cannot serve as the source.
+
 For a synchronous `Ref<T>` argument that requires a paired lease identifier,
 pass `addressWithIdentifier(record, record.nested.child, lease.Identifier)`.
 The second argument names a field of that same local record with the exact
@@ -1156,11 +1220,21 @@ the synchronous call.
 
 A `ByteView` is a synchronous input of at most 1 MiB. Declare the imported
 pointer and byte count as adjacent `ConstBytes` and either `cuint` or
-`culong` parameters, matching the installed C declaration exactly. For a
+`culong` parameters, matching the installed C declaration exactly. The
+count follows the pointer unless the pointer is the final parameter.
+For a trailing `cuint offset, cuint size, ConstBytes data`, pass
+`offset, input.Length, input`. Only the adjacent size is a byte count. For a
 `cuint` count, pass the view and its own `.Length`. For a `culong` count,
 pass the view and `toCULong(view.Length)` together. The compiler refuses
 unrelated or altered lengths. `toCULong` widens an unsigned C int without
 truncation; `toInt(clong)` checks the full value before narrowing to a C int. The library must copy any data it needs beyond the call.
+
+In a checked frame, use `ByteView body = input.Slice(4, 32);` to separate a
+command header from a fixed-size payload. Offset and length are signed C
+integers. Both must be nonnegative and the complete range must fit the
+source view. An empty range at the end is valid. The slice borrows the
+same input until the frame returns. Pair it with its own `body.Length`.
+Acquisitions cannot retain a slice.
 
 Copy scalar values directly from a borrow into a packet with `writeCInt`,
 `writeCUInt`, `writeFloat32`, `writeCLong`, `writeCULong` or `writeFloat`.
@@ -1218,7 +1292,29 @@ A checked entry can build a zero-filled fixed byte array with
 numbered from zero within its byte. An index outside the array returns
 invalid access before the provider call. Repeated indices are harmless.
 
-Initialize a fixed array of layout records with one constructor per row.
+For a read-only counted enum list, initialize a local
+`FixedArray<Mode,2> modes = [ModeA, ModeB];` with values of the declared
+C enum. Bind a matching `ConstRef<Mode>` field with
+`addressWithRecord(request, request.modes, tableRef(modes, request.count))`.
+The direct unsigned count must equal the array extent before provider entry.
+The compiler verifies a four-byte enum ABI and charges each element against
+the 16 KiB local storage allowance. The array is valid only during the call.
+
+A fixed array can snapshot prepared local records of the exact element
+type. For example, `FixedArray<Sample,2> rows = [first, second];` copies
+each row at initialization. Later changes to either local leave both rows
+unchanged. Only declared scalar fields, enum fields and fixed scalar arrays
+are copied. Unexposed members remain zero-initialized. Records containing
+pointers, nested records or references cannot supply snapshots. Borrowed
+or protected storage cannot supply one either.
+
+Bind the snapshot to a matching `ConstRef<Sample>` field with
+`addressWithRecord(request, request.rows, tableRef(rows, request.count))`.
+The count must equal the extent. Both source records and the array count
+against the same 16 KiB local limit. The sibling views fixture checks
+array member paths and independent snapshots in both profiles.
+
+A fixed array of layout records can also use one constructor per row.
 The arguments follow the checked field declaration order. A byte pointer
 requires the matching earlier local buffer, supplied as adjacent
 `buffer.Length, addressOf(buffer)` arguments. Other fields require exact

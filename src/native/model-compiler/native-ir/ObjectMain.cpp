@@ -372,8 +372,13 @@ static int runCommand(int argc, char** argv)
         // FastISel materializes packed receiver slot addresses and spills
         // them across blocks at -O0. Select via SelectionDAG so ordinary
         // stack addressing folds without optimizing away debug variables.
-        if (debug && !hostSymbol.empty() && targetName == "linux-x64")
+        if (debug && !hostSymbol.empty() && targetName == "linux-x64") {
             codeGenerator.push_back("-fast-isel=false");
+            // Keep -O0 and the source-level frame intact. Allocate machine
+            // registers across blocks so polling does not spill every live
+            // value on each edge of the receiver's control flow.
+            codeGenerator.push_back("-optimize-regalloc");
+        }
         const auto object = profiling::measure(profiling::Phase::ObjectEmission, [&] {
             return tools::process(codeGenerator, llvmIr, std::chrono::seconds(30), 2U << 20);
         });

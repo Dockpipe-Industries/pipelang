@@ -27,6 +27,27 @@ for profile in debug release; do
         --source-libraries "$work/references.json" --sdk-prefix "$sdk" \
         --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
         --target linux-x64 --profile "$profile" --llc "$llc" --output "$work/owner-$profile.o"
+    readelf -rW "$work/owner-$profile.o" > "$work/owner-$profile.relocations"
+    # Shared debug calls must not turn unreachable diagnostics into imports.
+    if grep -Eq 'pipelang_native_v19_(invalid_fixed_array_index|invalid_result_value|uninitialized_context_owner) ' \
+            "$work/owner-$profile.relocations"; then
+        echo "Unexpected diagnostic imported by the JSON owner ($profile)" >&2
+        exit 1
+    fi
+    for symbol in pipelang_native_v19_step_with_byte_roots pipelang_native_v19_leave_byte_frame \
+            pipelang_native_v19_enter_byte_frame pipelang_native_v19_invalidate_byte_roots \
+            pipelang_native_v19_integer pipelang_native_v19_track_receiver \
+            pipelang_native_v19_uninitialized_receiver pipelang_native_v19_invalid_optional_value \
+            pipelang_native_v19_charge_hosted_initialization; do
+        references=$(awk -v symbol="$symbol" '$5 == symbol { count++ } END { print count + 0 }' \
+            "$work/owner-$profile.relocations")
+        printf 'Hosted %s %s relocations: %d\n' "$profile" "$symbol" "$references"
+        if [[ $profile == debug ]]; then
+            test "$references" -eq 1
+        else
+            test "$references" -gt 1
+        fi
+    done
     "$sdk/share/pipelang-model/native-application/pipelang-objectc" \
         --project-root "$project" --project-entry AsyncReaderOwner.pipe --entry JsonOwnerProof.AsyncReaderOwner.Hold \
         --host-symbol proof_async_json_owner --host-method Ping --host-multiple-tasks \

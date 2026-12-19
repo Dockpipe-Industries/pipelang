@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.FileHandle;
+extern C {
+    include "TemporarySignedHandle.h";
+    constant cint SignedHandleFailure;
+    acquire ReleaseSigned cint AcquireMutable(Ref<cchar> name) succeeds != SignedHandleFailure;
+    release cint ReleaseSigned(cint descriptor);
+    cint InspectSigned(cint descriptor);
+}
+public Class MutableStart {
+    public static cint Run(LeaseStart<AcquireMutable> lease, ByteView path) {
+        FixedArray<cchar, 16> name = copyCString(path);
+        cint result = 7;
+        using lease (lease, cint descriptor = AcquireMutable(addressOf(name))) {
+            if (toInt(name.At(0)) != 100)
+                return 8;
+            result = 0;
+        } finally {
+            ReleaseSigned(descriptor);
+        }
+        return result;
+    }
+}

@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CheckedFunctionProof;
+
+public Class Logarithms {
+    public static Result<int,string> Run() {
+        float zero = float.Log10(0.0);
+        float32 singleZero = float32.Log10(0.0f);
+        if (float.Log10(1.0) != 0.0 || float.Log10(1000.0) != 3.0
+            || float32.Log10(1.0f) != 0.0f || float32.Log10(100.0f) != 2.0f
+            || !(zero < 0.0) || float.IsFinite(zero)
+            || !(singleZero < 0.0f) || float32.IsFinite(singleZero))
+            return Result<int,string>.Failure("Decimal logarithm finite/zero contract changed");
+        float invalid = float.Log10(-1.0);
+        float32 singleInvalid = float32.Log10(-1.0f);
+        if (invalid == invalid || singleInvalid == singleInvalid)
+            return Result<int,string>.Failure("Decimal logarithm negative input must be NaN");
+        return Result<int,string>.Success(42);
+    }
+}

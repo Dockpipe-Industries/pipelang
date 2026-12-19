@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.DependentOutput;
+extern C {
+    include "TemporaryDependentOutput.h";
+    cint DependentStats(cint field);
+}
+public Class Stats {
+    public static cint Run(cint field) {
+        cint value = DependentStats(field);
+        return value;
+    }
+}

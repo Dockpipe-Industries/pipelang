@@ -1,0 +1,64 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "TemporaryMetadata.h";
+    opaque MetadataResource;
+    opaque MetadataAllocator;
+    layout MetadataFeatures(4, 4) {
+        cuint enabled = 0;
+    }
+    layout MetadataQueue(16, 8) {
+        cuint count = 0;
+        ConstRef<float32> priorities = 8;
+    }
+    layout MetadataRequest(48, 8) {
+        cuint queueCount = 0;
+        ConstRef<MetadataQueue> queues = 8;
+        ConstRef<MetadataFeatures> features = 16;
+        cuint extensionCount = 24;
+        CStringList extensions = 32;
+        cint mode = 40;
+    }
+    acquire DestroyMetadata cint CreateMetadata(ConstRef<MetadataRequest> request,
+        ConstRef<MetadataAllocator>? allocator, OwnedOut<Ptr<MetadataResource>> output) succeeds == 0;
+    release void DestroyMetadata(Ptr<MetadataResource> resource, ConstRef<MetadataAllocator>? allocator);
+    cint InspectMetadata(Ptr<MetadataResource> resource);
+    cint VerifyMetadataSource(ConstRef<MetadataRequest> request, ConstRef<MetadataQueue> queue);
+}
+
+public Class Metadata {
+    /// Creates from call-local metadata and publishes code only after cleanup.
+    public static cint Run(cint mode, float requested, Out<cint> code) {
+        float32 priority = toFloat32(requested);
+        MetadataQueue queue = zeroed();
+        queue.count = toCUInt(1);
+        MetadataFeatures features = zeroed();
+        features.enabled = toCUInt(1);
+        MetadataRequest request = zeroed();
+        request.queueCount = toCUInt(1);
+        request.mode = mode;
+        request.extensions.SetStrings("metadata", "immutable");
+        OwnedOut<Ptr<MetadataResource>> resource = null;
+        cint status = 0;
+        using (status = CreateMetadata(addressWithRecord(request,
+            request.queues, addressWithRecord(queue, queue.priorities, priority),
+            request.features, features), null, resource)) {
+            code = InspectMetadata(resource);
+            if (mode == 2)
+                code = code * 2147483647;
+        } finally {
+            DestroyMetadata(resource, null);
+        }
+        if (status != 0)
+            code = status;
+        cint sourceStatus = VerifyMetadataSource(addressOf(request), addressOf(queue));
+        if (sourceStatus != 0)
+            return sourceStatus;
+        // Source records remain ordinary null-pointer storage after the C call.
+        queue.count = toCUInt(2);
+        features.enabled = toCUInt(2);
+        priority = toFloat32(0.5);
+        return 0;
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "protocol": "pipelang.cpp-checked-function.v1",
+    "header": "TemporaryMeasurement.h",
+    "class": "laboratory::Measurement",
+    "name": "evaluate",
+    "source": "Evaluate",
+    "records": {
+        "CheckedFunctionProof.Pair": {
+            "type": "laboratory::Coordinates",
+            "fields": { "x": "horizontal", "y": "vertical" }
+        },
+        "CheckedFunctionProof.Input": {
+            "type": "laboratory::Configuration",
+            "fields": { "values": "values", "exponent": "exponent" }
+        },
+        "CheckedFunctionProof.Receipt": {
+            "type": "laboratory::Output",
+            "fields": { "values": "values", "accepted": "valid" }
+        }
+    },
+    "errors": { "Invalid": "invalid measurement", "Cancelled": "" }
+}

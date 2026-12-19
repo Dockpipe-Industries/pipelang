@@ -1,0 +1,26 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "TemporaryFixedRecordFields.h";
+    enum MemoryKind;
+    layout MemoryRow(8, 4) {
+        cuint propertyFlags = 0;
+        MemoryKind kind = 4;
+    }
+    layout MemoryProperties(260, 4) {
+        cuint count = 0;
+        MemoryRow memoryTypes[32] = 4;
+    }
+    void queryMemory(Ref<MemoryProperties> properties);
+}
+
+public Class FixedRecordFields {
+    public static cint Run(cint index, Out<cuint> flags, Out<cint> kind) {
+        MemoryProperties properties = zeroed();
+        queryMemory(addressOf(properties));
+        flags = properties.memoryTypes.At(index).propertyFlags;
+        kind = toInt(properties.memoryTypes.At(index).kind);
+        return 0;
+    }
+}

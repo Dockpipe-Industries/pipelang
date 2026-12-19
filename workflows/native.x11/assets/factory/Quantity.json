@@ -1,0 +1,14 @@
+{
+    "protocol": "pipelang.cpp-factory.v1",
+    "header": "TemporaryQuantity.h",
+    "namespace": "measurements",
+    "class": "Quantity",
+    "name": "Create",
+    "source": "Create",
+    "result": "Outcome",
+    "errors": {
+        "Invalid": "quantity requires a finite positive value",
+        "TooLarge": "quantity exceeds its admitted range",
+        "Cancelled": ""
+    }
+}

@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Retained;
+extern C {
+    include "stdio.h";
+    include "stdlib.h";
+    include "unistd.h";
+    constant cint EOF;
+    acquire close cint mkstemp(Ref<cchar> name) succeeds != EOF;
+    release cint close(cint descriptor);
+}
+public Class ActualFileFrame {
+    public static cint Run(Lease<mkstemp> lease, cint command) {
+        if (command == 0)
+            endLeaseWithCleanupStatus(lease);
+        return 0;
+    }
+}

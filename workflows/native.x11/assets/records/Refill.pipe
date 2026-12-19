@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "Records.h";
+    layout Row(12, 4) {
+        cchar label[8] = 0;
+        cuint revision = 8;
+    }
+    cint queryRows(Ref<cuint> count, Ptr<Row>? rows);
+}
+
+public Class Refill {
+    public static cint Run(Out<cuint> revision) {
+        FixedArray<Row, 2> rows = zeroed();
+        cuint count = toCUInt(0);
+        cint queried = queryRows(addressOf(count), null);
+        if (queried != 0)
+            return 1;
+        cint filled = queryRows(addressOf(count), rows);
+        if (filled != 0)
+            return 2;
+        revision = rows.At(1).revision;
+        cint retried = queryRows(addressOf(count), rows);
+        if (retried == 0)
+            return 3;
+        // A failed refill invalidates even the previously published rows.
+        revision = rows.At(0).revision;
+        return 0;
+    }
+}

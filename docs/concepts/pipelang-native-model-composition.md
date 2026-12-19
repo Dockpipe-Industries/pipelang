@@ -299,6 +299,25 @@ effects persist when a surrounding ordinary-state transaction fails or is
 cancelled; they are not rolled back with ordinary model state. Several separate
 atomic updates do not form a transaction.
 
+## Private storage in generated models
+
+The ordinary C++ model generator can keep private arrays of `int`, `uint32`
+and `bool` inline in a transaction. Each constructor must initialize the
+field with the same positive literal length using `Array<T>.Create`. Uses
+are restricted to indexed reads, indexed writes and size observations.
+A returned, reassigned, iterated or externally visible array uses ordinary
+storage. The combined inline element allowance is 512 slots per model,
+at most 4 KiB of element storage. Existing source layout and evaluation
+limits still apply.
+
+Initialization runs the ordinary constructor checks. Before initialization
+the field is empty. Subsequent reads and writes check the index and preserve
+receiver snapshots, including when evaluating the index has effects.
+Failure before publication discards the provisional state. A generated model
+stores publication callbacks beside its graph transaction. Synchronous
+and suspended calls share that transaction lifetime. Externally supplied
+callback owners retain their existing ownership rules.
+
 ## Owned collection surface
 
 All collections expose `.Count`; Array also exposes `.Length`. Ordinary and
@@ -622,8 +641,12 @@ bitwise operators and explicit wrapping operations are admitted. The exact
 this projection using their existing runtime IEEE conversion semantics, including
 signed canonical NaNs and finite narrowing overflow boundaries. They do not add a
 new cast rule. The proven signed floating-to-integer conversion below is an
-additional exception. In the default profile, other integer/unsigned conversion tags, shifts and unproven
-checked integer arithmetic remain excluded; range-proven indexing is described below.
+additional exception. The numeric projection admits `uint32` shifts when the
+compiler proves the signed count stays in the inclusive range 0 through 31.
+A constant or a guard that returns before an invalid shift can establish the
+bound. The generated code retains the checked shift helper. Unproven shifts,
+other integer/unsigned conversion tags and unproven checked integer arithmetic
+remain excluded from the default profile. Range-proven indexing is described below.
 
 `int.FromFloat` and `int.FromFloat32` enter numeric projection only where checked
 control flow proves that the current input is finite and lies within
@@ -742,9 +765,16 @@ are shared with ordinary generation. IEEE NaN, infinity and signed zero retain
 the existing scalar semantics. This is a C++ native projection, not a stable C ABI.
 
 `float32.ToBits(float32) -> uint32` and `float32.FromBits(uint32) -> float32`
-reinterpret exactly 32 bits, rather than performing numeric conversion. Generated
-C++ uses `std::bit_cast`; signed zeros, subnormal encodings, infinities and NaN
-payloads round-trip without arithmetic. These two operations, integer bitwise
+reinterpret exactly 32 bits. `float.ToBits(float) -> int` and
+`float.FromBits(int) -> float` likewise reinterpret binary64 and signed 64-bit
+integer storage. The signed integer carries every bit unchanged; a set sign bit
+produces a negative integer rather than overflow or numeric conversion. The two
+widths require their exact corresponding argument types; neither operation widens,
+narrows or truncates. Numeric export analysis treats binary64 bit results as
+the full signed integer range, including through helper calls; arithmetic on
+that result still needs the existing overflow proof. Generated C++ uses `std::bit_cast`, and direct native
+lowering retains the packed scalar bits. Signed zeros, subnormal encodings,
+infinities and NaN payloads round-trip without arithmetic. These operations, integer bitwise
 classification and copies of their closed results do not require the floating
 rounding/denormal modes used by arithmetic and do not mutate floating exception
 flags or controls. The native export facade does not insert a floating-environment
@@ -795,6 +825,43 @@ method guards or broaden constructor semantics. Focused normal/sanitizer native 
 passed, including retained arithmetic guard refusal. Full suite, other platforms
 and releases are separate.
 
+
+### Extended floating-environment observation
+
+`FloatingEnvironment.ObserveExtended()` returns a separate normalized `uint32`
+snapshot. Its bits belong to the `Extended` fact namespace and must not be mixed
+with the `Observe()` bitset. Like `Observe()`, it requires a synchronous
+nonparallel effect; it is neither a pure computation nor floating arithmetic
+admission.
+
+On GCC/Clang x86 hosts whose long-double format has a 64-bit significand and the
+extended exponent range, the runtime reads the x87 control word without
+arithmetic, status reads, probes or control writes. `ExtendedPrecisionKnown` and
+one of `ExtendedPrecision24`, `ExtendedPrecision53`, `ExtendedPrecision64`
+describe recognized precision control. The reserved precision encoding leaves
+precision unknown. `ExtendedRoundingKnown` accompanies one of `ExtendedNearest`,
+`ExtendedDown`, `ExtendedUp`, `ExtendedTowardZero`. `ExtendedExponentRange80`
+identifies the admitted format; `ExtendedExceptionMasksKnown` establishes that
+`ExtendedAllExceptionsMasked` reflects all six exception mask bits. Unsupported
+architectures and formats return zero, without positive knowledge claims.
+
+The explicit Linux x86_64 `workflows/native.x87/config.yml` fixture builds the
+ordinary source compiler and exercises generated C++ at O0 and O2. It checks all
+112 precision/rounding/mask profiles, the reserved precision encoding, independent
+SSE controls and preservation of pending exception flags. This is local source
+compiler/runtime observation evidence.
+
+Select `PIPELANG_X87_MODE=installed`, an exact `PIPELANG_X87_SDK`, its pinned
+`PIPELANG_X87_SDK_SHA256` manifest digest and an absolute `PIPELANG_X87_LLC` to
+qualify an installed identity without another compiler build. The workflow
+verifies the SDK manifest, compiles the existing reference at O0/O2 against its
+installed headers and lowers hosted direct objects with its installed compiler
+and static runtime in debug/release. Both paths run the same independent
+control/status oracle. Both compilers refuse pure and async observation; the
+object compiler emits no refused object. Focused local Linux x86_64 installed
+qualification passed.
+Other hosts, full-suite/sanitizer proof and extended arithmetic/status parity
+remain separate gates. Observing a mode does not implement arithmetic in that mode.
 
 ### AArch64 environment observations
 
@@ -884,3 +951,246 @@ errors/nullable values in header and compiled consumers, standalone constexpr
 headers, conservative omission cases and active-host square-root edge values
 across 64 floating profiles. This is focused language evidence, not full-suite
 or other-platform acceptance.
+
+## Borrowing a callback for one synchronous session operation
+
+Use `pipelang.cpp-session.v1` with `--cpp-owner` to expose a persistent
+exported model to a C++ owner. See the complete `Instruments.Meter` example
+in `workflows/native.x11/assets/session`. Generate model bindings and the
+session definitions from the same checked project and installed SDK.
+Keep Model.hpp private to the generated translation unit.
+
+The constructor receives a configuration value. Its selected getter supplies
+the first scalar model argument. The second model argument is a single-method
+host interface receiving one scalar and returning `Result<T,string>`.
+The generated session owns that interface for its lifetime. A method with
+`borrow` set to true supplies a callable by const reference to the interface
+for the duration of a parameterless model call. The caller must keep the
+callable alive through the synchronous return. The session never copies it.
+It clears the reference on every exit. Foreign threads and same-instance
+reentry are rejected before binding. Calls on independent sessions may nest.
+
+Sequence methods map a named getter to a scalar list. The result template
+must expose Success, Cancelled and Failure factories and the callback result
+must expose succeeded, cancelled, value and message. Methods return a scalar
+or an optional scalar with string diagnostics. Scalar types are bool, int,
+float32 and float. Cancellation and empty optional success stay distinct.
+The ordinary model retains its normal evaluation and collection limits.
+Asynchronous operations and retaining a caller's callable are unsupported.
+
+An optional `facade` object names a second C++ `header` and `class` in the same
+namespace. The generator emits a static counterpart of each session method,
+with a leading `const` configuration reference. Each call constructs a fresh
+stack state and uses the same generated operation as the persistent session;
+there is no global or thread-local instance. Persistent sessions retain their
+private implementation pointer ABI. The facade avoids that private state heap
+allocation while keeping the same model and shared callback-port lifetime.
+Independent nested and concurrent facade calls therefore remain independent.
+Borrowed facade methods reject an empty callable before constructing the state
+or observing configuration. Other result, cancellation and exception behavior
+is inherited from the selected session method. The facade class must differ
+from the persistent session class. `TemporaryMeterFacade` exercises this shape,
+including a configuration getter that throws if it is incorrectly observed
+before empty-callback admission. Repeated allocation measurements compare the
+facade against fresh persistent construction and require exactly one fewer
+allocation for its stack state.
+
+## Validating a scalar-backed native value
+
+Use `pipelang.cpp-factory.v1` with `--cpp-owner` to generate a static member
+factory for an existing C++ value class. The selected exported model method
+must be synchronous, pure and admitted by the caller-host numeric header
+proof. It accepts one to sixteen primitive scalars and returns `Result<T,E>` where `T`
+is a primitive scalar and `E` is an enum of at most 128 values. Supported
+scalars are bool, int, uint32, float32 and float. String or dynamic errors,
+stateful/impure owners and non-numeric closures are refused; there is no
+ordinary model-scope fallback.
+
+The descriptor names the native header, namespace, class, member `name`,
+checked method `source`, result template and complete `errors` dictionary.
+Each enum member maps to a bounded diagnostic; empty diagnostics remain
+valid failures or cancellations. On success the generated member invokes
+the class constructor with the original arguments except the last, followed
+by the success payload. This permits a private constructor with non-narrowing
+list initialization. Other outcomes are mapped without extracting a payload.
+
+The default single parameter uses its source type. For multiple arguments
+supply the ordered `parameters` array. An `int32` or `uint32` parameter can
+widen to a source `int` without changing the public method signature.
+Set `checkedOutput` to `int32` or `uint32` when successful source integers
+must fit the chosen range. An out-of-range success violates the contract and
+raises `std::logic_error` before construction. Optional `errorType` names
+the native enum whose members match source failures. Cancellation retains
+its diagnostic independently of that enum.
+
+The model policy is embedded as an admitted numeric header, retaining caller floating
+controls and avoiding model/task allocation. The native constructor and
+result template still determine their own representation/allocation costs.
+
+The independent `workflows/native.x11/assets/factory` fixture exercises
+private construction, all three outcomes, exact messages, zero allocations
+on success and 16 Linux x86-64 floating-control profiles. Invalid mappings
+and ineligible source methods produce no output file. This is a bounded
+projection, not a general serializer or an unchecked constructor escape.
+
+## Generating methods for an existing C++ owner
+
+An installed pipelang-objectc can project a checked stateful model onto an
+existing class. The ABI contract names members and methods. State transitions
+and domain decisions stay in PipeLang. For example, from the repository root
+with SDK pointing to the installed model package, run
+
+```sh
+project=$PWD/workflows/native.x11/assets/owner
+"$SDK/share/pipelang-model/native-application/pipelang-objectc" \
+    --project-root "$project" --project-entry Gauge.pipe --entry Meter.Gauge \
+    --cpp-owner "$project/Gauge.json" --output Gauge.cpp
+```
+
+Compile the resulting translation unit once with C++20, the owner header
+directory and the SDK include directory. The Meter fixture shows a Boolean
+setter and a const snapshot. Its pipelang.cpp-owner.v1 mapping selects the
+public header, qualified class, thread field, result and status types,
+private record storage, array storage, errors and method signatures. Changing
+a signature requires qualifying the mapping against that header again.
+
+Two host methods may project the same operation when one caller needs the
+success value and another consumes only the outcome. Set `statusOnly` to
+`true` on the latter binding for a Result with a Boolean or optional integer
+payload. The compiler evaluates the payload before committing storage and
+returns the configured unit success. Cancellation and failure keep their
+diagnostics. Combining this option with an optional payload mapping is an
+error. The Meter fixture exercises both projections of Exchange.
+
+The owner captures its constructing thread. The projection admits a zero
+record, inline private integer arrays and checked numeric helpers. Packed
+uint32 halves can share a 64-bit field. Writes are staged until successful
+publication. A const projection cannot mutate the model. Unrecognized
+statements, overlapping storage and unsupported initializers fail generation.
+The owner contract admits at most 128 methods and 4 MiB of generated code.
+The native.x11 workflow compiles and executes the Meter fixture at both
+optimization levels and checks rejection diagnostics.
+
+### Reading typed snapshots from ordinary hosted methods
+
+Choose an error type other than string. Ordinary hosted methods use
+string errors for the transport and unwrap their success value.
+
+A synchronous hosted method returning `Result<T,E>` can expose a detached
+value copy of its result to an installed C++ consumer. Select the owner
+class with `--entry` and the method with a `pipelang.cpp-snapshot.v1`
+descriptor. Pass the descriptor to `--cpp-owner` and choose an `.hpp` output.
+The source project and library references must match the receiver build.
+
+The generated namespace provides `read(const Hosted&)`. The returned
+`Snapshot` preserves the outcome and holds a variant with the successful
+value at index zero or the failure or cancellation detail at index one.
+The reader copies strings and collection elements before returning. Enum
+ordinals and names must agree. The generated reader reports inconsistent
+runtime shapes as exceptions. Domain failures and cancellations remain
+ordinary result data.
+
+An optional `methods` array adds a generated `Session` that owns one
+hosted receiver. Construct it from the exported model of a class with a
+public parameterless constructor. Export each listed method on that same
+receiver. The primary method uses the default entry and must be omitted
+from the array. Each `call_<method>` returns a detached result, including
+a `std::monostate` for successful void methods. Inputs can be scalar
+values, flat scalar records, optional records and cancellation tokens.
+The descriptor selects methods by name. Their signatures come from
+the compiled class. Up to 63 distinct additional methods are admitted.
+
+The reader supports int, uint32, bool, float32, float, string, enums,
+acyclic records, lists and optional values. It rejects ambiguous short
+type names and recursive records. The receiver and native operations
+remain separately compiled and retain their normal ownership and lifetime
+rules. Only request a reader for an already admitted hosted operation.
+See `workflows/native.x11/assets/snapshot` for a typed weather report and
+the retained-list and error witnesses.
+
+## Checked stateless native compatibility functions
+
+`pipelang.cpp-checked-function.v1` projects a pure synchronous checked numeric
+method returning `Result<Record,Enum>` into an existing static native function
+`bool Class::method(inputs..., Output&, std::string*)`. This preserves legacy
+transactional output APIs while the source retains typed outcomes. The `header`,
+qualified `class`, native `name`, source method `source`, complete `records` and
+complete enum `errors` are explicit. Record entries use fully qualified source
+names with native `type` and a complete source-field-to-native-member `fields`
+map. Nested scalar records are converted by named members, independently of
+native declaration order. Scalar parameters pass by value and records by const
+reference; the output uses its mapped native record type.
+
+All input/output fields require exact native scalar/record types. Output records
+must permit nonthrowing copy assignment, and are completed locally before
+publication. Failure and cancellation return false, write the exact mapped text
+when supplied, and retain output. The legacy Boolean has no separate cancellation
+state; the source Result keeps that distinction. Empty mapped errors remain
+failures. Successful publication clears an existing optional diagnostic.
+Mappings reject unknown/missing/overlapping fields and unused records. Limits
+are sixteen arguments, sixty-four record types, sixteen record nesting levels,
+128 fields per record and enum cases, 4 KiB per error and 4 MiB generated output.
+Dynamic values, callbacks and impure methods are outside this projection.
+
+The caller-host numeric header now admits the existing Sqrt, Sin, Cos, Exp,
+Remainder, Hypot and Pow floating intrinsics through the same standard math lowering as the ordinary
+model. It does not alter caller floating controls or replace library semantics
+with a different approximation. An independent nested-record compatibility
+fixture tests two optimization levels, sixteen floating-control profiles,
+zero successful-call allocations, reordered native fields, cancellation,
+failure, exact diagnostic clearing and unchanged output on rejected calls.
+
+`float.Log10` and `float32.Log10` expose the host standard base-ten logarithm,
+including negative-input NaN and signed infinite output at zero. They lower
+through both generated model C++ and native scalar/hosted runtime operations;
+the new native operation is appended so existing operation identities remain
+unchanged. The caller-host numeric facet also admits this intrinsic directly.
+It does not substitute `Log(value) / Log(10)`, which has different rounding.
+
+
+## Read-only native scalar member projection
+
+`pipelang.cpp-scalar-method.v1` projects an exported pure synchronous caller-host
+numeric method into a native scalar member. The descriptor names `header`,
+qualified `class`, native `name`, source method `source`, Boolean `const`, and
+complete input `records` maps. Optional `context` is a bounded list of
+`{parameter,member}` bindings: each selected source argument reads an existing
+native member instead of becoming a public C++ argument. Other scalar arguments
+pass by value and record arguments by const reference. Context records convert
+only selected fields; unrelated native state is never copied or mutated.
+
+Set `inline` to true for a self-contained header implementing a checked
+integer or Boolean query. The compiler requires the numeric range proof
+and rejects residual model dependencies. Bind a public Source int to
+a native enum through `enumParameters` keyed by parameter name. For
+unsigned context storage, `unsignedWord` selects `byte` from an exact
+`std::uint8_t` member or `low32` or `high32` from an exact `std::uint64_t`
+member. Both halves can bind the same member without narrowing its value.
+
+A context member can be a dotted path of identifiers. For a Source int
+parameter, `enumType` verifies the exact stored native enum and checks that
+its underlying range fits a signed 64-bit integer. Use either this mapping
+or `integerType` for a context parameter.
+
+For a plain Source `int?` return, `returnOptionalEnum` supplies a qualified
+native enum `type` and an ordered list of one to 256 distinct `members`.
+A present value selects a member by zero-based index, independent of native
+enum numbering. Absence stays empty. An out-of-range index follows the
+required explicit `onFailure` policy of `terminate`.
+
+A primitive Source int context may name explicit `integerType` (`int`,
+`unsigned`, `std::int32_t`, `std::uint32_t`). Compile-time checks require exact
+stored types and prove their full range widens losslessly to signed64. Optional
+`returnIntegerType` checks a Source int result against the complete native range
+before casting. Optional Boolean `noexcept` preserves a declared getter ABI.
+For checked output or a typed `Result<scalar,Enum>` source, explicit
+`onFailure: "terminate"` is required. Failed/cancelled source results or output
+range violations terminate as unexpected invariant breaches; there is no silent
+truncation, default value or exception escaping a noexcept getter. Use the
+checked-function Result/Boolean boundary for APIs with expected recoverable errors.
+The ordinary Source typed outcome remains available independently.
+
+Independent fixtures test read-only configuration with unrelated vector storage,
+reordered input records, unsigned32-to-signed64 widening, maximum uint32 output,
+zero allocations, caller floating controls and negative/overflow/typed-failure/
+cancellation termination in isolated processes at two optimization levels.

@@ -8,6 +8,8 @@ namespace pipelang::models {
 struct CInteropField {
     Field declaration;
     std::size_t byteOffset;
+    std::string arrayMember;
+    std::size_t arrayLength = 0;
 };
 
 struct CInteropLayout {
@@ -31,6 +33,7 @@ struct CInteropSource {
     Program program;
     std::vector<std::string> headers;
     std::vector<std::string> opaqueTypes;
+    std::vector<std::string> enumTypes;
     std::vector<CInteropLayout> layouts;
     std::vector<Field> constants;
     std::vector<CInteropImport> imports;

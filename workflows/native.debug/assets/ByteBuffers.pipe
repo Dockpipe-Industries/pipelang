@@ -39,7 +39,31 @@ public Class App {
         return Result<Packet,string>.Success(Packet(value));
     }
 
+    private static bool VerifyFloatBytes() {
+        var values = Array<float32>.Create(6, 0.0f);
+        values.Set(1, -0.0f);
+        values.Set(2, 1.0f);
+        values.Set(3, -2.5f);
+        values.Set(4, float32.FromBits(1u));
+        values.Set(5, float32.FromBits(2143294004u));
+        var encoded = ByteBuffer.FromFloat32Array(values);
+        if (encoded.Length != 24 || encoded.At(7) != 128u || encoded.At(11) != 63u ||
+            encoded.At(15) != 192u || encoded.At(16) != 1u || encoded.At(20) != 52u ||
+            encoded.At(21) != 18u || encoded.At(22) != 192u || encoded.At(23) != 127u)
+            return false;
+        values.Set(1, 7.0f);
+        if (encoded.At(7) != 128u)
+            return false;
+        var maximum = ByteBuffer.FromFloat32Array(Array<float32>.Create(4096, -0.0f));
+        if (maximum.Length != 16384 || maximum.At(16383) != 128u)
+            return false;
+        var empty = ByteBuffer.FromFloat32Array(Array<float32>.Create(0, 0.0f));
+        return empty == ByteBuffer.Empty();
+    }
+
     public static async Task<Result<int,string>> Run(int scenario) {
+        if (!VerifyFloatBytes())
+            return Result<int,string>.Failure("float32 byte packing changed");
         var bytes = ByteBuffer.FromUtf8("éabc");
         if (scenario == 1)
             return Result<int,string>.Success(int.FromUInt32(bytes.At(bytes.Length)));

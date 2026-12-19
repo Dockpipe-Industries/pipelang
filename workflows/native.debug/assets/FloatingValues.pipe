@@ -64,6 +64,12 @@ public Class App {
         float distance = float.Hypot(3.0, 4.0, 12.0);
         float root = float.Sqrt(81.0);
         float logarithm = float.Log(1.0);
+        float decimalLogarithm = float.Log10(1000.0);
+        float32 singleLogarithm = float32.Log10(100.0f);
+        float undefinedLogarithm = float.Log10(-1.0);
+        if (decimalLogarithm != 3.0 || singleLogarithm != 2.0f
+            || float.IsFinite(float.Log10(0.0)) || undefinedLogarithm == undefinedLogarithm)
+            return Result<int,string>.Failure("decimal logarithm contract changed");
         float32 remainder = float32.Remainder(7.0f, 2.0f);
         if (distance < 12.9999 || distance > 13.0001 || root != 9.0 || logarithm != 0.0 ||
             remainder != -1.0f || float32.ILogB(8.0f) != 3 ||

@@ -1,0 +1,135 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Numerics;
+
+/// Sequential addition of finite binary64 terms. Each step rounds to a
+/// 64-bit significand, nearest with ties to even. The exponent is unbiased.
+public Class OrderedSum64 {
+    private bool negative;
+    private int exponent;
+    private int upper;
+    private int lower;
+
+    public OrderedSum64() {}
+
+    public bool Negative() => negative;
+    public int Exponent() => exponent;
+    public int Upper() => upper;
+    public int Lower() => lower;
+
+    /// Split the input using integer arithmetic so subnormal terms are
+    /// independent of the caller's floating point environment.
+    public Result<void,string> Add(float term) {
+        int bits = float.ToBits(term);
+        bool sign = bits < 0;
+        if (sign)
+            bits = bits + 9223372036854775807 + 1;
+        int biased = bits / 4503599627370496;
+        int fraction = bits % 4503599627370496;
+        if (biased == 2047)
+            return Result<void,string>.Failure("OrderedSum64 requires finite terms");
+        if (biased == 0 && fraction == 0)
+            return Result<void,string>.Success();
+
+        int power = biased - 1023;
+        if (biased == 0) {
+            power = -1022;
+            while (fraction < 4503599627370496) {
+                fraction = fraction * 2;
+                power = power - 1;
+            }
+        } else {
+            fraction = fraction + 4503599627370496;
+        }
+        int high = fraction / 2097152;
+        int low = (fraction % 2097152) * 2048;
+        if (upper == 0) {
+            negative = sign;
+            exponent = power;
+            upper = high;
+            lower = low;
+            return Result<void,string>.Success();
+        }
+        bool larger = power > exponent || (power == exponent &&
+            (high > upper || (high == upper && low > lower)));
+        if (larger)
+            Combine(sign, power, high, low, sign != negative, power - exponent, upper, lower);
+        else
+            Combine(negative, exponent, upper, lower, sign != negative, exponent - power, high, low);
+        return Result<void,string>.Success();
+    }
+
+    /// Keep three low bits for guard, round and sticky. Order by magnitude
+    /// before subtracting so the sign is known and a single borrow suffices.
+    private void Combine(bool sign, int scale, int high, int low, bool subtract,
+        int distance, int smallerHigh, int smallerLow) {
+        int baseWord = 34359738368;
+        int rightHigh = smallerHigh;
+        int rightLow = smallerLow * 8;
+        bool sticky = false;
+        if (distance > 65) {
+            rightHigh = 0;
+            rightLow = 0;
+        } else {
+            for (int step = 0; step < distance; step = step + 1) {
+                sticky = sticky || rightLow % 2 != 0;
+                rightLow = rightLow / 2 + (rightHigh % 2) * 17179869184;
+                rightHigh = rightHigh / 2;
+            }
+            if (sticky && rightLow % 2 == 0)
+                rightLow = rightLow + 1;
+        }
+
+        int top = high + rightHigh;
+        int bottom = low * 8 + rightLow;
+        if (subtract) {
+            top = high - rightHigh;
+            bottom = low * 8 - rightLow;
+        }
+        if (bottom < 0) {
+            top = top - 1;
+            bottom = bottom + baseWord;
+        } else if (bottom >= baseWord) {
+            top = top + 1;
+            bottom = bottom - baseWord;
+        }
+        if (top == 0 && bottom == 0) {
+            negative = false;
+            exponent = 0;
+            upper = 0;
+            lower = 0;
+            return;
+        }
+
+        int power = scale;
+        if (top >= 4294967296) {
+            bool lost = bottom % 2 != 0;
+            bottom = bottom / 2 + (top % 2) * 17179869184;
+            if (lost && bottom % 2 == 0)
+                bottom = bottom + 1;
+            top = top / 2;
+            power = power + 1;
+        }
+        while (top < 2147483648) {
+            top = top * 2 + bottom / 17179869184;
+            bottom = (bottom * 2) % baseWord;
+            power = power - 1;
+        }
+        int remainder = bottom % 8;
+        bottom = bottom / 8;
+        if (remainder > 4 || (remainder == 4 && bottom % 2 != 0)) {
+            bottom = bottom + 1;
+            if (bottom == 4294967296) {
+                bottom = 0;
+                top = top + 1;
+            }
+            if (top == 4294967296) {
+                top = 2147483648;
+                power = power + 1;
+            }
+        }
+        negative = sign;
+        exponent = power;
+        upper = top;
+        lower = bottom;
+    }
+}

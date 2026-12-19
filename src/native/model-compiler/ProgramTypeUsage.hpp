@@ -1,7 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "syntax.hpp"
+#include "NativeNumericExports.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -9,7 +9,9 @@
 
 namespace pipelang::models {
 
-inline bool programUsesType(const Program& program, std::string_view name)
+inline bool programUsesType(const Program& program, std::string_view name,
+                            bool ignoreGeneratedReceiver = false,
+                            const NativeNumericExports::Projection* selection = nullptr)
 {
     std::function<bool(const Type&)> inType = [&](const Type& type) {
         if (type.name == name)
@@ -17,6 +19,8 @@ inline bool programUsesType(const Program& program, std::string_view name)
         return std::any_of(type.arguments.begin(), type.arguments.end(), inType);
     };
     std::function<bool(const Expr&)> inExpression = [&](const Expr& value) {
+        if (ignoreGeneratedReceiver && value && value->kind == "this" && value->owner == name)
+            return false;
         return value && (inType(value->type) ||
             std::any_of(value->children.begin(), value->children.end(), inExpression));
     };
@@ -29,10 +33,14 @@ inline bool programUsesType(const Program& program, std::string_view name)
     };
     for (const auto& declaration : program.declarations) {
         for (const auto& field : declaration.fields) {
+            if (selection && !selection->valueDeclarations.contains(declaration.name))
+                break;
             if (inType(field.type) || inExpression(field.initializer))
                 return true;
         }
         for (const auto& method : declaration.methods) {
+            if (selection && !selection->methods.contains(&method))
+                continue;
             if (inType(method.result) || inStatements(method.body))
                 return true;
             for (const auto& initializer : method.fieldInitializers) {

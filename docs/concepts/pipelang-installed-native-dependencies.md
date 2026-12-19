@@ -1,14 +1,14 @@
 # Installed native dependencies
 
-On Linux x64 and ARM64, an ordinary direct-native executable can call a pinned static
-native provider with `Native.Call`. Import the installed `PipeLang.Native` source
+On Linux x64 and ARM64, an ordinary direct-native executable or hosted receiver
+can call a pinned static native provider with `Native.Call`. Import the installed `PipeLang.Native` source
 library through a checksum-pinned source library reference. The signature is
 `Native.Call(string operation, NativePacket request, int maximumBytes, CancellationToken token)`
 and the return type is `Result<NativePacket,NativeError>`. The operation
 must be a literal identifier. Use a normal effectful method or test. Calls run
 on the same thread, including when called from an async method. The compiler
 rejects the operation in constructors, pure methods, parallel helpers and
-non-executable backends.
+backends without the native application runtime.
 
 The request and successful response records contain a signed 64-bit scalar and bytes,
 including NUL and non-UTF-8 input. The native provider gets a read-only
@@ -37,6 +37,37 @@ boundary to reject the reply. Cancellation is cooperative, and a provider
 that may block needs a bounded wait and a way to poll again. Providers must
 return after releasing resources and must never unwind across the C ABI.
 
+## Bind a provider to a hosted receiver
+
+For a receiver compiled with `pipelang-objectc --host-symbol`, supply the
+same absolute `--native-dependencies` manifest and
+`--native-dependencies-sha256` digest as for an executable. Pass an absolute
+`--linker` path to a compatible ELF linker. Include the installed
+`PipeLang.Native` library in the source library references.
+
+The compiler performs a relocatable link with the checked archives, checks
+the target and ABI markers, and verifies the original inputs again before
+publishing the object. Link the resulting object to the matching installed
+native application runtime and any required system libraries. Supply each
+provider once. A final shared library requires position-independent provider
+code.
+
+Use an exclusive receiver with `Native.Call` or an explicitly declared
+`Native.CallNonblocking` operation. A hosted operation
+cannot opt into `--host-multiple-tasks` or use `Native.CallAsync`. The owner
+should close its resources before releasing a receiver. Tickets remain
+local to that binding across method calls. A different binding cannot
+borrow them. If a source segment faults before committing its receiver
+changes, the runtime discards tickets opened in that segment. A typed
+failure returned by the method follows ordinary receiver commit rules.
+
+Dropping a receiver on its owning thread releases its live tickets.
+Dropping it elsewhere defers disposal until an owner-thread hosted call
+or owner thread exit. Keep the provider code loaded through disposal.
+Handle failure and cancellation after entry as possible external changes. Receiver
+rollback cannot undo an already performed operation such as consuming an
+event or closing a device.
+
 ## Install and select a provider
 
 Install a manifest beside GNU-format static archives. List each operation once.
@@ -44,6 +75,15 @@ Use an empty `operations` array for link-only dependencies such as a pinned
 cryptographic provider. The manifest must declare at least one operation.
 Paths name sibling files. All archives use the same target and participate in
 one linker group.
+
+On Linux the same archive manifest works with an explicitly selected
+[shared application runtime](pipelang-direct-native.md#linux-shared-runtime-executables).
+Stage that link SDK with `--native-dependencies` and add `--linux-shared-runtime`
+to the build. Provider code still comes from the hashed static archives.
+The executable uses the adjacent versioned PipeLang runtime and compatible
+host system libraries. The runtime exposes the three ticket operations from
+`dependency_resource_v1.h` to the linked provider. Runtime selection does
+not change the archive limits, manifest checks or required ABI markers.
 
 ```json
 {
@@ -124,6 +164,25 @@ call closures. Use `Native.CallNonblocking` for operations guaranteed to return
 without waiting. The checksum-pinned manifest must list every such operation in
 `nonblocking_operations`. This declaration is a contract of the trusted native
 provider. Both call forms still honor invocation cancellation.
+
+Use `Native.CallCleanup("release", packet, 0, CancellationToken.None)`
+for a synchronous, terminal operation on a resource ticket. Put its literal
+operation name in the checksum-pinned manifest's `cleanup_operations` array.
+Each entry must be declared by one of the archives. Duplicate entries and
+overlap with `nonblocking_operations` are rejected. Ordinary blocking calls
+remain prohibited through finally, lock and async call chains.
+
+A cleanup call may run in a synchronous finally block or a synchronous helper.
+Its callers must stay outside async methods and locks. Cleanup can block
+during release. The provider is responsible for bounded shutdown and must
+retire the borrowed ticket before reporting success. The runtime passes no
+cancellation signal to this one operation, even when task cancellation
+triggered unwinding. Paired retirement can request exactly four bytes for
+the second signed release status. Use zero bytes otherwise. A successful
+reply must match this size exactly. Neither form may publish a new ticket.
+A provider reporting success without retiring its borrow produces a failure.
+Cleanup does not change the outcome chosen by the source method unless the
+source explicitly raises a cleanup fault.
 
 Ordinary direct-native applications can also directly await
 `Native.CallAsync`. The runtime copies the bounded request before queuing the

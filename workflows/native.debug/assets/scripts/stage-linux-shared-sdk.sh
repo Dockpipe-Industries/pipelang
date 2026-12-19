@@ -3,12 +3,17 @@
 set -euo pipefail
 
 strip_runtime=false
-if [[ ${1:-} == --strip-runtime ]]; then
-    strip_runtime=true
+native_dependencies=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --strip-runtime) strip_runtime=true ;;
+        --native-dependencies) native_dependencies=true ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 if [[ $# != 3 ]]; then
-    printf '%s\n' 'Usage: stage-linux-shared-sdk.sh [--strip-runtime] INSTALLED_SDK CXX OUTPUT' >&2
+    printf '%s\n' 'Usage: stage-linux-shared-sdk.sh [--strip-runtime] [--native-dependencies] INSTALLED_SDK CXX OUTPUT' >&2
     exit 2
 fi
 
@@ -34,6 +39,9 @@ if [[ "$strip_runtime" == true ]]; then
 fi
 
 inputs=(crt1.o crti.o crtbegin.o crtend.o crtn.o libc.so.6)
+if [[ "$native_dependencies" == true ]]; then
+    inputs+=(libstdc++.so.6 libgcc_s.so.1 libm.so.6 libc_nonshared.a)
+fi
 for input in "${inputs[@]}"; do
     resolved=$("$cxx" "-print-file-name=$input")
     if [[ "$resolved" != /* || ! -f "$resolved" ]]; then

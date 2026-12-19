@@ -1,0 +1,10 @@
+name: pipelang-native-x87
+description: Qualify source or installed native extended floating environment observation without changing thread controls.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: observation
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x87/assets/scripts/run.sh

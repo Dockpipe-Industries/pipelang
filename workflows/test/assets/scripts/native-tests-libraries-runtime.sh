@@ -114,6 +114,10 @@ case " $fixture_selection " in
                     ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$json_build/$json_test"
             done
+            if [ "$json_mode" = normal ]; then
+                unit_with_deadline 60 json-library-large-array-run \
+                    "$json_build/json_maximum_input_contracts" --large
+            fi
         done
         ;;
 esac

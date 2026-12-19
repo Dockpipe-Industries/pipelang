@@ -11,6 +11,8 @@ namespace pipelang::models::native_ir {
 std::string compileCInteropObject(const std::string& source, std::string_view entry,
     std::string_view symbol, const std::filesystem::path& cxx,
     const std::filesystem::path& output, bool debug,
-    const std::vector<std::string>& includes);
+    const std::vector<std::string>& includes,
+    std::string_view operation, std::string_view module,
+    const std::vector<std::string>& requiredSources, bool hostedOwner);
 
 }

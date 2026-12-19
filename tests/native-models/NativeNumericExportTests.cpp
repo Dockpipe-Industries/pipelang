@@ -173,6 +173,13 @@ public model Class Constructed {
         "public pure uint32 Read(uint32 value) => float32.ToBits(value);",
         "public pure float32 Read(float32 value) => float32.FromBits(value);",
         "public pure uint32 Read(float value) => float.ToBits(value);",
+        "public pure int Read(float32 value) => float.ToBits(value);",
+        "public pure int Read(int value) => float.ToBits(value);",
+        "public pure float Read(uint32 value) => float.FromBits(value);",
+        "public pure float Read(float value) => float.FromBits(value);",
+        "public pure float32 Read(int value) => float32.FromBits(value);",
+        "public pure int Read() => float.ToBits();",
+        "public pure float Read(int value) => float.FromBits(value, value);",
         "public pure Result<uint32,uint32> Read(uint32 value) => Result<uint32,uint32>.Failure(value);",
         "public async Task<Result<uint32,ClosedError>> Read(uint32 value) { return Result<uint32,ClosedError>.Success(value); }",
         "public pure uint32 Read(Result<uint32,ClosedError> result) { if (result.IsSuccess) { Result<uint32,ClosedError> result = Result<uint32,ClosedError>.Failure(ClosedError.Invalid); return result.Value; } return 0u; }"}) {

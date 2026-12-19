@@ -12,7 +12,7 @@ enum class ScalarType {
     Boolean, Integer, Enum, Receiver, List, Array, Text, Error, Result, Record, Optional,
     Semaphore, CancellationToken, Service, Interface, HashSet, UInt32, Float, Float32, ByteBuffer, Queue, Stack,
     Dictionary, Pair, ClassReference, FixedArray, AtomicReference, LockReference, ConcurrentSequenceReference, ConcurrentDictionaryReference,
-    ResultInterface, ContextOwnerReference
+    ResultInterface, ContextOwnerReference, CancellationCallback, CapturedException
 };
 
 struct NativeType {
@@ -112,6 +112,8 @@ inline bool isReceiverValue(NativeType type)
     case ScalarType::ResultInterface:
     case ScalarType::Pair:
     case ScalarType::Error:
+    case ScalarType::CancellationCallback:
+    case ScalarType::CapturedException:
         return true;
     default:
         return false;

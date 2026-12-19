@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CheckedFunctionProof;
+
+public Record Pair {
+    public float x;
+    public float y;
+}

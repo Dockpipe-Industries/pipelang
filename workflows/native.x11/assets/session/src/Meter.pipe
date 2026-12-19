@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Instruments;
+
+public model Class Meter {
+    private float32 offset;
+    private Reader reader;
+
+    public Meter(float32 origin, Reader input) {
+        offset = origin;
+        reader = input;
+    }
+
+    public Result<float32?,string> Measure() {
+        float32 observed = try reader.Read(offset);
+        if (observed < 0.0f)
+            return Result<float32?,string>.Success(null);
+        return Result<float32?,string>.Success(observed);
+    }
+
+    public pure Result<float32,string> First(List<float32> samples) {
+        if (samples.Count == 0)
+            return Result<float32,string>.Failure("no readings");
+        return Result<float32,string>.Success(samples.At(0));
+    }
+}

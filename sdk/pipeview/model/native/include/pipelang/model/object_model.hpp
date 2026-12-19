@@ -134,21 +134,21 @@ public:
     }
 
     ObjectExecution execution(TaskScope& scope, EvaluationBudget& budget) {
-        auto callbacks = std::make_shared<ObjectRootCallbacks>();
-        callbacks->context = this;
-        callbacks->commit = [](void* context) {
-            static_cast<GraphModelTransaction*>(context)->commit();
-        };
-        callbacks->refresh = [](void* context) {
-            static_cast<GraphModelTransaction*>(context)->refresh();
-        };
-        return ObjectExecution(scope, budget, graph_, std::move(callbacks));
+        ObjectExecution execution(scope, budget, graph_, {});
+        execution.modelCallbacks_ = &callbacks_;
+        return execution;
     }
 
 private:
     State& target_;
     Transaction<State> root_;
     GraphTransaction graph_;
+    const ObjectRootCallbacks callbacks_{
+        this,
+        [](void* context) { static_cast<GraphModelTransaction*>(context)->commit(); },
+        [](void* context) { static_cast<GraphModelTransaction*>(context)->refresh(); },
+        {}
+    };
 };
 
 // Unlike owned-only publication, a graph commit may fail during preparation.

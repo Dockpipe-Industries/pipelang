@@ -1,0 +1,15 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class RejectedOwner {
+    private CancellationCallback? staged;
+
+    public RejectedOwner(CancellationCallback callback) {
+        staged = callback;
+        throw Error("constructor declined");
+    }
+
+    public Result<int,string> Run() {
+        return Result<int,string>.Success(0);
+    }
+}

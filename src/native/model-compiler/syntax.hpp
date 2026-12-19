@@ -63,6 +63,8 @@ struct Expression {
     std::shared_ptr<Expression> constantValue = {};
     // Project lexical linking proved this receiver denotes a source type.
     bool projectTypeReference = false;
+    // Nonzero only for a private synchronization field shared by the application.
+    std::size_t sharedSite = 0;
 };
 using Expr = std::shared_ptr<Expression>;
 
@@ -91,6 +93,8 @@ struct Statement {
     std::vector<Statement> cleanup;
     bool hasFinally = false;
     bool bodyFallsThrough = true;
+    bool preservePrimary = false;
+    std::string faultRecord = {};
     std::vector<Field> parallelCaptures = {};
     Type itemConvertTo = {};
     std::size_t offset = 0;
@@ -135,6 +139,7 @@ struct Method {
     bool staticMethod = false;
     // Flattened interface methods retain the native name of their authored owner.
     std::string sourceInterfaceOwner = {};
+    std::size_t bodyOffset = 0;
     std::size_t nameOffset = 0;
     std::size_t endOffset = 0;
 };
@@ -179,6 +184,8 @@ struct Declaration {
     std::vector<std::size_t> enumValueOffsets = {};
 };
 
+class CheckedProgram;
+
 struct Program {
     std::vector<Declaration> declarations;
     std::vector<CompositionDeclaration> compositions;
@@ -192,6 +199,7 @@ struct Program {
     bool activeHostNumericEnvironment = false;
     std::map<std::string, std::size_t> projectGenericRecords = {};
     std::vector<std::string> modelExports = {};
+    std::map<std::string, std::shared_ptr<const CheckedProgram>> nativeUnits = {};
 };
 
 Program parse(const std::string& source, bool objectSyntax = false, std::size_t parameterLimit = 32, bool projectSyntax = false);

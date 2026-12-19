@@ -31,8 +31,19 @@ public Class OwnershipCase : ITestCase {
     public Result<void,TestFailure> Body(CancellationToken token) {
         JsonReadLimits invalid = new JsonReadLimits {};
         invalid.inputBytes = 4194305;
-        try Assert.True(reader.BeginDocument(invalid).IsFailure, "hard input ceiling cannot be raised");
+        try Assert.True(reader.BeginDocument(invalid).IsFailure, "standard input ceiling");
+        invalid.largeDocument = true;
+        invalid.nodes = 16777216;
+        invalid.decodedBytes = 268435456;
+        first = reader.BeginDocument(invalid).Value;
+        try Assert.True(reader.AppendDocument(first, ByteBuffer.FromUtf8("[]")).IsSuccess, "large append");
+        try Assert.True(reader.CompleteDocument(first, token).IsSuccess, "large complete");
+        try Assert.True(reader.CloseDocument(first).IsSuccess, "large cleanup");
+        first = 0;
+        invalid.nodes = 16777217;
+        try Assert.True(reader.BeginDocument(invalid).IsFailure, "large node ceiling");
         invalid.inputBytes = 0;
+        invalid.nodes = 1;
         try Assert.True(reader.BeginDocument(invalid).IsFailure, "zero limits refused");
         JsonReadLimits limits = new JsonReadLimits {};
         first = reader.BeginDocument(limits).Value;

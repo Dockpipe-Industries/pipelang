@@ -1,0 +1,69 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ReceiverValues;
+
+public Class Entry {
+    private Array<int> slots = Array<int>.Create(4096, -1);
+    private Array<Reading> readings = Array<Reading>.Create(
+        4096, Reading(-1, 0.0, 0.0, false));
+    private Queue<int> fifo = Queue<int>.Empty();
+    private Stack<int> lifo = Stack<int>.Empty();
+    private int next;
+
+    public Entry() {
+    }
+
+    public int Run() {
+        var before = slots;
+        var earlier = readings;
+        int first = next;
+        if (first > 0 && readings.At(first - 1).Sequence != first - 1)
+            return -2;
+        for (int index = 0; index < 256; index = index + 1) {
+            slots.Set(next, next);
+            readings.Set(next, Reading(next, 1.25, 0.5, true));
+            next = next + 1;
+        }
+        if (before.At(first) != -1 || slots.At(first) != first)
+            return -1;
+        if (earlier.At(first).Available || !readings.At(first).Available)
+            return -3;
+        return next;
+    }
+
+    public int Sequences() {
+        int first = fifo.Count;
+        for (int index = 0; index < 1024; index = index + 1) {
+            fifo.Enqueue(first + index);
+            lifo.Push(first + index);
+        }
+        if (fifo.Peek() != 0 || lifo.Peek() != first + 1023)
+            return -1;
+        return fifo.Count;
+    }
+
+    public int Check() {
+        if (slots.At(0) != 0 || slots.At(4095) != 4095 || fifo.Count != 4096 || lifo.Count != 4096)
+            return 1;
+        if (fifo.Dequeue() != 0 || lifo.Pop() != 4095)
+            return 2;
+        if (readings.At(0).Sequence != 0 || readings.At(4095).Sequence != 4095)
+            return 3;
+        if (readings.At(2048).Elapsed != 1.25 || readings.At(2048).Device != 0.5)
+            return 4;
+
+        var original = readings;
+        var branch = readings;
+        branch.Set(10, Reading(-1, 0.0, 0.0, false));
+        branch.Set(20, Reading(-2, 0.0, 0.0, false));
+        readings = branch;
+        if (original.At(10).Sequence != 10 || original.At(20).Sequence != 20)
+            return 5;
+        return 0;
+    }
+
+    public int CheckBranch() {
+        if (readings.At(10).Sequence != -1 || readings.At(20).Sequence != -2)
+            return 6;
+        return 0;
+    }
+}

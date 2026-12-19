@@ -80,6 +80,36 @@ int main() {
         expectFailure([&] { child.step(); }, "source evaluation budget exceeded");
         assert(checks == 4);
     }
+    {
+        auto local = EvaluationBudget::forInvocation(3);
+        int polls = 0;
+        local.setCancellationCheck([&] {
+            ++polls;
+            return polls == 2;
+        });
+
+        expectCancelled([&] { local.chargeSteps(3); });
+        assert(polls == 2);
+        local.chargeSteps(2);
+        assert(polls == 4);
+        expectFailure([&] { local.step(); }, "source evaluation budget exceeded");
+        assert(polls == 5);
+    }
+    {
+        auto local = EvaluationBudget::forInvocation(1);
+        int polls = 0;
+        local.setCancellationCheck([&] {
+            ++polls;
+            if (polls == 1)
+                local.prepareParallel();
+            return false;
+        });
+
+        local.step();
+        auto child = local.fork();
+        expectFailure([&] { child.step(); }, "source evaluation budget exceeded");
+        assert(polls == 2);
+    }
     auto maximum = EvaluationBudget::forInitialization(maximumInitializationSteps);
     consume(maximum, maximumInitializationSteps);
     expectFailure([&] { maximum.step(); }, "source evaluation budget exceeded");

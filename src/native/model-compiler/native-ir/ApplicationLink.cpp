@@ -5,6 +5,7 @@
 #include "NativeLinkedSignatures.hpp"
 #include "../../sdk-tools/manifest.hpp"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <span>
@@ -32,6 +33,12 @@ constexpr std::array linuxLibraries{"libpipelang_native_app_runtime.a", "libstdc
 constexpr std::array linuxTermination{"crtend.o", "crtn.o"};
 constexpr std::array linuxSharedStartup{"crt1.o", "crti.o", "crtbegin.o"};
 constexpr std::array linuxSharedLibraries{"libc.so.6"};
+// A native archive can reference the C++ ABI, unwinder or math library
+// directly. Resolve them exclusively from the pinned host-ABI SDK.
+constexpr std::array linuxProviderLibraries{"libstdc++.so.6", "libgcc_s.so.1", "libm.so.6"};
+// glibc's public libc.so linker script also selects this archive for
+// symbols such as atexit. Never load the host script or its absolute paths.
+constexpr auto linuxNonsharedLibc = "libc_nonshared.a";
 constexpr auto linuxSharedRuntimeName = "libpipelang_native_app_runtime.so.19";
 constexpr std::array windowsStartup{"crt2.o", "crtbegin.o"};
 constexpr auto windowsLibraries(const char* builtins)
@@ -311,6 +318,46 @@ void normalizeObjectTime(const fs::path& path)
 
 }
 
+void publishHostedDependencies(const Target& target, const tools::fs::path& linker,
+                               const tools::fs::path& output, std::string_view object,
+                               const std::function<void()>& verifySources,
+                               const NativeDependencySet& dependencies,
+                               const std::set<std::string>& operations)
+{
+    // An unlinked host object would let a later link silently substitute
+    // providers after their archive checksums and signatures were checked.
+    require(linker.is_absolute(), "hosted native dependencies require an absolute --linker");
+    const auto executable = nativeExecutable(linker);
+    const auto destination = publicationPath(output);
+    dependencies.verifySources(destination);
+    const LinkStage stage(destination.parent_path() / (".pipelang-host-" + uniqueName()));
+    atomicWrite(stage.path / "receiver.o", object);
+    const auto machine = target.architecture == Architecture::Arm64 ? "aarch64linux" : "elf_x86_64";
+    std::vector<std::string> command{
+        executable.string(), "-m", machine, "-r", "--build-id=none", "-o", "bound.o",
+        "receiver.o", "--start-group"
+    };
+    for (const auto& archive : dependencies.stage(stage.path / "dependencies"))
+        command.push_back(archive.generic_string());
+    command.push_back("--end-group");
+    const auto result = [&] {
+        const LinkDirectory directory(stage.path);
+        const profiling::Span phase(profiling::Phase::Linking);
+        return process(command);
+    }();
+    require(result.exit == 0 && result.diagnostic.empty(),
+        "hosted dependency link failed for " + std::string(target.name) + ": " + result.diagnostic);
+
+    const auto linked = stage.path / "bound.o";
+    regularFile(linked);
+    const auto bytes = readFile(linked, 64U << 20);
+    require(matchesObjectTarget(bytes, target), "hosted dependency link returned an invalid relocatable object");
+    verifyNativeLinkedSignatures(linked, operations);
+    dependencies.verifySources(destination);
+    verifySources();
+    atomicWrite(destination, bytes);
+}
+
 ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std::string digest,
                                  const fs::path& linker, const fs::path& output, const fs::path& symbols,
                                  MacApplicationTools mac, const fs::path& resourceBudget, bool linuxSharedRuntime)
@@ -405,6 +452,17 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
                 "Linux shared link SDK manifest omits " + std::string(linuxSharedRuntimeName));
         checkSharedLibrary(sdk_ / linuxSharedRuntimeName, target_);
         checkSharedLibrary(sdk_ / linuxSharedLibraries.front(), target_);
+        details.hasSharedProviderLibraries = files.contains(linuxNonsharedLibc) &&
+            std::ranges::all_of(linuxProviderLibraries, [&](const auto* name) { return files.contains(name); });
+        if (details.hasSharedProviderLibraries) {
+            for (const auto* name : linuxProviderLibraries)
+                checkSharedLibrary(sdk_ / name, target_);
+            std::array<char, 8> magic{};
+            std::ifstream archive(sdk_ / linuxNonsharedLibc, std::ios::binary);
+            require(static_cast<bool>(archive.read(magic.data(), magic.size())) &&
+                    std::string_view(magic.data(), magic.size()) == "!<arch>\n",
+                    "Linux shared provider SDK requires a regular libc_nonshared.a archive");
+        }
     } else
         details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
     return details;
@@ -414,8 +472,12 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                               const NativeDependencySet* dependencies,
                               const std::set<std::string>& operations) const
 {
-    if (dependencies)
+    if (dependencies) {
+        if (linuxSharedRuntime_)
+            require(sdkDetails_.hasSharedProviderLibraries,
+                    "Linux shared native dependencies require a link SDK staged with --native-dependencies");
         dependencies->verifySources(output_);
+    }
 
     const LinkStage stage(output_.parent_path() / (".pipelang-link-" + uniqueName()));
     const bool windows = target_.format == ObjectFormat::Coff;
@@ -469,7 +531,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                 "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
             fs::copy_file(sdkInputs / linuxSharedRuntimeName, stage.path / linuxSharedRuntimeName);
             command.insert(command.end(), {"-m", machine, "--dynamic-linker", interpreter,
-                "--gc-sections", "--build-id=none", "-z", "noexecstack", "-z", "relro",
+                "--gc-sections", "--eh-frame-hdr", "--build-id=none", "-z", "noexecstack", "-z", "relro",
                 "--enable-new-dtags", "-rpath", "$ORIGIN", "--export-dynamic-symbol=pipelang_native_v19_entry",
                 "--allow-shlib-undefined"});
         } else {
@@ -497,7 +559,14 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         }
         if (linuxSharedRuntime_)
             command.insert(command.end(), {"-L", ".", "-l:" + std::string(linuxSharedRuntimeName)});
+        if (linuxSharedRuntime_ && dependencies) {
+            command.emplace_back("--as-needed");
+            appendInputs(linuxProviderLibraries);
+            command.emplace_back("--no-as-needed");
+        }
         appendInputs(inputs.libraries);
+        if (linuxSharedRuntime_ && dependencies)
+            command.push_back((sdkInputs / linuxNonsharedLibc).generic_string());
         if (sdkDetails_.hasLinuxMath)
             command.push_back((sdkInputs / "libm.a").generic_string());
         command.push_back("--end-group");

@@ -7,4 +7,92 @@ steps:
   - id: verify
     kind: host
     cwd: repo
-    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group legacy
+  - id: dependent-output
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group dependentoutput
+  - id: borrowed-output
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group borrowedoutput
+  - id: immutable-metadata
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group metadata
+  - id: ownership
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group ownership
+  - id: hosted-services
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group services
+  - id: file-handles
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group filehandle
+  - id: retained-storage
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group retained
+  - id: atomic-lifetime
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group atomic
+  - id: queued-jobs
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group job
+  - id: ordered-numerics
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group numerics
+  - id: queued-byte-results
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group jobbytes
+  - id: owned-callbacks
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group callbacks
+  - id: record-output
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group records
+  - id: value-context
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group valuecontext
+  - id: owned-callback-projection
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group callbackprojection
+  - id: retained-slots-macros
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group retainedslotsmacros
+  - id: retained-slots
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group retainedslots
+  - id: inline-scalar
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group inlinescalar
+  - id: static-model-functions
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group staticmodel
+  - id: sibling-views
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group siblings
+  - id: aggregate-error-projection
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group aggregateerrors
+  - id: static-unit-linking
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.x11/assets/scripts/run.sh --group staticunits

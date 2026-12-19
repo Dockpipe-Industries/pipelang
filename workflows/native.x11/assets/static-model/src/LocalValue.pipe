@@ -1,0 +1,15 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StaticModelProof;
+
+public Class LocalValue {
+    private float total;
+
+    public LocalValue(float initial) {
+        total = initial;
+    }
+
+    public float Add(float increment) {
+        total = total + increment;
+        return total;
+    }
+}

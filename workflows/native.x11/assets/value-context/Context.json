@@ -1,0 +1,218 @@
+{
+  "protocol": "pipelang.cpp-value-context.v1",
+  "header": "TemporaryValueContext.h",
+  "class": "TemporaryValueContext",
+  "modelHeader": "Model.hpp",
+  "modelNamespace": "value_context",
+  "context": {
+    "parameter": "before",
+    "fields": {
+      "cells": {
+        "member": "m_cells",
+        "count": "count",
+        "element": {
+          "fields": {
+            "identifier": "identifier",
+            "weight": "weight"
+          }
+        }
+      },
+      "total": "m_total"
+    }
+  },
+  "error": {
+    "member": "m_error",
+    "message": "message"
+  },
+  "methods": [
+    {
+      "name": "NoChange",
+      "reusePureModel": true,
+      "preserveStorage": true,
+      "source": "NoChange",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ]
+    },
+    {
+      "name": "Append",
+      "reusePureModel": true,
+      "source": "Append",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "identifier",
+          "name": "identifier",
+          "type": "int"
+        },
+        {
+          "source": "weight",
+          "name": "weight",
+          "type": "double",
+          "byReference": true
+        },
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "double",
+        "source": "accepted"
+      }
+    },
+    {
+      "name": "AppendToken",
+      "source": "Append",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "identifier",
+          "name": "identifier",
+          "type": "int"
+        },
+        {
+          "source": "weight",
+          "name": "weight",
+          "type": "double"
+        },
+        {
+          "source": "token",
+          "name": "token",
+          "type": "pipelang::model::CancellationToken",
+          "byReference": true
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "double",
+        "source": "accepted"
+      }
+    },
+    {
+      "name": "Clear",
+      "source": "Clear",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ]
+    },
+    {
+      "name": "BadCount",
+      "preserveStorage": true,
+      "source": "BadCount",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "double",
+        "source": "accepted"
+      }
+    },
+    {
+      "name": "BadInteger",
+      "preserveStorage": true,
+      "source": "BadInteger",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "double",
+        "source": "accepted"
+      }
+    },
+    {
+      "name": "Effect",
+      "source": "Effect",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "identifier",
+          "name": "identifier",
+          "type": "int"
+        },
+        {
+          "source": "weight",
+          "name": "weight",
+          "type": "double"
+        },
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "double",
+        "source": "accepted"
+      }
+    },
+    {
+      "name": "Replace",
+      "reusePureModel": true,
+      "preserveStorage": true,
+      "source": "Replace",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "replacement",
+          "name": "replacement",
+          "type": "TemporaryValueContext::Batch",
+          "byReference": true,
+          "fields": {
+            "cells": {
+              "member": "cells",
+              "count": "count",
+              "element": {
+                "fields": {
+                  "identifier": "identifier",
+                  "weight": "weight"
+                }
+              }
+            },
+            "total": "total"
+          }
+        },
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ]
+    },
+    {
+      "name": "BadOutput",
+      "preserveStorage": true,
+      "source": "BadOutput",
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "token",
+          "role": "none"
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "int",
+        "source": "accepted"
+      }
+    }
+  ]
+}

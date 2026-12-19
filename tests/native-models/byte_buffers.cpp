@@ -5,6 +5,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <bit>
 #include <chrono>
 #include <memory>
 #include <thread>
@@ -62,6 +63,25 @@ void valueSemantics(byte_buffers::ByteBuffers& model) {
     expectFailure([&] { (void)model.Slice(bytes, 0, INT64_MAX); });
     expectFailure([&] { (void)model.Slice(bytes, 0, -1); });
     expectFailure([&] { (void)model.IndexOf(bytes, bytes, 6); });
+    const auto floats = pipelang::model::Array<float>::fromValues({
+        0.0f, -0.0f, 1.0f, -2.5f, std::bit_cast<float>(UINT32_C(1)),
+        std::bit_cast<float>(UINT32_C(0x7fc01234))});
+    const std::vector<std::uint8_t> floatBytes{
+        0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 128, 63, 0, 0, 32, 192,
+        1, 0, 0, 0, 52, 18, 192, 127};
+    assert(model.EncodeFloats(floats).values() == floatBytes);
+    auto mutatedFloats = floats;
+    auto ownedBytes = model.EncodeFloats(mutatedFloats);
+    mutatedFloats.set(0, 42.0f);
+    assert(ownedBytes.values() == floatBytes);
+    ownedBytes.add(255);
+    assert(model.EncodeFloats(floats).values() == floatBytes);
+    assert(model.EncodeFloats(pipelang::model::Array<float>{}).length() == 0);
+    const auto maximumFloats = pipelang::model::Array<float>::Create(
+        static_cast<std::int64_t>(pipelang::model::maximumListElements), -0.0f);
+    const auto maximumFloatBytes = model.EncodeFloats(maximumFloats);
+    assert(maximumFloatBytes.length() == static_cast<std::int64_t>(4 * pipelang::model::maximumListElements));
+    assert(maximumFloatBytes.at(maximumFloatBytes.length() - 1) == 128);
     const auto built = model.Build();
     assert(built.length() == 6 && built.at(0) == 0 && built.at(1) == 255);
     assert(model.Store(bytes).is_success());

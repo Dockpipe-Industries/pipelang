@@ -1,5 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-#include <pipelang/model/object.hpp>
+#include <pipelang/model/object_model.hpp>
 #include <pipelang/model/atomic.hpp>
 
 #ifdef NDEBUG
@@ -58,6 +58,33 @@ using namespace pipelang::model;
 using IntResult = Result<std::int64_t, std::string>;
 
 namespace {
+
+void modelExecutionUsesTransactionStorage() {
+    ObjectOwner owner;
+    TaskScope scope;
+    EvaluationBudget budget;
+    std::int64_t live = 5;
+    GraphModelTransaction<std::int64_t> transaction(live, owner.domain());
+    std::optional<ObjectExecution> retained;
+    objectAllocationCountdown = 0;
+    {
+        auto root = transaction.execution(scope, budget);
+        auto child = root.enterCall();
+        transaction.state() = 8;
+        child.commitSegment();
+        assert(live == 8);
+        retained.emplace(child.enterAsyncCall());
+    }
+    // The synchronous execution frames have gone away. The enclosing
+    // transaction is still live, including its model publication hooks.
+    transaction.state() = 9;
+    retained->refreshSegment();
+    assert(transaction.state() == 8);
+    transaction.state() = 10;
+    retained->commitSegment();
+    assert(live == 10);
+    objectAllocationCountdown = -1;
+}
 
 struct CounterTag {
     static constexpr std::uint64_t typeId = 1;
@@ -1024,6 +1051,7 @@ void retainedArgumentsAndOwners() {
 }
 
 int main() {
+    modelExecutionUsesTransactionStorage();
     existingRootValidationHasNoAllocations();
     rootValidationPreservesTagFailuresAndAdmissionOrder();
     rootValidationPreservesGenerationAndColdAllocation();

@@ -3,8 +3,10 @@
 
 #include "native_app_execution.hpp"
 #include "native_host_projection.hpp"
+#include "NativeCellSlots.hpp"
 #include "NativeLists.hpp"
 #include "NativeInteger.hpp"
+#include "NativeHostedDependencyResources.hpp"
 #include "NativeHostedConstruction.hpp"
 #include <pipelang/di/CleanupStatus.hpp>
 
@@ -176,12 +178,14 @@ bool validMethod(const HostedMethod& method, bool sharedArguments, bool collecti
 }
 
 struct HostedInstance::State {
-    explicit State(const HostedModel& descriptor)
+    explicit State(const HostedModel& descriptor, model::ByteGraphBudget byteGraphBudget = {})
         : entry(*descriptor.entry), primary{nullptr, &entry, descriptor.successShape, nullptr, 0},
+          constructorValues(nullptr, byteGraphBudget), constructorCollections(byteGraphBudget),
           receiver(receiverHeaderWords + descriptor.receiverWords),
           receiverStorage(receiver.data(), ownedReceivers, constructorCollections,
                           (descriptor.version & hostedModelGraphCapability) != 0,
-                          (descriptor.version & hostedModelPreciseRootsCapability) != 0)
+                          (descriptor.version & hostedModelPreciseRootsCapability) != 0, byteGraphBudget,
+                          (descriptor.version & hostedModelServiceRootsCapability) != 0)
     {
         receiver[receiverSizeWord] = descriptor.receiverWords;
     }
@@ -283,6 +287,18 @@ struct HostedInstance::State {
     std::shared_ptr<Construction> failedConstruction;
 };
 
+std::int64_t HostedInstance::lendInput(std::span<const std::uint8_t> bytes) const
+{
+    if (!state_ || state_->ownerThread != std::this_thread::get_id() || state_->activeInvocations != 0)
+        throw model::ExecutionFailure("hosted input requires an idle binding");
+    return state_->receiverStorage.dependencyResources.lend(bytes);
+}
+
+void HostedInstance::endInput() const noexcept
+{
+    state_->receiverStorage.dependencyResources.endInput();
+}
+
 model::Result<HostedInstance> HostedInstance::create(const HostedModel& descriptor,
                                                      std::span<const std::int64_t> arguments)
 {
@@ -307,6 +323,13 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
 model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor,
     std::span<const HostedConstructorArgument> arguments, std::size_t initializationSteps, model::ParallelOptions parallel)
 {
+    return bind(descriptor, arguments, initializationSteps, parallel, {});
+}
+
+model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor,
+    std::span<const HostedConstructorArgument> arguments, std::size_t initializationSteps,
+    model::ParallelOptions parallel, model::ByteGraphBudget byteGraphBudget)
+{
     using InstanceResult = model::Result<HostedInstance>;
     if (parallel.maximumDegreeOfParallelism == 0 ||
         parallel.maximumDegreeOfParallelism > model::ParallelOptions::maximumDegree)
@@ -316,7 +339,8 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
                                                  hostedModelObjectReferencesCapability |
                                                  hostedModelSharedArgumentsCapability |
                                                  hostedModelCollectionArgumentsCapability |
-                                                 hostedModelSharedConstructorCapability);
+                                                 hostedModelSharedConstructorCapability | hostedModelServiceRootsCapability);
+    const bool typedServiceRoots = (descriptor.version & hostedModelServiceRootsCapability) != 0;
     const bool multipleTasks = (descriptor.version & hostedModelMultipleTasksCapability) != 0;
     const bool objectReferences = (descriptor.version & hostedModelObjectReferencesCapability) != 0;
     const bool sharedArguments = (descriptor.version & hostedModelSharedArgumentsCapability) != 0;
@@ -324,6 +348,8 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
     const bool sharedConstructor = (descriptor.version & hostedModelSharedConstructorCapability) != 0;
     if (features == hostedModelPreciseRootsCapability)
         return InstanceResult::Failure("invalid native hosted graph capability");
+    if (typedServiceRoots && features != hostedModelGraphCapabilities)
+        return InstanceResult::Failure("native hosted service roots require a precise receiver graph");
     if (objectReferences && features != hostedModelGraphCapabilities)
         return InstanceResult::Failure("native hosted object references require a precise receiver graph");
     const bool hasOwnedArguments = version == hostedModelWithArgumentsAbiVersion;
@@ -357,7 +383,7 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
         return InstanceResult::Failure(failure.what());
     }
 
-    auto state = std::make_shared<State>(descriptor);
+    auto state = std::make_shared<State>(descriptor, std::move(byteGraphBudget));
     state->receiverStorage.permitsMultipleTasks = multipleTasks;
     state->receiverStorage.setParallelOptions(parallel);
     if (objectReferences)
@@ -698,7 +724,9 @@ extern "C" std::int32_t pipelang_native_v19_record_constructed_receiver_field(
         auto& storage = construction.storage;
         if (!storage.hasPreciseRoots() || !storage.text.owns(receiver))
             throw model::ExecutionFailure("native constructor field does not belong to its graph");
-        if (shape)
+        if (rawKind == hostedServiceFieldKind)
+            storage.recordServiceField(receiver, field, *field);
+        else if (shape)
             storage.recordConstructedValue(receiver, field, *shape);
         else if (rawKind < 0)
             storage.recordReferenceField(receiver, field);
@@ -741,6 +769,27 @@ extern "C" std::int32_t pipelang_native_v19_create_hosted_atomic(void* context, 
     return createHostedSynchronization(context, ReceiverSynchronizationKind::Atomic, output, [&](NativeReceiverStorage& storage) {
         return storage.atomics.create(static_cast<AtomicValueKind>(kind), initial);
     });
+}
+
+// Bind the declaration's application cell into receiver-owned storage. A
+// constructor can outlive its invocation frame, so retain a tagged handle.
+extern "C" std::int32_t pipelang_native_v19_hosted_shared_lock(
+    void* context, const void* site, std::uint64_t* output) noexcept
+{
+    return createHostedSynchronization(context, ReceiverSynchronizationKind::Lock, output,
+        [&](NativeReceiverStorage& storage) {
+            auto lock = ApplicationCells<model::Lock>::acquire(site, [] { return model::Lock{}; });
+            return storage.locks.borrow(lock);
+        });
+}
+
+extern "C" std::int32_t pipelang_native_v19_hosted_shared_dictionary(
+    void* context, const void* site, const OwnedShape* key, const OwnedShape* value, std::uint64_t* output) noexcept
+{
+    return createHostedSynchronization(context, ReceiverSynchronizationKind::ConcurrentDictionary, output,
+        [&](NativeReceiverStorage& storage) {
+            return storage.dictionaries.shared(site, *key, *value);
+        });
 }
 
 extern "C" std::int32_t pipelang_native_v19_create_hosted_lock(void* context, std::uint64_t* output) noexcept
@@ -1038,6 +1087,7 @@ model::Result<void> HostedInstance::requireIdleSourceSegment() const
     using Status = model::Result<void>;
     if (!state_ || state_->ownerThread != std::this_thread::get_id())
         return Status::Failure("native hosted operation requires its owning thread");
+    NativeHostedDependencyResources::ownerBoundary();
     if (state_->receiverStorage.blocksReentry() || state_->unwindingResources ||
         (state_->scopedConstructionActive && !state_->failedConstruction))
         return Status::Failure("native hosted model already has an active source segment");
@@ -1343,6 +1393,7 @@ model::Result<model::Task<HostedValueResult>> HostedInstance::tryStartMethod(
     using Admission = model::Result<model::Task<HostedValueResult>>;
     if (state_ && state_->ownerThread != std::this_thread::get_id())
         return Admission::Failure("model accessed from a different owner thread");
+    NativeHostedDependencyResources::ownerBoundary();
     const auto* method = state_ ? state_->findMethod(name) : nullptr;
     if (!method)
         return Admission::Failure("native hosted method was not found");
@@ -1412,6 +1463,7 @@ model::Coroutine<model::Result<Value>> HostedInstance::invoke(std::shared_ptr<St
     if (state->ownerThread != std::this_thread::get_id())
         co_return Result::Failure(contextGetter ? "context.wrong_owner_thread" :
                                                   "model accessed from a different owner thread");
+    NativeHostedDependencyResources::ownerBoundary();
     if (state->scopedConstructionActive)
         co_return Result::Failure("native hosted model already has an active source segment");
     const auto& entry = *method.entry;
@@ -1464,6 +1516,11 @@ model::Coroutine<model::Result<Value>> HostedInstance::invoke(std::shared_ptr<St
         void collect()
         {
             state.receiverStorage.collectGraph(true);
+            // Other suspended invocations may still hold local reader handles.
+            // Retire unrooted JSON resources only after the last invocation's
+            // frame locals have gone and receiver publication has settled.
+            if (state.activeInvocations == 1)
+                state.receiverStorage.collectJsonServices();
             collected = true;
         }
 

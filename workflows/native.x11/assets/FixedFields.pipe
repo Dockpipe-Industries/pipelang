@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "X11/Xlib.h";
+    layout XClientMessageEvent(96, 8) {
+        clong words[5] from data.l = 56;
+    }
+}
+
+public Class FixedFields {
+    public static cint Run(Ref<XClientMessageEvent> event, cint index, culong expected) {
+        if (event.words.Length != 5)
+            return 1;
+        if (toCULong(event.words.At(index)) != expected)
+            return 2;
+        return 0;
+    }
+}

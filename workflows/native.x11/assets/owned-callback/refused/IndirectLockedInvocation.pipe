@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class IndirectLockedInvocation {
+    private Lock gate;
+
+    public IndirectLockedInvocation() {
+        gate = Lock.Create();
+    }
+
+    private void Forward(CancellationCallback callback) {
+        callback.Invoke(CancellationToken.None);
+    }
+
+    public Result<int,string> Run(CancellationCallback callback) {
+        lock (gate) {
+            Forward(callback);
+        }
+        return Result<int,string>.Success(0);
+    }
+}

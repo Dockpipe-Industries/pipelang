@@ -3,7 +3,9 @@
 
 #include "publication.hpp"
 
+#include <array>
 #include <charconv>
+#include <exception>
 #include <cstdint>
 #include <cstddef>
 #include <limits>
@@ -21,6 +23,34 @@ inline constexpr std::size_t maximumStringBytes = 1024 * 1024;
 class ExecutionFailure : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
+};
+
+// Context accompanies an existing exception. Identical text is not
+// sufficient to reconstruct its dynamic type or its original identity.
+class ContextualFailure final : public ExecutionFailure {
+public:
+    using Details = std::array<std::int64_t, 4>;
+
+    ContextualFailure(std::exception_ptr primary, std::string name, Details details, std::size_t count)
+        : ExecutionFailure(name), primary_(std::move(primary)), details_(details), count_(count)
+    {
+        if (!primary_ || count == 0 || count > details_.size())
+            throw std::logic_error("invalid contextual fault");
+    }
+
+    const std::exception_ptr& primary() const noexcept { return primary_; }
+    std::size_t count() const noexcept { return count_; }
+    std::int64_t detail(std::size_t index) const
+    {
+        if (index >= count_)
+            throw std::out_of_range("contextual fault detail");
+        return details_[index];
+    }
+
+private:
+    std::exception_ptr primary_;
+    Details details_;
+    std::size_t count_;
 };
 
 class OperationCancelled : public std::runtime_error {

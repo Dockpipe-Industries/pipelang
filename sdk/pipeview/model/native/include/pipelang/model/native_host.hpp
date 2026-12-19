@@ -71,6 +71,11 @@ public:
     static model::Result<HostedInstance> bind(const HostedModel& descriptor,
                                               std::span<const HostedConstructorArgument> arguments,
                                               std::size_t initializationSteps, model::ParallelOptions parallel);
+    static model::Result<HostedInstance> bind(const HostedModel& descriptor,
+        std::span<const HostedConstructorArgument> arguments,
+        std::size_t initializationSteps,
+        model::ParallelOptions parallel,
+        model::ByteGraphBudget byteGraphBudget);
 
     HostedValueResult snapshot() const;
     // Uses a constructor recipe from this binding's checked composition.
@@ -109,6 +114,10 @@ public:
                                                             model::CancellationToken cancellation = {}) const;
 
 private:
+    friend class HostedSession;
+    std::int64_t lendInput(std::span<const std::uint8_t> bytes) const;
+    void endInput() const noexcept;
+
     friend class HostedComposition;
     std::span<const HostedCompositionNode> compositionNodes() const;
     model::Result<void> retireService(const HostedValue& receiver, model::EvaluationBudget& budget,

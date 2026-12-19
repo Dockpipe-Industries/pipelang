@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+extern C {
+    include "TemporaryMetadataBaseline.h";
+    opaque BaselineResource;
+    opaque BaselineAllocator;
+    layout BaselineLeaf(4, 4) { cint value = 0; }
+    layout BaselineBranch(8, 8) { ConstRef<BaselineLeaf> leaf = 0; }
+    layout BaselineRoot(8, 8) { ConstRef<BaselineBranch> branch = 0; }
+    acquire DestroyBaseline cint CreateBaseline(ConstRef<BaselineRoot> request,
+        ConstRef<BaselineAllocator>? allocator, OwnedOut<Ptr<BaselineResource>> output) succeeds == 0;
+    release void DestroyBaseline(Ptr<BaselineResource> resource, ConstRef<BaselineAllocator>? allocator);
+}
+public Class Baseline {
+    public static cint Run() {
+        BaselineLeaf leaf = zeroed();
+        BaselineBranch branch = zeroed();
+        BaselineRoot root = zeroed();
+        OwnedOut<Ptr<BaselineResource>> resource = null;
+        cint status = 0;
+        using (status = CreateBaseline(addressWithRecord(root, root.branch,
+            addressWithRecord(branch, branch.leaf, leaf)), null, resource)) {
+            leaf.value = 1;
+        } finally {
+            DestroyBaseline(resource, null);
+        }
+        return 0;
+    }
+}

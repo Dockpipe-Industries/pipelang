@@ -1,0 +1,77 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryOwnedHandle.h";
+    opaque ProofHandle;
+    acquire ProofUnlock void ProofLock();
+    release void ProofUnlock();
+    enum ProofChannel;
+    enum ProofState;
+    enum ProofStatus;
+    enum ProofFlags;
+    constant ProofStatus ProofFault;
+    constant ProofStatus ProofUnderflow;
+    constant ProofFlags ProofLimit;
+    constant ProofFlags ProofOverflow;
+    constant ProofChannel ProofLeft;
+    constant ProofChannel ProofRight;
+    constant ProofState ProofOnline;
+    ProofState ProofConnected(Ptr<ProofHandle> stream);
+    cshort ProofSample(Ptr<ProofHandle> stream, ProofChannel channel);
+
+    acquire ProofClose Ptr<ProofHandle> ProofOpen(cint mode) succeeds != null;
+    release cint ProofClose(Ptr<ProofHandle> stream);
+    cint ProofRead(Ptr<ProofHandle> stream);
+}
+
+public Class OwnedHandleFrame {
+    public static cint Run(Lease<ProofOpen> lease, cint mode) {
+        cint value = 0;
+        using (ProofLock()) {
+            ProofState state = ProofConnected(lease.Owner);
+            if (state != ProofOnline)
+                return 12;
+            if (mode == 7)
+                return toInt(ProofUnderflow);
+            if (mode == 8)
+                return toInt(ProofOverflow);
+            if (toInt(ProofFault) != -1000001004 || toInt(ProofLimit) != 2147483647)
+                return 16;
+            cint low = -32768;
+            cint high = 32767;
+            if (mode == 5)
+                low = -32769;
+            if (mode == 6)
+                high = 32768;
+            cshort minimum = toCShort(low);
+            cshort maximum = toCShort(high);
+            if (toInt(minimum) != -32768 || toInt(maximum) != 32767)
+                return 15;
+            View<ProofChannel> channels = constantView(ProofLeft, ProofRight);
+            cint index = 0;
+            if (mode == 3)
+                index = channels.Length;
+            if (mode == 4)
+                index = -1;
+            while (index < channels.Length || mode == 3) {
+                ProofChannel channel = channels.At(index);
+                cshort sample = ProofSample(lease.Owner, channel);
+                if (channel == ProofLeft && toInt(sample) != -32768)
+                    return 13;
+                if (channel == ProofRight && toInt(sample) != 32767)
+                    return 14;
+                index = index + 1;
+            }
+            value = ProofRead(lease.Owner);
+            if (mode == 1)
+                endLease(lease);
+            while (mode == 2) {
+                value = 42;
+            }
+        } finally {
+            ProofUnlock();
+        }
+        return value;
+    }
+}

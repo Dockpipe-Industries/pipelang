@@ -124,6 +124,16 @@ by `from_chars`. It may round large finite integers as ordinary binary64 does.
 Do not use that conversion for integer identity. Complete refuses nonfinite
 numbers; conversion failure remains recoverable and does not mutate the tree.
 
+Select `JsonReadLimits.largeDocument` explicitly to permit input and
+decoded-byte budgets up to 256 MiB and up to 16,777,216 nodes. All default
+values and standard ceilings stay unchanged. Allocate input and retained
+storage together within the 640 MiB aggregate reader budget. The reader
+reserves both budgets up front. Node count alone cannot guarantee that
+the arena fits an arbitrary document. Each object also needs indexes for
+input order and decoded-key order. A failed parse releases its tree
+reservation and keeps the original input until close. Fragment, depth,
+name, rendering and retained-storage ceilings apply to both profiles.
+
 Select `JsonReadLimits.unsignedDecimalIntegers` to require an unsigned
 decimal integer token for every JSON number. Tokens the parser classifies as
 signed integers, including `-0`, or floating-point numbers fail with
@@ -228,46 +238,39 @@ index fit together; maximal workloads and other platforms need independent proof
 
 ## Admission and retained storage
 
-Every limit must be positive and no larger than its hard SDK ceiling:
+Every limit must be positive. The reader checks these ceilings before
+reserving space. The large document profile requires explicit opt-in.
 
-| Limit | Hard ceiling |
-| --- | ---: |
-| Captured input bytes | 4MiB |
-| Total value nodes, including root/containers | 2097152 |
-| Open object/array nesting | 64 |
-| Total decoded member-name + scalar string/number bytes | 4MiB |
-| One decoded member name | 1MiB |
-| Retained tree allocation arena | 512MiB |
-| One append or returned slice | 1MiB |
-| Live documents per Reader (default 8, host selected) | 16 |
-| Process-wide retained input + arena reservations | 640MiB |
+| Limit | Standard | Large document |
+| --- | ---: | ---: |
+| Captured input | 4 MiB | 256 MiB |
+| Total value nodes, including root and containers | 2,097,152 | 16,777,216 |
+| Open object and array nesting | 64 | 64 |
+| Total decoded names, strings and number bytes | 4 MiB | 256 MiB |
+| One decoded member name | 1 MiB | 1 MiB |
+| Retained tree allocation arena | 512 MiB | 512 MiB |
+| One append or returned slice | 1 MiB | 1 MiB |
+| Live documents per reader | 16 | 16 |
+| Process-wide retained input and arena reservations | 640 MiB | 640 MiB |
 
-The tree, child indexes and duplicate-key map use one fixed PMR arena with no upstream
-allocation fallback. Exhaustion returns `json.memory_limit`; input admission
-alone does not guarantee the tree fits. Input storage reserves the selected input
-limit separately. Per-document defaults remain conservative: 131072 nodes and a 32MiB arena; callers
-can explicitly select the larger hard bounds. Input storage reserves its selected
-limit and refuses an implementation capacity above that bound. A shared atomic
-RAII ledger refuses input+arena reservations above 640MiB across all Reader
-instances in the linked SDK runtime, before allocation. At default capacity eight,
-one Reader reserves at most 288MiB input/arena plus fixed bookkeeping. Allocation
-failure returns its entire reservation. Parse/append/cancellation failure releases
-its tree arena immediately; captured input remains charged until close. Close and
-destruction release all remaining reservations. These bounds preserve existing
-unit/kernel limits; they are not a relaxation of host containment.
-Standard-library input vector capacity is observed by `retainedCapacity` in the
-native resource fixture. The parser's temporary token strings are separate:
-their length is bounded by 4MiB admitted input, and its parser state by depth 64.
-The retained-arena cap is not a claim of an exact whole-process/allocator RSS cap.
-Native allocation failure is recoverable. The maximal <=4MiB flat array may
-contain 2097152 total nodes; the new selectable ceiling admits that cardinality.
-Whether its representation fits a selected arena is an executable memory-proof
-obligation, not an unmeasured guarantee.
+The defaults are eight documents per reader, 131,072 nodes and a 32 MiB
+arena per document. A reader with eight default documents reserves up to
+288 MiB plus fixed bookkeeping. The process-wide ledger covers all reader
+instances in a linked runtime. Each document reserves its input and arena
+limits together before allocation. Input capacity must fit the selected
+limit. Allocation failure releases the entire reservation. Failed append,
+parse or cancellation releases the tree arena immediately. The captured
+input remains charged until close. Closing or destroying the reader
+releases the remaining reservations.
 
-Keys are compared through a bounded tree map, avoiding quadratic duplicate-key
-scans. Indexed member/array access is constant time; member lookup is logarithmic.
-The pinned, checksum-checked nlohmann parser is reused from its existing owning
-repository path; no second copy is vendored.
+Nodes hold offsets into one fixed PMR arena. Each container records its
+children in input order. At object completion, the reader sorts a second
+index by decoded key and rejects duplicates, including equivalent escaped
+names. Indexed access takes constant time and member lookup takes logarithmic
+time. The reader renders objects in decoded-key order. It uses the pinned
+nlohmann parser. Temporary token allocations depend on input and encoding
+and are separate from the retained arena. Process memory limits still apply.
+An exhausted arena returns `json.memory_limit`.
 
 Stable error codes are `json.limits`, `json.retained_limit`, `json.document_limit`, `json.document`,
 `json.generation_limit`, `json.node`, `json.not_complete`, `json.read_state`,
@@ -277,11 +280,12 @@ Stable error codes are `json.limits`, `json.retained_limit`, `json.document_limi
 `json.slice`, `json.integer_range`, and `json.number_range`. Syntax includes
 invalid encoding inside tokens and nonfinite exponent parse refusal.
 
-Linux x64 qualification passes42 authored tests through the real generated host
-ABI, native resource/lifetime checks and the maximal4MiB/2,097,152-node flat array,
-with normal and full ASan/UBSan/leak instrumentation. The maximal workload used
-about523MiB normal and590MiB instrumented under unchanged containment limits.
-Native Windows/macOS/WASM acceptance remains unverified.
+The normal and sanitizer fixtures exercise the standard profile's 4 MiB
+flat array with 2,097,152 nodes. The normal large-array fixture fills
+192 MiB of input with 1,048,576 packed rows and trailing whitespace. It
+traverses the first, middle and last rows and checks reservation release.
+This fixture selects a 448 MiB arena and occupies the full aggregate
+reservation until close.
 
 The SDK installs the native archive, public headers, source library and immutable
 native reader sources. `PipeLangModel_JSON_READER_SOURCE_DIRECTORY` identifies

@@ -1,0 +1,20 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class ExceptionOwner {
+    private CapturedException cause;
+
+    public ExceptionOwner() {
+        try {
+            throw Error("constructor original");
+        } catch (Error primary) {
+            cause = CapturedException.Capture(primary);
+            if (primary.Message != "constructor original")
+                throw Error("capture changed the catch binding");
+        }
+    }
+
+    public Result<CapturedException,string> Run() {
+        return Result<CapturedException,string>.Success(cause);
+    }
+}

@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module StaticModelProof;
+
+public Record Input {
+    public float start;
+    public float increment;
+}

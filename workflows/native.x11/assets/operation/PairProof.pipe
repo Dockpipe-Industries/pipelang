@@ -1,0 +1,355 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OperationProof;
+import PipeLang.Native;
+
+public Class PairProof {
+    private static ByteBuffer Command(uint32 value) {
+        var command = ByteBuffer.Empty();
+        for (int shift = 0; shift < 32; shift = shift + 8)
+            command.Add((value >> shift) & 255u);
+        return command;
+    }
+
+    private static bool CheckTable(int ticket, bool maximum) {
+        var absent = NativePacket(ticket, ByteBuffer.Empty());
+        if (!Native.Call("pair_table_attach", absent, 0, CancellationToken.None).IsFailure)
+            return false;
+        var packet = ByteBuffer.FromUtf8("retained title");
+        packet.Add(0u);
+        if (!Native.Call("pair_table_attach", NativePacket(ticket, packet), 0, CancellationToken.None).IsFailure)
+            return false;
+
+        packet.Append(ByteBuffer.FromUtf8("café"));
+        packet.Add(0u);
+        if (maximum) {
+            var padding = ByteBuffer.Empty();
+            padding.Add(0u);
+            // 4093 empty elements between the two named entries.
+            for (int power = 0; power < 12; power = power + 1) {
+                if (power != 1)
+                    packet.Append(padding);
+                var copy = padding.Slice(0, padding.Length);
+                padding.Append(copy);
+            }
+        } else {
+            packet.Add(0u);
+        }
+        packet.Append(ByteBuffer.FromUtf8("last"));
+        if (!Native.Call("pair_table_attach", NativePacket(ticket, packet), 0, CancellationToken.None).IsFailure)
+            return false;
+        packet.Add(0u);
+        if (maximum) {
+            var excessive = packet.Slice(0, packet.Length);
+            excessive.Add(0u);
+            if (!Native.Call("pair_table_attach", NativePacket(ticket, excessive), 0, CancellationToken.None).IsFailure)
+                return false;
+        }
+
+        var indexed = Command(5u);
+        if (!Native.Call("pair_indexed_attach", NativePacket(ticket, indexed), 0, CancellationToken.None).IsFailure)
+            return false;
+        indexed.Append(Command(4294967295u));
+        if (!Native.Call("pair_indexed_attach", NativePacket(ticket, indexed), 0, CancellationToken.None).IsFailure)
+            return false;
+        indexed.Append(packet);
+        var selected = Native.Call("pair_indexed_attach", NativePacket(ticket, indexed), 0, CancellationToken.None);
+        if (!selected.IsSuccess)
+            return false;
+        var detach = NativePacket(selected.Value.scalar, Command(1u));
+        if (!Native.CallCleanup("pair_detach", detach, 0, CancellationToken.None).IsSuccess)
+            return false;
+
+        var opened = Native.Call("pair_table_attach", NativePacket(ticket, packet), 0, CancellationToken.None);
+        if (!opened.IsSuccess)
+            return false;
+        packet = ByteBuffer.FromUtf8("overwritten");
+        var release = NativePacket(opened.Value.scalar, Command(1u));
+        return Native.CallCleanup("pair_detach", release, 0, CancellationToken.None).IsSuccess;
+    }
+
+    private static ByteBuffer WideCommand() {
+        var bytes = Command(23u);
+        for (int index = 0; index < 8; index = index + 1)
+            bytes.Add(255u);
+        for (int index = 0; index < 7; index = index + 1)
+            bytes.Add(0u);
+        bytes.Add(128u);
+        bytes.Append(Command(4294967295u));
+        return bytes;
+    }
+
+    private static ByteBuffer WideExpected() {
+        var bytes = ByteBuffer.Empty();
+        for (int index = 0; index < 8; index = index + 1)
+            bytes.Add(255u);
+        for (int index = 0; index < 7; index = index + 1)
+            bytes.Add(0u);
+        bytes.Add(128u);
+        bytes.Add(1u);
+        for (int index = 0; index < 5; index = index + 1)
+            bytes.Add(0u);
+        bytes.Add(240u);
+        bytes.Add(63u);
+        bytes.Append(Command(4294967295u));
+        return bytes;
+    }
+
+    private static int ReadPositiveWord(ByteBuffer bytes, int start) {
+        int word = 0;
+        int multiplier = 1;
+        for (int index = 0; index < 8; index = index + 1) {
+            word = word + int.FromUInt32(bytes.At(start + index)) * multiplier;
+            if (index != 7)
+                multiplier = multiplier * 256;
+        }
+        return word;
+    }
+
+    private static bool Trace(int expected) {
+        var trace = Native.Call("pair_trace", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return trace.IsSuccess && trace.Value.scalar == expected;
+    }
+
+    private static bool NameCount(int expected) {
+        var count = Native.Call("pair_name_count", NativePacket(0, ByteBuffer.Empty()), 0, CancellationToken.None);
+        return count.IsSuccess && count.Value.scalar == expected;
+    }
+
+    private static bool ParentStatus(ByteBuffer bytes) {
+        return bytes.Length == 4 && bytes.At(0) == 251u && bytes.At(1) == 255u &&
+            bytes.At(2) == 255u && bytes.At(3) == 255u;
+    }
+
+    public static int AbandonParent() {
+        var opened = Native.Call("pair_start", NativePacket(10, ByteBuffer.Empty()), 0, CancellationToken.None);
+        if (!opened.IsSuccess || !Trace(12))
+            return 1;
+        var lost = Native.Call("pair_loss", NativePacket(opened.Value.scalar, Command(24u)),
+            4, CancellationToken.None);
+        if (!lost.IsSuccess || lost.Value.scalar != 17 || !Trace(125))
+            return 2;
+        // The provider checks the final parent-only release at shutdown.
+        return 0;
+    }
+
+    public static int Run() {
+        var empty = ByteBuffer.Empty();
+        for (int mode = 1; mode <= 4; mode = mode + 1) {
+            var refused = Native.Call("pair_start", NativePacket(mode, empty), 0, CancellationToken.None);
+            if (!refused.IsFailure)
+                return mode;
+            int expected = 1234;
+            if (mode == 1)
+                expected = 1;
+            if (mode == 2)
+                expected = 124;
+            if (mode == 3)
+                expected = 14;
+            if (!Trace(expected))
+                return mode + 10;
+        }
+
+        var opened = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!opened.IsSuccess || !Trace(12))
+            return 20;
+        var ticket = opened.Value.scalar;
+        var malformedBinding = Native.Call("pair_attach", NativePacket(ticket, empty), 0, CancellationToken.None);
+        if (!malformedBinding.IsFailure)
+            return 71;
+        var refusedChild = Native.Call("pair_attach", NativePacket(ticket, Command(1u)), 0, CancellationToken.None);
+        if (!refusedChild.IsFailure)
+            return 72;
+        var attached = Native.Call("pair_attach", NativePacket(ticket, Command(0u)), 0, CancellationToken.None);
+        if (!attached.IsSuccess || attached.Value.scalar == ticket)
+            return 73;
+        var incorrect = Native.Call("pair_attach", NativePacket(attached.Value.scalar, Command(0u)), 0, CancellationToken.None);
+        if (!incorrect.IsFailure)
+            return 74;
+        var detach = NativePacket(attached.Value.scalar, Command(1u));
+        if (!Native.CallCleanup("pair_detach", detach, 0, CancellationToken.None).IsSuccess)
+            return 75;
+        if (!Native.CallCleanup("pair_detach", detach, 0, CancellationToken.None).IsFailure)
+            return 76;
+        var label = ByteBuffer.FromUtf8("retained title");
+        var unterminated = Native.Call("pair_named_attach", NativePacket(ticket, label), 0, CancellationToken.None);
+        if (!unterminated.IsFailure)
+            return 77;
+        label.Add(0u);
+        var named = Native.Call("pair_named_attach", NativePacket(ticket, label), 0, CancellationToken.None);
+        if (!named.IsSuccess)
+            return 78;
+        label = ByteBuffer.FromUtf8("overwritten");
+        var releaseNamed = NativePacket(named.Value.scalar, Command(1u));
+        if (!Native.CallCleanup("pair_detach", releaseNamed, 0, CancellationToken.None).IsSuccess)
+            return 79;
+        if (!CheckTable(ticket, false) || !CheckTable(ticket, true))
+            return 80;
+        var emptyName = ByteBuffer.Empty();
+        emptyName.Add(0u);
+        var namedEmpty = Native.Call("pair_name", NativePacket(ticket, emptyName), 4, CancellationToken.None);
+        if (!namedEmpty.IsSuccess || namedEmpty.Value.scalar != 0 || namedEmpty.Value.bytes.Length != 4 ||
+            namedEmpty.Value.bytes.At(0) != 7u || !NameCount(1) || !Trace(12))
+            return 40;
+        var title = ByteBuffer.FromUtf8("café");
+        title.Add(0u);
+        var namedTitle = Native.Call("pair_name", NativePacket(ticket, title), 4, CancellationToken.None);
+        if (!namedTitle.IsSuccess || namedTitle.Value.scalar != 0 || namedTitle.Value.bytes.Length != 4 ||
+            namedTitle.Value.bytes.At(0) != 42u || !NameCount(2) || !Trace(12))
+            return 41;
+
+        var use = Native.Call("pair_frame", NativePacket(ticket, Command(0u)), 4, CancellationToken.None);
+        if (!use.IsSuccess || use.Value.scalar != 0 || use.Value.bytes.Length != 4 ||
+            use.Value.bytes.At(0) != 42u || !Trace(12))
+            return 21;
+        var maximumInt = Native.Call("pair_frame", NativePacket(ticket, Command(2147483647u)), 4, CancellationToken.None);
+        if (!maximumInt.IsSuccess || maximumInt.Value.bytes.At(0) != 42u || !Trace(12))
+            return 31;
+        var shortOutput = Native.Call("pair_stop", NativePacket(ticket, Command(1u)), 3, CancellationToken.None);
+        if (!shortOutput.IsFailure || !Trace(12))
+            return 22;
+        var stillLive = Native.Call("pair_frame", NativePacket(ticket, Command(0u)), 4, CancellationToken.None);
+        if (!stillLive.IsSuccess || stillLive.Value.bytes.At(0) != 42u)
+            return 23;
+        var malformedCommand = Native.Call("pair_stop", NativePacket(ticket, empty), 4, CancellationToken.None);
+        if (!malformedCommand.IsFailure || !Trace(12))
+            return 24;
+        var closed = Native.CallCleanup("pair_stop", NativePacket(ticket, Command(1u)), 4, CancellationToken.None);
+        if (!closed.IsSuccess || closed.Value.scalar != -3 || !ParentStatus(closed.Value.bytes) || !Trace(1234))
+            return 25;
+        var stale = Native.CallCleanup("pair_stop", NativePacket(ticket, Command(1u)), 4, CancellationToken.None);
+        if (!stale.IsFailure || !Trace(1234))
+            return 26;
+
+        var second = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!second.IsSuccess)
+            return 27;
+        var oldTicket = Native.Call("pair_frame", NativePacket(ticket, Command(0u)), 4, CancellationToken.None);
+        if (!oldTicket.IsFailure)
+            return 29;
+        var primary = Native.Call("pair_stop", NativePacket(second.Value.scalar, Command(2u)), 4, CancellationToken.None);
+        if (!primary.IsSuccess || primary.Value.scalar != 17 || primary.Value.bytes.Length != 0 || !Trace(1234))
+            return 28;
+
+        // Numeric narrowing, field writes and character bounds must retire both resources.
+        for (int fault = 0; fault < 6; fault = fault + 1) {
+            var faultStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+            if (!faultStart.IsSuccess)
+                return 32;
+            uint32 mode = 4294967295u;
+            if (fault == 1)
+                mode = 1u;
+            if (fault == 2)
+                mode = 3u;
+            if (fault >= 3)
+                mode = uint32.FromInt(fault + 1);
+            var rejected = Native.Call("pair_frame", NativePacket(faultStart.Value.scalar, Command(mode)), 4, CancellationToken.None);
+            if (!rejected.IsFailure || !Trace(1234))
+                return 33 + fault;
+            var faultStale = Native.Call("pair_stop", NativePacket(faultStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
+            if (!faultStale.IsFailure)
+                return 36;
+        }
+
+        // Invalid byte strings fail before entering the synchronous C name function.
+        for (int invalid = 0; invalid < 3; invalid = invalid + 1) {
+            var nameStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+            if (!nameStart.IsSuccess || !NameCount(0))
+                return 42;
+            var malformed = ByteBuffer.Empty();
+            if (invalid == 1)
+                malformed = ByteBuffer.FromUtf8("café");
+            if (invalid == 2) {
+                malformed.Add(0u);
+                malformed.Add(120u);
+                malformed.Add(0u);
+            }
+            var invalidName = Native.Call("pair_name", NativePacket(nameStart.Value.scalar, malformed), 4, CancellationToken.None);
+            if (!invalidName.IsFailure || !NameCount(0) || !Trace(1234))
+                return 43 + invalid;
+            var nameStale = Native.Call("pair_stop", NativePacket(nameStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
+            if (!nameStale.IsFailure)
+                return 46;
+        }
+
+        var lossStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!lossStart.IsSuccess || !Trace(12))
+            return 47;
+        var lossPacket = NativePacket(lossStart.Value.scalar, Command(23u));
+        var lossTooShort = Native.Call("pair_loss", lossPacket, 3, CancellationToken.None);
+        if (!lossTooShort.IsFailure || !Trace(12))
+            return 48;
+        var lossStillLive = Native.Call("pair_frame", NativePacket(lossStart.Value.scalar, Command(0u)), 4, CancellationToken.None);
+        if (!lossStillLive.IsSuccess || lossStillLive.Value.bytes.At(0) != 42u || !Trace(12))
+            return 49;
+        var lost = Native.Call("pair_loss", lossPacket, 4, CancellationToken.None);
+        if (!lost.IsSuccess || lost.Value.scalar != 17 || !ParentStatus(lost.Value.bytes) || !Trace(1254))
+            return 50;
+        var lossStale = Native.Call("pair_stop", NativePacket(lossStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
+        if (!lossStale.IsFailure || !Trace(1254))
+            return 51;
+
+        var delayed = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!delayed.IsSuccess || !Trace(12))
+            return 61;
+        var deferPacket = NativePacket(delayed.Value.scalar, Command(24u));
+        var retained = Native.Call("pair_loss", deferPacket, 4, CancellationToken.None);
+        if (!retained.IsSuccess || retained.Value.scalar != 17 || retained.Value.bytes.Length != 0 || !Trace(125))
+            return 62;
+        var invalidRead = Native.Call("pair_frame",
+            NativePacket(delayed.Value.scalar, Command(0u)), 4, CancellationToken.None);
+        if (!invalidRead.IsFailure || !Trace(125))
+            return 63;
+        var repeatedLoss = Native.Call("pair_loss", deferPacket, 4, CancellationToken.None);
+        if (!repeatedLoss.IsFailure || !Trace(125))
+            return 64;
+        var parentPacket = NativePacket(delayed.Value.scalar, Command(1u));
+        var missingCapacity = Native.Call("pair_stop", parentPacket, 3, CancellationToken.None);
+        if (!missingCapacity.IsFailure || !Trace(125))
+            return 65;
+        var released = Native.CallCleanup("pair_stop", parentPacket, 4, CancellationToken.None);
+        if (!released.IsSuccess || released.Value.scalar != 0 || !ParentStatus(released.Value.bytes) || !Trace(1254))
+            return 66;
+        var duplicateClose = Native.CallCleanup("pair_stop", parentPacket, 4, CancellationToken.None);
+        if (!duplicateClose.IsFailure || !Trace(1254))
+            return 67;
+
+
+        var wideStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!wideStart.IsSuccess)
+            return 52;
+        var wideInput = WideCommand();
+        if (wideInput.Length != 24)
+            return 53;
+        var truncated = Native.Call("pair_wide", NativePacket(wideStart.Value.scalar, wideInput.Slice(0, 23)), 28, CancellationToken.None);
+        if (!truncated.IsFailure || !Trace(12))
+            return 54;
+        var wideReply = Native.Call("pair_wide", NativePacket(wideStart.Value.scalar, wideInput), 28, CancellationToken.None);
+        if (!wideReply.IsSuccess || wideReply.Value.scalar != 0 || wideReply.Value.bytes.Length != 28 ||
+            wideReply.Value.bytes != WideExpected() || !Trace(12))
+            return 55;
+        int doubleBits = ReadPositiveWord(wideReply.Value.bytes, 16);
+        float precision = float.FromBits(doubleBits);
+        if (doubleBits != 4607182418800017409 || precision != 1.0000000000000002 ||
+            precision <= 1.0 || float.ToBits(precision) != doubleBits)
+            return 56;
+        var wideClosed = Native.Call("pair_stop", NativePacket(wideStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
+        if (!wideClosed.IsSuccess || !Trace(1234))
+            return 57;
+
+        var shortWideStart = Native.Call("pair_start", NativePacket(0, empty), 0, CancellationToken.None);
+        if (!shortWideStart.IsSuccess)
+            return 58;
+        var shortWide = Native.Call("pair_wide", NativePacket(shortWideStart.Value.scalar, wideInput), 27, CancellationToken.None);
+        if (!shortWide.IsFailure || !Trace(1234))
+            return 59;
+        var shortWideStale = Native.Call("pair_stop", NativePacket(shortWideStart.Value.scalar, Command(1u)), 4, CancellationToken.None);
+        if (!shortWideStale.IsFailure || !Trace(1234))
+            return 60;
+
+        // Provider shutdown assertions witness automatic child-before-parent retirement.
+        var abandoned = Native.Call("pair_start", NativePacket(9, empty), 0, CancellationToken.None);
+        if (!abandoned.IsSuccess || !Trace(12))
+            return 30;
+        return 0;
+    }
+}

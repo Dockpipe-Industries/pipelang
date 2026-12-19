@@ -1,0 +1,43 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.RetainedSlots;
+extern C {
+    include "TemporaryRetainedSlots.h";
+    opaque Device;
+    opaque Pool;
+    opaque Command;
+    opaque Allocator;
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    cint InspectCommand(Ptr<Command> command);
+    cint ListCommands(Ptr<Device> device, Ptr<Pool> pool, Ref<cuint> capacity,
+        RetainedOut<FixedArray<Ptr<Command>,3>> commands);
+}
+public Class PoolList {
+    public static cint Run(Lease<CreatePool> lease, cint action, cint mode) {
+        RetainedOut<FixedArray<Ptr<Command>,3>> commands = retainedSlots(lease);
+        if (action == 3) {
+            cuint capacity = toCUInt(commands.Length);
+            if (mode == 1)
+                capacity = toCUInt(4);
+            cint listed = ListCommands(lease.Owner, lease.Child, addressOf(capacity), commands);
+            writeCInt(listed);
+            return 0;
+        }
+        if (action == 4) {
+            writeCInt(commands.Count);
+            return 0;
+        }
+        if (action == 2) {
+            cint value = InspectCommand(commands.At(mode));
+            writeCInt(value);
+            return 0;
+        }
+        if (action == 1) {
+            writeCInt(-9);
+            endLease(lease);
+            return mode;
+        }
+        return 1;
+    }
+}

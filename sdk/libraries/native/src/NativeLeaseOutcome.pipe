@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Native;
+
+/// Decodes the explicitly selected retained-slot checked-frame error profile.
+/// Normal operations keep their existing codes and do not emit this flag.
+public Class NativeLeaseOutcome {
+    /// True only when the matching parent generation actually retired.
+    public static bool IsRetired(NativeError error) {
+        return error.code >= 1099511627776 && error.code < 2199023255552;
+    }
+
+    /// Preserve the complete original checked C status, including INT_MIN faults.
+    public static int PrimaryCode(NativeError error) {
+        if (IsRetired(error))
+            return error.code - 1099511627776;
+        return error.code;
+    }
+}

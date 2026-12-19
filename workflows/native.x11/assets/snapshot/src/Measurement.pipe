@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Weather;
+
+public Record Measurement {
+    public uint32 low;
+    public uint32 high;
+    public int revision;
+    public uint32 channel;
+    public bool ready;
+}

@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Client;
+import Totals;
+
+public Class Entry {
+    public static int Run() {
+        var first = new Accumulator(3);
+        var second = new Accumulator(5);
+        if (first.Advance(2) != 7 || second.Advance(4) != 13)
+            return 1;
+        return first.Advance(5) - 17;
+    }
+}

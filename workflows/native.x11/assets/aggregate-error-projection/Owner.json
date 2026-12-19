@@ -1,0 +1,119 @@
+{
+    "protocol": "pipelang.cpp-service.v1",
+    "header": "TemporaryAggregateOwner.h",
+    "namespace": "aggregate_projection_proof",
+    "class": "TemporaryAggregateOwner",
+    "symbol": "aggregate_projection_owner",
+    "port": "TemporaryAggregatePort",
+    "interface": "AggregateProjectionProof.Port",
+    "fault": "AggregateProjectionProof.Fault",
+    "code": "FaultCode",
+    "result": "Result",
+    "status": "Status",
+    "wrongThread": "aggregate requires its owner",
+    "reentrant": "aggregate is active",
+    "nullPort": "aggregate requires its port",
+    "callbackProjection": "nativeStopToken",
+    "callbackProjectionError": "Rejected",
+    "error": {
+        "type": "AggregateError",
+        "code": {
+            "member": "code"
+        },
+        "fields": {
+            "taskFaults": {
+                "member": "taskFaults",
+                "default": "empty"
+            },
+            "primary": {
+                "member": "primary",
+                "default": "none"
+            },
+            "ordinal": {
+                "member": "ordinal",
+                "default": "zero"
+            },
+            "detail": {
+                "member": "detail",
+                "default": "empty"
+            },
+            "retryable": {
+                "member": "retryable",
+                "default": "false"
+            },
+            "sequence": {
+                "member": "sequence",
+                "default": "zero"
+            },
+            "scale": {
+                "member": "scale",
+                "default": "zero"
+            },
+            "positions": {
+                "member": "positions",
+                "default": "empty"
+            }
+        }
+    },
+    "records": [],
+    "methods": [
+        {
+            "source": "Ping",
+            "name": "ping",
+            "callback": [
+                "token"
+            ]
+        },
+        {
+            "source": "Fail",
+            "name": "fail",
+            "argument": {
+                "type": "std::vector<std::exception_ptr>"
+            }
+        },
+        {
+            "source": "Faults",
+            "name": "faults",
+            "callback": [
+                "token"
+            ]
+        },
+        {
+            "source": "Callback",
+            "name": "callback",
+            "callback": [
+                "token"
+            ]
+        },
+        {
+            "source": "Accept",
+            "name": "accept",
+            "argument": {
+                "type": "std::function<void(std::stop_token)>"
+            },
+            "callback": [
+                "value",
+                "token"
+            ]
+        },
+        {
+            "source": "InvokeReturned",
+            "name": "invokeReturned"
+        },
+        {
+            "source": "Cancel",
+            "name": "cancel"
+        },
+        {
+            "source": "BadCancel",
+            "name": "badCancel",
+            "argument": {
+                "type": "std::vector<std::exception_ptr>"
+            }
+        },
+        {
+            "source": "NegativeZeroCancel",
+            "name": "negativeZeroCancel"
+        }
+    ]
+}

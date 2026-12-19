@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ReceiverValues;
+
+public Record Reading {
+    public int Sequence;
+    public float Elapsed;
+    public float Device;
+    public bool Available;
+}

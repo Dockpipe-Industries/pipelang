@@ -1,0 +1,19 @@
+{
+    "protocol": "pipelang.cpp-scalar-method.v1",
+    "header": "TemporaryScalar.h",
+    "class": "laboratory::Channel",
+    "name": "selection",
+    "source": "Selection",
+    "const": true,
+    "noexcept": true,
+    "context": [
+        {"parameter": "mode", "member": "reading_.mode", "enumType": "laboratory::ReadingMode"},
+        {"parameter": "value", "member": "reading_.value", "integerType": "int"}
+    ],
+    "returnOptionalEnum": {
+        "type": "laboratory::Selection",
+        "members": ["Quiet", "Loud"]
+    },
+    "onFailure": "terminate",
+    "records": {}
+}

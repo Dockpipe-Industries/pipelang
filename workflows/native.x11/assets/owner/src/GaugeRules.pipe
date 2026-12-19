@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public model Class GaugeRules {
+    public pure int? ActiveRevision(Reading current) {
+        if (current.active)
+            return current.revision;
+        return null;
+    }
+
+    /// Publish one owned reading, preserving a saturated revision counter.
+    public pure Reading Set(Reading current, bool enabled) {
+        int revision = current.revision;
+        if (revision < 9223372036854775807)
+            revision = revision + 1;
+        return Reading(revision, enabled);
+    }
+}

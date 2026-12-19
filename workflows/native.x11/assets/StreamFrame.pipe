@@ -1,0 +1,85 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryOutputHandle.h";
+    opaque Stream;
+    opaque Allocator;
+    enum StreamKind;
+    enum StreamStatus;
+    enum PeerStatus;
+    constant PeerStatus PeersFailed;
+    PeerStatus FailedPeers(Ptr<Stream> stream, Ref<cuint> count, Ptr<Ptr<Stream>>? peers);
+    constant StreamKind Text;
+    constant StreamStatus Ready;
+    layout Version(16, 8) {
+        cuint revision = 0;
+        CString client = 8;
+    }
+    layout Options(32, 8) {
+        StreamKind kind = 0;
+        cint mode = 4;
+        cuint count = 8;
+        CStringList names = 16;
+        ConstRef<Version> version = 24;
+    }
+
+    acquire Disconnect StreamStatus Connect(ConstRef<Options> options,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Stream>> output) succeeds == Ready;
+    release void Disconnect(Ptr<Stream> stream, ConstRef<Allocator>? allocator);
+    cint Inspect(Ptr<Stream> stream);
+    cint CountPeers(Ptr<Stream> stream, Ref<cuint> count, Ptr<Ptr<Stream>>? peers);
+}
+
+public Class StreamFrame {
+    public static cint Run(Lease<Connect> lease, cint command) {
+        if (command == 1) {
+            endLease(lease);
+            return 0;
+        }
+        cuint count = toCUInt(0);
+        cint result = CountPeers(lease.Owner, addressOf(count), null);
+        if (result != 0 || count != toCUInt(3))
+            return 9;
+        FixedArray<Ptr<Stream>, 3> peers = zeroed();
+        if (command == 3)
+            count = toCUInt(4);
+        if (command == 4) {
+            // The over-reporting provider writes two valid rows into the backing array.
+            if (peers.Length < 2)
+                return 12;
+            count = toCUInt(1);
+        }
+        if (command == 5)
+            count = toCUInt(2);
+        cint filled = CountPeers(lease.Owner, addressOf(count), peers);
+        if (filled != 0)
+            return 10;
+        // Invalid returned counts and null rows must fail during the fill itself.
+        if (command == 4 || command == 5)
+            return 0;
+        if (command == 6) {
+            cint beyond = Inspect(peers.At(3));
+            return beyond;
+        }
+        if (command == 8) {
+            PeerStatus status = FailedPeers(lease.Owner, addressOf(count), peers);
+            if (status != PeersFailed)
+                return 13;
+            cint invalid = Inspect(peers.At(0));
+            return invalid;
+        }
+        if (command == 7) {
+            count = toCUInt(0);
+            cint failed = CountPeers(lease.Owner, addressOf(count), peers);
+            if (failed == 0)
+                return 11;
+            cint stale = Inspect(peers.At(0));
+            return stale;
+        }
+        cint value = Inspect(peers.At(2));
+        if (command == 2)
+            return value * 2147483647;
+        return value;
+    }
+}

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "SharedByteStorage.hpp"
 
 #include "native_app_abi.hpp"
 
@@ -36,10 +37,14 @@ struct ReceiverReferenceDomain {
 
 class HostedInput {
 public:
-    explicit HostedInput(const ReceiverReferenceDomain* domain = nullptr) : domain_(domain) {}
+    explicit HostedInput(const ReceiverReferenceDomain* domain = nullptr, model::ByteGraphBudget budget = {})
+        : domain_(domain), budget_(std::move(budget)) {}
+
+    const model::ByteGraphBudget& byteGraphBudget() const noexcept { return budget_; }
 
     TextView retainText(std::string_view source);
-    ByteView retainBytes(std::span<const std::uint8_t> source, const void* reusableSlot = nullptr);
+    ByteView retainBytes(std::span<const std::uint8_t> source,
+        const void* reusableSlot = nullptr, SharedByteStorage::Value owner = {});
 
     // This storage owns any text referenced by the packed words.
     void pack(const OwnedShape& shape, const HostedValue& value, std::uint64_t* output, NativeLists* lists = nullptr);
@@ -53,6 +58,9 @@ private:
     std::unordered_map<const void*, std::string> reusableBytes_;
     std::size_t textBytes_ = 0;
     const ReceiverReferenceDomain* domain_;
+    model::ByteGraphBudget budget_;
+    std::list<SharedByteStorage::Value> sharedBytes_;
+    std::unordered_map<const void*, SharedByteStorage::Value> reusableSharedBytes_;
 };
 
 class HostedProjection {
@@ -68,6 +76,8 @@ public:
                               std::span<const RetainedField> retained = {}, NativeReceiverStorage* exporter = nullptr)
         : lists_(lists), domain_(domain), retained_(retained), exporter_(exporter) {}
     HostedValue copy(const OwnedShape& shape, const std::uint64_t* payload);
+    HostedValue copyArrayUpdate(const OwnedShape& shape, const std::uint64_t* payload,
+                                ArrayView before, const HostedValue& previous, std::size_t previousBytes);
     std::size_t bytes() const { return bytes_; }
     std::vector<const void*> takeReferences() { return std::exchange(references_, {}); }
 
@@ -78,6 +88,7 @@ private:
 
     const NativeLists& lists_;
     const ReceiverReferenceDomain* domain_;
+
     std::span<const RetainedField> retained_;
     NativeReceiverStorage* exporter_;
     std::vector<const void*> references_;

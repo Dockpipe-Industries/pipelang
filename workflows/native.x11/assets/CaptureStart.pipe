@@ -19,6 +19,7 @@ extern C {
     acquire XUngrabPointer cint XGrabPointer(Ptr<Display> display, culong window, cint ownerEvents,
         cuint eventMask, cint pointerMode, cint keyboardMode, culong confineTo, culong cursor, culong time) succeeds == GrabSuccess;
     release cint XUngrabPointer(Ptr<Display> display, culong time);
+    cint XFlush(Ptr<Display> display);
     cint ProofIsCancelled(Ptr<Display> display);
 }
 
@@ -39,6 +40,7 @@ public Class CaptureStart {
             }
         } finally {
             XUngrabPointer(display, CurrentTime);
+            XFlush(display);
         }
         if (grabStatus != GrabSuccess)
             return PROOF_GRAB_DENIED;

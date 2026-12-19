@@ -2,9 +2,12 @@
 #include "../../support/profiling/CompilerProfile.hpp"
 #include "ScalarFunction.hpp"
 #include "Target.hpp"
+#include "NativeStaticUnit.hpp"
 #include "ApplicationLink.hpp"
 #include "NativeDependencySet.hpp"
+#include "../NativeDependencySignature.hpp"
 #include "CInteropObject.hpp"
+#include "CppOwner.hpp"
 #include "../composition.hpp"
 #include "../CompositionPlanner.hpp"
 #include "../CompositionFactoryProfile.hpp"
@@ -13,12 +16,35 @@
 #include "../../sdk-tools/source_set.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <iostream>
 
 namespace {
 
 using namespace pipelang;
 namespace fs = std::filesystem;
+
+/// Absence selects the status-only ABI. A reply count requires exactly
+/// one positive integer and an explicit borrowed parent and identifier.
+models::BorrowedIdentifierAbi borrowedIdentifierAbi(tools::Arguments& arguments)
+{
+    models::BorrowedIdentifierAbi abi;
+    abi.enabled = arguments.flag("--c-interop-borrow-identifier");
+    const auto words = arguments.repeated("--c-interop-output-words");
+    const auto bytes = arguments.repeated("--c-interop-output-bytes");
+    if (words.empty() && bytes.empty())
+        return abi;
+
+    tools::require(abi.enabled && words.size() + bytes.size() == 1,
+        "choose one reply count with --c-interop-borrow-identifier");
+    const auto& count = words.empty() ? bytes.front() : words.front();
+    auto& capacity = words.empty() ? abi.outputBytes : abi.outputWords;
+    const auto end = count.data() + count.size();
+    const auto parsed = std::from_chars(count.data(), end, capacity);
+    tools::require(parsed.ec == std::errc{} && parsed.ptr == end && capacity != 0,
+        "borrowed reply count requires a positive decimal integer");
+    return abi;
+}
 
 const models::ModuleSource* findSource(const std::vector<models::ModuleSource>& sources,
                                       std::string_view path)
@@ -73,8 +99,22 @@ static int runCommand(int argc, char** argv)
         const fs::path cInteropCxx = arguments.optional("--c-interop-cxx");
         const auto cInteropIncludes = arguments.repeated("--c-interop-include");
         const auto cInteropSymbol = arguments.optional("--c-interop-symbol");
-        const bool cInterop = !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
-        const fs::path requestedLlc = cInterop ? arguments.optional("--llc") : arguments.take("--llc");
+        const auto operation = arguments.optional("--c-interop-operation");
+        const auto module = arguments.optional("--c-interop-module");
+        const auto borrowed = borrowedIdentifierAbi(arguments);
+        tools::require(!borrowed.enabled || (operation.empty() && module.empty()),
+            "borrowed identifiers require a direct entry");
+        const bool hostedOwner = arguments.flag("--c-interop-hosted-owner");
+        tools::require(!hostedOwner || !operation.empty(),
+            "--c-interop-hosted-owner requires a checked operation");
+        const auto requiredSources = arguments.repeated("--c-interop-require-source");
+        tools::require(requiredSources.empty() || (!module.empty() && requiredSources.size() <= 32),
+            "module preflight accepts at most 32 companion C interop sources and requires --c-interop-module");
+        const bool cInterop = borrowed.enabled || !module.empty() || !operation.empty() ||
+            !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
+        const fs::path ownerContract = arguments.optional("--cpp-owner");
+        const bool owner = !ownerContract.empty();
+        const fs::path requestedLlc = (cInterop || owner) ? arguments.optional("--llc") : arguments.take("--llc");
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
@@ -98,6 +138,17 @@ static int runCommand(int argc, char** argv)
         const bool allowMultipleTasks = arguments.flag("--host-multiple-tasks");
         const bool exposeObjectReferences = arguments.flag("--host-object-references");
         const auto hostMethods = arguments.repeated("--host-method");
+        const auto units = arguments.repeated("--static-unit");
+        const auto boundedUnit = arguments.optional("--bounded-module-unit");
+        const auto part = arguments.repeated("--module-part");
+        tools::require(part.empty() || !boundedUnit.empty(), "--module-part requires --bounded-module-unit");
+        const auto ordinaryUnit = arguments.optional("--module-unit");
+        tools::require(ordinaryUnit.empty() || boundedUnit.empty(), "choose only one module unit");
+        const auto& moduleUnit = boundedUnit.empty() ? ordinaryUnit : boundedUnit;
+        tools::require((units.empty() && moduleUnit.empty()) || (units.size() <= 16 && !projectRoot.empty() && !cInterop &&
+                       (owner || runtime || !hostSymbol.empty()) && numericSymbols.empty() &&
+                       numericEnvironments.empty() && hostComposition.empty()),
+                       "--module-unit or --static-unit requires a native runtime project or its owner contract");
         const auto requestedTarget = arguments.optional("--target", "host");
         const auto targetName = requestedTarget == "host"
             ? std::string(models::native_ir::hostTargetName()) : requestedTarget;
@@ -105,6 +156,15 @@ static int runCommand(int argc, char** argv)
         arguments.finish();
         startup.finish();
 
+        if (owner) {
+            tools::require(!projectRoot.empty() && !cInterop && requestedLlc.empty() && !runtime && !sourceTrace &&
+                hostSymbol.empty() && numericSymbols.empty() && numericEnvironments.empty() &&
+                modelExports.empty() && requestedTarget == "host" &&
+                (output.extension() == ".cpp" || output.extension() == ".hpp"),
+                "--cpp-owner requires a project and a separate .cpp or .hpp output");
+            tools::require(fs::weakly_canonical(ownerContract) != fs::weakly_canonical(output),
+                "native owner output cannot overwrite the contract");
+        }
         if (!budgetPath.empty()) {
             const auto profilePath = fs::weakly_canonical(budgetPath);
             tools::require(fs::weakly_canonical(fs::absolute(output)) != profilePath,
@@ -124,12 +184,11 @@ static int runCommand(int argc, char** argv)
             tools::require(!projectEntry.empty(), "--project-root requires --project-entry");
         }
         tools::require(!linuxSharedRuntime || executable, "--linux-shared-runtime requires --executable");
-        tools::require(!linuxSharedRuntime || (dependencyManifest.empty() && dependencyDigest.empty()),
-            "Linux shared runtime does not admit external native dependency archives");
+        const bool hostedDependencies = !hostSymbol.empty() && !dependencyManifest.empty() && !runtime;
         std::optional<models::native_ir::NativeDependencySet> dependencies;
         if (!dependencyManifest.empty() || !dependencyDigest.empty()) {
-            tools::require(executable && !dependencyManifest.empty() && !dependencyDigest.empty(),
-                "--native-dependencies and --native-dependencies-sha256 require each other and --executable");
+            tools::require((executable || hostedDependencies) && !dependencyManifest.empty() && !dependencyDigest.empty(),
+                "--native-dependencies and --native-dependencies-sha256 require each other and --executable or --host-symbol");
             dependencies.emplace(target, dependencyManifest, dependencyDigest);
         }
         std::optional<models::native_ir::ApplicationLink> applicationLink;
@@ -137,11 +196,11 @@ static int runCommand(int argc, char** argv)
             applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath,
                                     linuxSharedRuntime);
         } else {
-            tools::require(linkSdk.empty() && linkSdkDigest.empty() && linker.empty() && symbols.empty(),
+            tools::require(linkSdk.empty() && linkSdkDigest.empty() && (linker.empty() || hostedDependencies) && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
             tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty() &&
                 mac.deploymentTarget.empty(), "macOS tool arguments require --executable");
-            tools::require(output.extension() == target.extension,
+            tools::require(owner || output.extension() == target.extension,
                 "native object output for " + targetName + " must use " + std::string(target.extension));
         }
         tools::require(profile == "debug" || profile == "release", "native profile must be debug or release");
@@ -149,6 +208,8 @@ static int runCommand(int argc, char** argv)
             tools::require(cInteropCxx.is_absolute() && !cInteropSymbol.empty(),
                 "C interop requires an absolute --c-interop-cxx and --c-interop-symbol");
             requirePublicSymbol(cInteropSymbol, "--c-interop-symbol");
+            if (!operation.empty())
+                tools::require(models::validNativeOperation(operation), "invalid native dependency operation");
             tools::require(targetName == "linux-x64" && models::native_ir::hostTargetName() == "linux-x64" &&
                 !sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
                 modelExports.empty() && !runtime && !sourceTrace && requestedLlc.empty() &&
@@ -162,7 +223,7 @@ static int runCommand(int argc, char** argv)
             fragment.path = sourceFile.filename().string();
             fragment.source = tools::readFile(sourceFile, 64U << 10);
             const auto object = models::native_ir::compileCInteropObject(fragment.source, entry,
-                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes);
+                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes, operation, module, requiredSources, hostedOwner, borrowed);
             tools::require(tools::readFile(sourceFile, 64U << 10) == fragment.source,
                 "native source changed during compilation");
             tools::verifyResourceBudgetUnchanged();
@@ -179,7 +240,7 @@ static int runCommand(int argc, char** argv)
             "active-host floating point requires a Linux x64 native runtime or hosted object or numeric export");
         tools::require(!numeric || (activeHostFloating && !runtime && hostSymbol.empty()),
             "--numeric-symbol requires a separate active-host numeric object");
-        tools::require(requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");
+        tools::require(owner || requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");
         tools::require(modelFile.empty() || !hostSymbol.empty(), "--model requires --host-symbol");
         tools::require(modelExports.empty() || !modelFile.empty(), "--model-export requires --model");
         const bool explicitObjectModel = !modelExports.empty();
@@ -245,8 +306,28 @@ static int runCommand(int argc, char** argv)
                 return models::CheckedProgram::complete(std::move(program), explicitObjectModel, std::move(modelExports));
             }
             const auto& module = project ? project->entryModule() : standalone.front().name;
+            if (!units.empty() || !moduleUnit.empty())
+                return models::native_ir::NativeStaticUnit::project(sources, module, units, entry, moduleUnit,
+                                                                    !boundedUnit.empty(), part);
             return models::CheckedProgram::project(sources, module, numeric, true);
         }();
+        if (owner) {
+            const auto contract = tools::readFile(ownerContract, 64U << 10);
+            const auto descriptor = tools::parseJson(contract);
+            const bool snapshot = descriptor.value("protocol", "") == "pipelang.cpp-snapshot.v1";
+            const bool inlineScalar = descriptor.value("protocol", "") == "pipelang.cpp-scalar-method.v1" &&
+                descriptor.value("inline", false);
+            tools::require(output.extension() == (snapshot || inlineScalar ? ".hpp" : ".cpp"),
+                "snapshot readers require .hpp output, inline scalar methods require .hpp output "
+                "and other owner implementations require .cpp output");
+            const auto generated = models::native_ir::emitCppOwner(checked, entry, descriptor);
+            tools::require(tools::readFile(ownerContract, 64U << 10) == contract,
+                "native owner contract changed during compilation");
+            project->verifyUnchanged();
+            tools::verifyResourceBudgetUnchanged();
+            tools::atomicWrite(fs::absolute(output), generated);
+            return 0;
+        }
         const auto& program = checked.definition();
         const auto compositions = program.compositions.empty() ? std::vector<models::CompositionGraph>{}
             : models::planCompositions(program);
@@ -296,7 +377,24 @@ static int runCommand(int argc, char** argv)
             tools::require(dependencies.has_value(),
                 "missing installed native operation: " + *operations.begin() + " (no pinned dependency manifest)");
             dependencies->requireOperations(operations);
-            dependencies->requireNonblocking(models::native_ir::nativeOperations(lowered, true));
+            using models::native_ir::OperationFilter;
+            const auto nonblocking = models::native_ir::nativeOperations(lowered, OperationFilter::Nonblocking);
+            dependencies->requireCleanup(models::native_ir::nativeOperations(lowered, OperationFilter::Cleanup));
+            if (hostedDependencies) {
+                tools::require(!allowMultipleTasks, "hosted native operations require exclusive receiver access");
+                // A call with a continuation runs on a worker. Its ticket
+                // cannot enter the receiver's owner-thread registry.
+                for (const auto& function : lowered.functions) {
+                    for (const auto& block : function.blocks) {
+                        for (const auto& instruction : block.instructions) {
+                            const auto* call = std::get_if<models::native_ir::NativeDependencyCall>(&instruction.operation);
+                            tools::require(!call || call->result.has_value(),
+                                "hosted native operations require synchronous Native.Call");
+                        }
+                    }
+                }
+            }
+            dependencies->requireNonblocking(nonblocking);
         }
         const bool debug = profile == "debug";
         const auto llvmIr = models::native_ir::emitLlvmIr(lowered, sources, target, debug, sourceTrace, activeHostFloating);
@@ -304,6 +402,16 @@ static int runCommand(int argc, char** argv)
         std::vector<std::string> codeGenerator{llc.string(), debug ? "-O0" : "-O2", "-filetype=obj", "-o", "-"};
         if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
             codeGenerator.push_back("-relocation-model=pic");
+        // FastISel materializes packed receiver slot addresses and spills
+        // them across blocks at -O0. Select via SelectionDAG so ordinary
+        // stack addressing folds without optimizing away debug variables.
+        if (debug && !hostSymbol.empty() && targetName == "linux-x64") {
+            codeGenerator.push_back("-fast-isel=false");
+            // Keep -O0 and the source-level frame intact. Allocate machine
+            // registers across blocks so polling does not spill every live
+            // value on each edge of the receiver's control flow.
+            codeGenerator.push_back("-optimize-regalloc");
+        }
         const auto object = profiling::measure(profiling::Phase::ObjectEmission, [&] {
             return tools::process(codeGenerator, llvmIr, std::chrono::seconds(30), 2U << 20);
         });
@@ -326,6 +434,9 @@ static int runCommand(int argc, char** argv)
         };
         if (applicationLink) {
             applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr, operations);
+        } else if (hostedDependencies) {
+            models::native_ir::publishHostedDependencies(target, linker, output, object.output,
+                verifySources, *dependencies, operations);
         } else {
             verifySources();
             tools::atomicWrite(output, object.output);

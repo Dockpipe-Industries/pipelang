@@ -1,0 +1,63 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Weather;
+
+public Class Station {
+    private int attempts;
+    public Station() {}
+
+    public Result<void,Interrupted> Connect(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Interrupted>.Cancelled(Interrupted("before connect", null, ReadingProgress(null)));
+        if (attempts == 0)
+            return Result<void,Interrupted>.Failure(Interrupted("offline", ReadingIssue.Offline, ReadingProgress(null)));
+        return Result<void,Interrupted>.Success();
+    }
+
+    public Result<Report,Interrupted> Delta(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<Report,Interrupted>.Cancelled(Interrupted("before admission", null, ReadingProgress(null)));
+        attempts = attempts + 1;
+        var rows = List<Observation>.Empty();
+        rows.Add(Observation("retained", 4, Quality.Measured));
+        var next = Report(Measurement(42u, 0u, attempts, 3u, true), rows, null);
+        if (attempts == 1)
+            return Result<Report,Interrupted>.Failure(Interrupted("read failed", ReadingIssue.Offline, ReadingProgress(next)));
+        if (attempts == 2)
+            return Result<Report,Interrupted>.Cancelled(Interrupted("after read", null, ReadingProgress(next)));
+        return Result<Report,Interrupted>.Success(next);
+    }
+
+    public Result<bool,ReadingError> IsChannel(int? channel, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<bool,ReadingError>.Cancelled(ReadingError("before channel"));
+        return Result<bool,ReadingError>.Success(channel.HasValue && channel.Value == 17);
+    }
+
+    public Result<void,ReadingError> Calibrate(int origin, string label, bool enabled,
+        ReadingError? reason, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,ReadingError>.Cancelled(ReadingError("before calibration"));
+        if (reason.HasValue)
+            return Result<void,ReadingError>.Failure(reason.Value);
+        if (origin != 17 || label != "station" || !enabled)
+            return Result<void,ReadingError>.Failure(ReadingError("wrong parameters"));
+        return Result<void,ReadingError>.Success();
+    }
+
+    public Result<int,string> Transport() => Result<int,string>.Success(1);
+
+    public Result<Report,ReadingError> Read() {
+        var values = List<Observation>.Empty();
+        for (int index = 0; index < 1024; index = index + 1)
+            values.Add(Observation("sample", index, Quality.Measured));
+        return Result<Report,ReadingError>.Success(Report(Measurement(1u, 0x80000000u, -1, 7u, true), values, values.At(1023)));
+    }
+
+    public Result<Report,ReadingError> Clear() {
+        return Result<Report,ReadingError>.Success(Report(Measurement(0u, 0u, 0, 0u, false), List<Observation>.Empty(), null));
+    }
+
+    public Result<Report,ReadingError> Fault() => Result<Report,ReadingError>.Failure(ReadingError("disconnected"));
+
+    public Result<Report,ReadingError> Cancel() => Result<Report,ReadingError>.Cancelled(ReadingError("stopped"));
+}

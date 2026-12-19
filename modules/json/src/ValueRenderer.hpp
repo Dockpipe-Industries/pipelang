@@ -219,13 +219,13 @@ private:
     template<class Nodes, class Node>
     void object(const Nodes& nodes, const Node& node, std::size_t depth) {
         bool first = true;
-        for (const auto& [name, index] : node.members) {
+        for (const auto index : node.members) {
             if (!first)
                 append(options_.layout == RenderLayout::Spaced ? ", " : ",");
 
             first = false;
             whitespace(depth + 1);
-            quoted(name);
+            quoted(nodes.name(index));
             append(options_.layout == RenderLayout::Compact ? ":" : ": ");
             write(nodes, nodes[static_cast<std::size_t>(index)], depth + 1);
         }

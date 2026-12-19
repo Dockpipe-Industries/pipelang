@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueContextProof;
+public model Class NestedKernel {
+    public pure Result<NestedCommit,Fault> Append(NestedSnapshot before, int identifier, float weight, CancellationToken token) {
+        var changed = Kernel.Append(before.group, identifier, weight, token);
+        if (changed.IsCancelled)
+            return Result<NestedCommit,Fault>.Cancelled(changed.Error);
+        if (!changed.IsSuccess)
+            return Result<NestedCommit,Fault>.Failure(changed.Error);
+        before.group = changed.Value.state;
+        before.mirror.Set(before.group.count - 1, identifier);
+        return Result<NestedCommit,Fault>.Success(NestedCommit(before));
+    }
+}

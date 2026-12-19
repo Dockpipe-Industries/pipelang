@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "Records.h";
+    layout Row(12, 4) {
+        cchar label[8] = 0;
+        cuint revision = 8;
+    }
+    void listRows(Ref<cuint> count, Ptr<Row>? rows);
+}
+
+public Class VoidRecords {
+    public static cint Run(cuint capacity, cint index, Out<cuint> revision) {
+        FixedArray<Row, 2> rows = zeroed();
+        cuint count = toCUInt(0);
+        listRows(addressOf(count), null);
+        if (count != toCUInt(rows.Length))
+            return 1;
+        count = capacity;
+        listRows(addressOf(count), rows);
+        revision = rows.At(index).revision;
+        return 0;
+    }
+}

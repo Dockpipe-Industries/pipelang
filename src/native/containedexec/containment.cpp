@@ -246,17 +246,27 @@ int execute(const Request& request, const fs::path& executable) {
                 }
             }
             if (!group.empty() && fs::exists(group / "memory.current")) {
+                const auto memoryStop = (request.job ? 1800ULL : 800ULL) * mebibyte;
+                std::uint64_t current = 0;
                 try {
                     peak = std::max(peak, number(group / "memory.peak"));
-                    require(number(group / "memory.current") < (request.job ? 1800ULL : 800ULL) * mebibyte, "proactive memory stop");
+                    current = number(group / "memory.current");
                     report["swap_current"] = number(group / "memory.swap.current");
                     report["memory_events_after"] = events(group);
                 } catch (const std::exception&) {
-                    // systemd may collect a completed unit between counter reads.
-                    // The in-unit final receipt remains mandatory below.
-                    if (request.job || fs::exists(group))
+                    // During collection a counter can stop serving reads just before
+                    // its directory disappears. Units still require final accounting.
+                    if (request.job || current >= memoryStop)
                         throw;
+                    for (int attempt = 0; attempt < 8; ++attempt) {
+                        if (!fs::exists(group))
+                            return;
+                        if (attempt < 7)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    throw;
                 }
+                require(current < memoryStop, "proactive memory stop");
             }
         };
         const auto result = process(command, {}, request.timeout + std::chrono::seconds(15), 64U << 20, 1U << 20,

@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module AggregateProjectionProof;
+
+public Enum FaultCode {
+    WrongThread,
+    ReentrantCall,
+    UnexpectedTask,
+    Rejected,
+    Cancelled
+}

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "native_app_abi.hpp"
+#include <pipelang/model/byte_graph.hpp>
 
 #include <map>
 #include <span>
@@ -12,6 +13,8 @@ namespace pipelang::native_app_v19 {
 
 class NativeBytes {
 public:
+    explicit NativeBytes(model::ByteGraphBudget budget = {}) : budget_(std::move(budget)) {}
+    const model::ByteGraphBudget& byteGraphBudget() const noexcept { return budget_; }
     class Input {
     public:
         explicit Input(NativeBytes& owner) : owner_(owner), checkpoint_(owner.checkpoint()) {}
@@ -57,12 +60,13 @@ private:
     struct Allocation {
         Block bytes;
         bool marked = false;
+        std::vector<std::shared_ptr<const void>> charges;
     };
 
     Block& allocateBlock(std::size_t size);
     void mark(std::uint64_t word) noexcept;
     void admit(std::size_t bytes) const;
-    void reserve(Block& block, std::size_t size);
+    void reserve(Allocation& allocation, std::size_t size);
     bool underCollectionPressure() const noexcept;
     ByteView extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,
                     std::size_t protectedBlocks);
@@ -70,6 +74,7 @@ private:
     // Use a separate range from ordinary integer counters and native pointers.
     // A recycled view can never refer to a different allocation.
     static constexpr std::uint64_t firstBlock = std::uint64_t{1} << 62;
+    model::ByteGraphBudget budget_;
     std::map<std::uint64_t, Allocation> blocks_;
     std::uint64_t lastBlock_ = 0;
     std::size_t bytes_ = 0;

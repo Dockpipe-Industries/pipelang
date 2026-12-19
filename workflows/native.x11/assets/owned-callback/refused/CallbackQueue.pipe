@@ -1,0 +1,18 @@
+// Copyright DockPipe Industries. All rights reserved.
+module OwnedWorkProof;
+
+public Interface Work {
+    Result<void,string> Execute(CancellationToken token);
+}
+
+public Class CallbackQueue {
+    private ConcurrentQueue<Work> workItems;
+
+    public CallbackQueue() {
+        workItems = ConcurrentQueue<Work>.Empty();
+    }
+
+    public Result<int,string> Run() {
+        return Result<int,string>.Success(workItems.Count);
+    }
+}

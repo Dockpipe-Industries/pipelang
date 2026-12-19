@@ -76,6 +76,10 @@ public Record NestedClosedParameters {
 public model Class ClosedQueries {
     public pure uint32 Bits(float32 value) => float32.ToBits(value);
     public pure float32 FromBits(uint32 word) => float32.FromBits(word);
+    public pure int Binary64Bits(float value) => float.ToBits(value);
+    public pure float Binary64FromBits(int word) => float.FromBits(word);
+    public pure int ForwardBinary64Bits(float value) => Binary64Bits(value);
+    public pure int UnsafeBinary64BitIncrement(float value) => float.ToBits(value) + 1;
     public pure uint32 Mask(uint32 word) => (word & 0x7fffffffu) | 0u;
     public pure uint32 Toggle(uint32 word) => word ^ 0x80000000u;
     public pure uint32 Invert(uint32 word) => ~word;
@@ -115,6 +119,32 @@ public model Class ClosedQueries {
     public pure uint32 Remainder(uint32 left, uint32 right) => left % right;
     public pure uint32 Shift(uint32 value) => value << 1;
     public pure uint32 ShiftRight(uint32 value) => value >> 1;
+    public pure uint32 GuardedLeft(uint32 value, int count) {
+        if (count < 0 || count >= 32)
+            return 0u;
+        return value << count;
+    }
+    public pure uint32 GuardedRight(uint32 value, int count) {
+        if (count < 0)
+            return 0u;
+        if (count > 31)
+            return 0u;
+        return value >> count;
+    }
+    public pure uint32 UnknownShift(uint32 value, int count) => value << count;
+    public pure uint32 NegativeShift(uint32 value) => value >> -1;
+    public pure uint32 LargeShift(uint32 value) => value << 32;
+    public pure uint32 IncompleteShift(uint32 value, int count) {
+        if (count >= 32)
+            return 0u;
+        return value >> count;
+    }
+    public pure uint32 ChangedShift(uint32 value, int count) {
+        if (count < 0 || count >= 32)
+            return 0u;
+        int next = count + 1;
+        return value << next;
+    }
     public pure uint32 Convert(float32 value) => uint32.FromFloat32(value);
     public pure float32 NumericConvert(uint32 value) => float32.FromUInt32(value);
     public pure ClosedParameters Unwrap(Result<ClosedParameters, ClosedError> result) => result.Value;
@@ -309,7 +339,8 @@ void verifyNativeNumericResultExports(const pipelang::tools::Json& manifest)
         if (item.at("owner") == "Numeric.ClosedQueries")
             closedMethods.insert(item.at("method").get<std::string>());
     }
-    require(closedMethods == std::set<std::string>{"Bits", "FromBits", "Mask", "Toggle", "Invert", "Wrap",
+    require(closedMethods == std::set<std::string>{"Bits", "FromBits", "Binary64Bits", "Binary64FromBits", "ForwardBinary64Bits", "Mask", "Toggle", "Invert", "Wrap",
+        "Shift", "ShiftRight", "GuardedLeft", "GuardedRight",
         "EchoError", "Validate", "Forward", "Choose", "Succeeded", "Failed", "Cancelled", "ErrorOf", "Complete", "Word", "NestedRecord"},
         "closed numeric admission lost typed results or admitted a throwing/allocating operation");
 
@@ -393,8 +424,31 @@ template<class Query>
 bool verifyClosedProjection()
 {
     using Error = decltype(Query::EchoError({}));
+    static_assert(noexcept(Query::Shift(1u)));
+    static_assert(noexcept(Query::ShiftRight(1u)));
+    static_assert(noexcept(Query::GuardedLeft(1u, 31)));
+    static_assert(noexcept(Query::GuardedRight(1u, 31)));
+    static_assert(!requires { Query::UnknownShift(1u, 1); });
+    static_assert(!requires { Query::NegativeShift(1u); });
+    static_assert(!requires { Query::LargeShift(1u); });
+    static_assert(!requires { Query::IncompleteShift(1u, 1); });
+    static_assert(!requires { Query::ChangedShift(1u, 1); });
+    if (Query::Shift(0x80000001u) != 2u || Query::ShiftRight(0x80000000u) != 0x40000000u)
+        return false;
+    for (int count = -1; count <= 32; ++count) {
+        const bool valid = count >= 0 && count < 32;
+        const auto left = valid ? 1u << count : 0u;
+        const auto right = valid ? 0x80000000u >> count : 0u;
+        if (Query::GuardedLeft(1u, count) != left || Query::GuardedRight(0x80000000u, count) != right)
+            return false;
+    }
     static_assert(noexcept(Query::Bits(0.0f)));
     static_assert(noexcept(Query::FromBits(0u)));
+    static_assert(noexcept(Query::Binary64Bits(0.0)));
+    static_assert(noexcept(Query::Binary64FromBits(std::int64_t{0})));
+    static_assert(noexcept(Query::ForwardBinary64Bits(0.0)));
+    static_assert(std::is_same_v<decltype(Query::Binary64Bits(0.0)), std::int64_t>);
+    static_assert(std::is_same_v<decltype(Query::Binary64FromBits(std::int64_t{0})), double>);
     static_assert(noexcept(Query::Validate(1.0f, true)));
     static_assert(noexcept(Query::Forward(Query::Validate(1.0f, true))));
     const auto made = Query::Validate(std::bit_cast<float>(0x00000001u), true);
@@ -417,6 +471,19 @@ bool verifyClosedProjection()
         Query::Invert(0u) != 0xffffffffu || Query::Wrap(0xffffffffu) != 0u ||
         Query::EchoError(Error::Interrupted) != Error::Interrupted)
         return false;
+    // These expected encodings independently cover the signed-int64 transport of all IEEE classes.
+    for (const auto word : {UINT64_C(0x0000000000000000), UINT64_C(0x8000000000000000),
+                           UINT64_C(0x0000000000000001), UINT64_C(0x8000000000000001),
+                           UINT64_C(0x3ff0000000000000), UINT64_C(0x7fefffffffffffff),
+                           UINT64_C(0xffefffffffffffff), UINT64_C(0x7ff0000000000000),
+                           UINT64_C(0xfff0000000000000), UINT64_C(0x7ff8123456789abc),
+                           UINT64_C(0x7ff0123456789abc)}) {
+        const auto signedWord = std::bit_cast<std::int64_t>(word);
+        const double value = std::bit_cast<double>(word);
+        if (Query::Binary64Bits(value) != signedWord || Query::ForwardBinary64Bits(value) != signedWord ||
+            std::bit_cast<std::uint64_t>(Query::Binary64FromBits(signedWord)) != word)
+            return false;
+    }
     for (const auto word : {0u, 0x80000000u, 1u, 0x80000001u, 0x7f7fffffu,
                            0x7f800000u, 0xff800000u, 0x7fc12345u, 0x7f812345u}) {
         const float value = std::bit_cast<float>(word);

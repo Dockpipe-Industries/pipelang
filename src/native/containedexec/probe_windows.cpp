@@ -303,8 +303,12 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
     const auto detachedPid = static_cast<DWORD>(std::stoul(readFile(output / "descendant.marker.pid", 32)));
     const HANDLE detached = OpenProcess(SYNCHRONIZE, FALSE, detachedPid);
     if (detached) {
-        const auto stopped = WaitForSingleObject(detached, 0);
+        // Observe completion on the process handle after the job reports zero
+        // active processes. The detached workload never exits on its own.
+        constexpr DWORD exitDeadlineMilliseconds = 2000;
+        const auto stopped = WaitForSingleObject(detached, exitDeadlineMilliseconds);
         CloseHandle(detached);
+        require(stopped != WAIT_FAILED, "cannot observe detached Windows descendant exit");
         require(stopped == WAIT_OBJECT_0, "Windows job left a detached descendant running");
     } else {
         require(GetLastError() == ERROR_INVALID_PARAMETER, "cannot verify detached Windows descendant cleanup");

@@ -1,0 +1,59 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueContextProof;
+
+public model Class Kernel {
+    public Result<Commit,Fault> Effect(Snapshot before, int identifier, float weight, CancellationToken token) {
+        var store = new ValueStore(before);
+        return store.Append(identifier, weight, token);
+    }
+
+    public pure Result<Commit,Fault> NoChange(Snapshot before, CancellationToken token) {
+        return Result<Commit,Fault>.Success(Commit(before, 0.0));
+    }
+
+    public pure Result<Commit,Fault> Replace(Snapshot before, Snapshot replacement, CancellationToken token) {
+        if (replacement.count > 4)
+            return Result<Commit,Fault>.Failure(Fault(FaultCode.Invalid, "Context replacement exceeds capacity"));
+        return Result<Commit,Fault>.Success(Commit(replacement, 0.0));
+    }
+
+    public pure Result<Commit,Fault> Append(Snapshot before, int identifier, float weight, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<Commit,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Context operation was cancelled"));
+        if (before.count < 0 || before.count > 4)
+            return Result<Commit,Fault>.Failure(Fault(FaultCode.Corrupt, "Stored context count is invalid"));
+        if (identifier < 0 || !float.IsFinite(weight))
+            return Result<Commit,Fault>.Failure(Fault(FaultCode.Invalid, "Context input is invalid"));
+        if (before.count == 4)
+            return Result<Commit,Fault>.Failure(Fault(FaultCode.Full, "Context is full"));
+        before.cells.Set(before.count, Cell(identifier, weight));
+        before.count = before.count + 1;
+        before.total = before.total + identifier;
+        return Result<Commit,Fault>.Success(Commit(before, weight));
+    }
+
+    public pure Result<Commit,Fault> Clear(Snapshot before, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<Commit,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Context operation was cancelled"));
+        before.cells = FixedArray<Cell,4>.Create(Cell(0, 0.0));
+        before.count = 0;
+        before.total = 0;
+        return Result<Commit,Fault>.Success(Commit(before, 0.0));
+    }
+
+    public pure Result<Commit,Fault> BadCount(Snapshot before, CancellationToken token) {
+        before.count = 5;
+        return Result<Commit,Fault>.Success(Commit(before, 9.0));
+    }
+
+    public pure Result<Commit,Fault> BadInteger(Snapshot before, CancellationToken token) {
+        before.cells.Set(0, Cell(2147483648, 1.0));
+        before.count = 1;
+        return Result<Commit,Fault>.Success(Commit(before, 1.0));
+    }
+
+    public pure Result<IntegerCommit,Fault> BadOutput(Snapshot before, CancellationToken token) {
+        before.total = 99;
+        return Result<IntegerCommit,Fault>.Success(IntegerCommit(before, 2147483648));
+    }
+}

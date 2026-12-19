@@ -5,6 +5,7 @@
 #include <charconv>
 #include <fstream>
 #include <limits>
+#include <thread>
 
 namespace pipelang::tools {
 namespace {
@@ -221,10 +222,24 @@ void extractSdk(const fs::path& manifest, const std::string& expected, const fs:
             fs::permissions(stage / name, static_cast<fs::perms>(mode), fs::perm_options::replace);
         }
         require(seen.size() == files.size(), "SDK archive is missing listed members");
-        verifyManifest(stage, stage / manifestName, sdkHash);
-        require(fileHash(archive) == archiveRecord.at("sha256").get<std::string>() && fileHash(manifest) == expected, "SDK package changed during extraction");
-        freshOutput(output);
-        fs::rename(stage, output);
+        const auto publish = [&] {
+            verifyManifest(stage, stage / manifestName, sdkHash);
+            require(fileHash(archive) == archiveRecord.at("sha256").get<std::string>() &&
+                fileHash(manifest) == expected, "SDK package changed during extraction");
+            freshOutput(output);
+            std::error_code error;
+            fs::rename(stage, output, error);
+            return error;
+        };
+#ifdef _WIN32
+        const auto error = package_detail::publishWindowsDirectory(publish, [](auto delay) {
+            std::this_thread::sleep_for(delay);
+        });
+#else
+        const auto error = publish();
+#endif
+        if (error)
+            throw fs::filesystem_error("rename", stage, output, error);
     } catch (...) {
         fs::remove_all(stage);
         throw;

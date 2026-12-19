@@ -1,0 +1,33 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryLocalTable.h";
+
+    layout Table(16, 8) {
+        cint kind = 0;
+        cint length = 4;
+        Ptr<byte> bytes = 8;
+    }
+
+    constant cint First;
+    constant cint Second;
+    constant cint LowBit;
+    constant cint HighBit;
+    constant cint LastBit;
+
+    cint Submit(Ref<Table> rows, cint count);
+}
+
+public Class LocalTable {
+    public static cint Run(cint selected) {
+        FixedArray<byte, 3> mask = bitMask(LowBit, HighBit, selected);
+        FixedArray<byte, 2> other = bitMask(LastBit);
+        FixedArray<Table, 2> rows = [
+            Table(First, mask.Length, addressOf(mask)),
+            Table(Second, other.Length, addressOf(other))
+        ];
+        cint status = Submit(addressOf(rows), rows.Length);
+        return status;
+    }
+}

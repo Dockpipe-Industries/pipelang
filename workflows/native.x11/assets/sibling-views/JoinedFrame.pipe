@@ -1,0 +1,74 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Semaphore;
+    opaque Fence;
+    opaque Queue;
+    opaque Command;
+    opaque Allocator;
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroySemaphore cint CreateSemaphore(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Semaphore>> semaphore) succeeds == 0;
+    release void DestroySemaphore(Ptr<Device> device, Ptr<Semaphore> semaphore, ConstRef<Allocator>? allocator);
+    acquire DestroyFence cint CreateFence(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+
+    layout Submission(56,8) {
+        cuint waitCount = 0;
+        ConstRef<Ptr<Semaphore>> waits = 8;
+        ConstRef<cuint> stages = 16;
+        cuint commandCount = 24;
+        ConstRef<Ptr<Command>> commands = 32;
+        cuint signalCount = 40;
+        ConstRef<Ptr<Semaphore>> signals = 48;
+    }
+    enum QueueStatus;
+    constant QueueStatus QueueReady;
+    layout QueueRequest(24,8) {
+        cuint count = 0;
+        Ptr<Fence> fence = 8;
+        ConstRef<Ptr<Semaphore>> waits = 16;
+    }
+    QueueStatus SelectQueue(Ptr<Device> device, ConstRef<QueueRequest> request,
+        BorrowedOut<Ptr<Queue>> queue);
+    cint Submit(Ptr<Queue> queue, cuint count, ConstRef<Submission> submission, Ptr<Fence> fence);
+    cint CheckOriginal(ConstRef<Submission> submission);
+}
+public Class JoinedFrame {
+    public static cint Run(Lease<CreatePool> pool, LeaseView<CreateSemaphore> wait,
+        LeaseView<CreateSemaphore> signal, LeaseView<CreateFence> fence, cint slot) {
+        if (slot < 0 || slot > 2)
+            return 1;
+        cint selected = slot;
+        if (slot == 2)
+            selected = 0;
+        RetainedOut<FixedArray<Ptr<Command>,2>> commands = retainedSlots(pool);
+        Submission submit = zeroed();
+        submit.waitCount = toCUInt(1);
+        submit.commandCount = toCUInt(1);
+        submit.signalCount = toCUInt(1);
+        if (slot == 2)
+            submit.commandCount = toCUInt(2);
+        cuint stage = toCUInt(16);
+        BorrowedOut<Ptr<Queue>> queue = null;
+        QueueRequest request = zeroed();
+        request.count.SetOutputCount(queue);
+        QueueStatus selection = SelectQueue(pool.Owner, addressWithRecord(request,
+            request.fence, fence.Child, request.waits, handleRef(wait.Child, request.count)), queue);
+        if (selection != QueueReady)
+            return toInt(selection);
+        cint status = Submit(queue, toCUInt(1),
+            addressWithRecord(submit, submit.waits, handleRef(wait.Child, submit.waitCount),
+                submit.stages, stage, submit.commands, handleRef(commands.At(selected), submit.commandCount),
+                submit.signals, handleRef(signal.Child, submit.signalCount)), fence.Child);
+        cint original = CheckOriginal(addressOf(submit));
+        if (original != 0)
+            return original;
+        return status;
+    }
+}

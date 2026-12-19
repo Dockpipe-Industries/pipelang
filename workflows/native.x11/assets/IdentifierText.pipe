@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.X11;
+
+extern C {
+    include "TemporaryIdentifierLease.h";
+    opaque Owner;
+
+    layout Record(16, 8) {
+        culong marker = 0;
+        cint count = 8;
+    }
+
+    acquire Release culong Acquire(Ptr<Owner> parent, culong temporary, Ref<Record> settings,
+        cint mode) succeeds != 0;
+    release cint Release(Ptr<Owner> parent, culong identifier);
+    cint Name(Ptr<Owner> parent, culong identifier, CString text);
+}
+
+public Class IdentifierText {
+    /// Empty input is a no-op. A nonempty name includes one final terminator.
+    public static cint Run(Lease<Acquire> lease, ByteView input) {
+        cint count = toInt(input.Length);
+        if (count == 0)
+            return 2;
+        ByteView text = input.Slice(0, count);
+        cint status = Name(lease.Owner, lease.Identifier, asCString(text));
+        return status;
+    }
+}

@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module JsonOwnerProof;
+import PipeLang.Json;
+
+public Class WriterState {
+    private JsonValueOutput output;
+
+    public WriterState(JsonValueOutput value) {
+        output = value;
+    }
+
+    public Result<int,string> Finish(CancellationToken token) {
+        var bytes = try output.Finish(token);
+        if (bytes.DecodeUtf8() != "{\"value\":7}")
+            return Result<int,string>.Failure("writer output changed");
+        Json.ReleaseValueOutput(output);
+        return Result<int,string>.Success(bytes.Length);
+    }
+}

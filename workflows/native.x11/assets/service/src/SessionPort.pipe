@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Meter;
+
+public Interface SessionPort {
+    Result<void,Fault> Initialize(CancellationToken token);
+    Result<Reading,Fault> Read(int id, CancellationToken token);
+    Result<void,Fault> Shutdown();
+}

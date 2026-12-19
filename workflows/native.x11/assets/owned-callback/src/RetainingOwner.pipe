@@ -1,0 +1,15 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class RetainingOwner {
+    private CancellationCallback callback;
+
+    public RetainingOwner(CancellationCallback callback) {
+        this.callback = callback;
+    }
+
+    public Result<int,string> Run(CancellationToken token) {
+        callback.Invoke(token);
+        return Result<int,string>.Success(1);
+    }
+}

@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.RetainedSlots;
+extern C {
+    include "TemporaryRetainedSlots.h";
+    cint RetainedStats(cint field);
+}
+public Class Stats {
+    public static cint Run(cint field) {
+        cint value = RetainedStats(field);
+        return value;
+    }
+}

@@ -8,7 +8,15 @@
 #include <memory>
 #include <vector>
 
+namespace pipelang::native_app_v19 {
+class HostedNativeStopToken;
+}
+
 namespace pipelang::model {
+
+namespace detail {
+struct NativeTaskPollAccess;
+}
 
 class CancellationToken {
 public:
@@ -29,7 +37,9 @@ public:
         return left;
     }
 private:
+    friend struct detail::NativeTaskPollAccess;
     friend class CancellationSource;
+    friend class native_app_v19::HostedNativeStopToken;
     std::vector<std::shared_ptr<std::atomic<bool>>> flags_;
 };
 

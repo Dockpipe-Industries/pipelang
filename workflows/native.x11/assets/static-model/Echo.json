@@ -1,0 +1,19 @@
+{
+    "protocol": "pipelang.cpp-static-model-function.v1",
+    "header": "TemporaryStaticFunctions.h",
+    "class": "TemporaryStaticFunctions",
+    "name": "Echo",
+    "source": "Echo",
+    "modelHeader": "Model.hpp",
+    "modelNamespace": "static_model",
+    "records": {
+        "StaticModelProof.Input": {
+            "type": "TemporaryStaticInput",
+            "fields": {
+                "start": "start",
+                "increment": "increment"
+            }
+        }
+    },
+    "onFailure": "throw"
+}

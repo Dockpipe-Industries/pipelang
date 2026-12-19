@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <exception>
+#include <map>
 #include <memory>
 #include <span>
 #include <utility>
@@ -35,13 +36,14 @@ struct NativeHostedConstruction {
     std::exception_ptr failure{};
     // A routed fault is taken by the next catch or saved by its finally.
     std::exception_ptr pendingFailure{};
+    std::map<const void*, std::exception_ptr> caughtFailures{};
     std::vector<std::unique_ptr<CleanupRegion>> cleanup{};
     ReceiverTransactions transactions{storage};
     // The bound constructor is the first frame in its source ancestry.
     std::size_t sourceDepth = 1;
     std::vector<std::pair<ReceiverSynchronizationKind, std::uint64_t>> synchronization{};
     std::vector<model::Lock::Guard> lockGuards{};
-    ReceiverTextBorrows textBorrows{};
+    ReceiverTextBorrows textBorrows{storage.byteGraphBudget()};
 };
 
 template<class Function>

@@ -1,0 +1,36 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    enum Channel;
+    constant Channel ChannelRight;
+    opaque Device;
+    opaque Pool;
+    opaque Semaphore;
+    opaque Fence;
+    opaque Queue;
+    opaque Command;
+    opaque Allocator;
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroySemaphore cint CreateSemaphore(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Semaphore>> semaphore) succeeds == 0;
+    release void DestroySemaphore(Ptr<Device> device, Ptr<Semaphore> semaphore, ConstRef<Allocator>? allocator);
+    acquire DestroyFence cint CreateFence(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+public Class PoolStart {
+    public static cint Run(LeaseStart<CreatePool> lease, LeaseView<OpenDevice> device, cint mode) {
+        if (mode != 0)
+            return 1;
+        OwnedOut<Ptr<Pool>> pool = null;
+        cint status = 0;
+        using lease (lease, status = CreatePool(device.Owner, null, pool)) {
+            rememberEnum(lease, ChannelRight);
+        } finally {
+            DestroyPool(device.Owner, pool, null);
+        }
+        return status;
+    }
+}

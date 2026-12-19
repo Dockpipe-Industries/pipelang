@@ -25,7 +25,7 @@ enum class Scenario {
     UngrabRejected, WrongOwner, InvalidStorage, AliasedStorage
 };
 
-enum class Call { Grab, Acquire, Free, Ungrab };
+enum class Call { Grab, Acquire, Free, Ungrab, Flush };
 
 constexpr Window window = 0x100000042UL;
 constexpr int extensionOpcode = 131;
@@ -110,6 +110,7 @@ extern "C" int ProofIsCancelled(Display* display)
 extern "C" {
 decltype(XGrabPointer) __wrap_XGrabPointer;
 decltype(XUngrabPointer) __wrap_XUngrabPointer;
+decltype(XFlush) __wrap_XFlush;
 decltype(XGetEventData) __wrap_XGetEventData;
 decltype(XFreeEventData) __wrap_XFreeEventData;
 }
@@ -129,6 +130,15 @@ extern "C" int __wrap_XGrabPointer(Display* display, Window target, Bool ownerEv
     if (fixture.scenario == Scenario::CancelOnGrab)
         fixture.cancelled = true;
     return GrabSuccess;
+}
+
+extern "C" int __wrap_XFlush(Display* display)
+{
+    auto& fixture = fromDisplay(display);
+    require(!fixture.grabbed && !fixture.calls.empty() && fixture.calls.back() == Call::Ungrab,
+            "flush must follow release on the same owner");
+    fixture.calls.push_back(Call::Flush);
+    return 7;
 }
 
 extern "C" int __wrap_XUngrabPointer(Display* display, Time time)
@@ -240,11 +250,11 @@ void verifyBoundedFrames()
     ProofMotion sample{};
     const auto focusLost = advanceFrame(owner, lease, fixture, sample, PROOF_FOCUS_LOST);
     require(focusLost.outcome == PROOF_FOCUS_LOST && focusLost.cleanupStatus == 0 &&
-            !fixture.grabbed && fixture.calls.size() == 2u * frameCount + 2 && fixture.calls.back() == Call::Ungrab,
+            !fixture.grabbed && fixture.calls.size() == 2u * frameCount + 3 && fixture.calls.back() == Call::Flush,
             "focus-loss outcome or separate ungrab failure was lost");
     require(owner.close(lease).outcome == CaptureOwner::Stale &&
             advanceFrame(owner, lease, fixture, sample).outcome == CaptureOwner::Stale &&
-            fixture.calls.size() == 2u * frameCount + 2, "stale lease performed native work");
+            fixture.calls.size() == 2u * frameCount + 3, "stale lease performed native work");
 }
 
 void verifyStartFailure(Scenario scenario, bool exhaustBudget, int outcome, std::vector<Call> calls)
@@ -252,7 +262,7 @@ void verifyStartFailure(Scenario scenario, bool exhaustBudget, int outcome, std:
     Fixture fixture(scenario);
     CaptureOwner owner;
     const auto start = owner.start(x11_capture_start, fixture.display(), window, static_cast<int>(exhaustBudget));
-    const auto cleanup = calls.size() == 2 ? std::optional{1} : std::nullopt;
+    const auto cleanup = calls.size() == 3 ? std::optional{1} : std::nullopt;
     require(!start.token && start.result.outcome == outcome && start.result.cleanupStatus == cleanup &&
             !fixture.grabbed && fixture.calls == calls, "failed start published capture or cleaned up incorrectly");
 }
@@ -310,7 +320,7 @@ void verifyOwnerBoundaries()
         require(foreignOwner.close(shuttingDown).outcome == CaptureOwner::Stale &&
                 closingOwner.close(foreign).outcome == CaptureOwner::Stale, "token worked with a different owner");
     }
-    const std::vector shutdownCalls{Call::Grab, Call::Ungrab};
+    const std::vector shutdownCalls{Call::Grab, Call::Ungrab, Call::Flush};
     require(!fixture.grabbed && !foreignFixture.grabbed && fixture.calls == shutdownCalls &&
             foreignFixture.calls == shutdownCalls, "owner shutdown failed to release exactly once");
 }
@@ -325,7 +335,7 @@ void verifyCookieDenied()
     require(skipped.outcome == PROOF_COOKIE_DENIED && !skipped.cleanupStatus && fixture.grabbed &&
             !fixture.payload && sample.x == 99.0 && sample.y == 99.0 &&
             fixture.calls == std::vector{Call::Grab, Call::Acquire}, "denied cookie changed capture ownership");
-    require(owner.close(lease).cleanupStatus == 1 && fixture.calls.back() == Call::Ungrab,
+    require(owner.close(lease).cleanupStatus == 1 && fixture.calls.back() == Call::Flush,
             "capture was not released after cookie denial");
 }
 
@@ -334,14 +344,14 @@ void verifyLeases()
     using enum Call;
     verifyStartFailure(Scenario::GrabDenied, false, PROOF_GRAB_DENIED, {Grab});
     verifyStartFailure(Scenario::PreCancelled, false, PROOF_CANCELLED, {});
-    verifyStartFailure(Scenario::CancelOnGrab, false, PROOF_CANCELLED, {Grab, Ungrab});
-    verifyStartFailure(Scenario::Motion, true, -3, {Grab, Ungrab});
-    verifyTermination(Scenario::Motion, PROOF_ESCAPE, false, PROOF_ESCAPE, {Grab, Ungrab});
-    verifyTermination(Scenario::Motion, PROOF_WINDOW_CLOSED, false, PROOF_WINDOW_CLOSED, {Grab, Ungrab});
-    verifyTermination(Scenario::CancelOnAcquire, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab});
-    verifyTermination(Scenario::CancelAfterRead, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab});
-    verifyTermination(Scenario::BadMask, PROOF_OK, false, -2, {Grab, Acquire, Free, Ungrab});
-    verifyTermination(Scenario::Motion, PROOF_OK, true, -3, {Grab, Acquire, Free, Ungrab});
+    verifyStartFailure(Scenario::CancelOnGrab, false, PROOF_CANCELLED, {Grab, Ungrab, Flush});
+    verifyStartFailure(Scenario::Motion, true, -3, {Grab, Ungrab, Flush});
+    verifyTermination(Scenario::Motion, PROOF_ESCAPE, false, PROOF_ESCAPE, {Grab, Ungrab, Flush});
+    verifyTermination(Scenario::Motion, PROOF_WINDOW_CLOSED, false, PROOF_WINDOW_CLOSED, {Grab, Ungrab, Flush});
+    verifyTermination(Scenario::CancelOnAcquire, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab, Flush});
+    verifyTermination(Scenario::CancelAfterRead, PROOF_OK, false, PROOF_CANCELLED, {Grab, Acquire, Free, Ungrab, Flush});
+    verifyTermination(Scenario::BadMask, PROOF_OK, false, -2, {Grab, Acquire, Free, Ungrab, Flush});
+    verifyTermination(Scenario::Motion, PROOF_OK, true, -3, {Grab, Acquire, Free, Ungrab, Flush});
     verifyCookieDenied();
     verifyOwnerBoundaries();
     verifyBoundedFrames();

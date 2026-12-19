@@ -1,0 +1,27 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NumericsProof;
+import PipeLang.Numerics;
+
+public Class Sequence {
+    private OrderedSum64 sum;
+
+    public Sequence() {
+        sum = new OrderedSum64();
+    }
+
+    public int Add(int bits) {
+        var result = sum.Add(float.FromBits(bits));
+        if (result.IsFailure)
+            return 0;
+        return 1;
+    }
+
+    public int SignedUpper() {
+        if (sum.Negative())
+            return -sum.Upper();
+        return sum.Upper();
+    }
+
+    public int Lower() => sum.Lower();
+    public int Exponent() => sum.Exponent();
+}

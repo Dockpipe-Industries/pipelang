@@ -150,6 +150,8 @@ public:
                 advance();
             } else if (take("opaque")) {
                 result.opaqueTypes.push_back(identifier());
+            } else if (take("enum")) {
+                result.enumTypes.push_back(identifier());
             } else if (take("layout")) {
                 CInteropLayout layout{};
                 layout.offset = current().start;
@@ -164,7 +166,22 @@ public:
                     CInteropField field{};
                     field.declaration.offset = current().start;
                     field.declaration.type = type();
-                    field.declaration.name = identifier();
+                    field.declaration.name = memberIdentifier();
+                    if (take("[")) {
+                        field.arrayLength = cInteropExtent(4096);
+                        if (!field.arrayLength)
+                            fail("C array field requires a positive length");
+                        expect("]");
+                        field.arrayMember = field.declaration.name;
+                        if (take("from")) {
+                            field.arrayMember = memberIdentifier();
+                            while (take(".")) {
+                                field.arrayMember += "." + memberIdentifier();
+                                if (field.arrayMember.size() > 192)
+                                    fail("C array field path exceeds 192 bytes");
+                            }
+                        }
+                    }
                     expect("=");
                     field.byteOffset = cInteropExtent(4096);
                     expect(";");
@@ -197,7 +214,7 @@ public:
                     } while (take(","));
                     expect(")");
                 }
-                if (!import.release.empty()) {
+                if (!import.release.empty() && method.result.name != "void") {
                     expect("succeeds");
                     if (!is("==") && !is("!="))
                         fail("C acquisition status requires == or !=");
@@ -384,6 +401,18 @@ private:
     [[noreturn]] void fail(const std::string& message) const {
         throw Diagnostic(message, current().start);
     }
+    std::string memberIdentifier() {
+        // C fields can share names with PipeLang directives and numeric types.
+        // Ordinary declarations and C++ keywords still use the strict path.
+        if (cInteropSyntax_ && current().kind == "identifier" &&
+            (is("module") || is("import") || is("float32") || is("uint32"))) {
+            const auto name = current().literal;
+            advance();
+            return name;
+        }
+        return identifier();
+    }
+
     std::string identifier() {
         if (current().kind != "identifier")
             fail("expected identifier");
@@ -446,7 +475,7 @@ private:
             fail("Optional<T> source syntax has been replaced by T?");
         Type result{current().literal, {}};
         advance();
-        while (result.name != "string" && result.name != "ByteBuffer" && result.name != "CancellationToken" && result.name != "uint32" && result.name != "int" && result.name != "float" && result.name != "float32" && !isSynchronizationHandle(result.name) && result.name != "ContextOwner" && take("."))
+        while (result.name != "string" && result.name != "ByteBuffer" && result.name != "CancellationToken" && result.name != "uint32" && result.name != "int" && result.name != "float" && result.name != "float32" && !isSynchronizationHandle(result.name) && result.name != "ContextOwner" && result.name != "CancellationCallback" && result.name != "CapturedException" && take("."))
             result.name += "." + identifier();
         if (take("<")) {
             if (result.name == "FixedArray") {
@@ -578,6 +607,7 @@ private:
             expect(")");
             method.baseConstructor = make("call", "", offset, std::move(arguments));
         }
+        method.bodyOffset = current().start;
         if (declaration.kind == "Interface") {
             expect(";");
             method.asynchronous = method.result.name == "Task";
@@ -629,7 +659,7 @@ private:
                 result.name = identifier();
                 expect(",");
             }
-            result.initialization.push_back(simpleStatement(")", false));
+            result.initialization.push_back(simpleStatement(")", true));
             result.body = block();
             expect("finally");
             result.cleanup = block();
@@ -647,6 +677,8 @@ private:
                 result.target = expression();
                 expect(",");
                 result.type.fixedExtent = cInteropExtent(4096);
+            } else if (take("when")) {
+                result.target = expression();
             }
             expect(")");
             result.body = block();
@@ -938,7 +970,7 @@ private:
             result = make(token.kind, token.literal, token.start);
         } else if (is("Result") || is("Optional") || is("List") || is("Atomic") || is("Array") || is("FixedArray") ||
                    is("Dictionary") || is("HashSet") || is("Queue") || is("Stack") ||
-                   is("KeyValuePair") || is("string") || is("ByteBuffer") || is("CancellationToken") || is("uint32") || is("int") || is("float") || is("float32") || is("Lock") || is("SemaphoreSlim") || is("ContextOwner") ||
+                   is("KeyValuePair") || is("string") || is("ByteBuffer") || is("CancellationToken") || is("uint32") || is("int") || is("float") || is("float32") || is("Lock") || is("SemaphoreSlim") || is("ContextOwner") || is("CancellationCallback") || is("CapturedException") ||
                    isConcurrentCollection(token.literal)) {
             const auto resultType = type();
             result = make("type", resultType.text(), token.start);
@@ -968,7 +1000,7 @@ private:
             }
             if (take(".")) {
                 const auto offset = current().start;
-                result = make("member", identifier(), offset, {result});
+                result = make("member", memberIdentifier(), offset, {result});
             } else if (take("(")) {
                 std::vector<Expr> arguments{result};
                 if (!is(")")) {

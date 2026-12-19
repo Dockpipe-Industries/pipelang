@@ -179,6 +179,10 @@ public:
 
     NativeType type(const Type& source, std::size_t offset)
     {
+        if (source == Type{"CancellationCallback", {}})
+            return ScalarType::CancellationCallback;
+        if (source == Type{"CapturedException", {}})
+            return ScalarType::CapturedException;
         if (source == Type{"int", {}})
             return ScalarType::Integer;
         if (source == Type{"uint32", {}})
@@ -414,6 +418,8 @@ public:
         case ScalarType::ByteBuffer:
         case ScalarType::Boolean:
         case ScalarType::Text:
+        case ScalarType::CancellationCallback:
+        case ScalarType::CapturedException:
             return true;
         case ScalarType::HashSet:
             return !containsReference(value);
@@ -483,6 +489,8 @@ public:
         case ScalarType::Semaphore: return "SemaphoreSlim";
         case ScalarType::LockReference: return "Lock";
         case ScalarType::ContextOwnerReference: return "ContextOwner";
+        case ScalarType::CancellationCallback: return "CancellationCallback";
+        case ScalarType::CapturedException: return "CapturedException";
         case ScalarType::Error: return "Error";
         case ScalarType::Interface: return "source interface";
         case ScalarType::Result:
@@ -602,7 +610,7 @@ native_app_v19::FloatingBuiltin floatingMath(std::string_view spelling, std::siz
         return Op::Hypot3;
     static constexpr std::array operations{
         std::pair{"IsFinite", Op::IsFinite}, std::pair{"Abs", Op::Abs}, std::pair{"Sqrt", Op::Sqrt},
-        std::pair{"Log", Op::Log}, std::pair{"Sin", Op::Sin}, std::pair{"Cos", Op::Cos},
+        std::pair{"Log", Op::Log}, std::pair{"Log10", Op::Log10}, std::pair{"Sin", Op::Sin}, std::pair{"Cos", Op::Cos},
         std::pair{"Tan", Op::Tan}, std::pair{"Asin", Op::Asin}, std::pair{"Acos", Op::Acos},
         std::pair{"Atan", Op::Atan}, std::pair{"Atan2", Op::Atan2}, std::pair{"Exp", Op::Exp},
         std::pair{"Expm1", Op::Expm1}, std::pair{"Pow", Op::Pow}, std::pair{"Hypot", Op::Hypot},
@@ -1443,6 +1451,24 @@ private:
             return {ScalarType::Semaphore, result};
         }
 
+        if (expression->resolution == "captured_exception_capture") {
+            if (!function_.usesRuntime() && !function_.construction())
+                throw Diagnostic("CapturedException.Capture requires a native invocation or construction", expression->offset);
+            const auto primary = bindings.find(expression->callable);
+            if (primary == bindings.end())
+                throw Diagnostic("captured exception lost its recovery binding", expression->offset);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back(
+                {expression->offset, CaptureException{result, primary->second}});
+            return {ScalarType::CapturedException, result};
+        }
+        if (expression->resolution == "captured_exception_message") {
+            const auto exception = value(expression->children.at(0), bindings, block);
+            const Register result{registers_++};
+            function_.blocks[block].instructions.push_back(
+                {expression->offset, CapturedExceptionMessage{result, exception}});
+            return {ScalarType::Text, result};
+        }
         if (expression->resolution == "context_construct") {
             if (!function_.usesRuntime() && !function_.construction())
                 throw Diagnostic("native ContextOwner creation requires an invocation or construction", expression->offset);
@@ -1483,7 +1509,7 @@ private:
             expression->type.name == "ConcurrentDictionary") {
             const auto type = layouts_.type(expression->type, expression->offset);
             const Register result{registers_++};
-            function_.blocks[block].instructions.push_back({expression->offset, CreateConcurrentDictionary{result, type}});
+            function_.blocks[block].instructions.push_back({expression->offset, CreateConcurrentDictionary{result, type, expression->sharedSite}});
             return Operand{type, result};
         }
         if ((function_.usesRuntime() || function_.construction()) && concurrentDictionaryCall(expression))
@@ -1501,7 +1527,7 @@ private:
             return waitSemaphore(expression, bindings, block).value();
         if ((function_.usesRuntime() || function_.construction()) && expression->resolution == "sync_lock_construct") {
             const Register result{registers_++};
-            function_.blocks[block].instructions.push_back({expression->offset, CreateLock{result}});
+            function_.blocks[block].instructions.push_back({expression->offset, CreateLock{result, expression->sharedSite}});
             return {ScalarType::LockReference, result};
         }
         if ((function_.usesRuntime() || function_.construction()) && expression->resolution == "atomic_construct") {
@@ -1701,11 +1727,13 @@ private:
             return bits;
         }
         if ((function_.usesRuntime() || function_.construction()) &&
-            expression->resolution == "floating_environment_observe") {
+            expression->resolution.starts_with("floating_environment_observe")) {
             const Register result{registers_++};
             function_.blocks[block].instructions.push_back({expression->offset,
-                FloatingCall{result, native_app_v19::FloatingBuiltin::ObserveEnvironment,
-                             ScalarType::Float, ScalarType::UInt32, {}}});
+                FloatingCall{result, expression->resolution == "floating_environment_observe"
+                    ? native_app_v19::FloatingBuiltin::ObserveEnvironment
+                    : native_app_v19::FloatingBuiltin::ObserveExtendedEnvironment,
+                    ScalarType::Float, ScalarType::UInt32, {}}});
             return {ScalarType::UInt32, result};
         }
         if (isFloatingCall(expression))
@@ -2008,6 +2036,8 @@ private:
         case ScalarType::Text:
         case ScalarType::Error:
         case ScalarType::Enum:
+        case ScalarType::CancellationCallback:
+        case ScalarType::CapturedException:
             return;
         case ScalarType::Record:
         case ScalarType::List:
@@ -2108,9 +2138,16 @@ private:
         }
 
         const auto arguments = evaluateOperands(std::span(expression->children).subspan(2), bindings, block);
-        function_.blocks[block].instructions.push_back({expression->offset,
-            NativeDependencyCall{result, type, expression->children[1]->text, arguments[0], arguments[1], arguments[2],
-                expression->resolution == "native_dependency_nonblocking"}});
+        const bool borrowed = expression->resolution == "native_dependency_borrowed";
+        NativeDependencyCall call{result, type, expression->children[1]->text, arguments[0],
+            arguments[borrowed ? 3 : 1], arguments[borrowed ? 4 : 2],
+            expression->resolution == "native_dependency_nonblocking",
+            expression->resolution == "native_dependency_cleanup"};
+        if (borrowed) {
+            call.borrowedTicket = arguments[1];
+            call.borrowedInputBytes = arguments[2];
+        }
+        function_.blocks[block].instructions.push_back({expression->offset, std::move(call)});
     }
 
     void lowerTcp(const Expr& expression, NativeType type, std::optional<Register> result,
@@ -2266,7 +2303,8 @@ private:
     Operand readBytes(const Expr& expression, const Bindings& bindings, std::size_t& block)
     {
         using Op = native_app_v19::ByteOperation;
-        auto operation = Op::FromUtf8;
+        auto operation = expression->resolution == "collection_construct" &&
+            expression->children.front()->text == "FromFloat32Array" ? Op::FromFloat32Array : Op::FromUtf8;
         std::optional<Operand> receiver;
         if (expression->resolution != "collection_construct") {
             receiver = value(expression->children.front()->children.front(), bindings, block);
@@ -3142,7 +3180,7 @@ private:
         std::optional<Operand> object;
         if (receiverMode_ == ReceiverMode::ParallelWorker && receiverFreeWorkerCall(call)) {
             // A checked object helper still charges for its implicit receiver.
-            if (call->statelessWorkerCall)
+            if (call->resolution == "object_call")
                 budgetStep(block, call->offset);
         } else if (call->resolution == "object_call") {
             const auto& target = call->children.at(0)->children.at(0);
@@ -3510,7 +3548,10 @@ private:
             catchBindings.emplace(statement.name, errorSlot);
             const Register error{registers_++};
             auto& instructions = function_.blocks[*handler].instructions;
-            instructions.push_back({statement.offset, CaptureError{error}});
+            CaptureError capture{error};
+            if (statement.preservePrimary)
+                capture.primarySlot = errorSlot;
+            instructions.push_back({statement.offset, capture});
             instructions.push_back({statement.offset, Store{errorSlot, {ScalarType::Error, error}, true}});
             if (const auto end = statements(statement.alternative, std::move(catchBindings), *handler))
                 exits.push_back(*end);
@@ -3674,6 +3715,15 @@ private:
                        statement.expression->kind == "await") {
                 awaitExpression(statement.expression, bindings, block);
             } else if (statement.kind == "expression" &&
+                       statement.expression->resolution == "owned_callback_invoke") {
+                const auto& expression = statement.expression;
+                if (!function_.usesRuntime() && !function_.construction())
+                    throw Diagnostic("owned callback invocation requires a native invocation or construction", expression->offset);
+                const auto callback = value(expression->children.at(0)->children.at(0), bindings, block);
+                const auto token = value(expression->children.at(1), bindings, block);
+                function_.blocks[block].instructions.push_back(
+                    {expression->offset, CallbackCall{callback, token}});
+            } else if (statement.kind == "expression" &&
                        (statement.expression->resolution == "context_replace" ||
                         statement.expression->resolution == "context_invalidate" ||
                         statement.expression->resolution == "context_close")) {
@@ -3815,9 +3865,18 @@ private:
                     return std::nullopt;
                 block = *next;
             } else if ((function_.usesRuntime() || function_.construction()) && statement.kind == "throw") {
-                const auto error = statement.expression ? value(statement.expression, bindings, block)
-                    : load(bindings.at(statement.name), statement.offset, block);
-                function_.blocks[block].instructions.push_back({statement.offset, RaiseError{error}});
+                if (!statement.faultRecord.empty()) {
+                    const auto slot = bindings.at(statement.name);
+                    RaiseError raise{load(slot, statement.offset, block)};
+                    raise.primarySlot = slot;
+                    raise.record = statement.faultRecord;
+                    raise.details = evaluateOperands(std::span(statement.expression->children).subspan(2), bindings, block);
+                    function_.blocks[block].instructions.push_back({statement.offset, std::move(raise)});
+                } else {
+                    const auto error = statement.expression ? value(statement.expression, bindings, block)
+                        : load(bindings.at(statement.name), statement.offset, block);
+                    function_.blocks[block].instructions.push_back({statement.offset, RaiseError{error}});
+                }
                 terminate(block, statement.offset, Unreachable{});
                 return std::nullopt;
             } else if (statement.kind == "break" || statement.kind == "continue") {
@@ -4077,8 +4136,9 @@ void projectNumericFunction(ScalarFunction& function, std::span<const ValueLayou
 
 class ClosedCalls final {
 public:
-    explicit ClosedCalls(const CheckedProgram& checked)
-        : definition_(checked.definition()), declarations_(definition_.declarations), layouts_(declarations_)
+    explicit ClosedCalls(const CheckedProgram& checked, ValueLayouts* linkedLayouts = nullptr)
+        : definition_(checked.definition()), declarations_(definition_.declarations),
+          ownedLayouts_(declarations_), layouts_(linkedLayouts ? *linkedLayouts : ownedLayouts_)
     {
     }
 
@@ -4117,7 +4177,13 @@ public:
         // Keep their source-call variant distinct from the host entry.
         symbols_.insert(primaryName);
         hostedOwner_ = &owner;
-        usesPortableBinary32_ = !options.activeHostFloating && programUsesType(definition_, "float32");
+        // A signature may expose only integer or record values while its
+        // independently checked implementation performs binary32 arithmetic.
+        const bool unitUsesBinary32 = std::ranges::any_of(definition_.nativeUnits, [](const auto& unit) {
+            return programUsesType(unit.second->definition(), "float32");
+        });
+        usesPortableBinary32_ = !options.activeHostFloating &&
+            (unitUsesBinary32 || programUsesType(definition_, "float32"));
         hostedObjectReferences_ = options.exposesObjectReferences;
         hostedGraph_ = hostedObjectReferences_;
         scalarObject(owner, owner.name, owner.offset, FunctionMode::Construction);
@@ -4588,6 +4654,41 @@ private:
         return compileCall(caller, owner, call->callable, mode, constructor, staticCall, call->offset, receiverMode);
     }
 
+    // Keep the unit's checked declarations and symbol table separate.
+    // Both graphs intern built-in value shapes in the same layout table.
+    // Calls share the runtime pointer, stack and aggregate lowering limit.
+    void linkStaticUnit(const CheckedProgram& unit, const Declaration& contract)
+    {
+        ClosedCalls library(unit, &layouts_);
+        library.runtimeProgram_ = true;
+        library.usesPortableBinary32_ = usesPortableBinary32_;
+        // A connected group shares one checked graph. Link all its exports
+        // together so a helper called both internally and externally appears once.
+        for (const auto& member : library.declarations_) {
+            if (member.kind != "Class" || member.generatedObjectFacet)
+                continue;
+            const auto receiver = member.modelExported ? ReceiverMode::QualifiedPure : ReceiverMode::Ordinary;
+            for (const auto& method : member.methods) {
+                if (method.constructor || !method.visible)
+                    continue;
+                const auto compiled = library.compileCall(member, member, method.identity,
+                    FunctionMode::Contextual, false, method.staticMethod, method.offset, receiver);
+                linkedExports_.emplace(member.sourceName + "." + method.name, compiled);
+            }
+        }
+        if (library.hasInvocationRecursion_ || library.hasHostedRecursion_)
+            failAtOwner(contract, "static unit requires non-recursive functions", contract.offset);
+        if (library.loweredOperations_ > maximumLoweredOperations - loweredOperations_)
+            failAtOwner(contract, "native emitted call graph exceeds the lowering storage budget", contract.offset);
+        for (auto& function : library.functions_) {
+            if (function.mode != FunctionMode::Contextual || !symbols_.insert(function.symbol).second)
+                failAtOwner(contract, "static unit requires distinct contextual functions", contract.offset);
+            functions_.push_back(std::move(function));
+        }
+        loweredOperations_ += library.loweredOperations_;
+        ownStackWords_.insert(ownStackWords_.end(), library.ownStackWords_.begin(), library.ownStackWords_.end());
+    }
+
     CompiledCall compileCall(const Declaration& caller, const Declaration& owner, const std::string& identity,
                              FunctionMode mode, bool constructor, bool staticCall, std::size_t offset,
                              ReceiverMode receiverMode = ReceiverMode::Ordinary)
@@ -4615,6 +4716,20 @@ private:
             method->staticMethod != staticCall || method->asynchronous != (mode == FunctionMode::Continuation) ||
             !method->typeParameters.empty())
             failAtOwner(caller, "native direct calls require a closed checked method", offset);
+        const auto imported = definition_.nativeUnits.find(owner.sourceName);
+        if (imported != definition_.nativeUnits.end()) {
+            const bool staticHelper = staticCall && receiverMode == ReceiverMode::Ordinary;
+            const bool pureHelper = receiverMode == ReceiverMode::QualifiedPure && owner.modelExported &&
+                owner.fields.empty() && method->pure && !staticCall && !constructor;
+            if (mode != FunctionMode::Contextual || (!staticHelper && !pureHelper))
+                failAtOwner(caller, "static unit calls require a synchronous runtime context", offset);
+            if (!linkedExports_.contains(owner.sourceName + "." + method->name))
+                linkStaticUnit(*imported->second, owner);
+            const auto exported = linkedExports_.find(owner.sourceName + "." + method->name);
+            if (exported == linkedExports_.end())
+                failAtOwner(caller, "static unit method lacks a matching export", offset);
+            return exported->second;
+        }
         if (receiverMode == ReceiverMode::ParallelWorker) {
             const bool checkedWorker = method->statelessWorkerCallable || method->workerCallable;
             if (!checkedWorker || mode != FunctionMode::Contextual)
@@ -4811,6 +4926,8 @@ private:
             scratch.resultInterfaceOutputWords + function.parallelCaptureWords + function.parallelCancellationSlots +
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
             2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
+        if (scratch.ownedCapabilityCalls)
+            stackWords += 2;
         if (function.usesRuntime()) {
             if (scratch.dependencyResultWords != 0)
                 stackWords += scratch.dependencyResultWords + sizeof(native_app_v19::ByteView) / sizeof(std::uint64_t);
@@ -4894,9 +5011,11 @@ private:
     std::multiset<MethodVariant> active_;
     std::set<std::string> symbols_;
     std::map<std::pair<MethodVariant, FunctionMode>, CompiledCall> compiled_;
+    std::map<std::string, CompiledCall> linkedExports_;
     std::vector<ScalarFunction> functions_;
     std::vector<std::size_t> ownStackWords_;
-    ValueLayouts layouts_;
+    ValueLayouts ownedLayouts_;
+    ValueLayouts& layouts_;
     std::size_t nextSymbol_ = 0;
     std::size_t loweredOperations_ = 0;
 };

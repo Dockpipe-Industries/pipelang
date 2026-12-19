@@ -1,0 +1,13 @@
+{
+    "protocol": "pipelang.cpp-static-model-function.v1",
+    "header": "TemporaryStaticFunctions.h",
+    "class": "TemporaryStaticFunctions",
+    "name": "Fatal",
+    "source": "Busy",
+    "modelHeader": "Model.hpp",
+    "modelNamespace": "static_model",
+    "records": {},
+    "onFailure": "terminate",
+    "evaluationSteps": 64,
+    "noexcept": true
+}

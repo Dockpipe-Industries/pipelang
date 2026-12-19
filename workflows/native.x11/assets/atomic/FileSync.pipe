@@ -1,0 +1,26 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Atomic;
+extern C {
+    include "errno.h";
+    include "stdio.h";
+    include "stdlib.h";
+    include "unistd.h";
+    constant cint EOF;
+    acquire close cint mkstemp(Ref<cchar> name) succeeds != EOF;
+    release cint close(cint descriptor);
+    cint fsync(cint descriptor);
+}
+public Class FileSync {
+    public static cint Run(Lease<mkstemp> lease, cint command) {
+        if (command != 0)
+            return 8;
+        cint status = fsync(lease.Owner);
+        cint fault = readErrno();
+        if (status == 0)
+            fault = 0;
+        writeCInt(fault);
+        if (status != 0)
+            return 1;
+        return 0;
+    }
+}

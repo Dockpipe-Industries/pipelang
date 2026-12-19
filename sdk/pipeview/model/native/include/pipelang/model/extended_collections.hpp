@@ -3,6 +3,7 @@
 #include "collection.hpp"
 #include <initializer_list>
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <type_traits>
@@ -276,6 +277,45 @@ public:
 
 private:
     collections_detail::Sequence<T> items_;
+};
+
+// Compiler-selected storage for nonescaping scalar fields. Construction
+// still evaluates the ordinary source initializer with all its admission
+// checks. An earlier initializer observing this field sees an empty Array.
+template<class T, std::size_t N>
+class InlineScalarArray {
+    static_assert(std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint32_t> ||
+                  std::is_same_v<T, bool>);
+    static_assert(N > 0 && N <= maximumListElements);
+
+public:
+    InlineScalarArray& operator=(const Array<T>& initial) {
+        if (initial.count() != static_cast<std::int64_t>(N))
+            throw ExecutionFailure("private array initializer extent mismatch");
+        for (std::size_t index = 0; index < N; ++index)
+            values_[index] = initial.at(static_cast<std::int64_t>(index));
+        initialized_ = true;
+        return *this;
+    }
+
+    std::int64_t count() const noexcept {
+        return initialized_ ? static_cast<std::int64_t>(N) : 0;
+    }
+
+    T at(std::int64_t index) const {
+        return values_[collections_detail::indexOf(index, initialized_ ? N : 0)];
+    }
+
+    void set(std::int64_t index, T value) {
+        values_[collections_detail::indexOf(index, initialized_ ? N : 0)] = value;
+    }
+
+    // Every bit pattern in the admitted integral fields represents a value.
+    friend void validate(const InlineScalarArray&) noexcept {}
+
+private:
+    std::array<T, N> values_{};
+    bool initialized_ = false;
 };
 
 template<class K, class V>

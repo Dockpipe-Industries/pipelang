@@ -254,6 +254,11 @@ public model Class Queries {
     generateCompiledProjectBindings(prefix, manifest, fileHash(manifest), compiler, output, "src", "Queries.pipe",
         "fixed_active_compiled", output / "active-compiled", activeInfo.at("plan_sha256").get<std::string>(), "active-host");
     const auto lean = readFile(output / "header/Numeric.hpp", 4U << 20);
+    const auto first = lean.find(" ReadFirst(");
+    require(first != std::string::npos, "fixed array read missing from numeric header");
+    const auto body = lean.substr(first, lean.find("\n    }", first) - first);
+    require(body.find("const auto& pl_array = values;") != std::string::npos,
+        "numeric read copied the fixed array before indexing");
     require(lean.find("runtime.hpp") == std::string::npos && lean.find("object.hpp") == std::string::npos,
         "fixed array numeric header imported an interpreter runtime");
     atomicWrite(output / "checks.hpp", R"cpp(#pragma once
@@ -402,9 +407,132 @@ bool verifyImplicitDefaultFailures(Query& query)
     return elementsRejected && bytesRejected;
 }
 
+namespace fixedSetOwnership {
+enum class Code { Small, Excessive, Invalid };
+inline std::size_t validations = 0;
+inline std::size_t byteQueries = 0;
+inline std::size_t elementQueries = 0;
+inline void validate(Code value)
+{
+    ++validations;
+    if (value == Code::Invalid)
+        throw pipelang::model::ExecutionFailure("fixed enum validation refused");
+}
+inline std::size_t ownedBytes(Code value)
+{
+    ++byteQueries;
+    return value == Code::Excessive ? pipelang::model::maximumListBytes : sizeof(Code);
+}
+inline std::size_t ownedElements(Code value)
+{
+    ++elementQueries;
+    return value == Code::Excessive ? pipelang::model::maximumListElements : 0;
+}
+struct Payload {
+    std::size_t elements = 0;
+    std::size_t extraBytes = 0;
+    bool operator==(const Payload&) const = default;
+};
+inline std::size_t ownedBytes(const Payload& value)
+{
+    return pipelang::model::boundedOwnedSum(sizeof(Payload), value.extraBytes,
+        pipelang::model::maximumListBytes);
+}
+inline std::size_t ownedElements(const Payload& value)
+{
+    return value.elements;
+}
+}
+
+template<class Scalar>
+inline bool verifyClosedScalarSet()
+{
+    pipelang::model::FixedArray<Scalar,1> singleton;
+    singleton.set(0, Scalar{1});
+    pipelang::model::FixedArray<Scalar,4096> maximum;
+    maximum.set(0, Scalar{1});
+    maximum.set(4095, Scalar{1});
+    return singleton.at(0) == Scalar{1} && maximum.at(0) == Scalar{1}
+        && maximum.at(4095) == Scalar{1};
+}
+
+inline bool verifyFixedScalarBounds()
+{
+    pipelang::model::FixedArray<double,0> empty;
+    pipelang::model::FixedArray<double,1> singleton;
+    pipelang::model::FixedArray<double,4096> maximum;
+    std::size_t rejected = 0;
+    const auto reject = [&](auto& values, std::int64_t index) {
+        try {
+            values.set(index, 9.0);
+        } catch (const pipelang::model::ExecutionFailure& error) {
+            if (std::string_view(error.what()) == "collection index outside admitted range")
+                ++rejected;
+        }
+    };
+    reject(empty, -1);
+    reject(empty, 0);
+    reject(singleton, -1);
+    reject(singleton, 1);
+    reject(maximum, -1);
+    reject(maximum, 4096);
+    return rejected == 6 && singleton.at(0) == 0.0 && maximum.at(4095) == 0.0;
+}
+
+inline bool verifyFixedDynamicSetRollback()
+{
+    using namespace fixedSetOwnership;
+    auto values = pipelang::model::FixedArray<Code,2>::Create(Code::Small);
+    validations = 0;
+    byteQueries = 0;
+    elementQueries = 0;
+    values.set(1, Code::Small);
+    if (validations != 1 || byteQueries != 2 || elementQueries != 2)
+        return false;
+    bool invalidRejected = false;
+    try {
+        values.set(1, Code::Invalid);
+    } catch (const pipelang::model::ExecutionFailure& error) {
+        invalidRejected = std::string_view(error.what()) == "fixed enum validation refused";
+    }
+    bool excessiveRejected = false;
+    try {
+        values.set(1, Code::Excessive);
+    } catch (const pipelang::model::ExecutionFailure&) {
+        excessiveRejected = true;
+    }
+    auto texts = pipelang::model::FixedArray<std::string,2>::Create("small");
+    bool textRejected = false;
+    try {
+        texts.set(1, std::string(pipelang::model::maximumListBytes, 'x'));
+    } catch (const pipelang::model::ExecutionFailure&) {
+        textRejected = true;
+    }
+    using Inner = pipelang::model::FixedArray<Payload,2>;
+    auto nested = pipelang::model::FixedArray<Inner,2>::Create(Inner::Create(Payload{}));
+    const auto retained = nested;
+    // The inner value is admitted on its own (4094 slots), but replacing one
+    // outer entry would cost4098 slots, including both outer collection slots.
+    const auto admittedInner = Inner::Create(Payload{2046, 0});
+    bool nestedRejected = false;
+    try {
+        nested.set(0, admittedInner);
+    } catch (const pipelang::model::ExecutionFailure& error) {
+        nestedRejected = std::string_view(error.what()) == "collection aggregate element limit exceeded";
+    }
+    return invalidRejected && excessiveRejected && textRejected && nestedRejected
+        && values.at(1) == Code::Small && texts.at(0) == "small" && texts.at(1) == "small"
+        && nested == retained;
+}
+
 template<class Query>
 bool verifyFixedArrays()
 {
+    if (!verifyClosedScalarSet<bool>() || !verifyClosedScalarSet<std::int32_t>()
+        || !verifyClosedScalarSet<std::uint32_t>() || !verifyClosedScalarSet<std::int64_t>()
+        || !verifyClosedScalarSet<std::uint64_t>() || !verifyClosedScalarSet<float>()
+        || !verifyClosedScalarSet<double>())
+        return false;
     static_assert(!ExposesUnsafeAt<Query> && !ExposesUnsafeSet<Query>);
     static_assert(!ExposesUnsafeOptional<Query> && !ExposesDynamic<Query> && !ExposesByteLimited<Query>);
     static_assert(!ExposesImplicitElements<Query> && !ExposesImplicitBytes<Query>);
@@ -467,6 +595,10 @@ bool verifyFixedArrays()
         0x7fc12345u, 0xffc12345u, 0x7f812345u};
     for (const auto bits : words) {
         const float marker = std::bit_cast<float>(bits);
+        auto runtimeScalars = pipelang::model::FixedArray<float,1>::Create(0.f);
+        runtimeScalars.set(0, marker);
+        if (std::bit_cast<std::uint32_t>(runtimeScalars.at(0)) != bits)
+            return false;
         const auto scalars = Query::Singles(marker);
         const auto records = Query::Items(37, marker);
         const auto container = Query::Package(41, marker);
@@ -514,6 +646,10 @@ bool verifyFixedArrays()
         UINT64_C(0x7fefffffffffffff), UINT64_C(0x7ff0000000000000), UINT64_C(0xfff0000000000000),
         UINT64_C(0x7ff8123456789abc), UINT64_C(0xfff8123456789abc), UINT64_C(0x7ff0123456789abc)};
     for (const auto bits : wideWords) {
+        auto runtimeWides = pipelang::model::FixedArray<double,1>::Create(0.0);
+        runtimeWides.set(0, std::bit_cast<double>(bits));
+        if (std::bit_cast<std::uint64_t>(runtimeWides.at(0)) != bits)
+            return false;
         const auto values = Query::Wides(std::bit_cast<double>(bits));
         if (values.count() != 2 || std::bit_cast<std::uint64_t>(values.uncheckedAt(0)) != bits
             || std::bit_cast<std::uint64_t>(values.uncheckedAt(1)) != bits)
@@ -597,27 +733,58 @@ void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
 #include <new>
 bool forbidFixedAllocations = false;
 )cpp" + allocationTrap);
-    atomicWrite(output / "main.cpp", R"cpp(#include "header/Model.hpp"
-#include "compiled/Model.hpp"
-#include "active/Model.hpp"
-#include "active-compiled/Model.hpp"
+    // Compile each full model separately. They still share the same
+    // floating-point profile loop and allocation trap at execution time.
+    atomicWrite(output / "active_checks.cpp", R"cpp(#include "active/Model.hpp"
 #include "checks.hpp"
-int main()
+
+bool verifyActiveFixedArrays()
 {
-    using Header = fixed_header::native_numeric::FixedValues::Queries;
+    return verifyFixedArrays<fixed_active::native_numeric::FixedValues::Queries>();
+}
+)cpp");
+    atomicWrite(output / "active_compiled_checks.cpp", R"cpp(#include "active-compiled/Model.hpp"
+#include "checks.hpp"
+
+bool verifyActiveCompiledFixedArrays()
+{
+    return verifyFixedArrays<fixed_active_compiled::native_numeric::FixedValues::Queries>();
+}
+)cpp");
+    atomicWrite(output / "compiled_checks.cpp", R"cpp(#include "compiled/Model.hpp"
+#include "checks.hpp"
+
+bool verifyCompiledDefaults()
+{
+    using namespace fixed_compiled::source::FixedValues;
+    static_assert(DefaultContainer{}.Cells.uncheckedAt(0).uncheckedAt(0).Value == 7);
+    Queries ordinary;
+    EmptyDefaultEffects emptyEffects;
+    return verifyImplicitDefaultFailures(ordinary) && emptyEffects.Count() == 0;
+}
+
+bool verifyCompiledFixedArrays()
+{
     using Compiled = fixed_compiled::native_numeric::FixedValues::Queries;
-    using Active = fixed_active::native_numeric::FixedValues::Queries;
-    using ActiveCompiled = fixed_active_compiled::native_numeric::FixedValues::Queries;
-    static_assert(Header::Defaults().Cells.uncheckedAt(0).uncheckedAt(1).Value == 7);
     static_assert(Compiled::Defaults().Cells.uncheckedAt(1).uncheckedAt(0).Value == 7);
+    return verifyFixedArrays<Compiled>();
+}
+)cpp");
+    // Keep checked source calls and numeric instantiations in separate
+    // compiler processes, including when ASan and UBSan instrument both.
+    atomicWrite(output / "ordinary_checks.cpp", R"cpp(#include "header/Model.hpp"
+#include "checks.hpp"
+
+bool verifyCompiledDefaults();
+
+int verifyOrdinaryFixedArrays()
+{
     static_assert(fixed_header::source::FixedValues::DefaultContainer{}.Cells.uncheckedAt(1).uncheckedAt(1).Value == 7);
-    static_assert(fixed_compiled::source::FixedValues::DefaultContainer{}.Cells.uncheckedAt(0).uncheckedAt(0).Value == 7);
     fixed_header::source::FixedValues::Queries ordinary;
-    fixed_compiled::source::FixedValues::Queries compiledOrdinary;
     fixed_header::source::FixedValues::EmptyDefaultEffects emptyEffects;
-    fixed_compiled::source::FixedValues::EmptyDefaultEffects compiledEmptyEffects;
-    if (!verifyFixedDefaultEffects() || !verifyFixedDefaultUnwind() || !verifyImplicitDefaultFailures(ordinary)
-        || !verifyImplicitDefaultFailures(compiledOrdinary) || emptyEffects.Count() != 0 || compiledEmptyEffects.Count() != 0)
+    if (!verifyFixedScalarBounds() || !verifyFixedDynamicSetRollback()
+        || !verifyFixedDefaultEffects() || !verifyFixedDefaultUnwind() || !verifyImplicitDefaultFailures(ordinary)
+        || !verifyCompiledDefaults() || emptyEffects.Count() != 0)
         return 4;
     const auto input = ordinary.Integers(7);
     int rejected = 0;
@@ -651,9 +818,32 @@ int main()
         return 3;
     if (rejected != 5 || ordinary.Snapshot() != 3 || ordinary.Counted() != 6)
         return 1;
+    return 0;
+}
+)cpp");
+    atomicWrite(output / "main.cpp", R"cpp(#include "header/Model.hpp"
+#include "checks.hpp"
+
+int verifyOrdinaryFixedArrays();
+bool verifyCompiledFixedArrays();
+bool verifyActiveFixedArrays();
+bool verifyActiveCompiledFixedArrays();
+
+bool verifyHeaderFixedArrays()
+{
+    using Header = fixed_header::native_numeric::FixedValues::Queries;
+    static_assert(Header::Defaults().Cells.uncheckedAt(0).uncheckedAt(1).Value == 7);
+    return verifyFixedArrays<Header>();
+}
+
+int main()
+{
+    const int result = verifyOrdinaryFixedArrays();
+    if (result != 0)
+        return result;
     const bool valid = fixedFloatingProfiles([] {
-        return verifyFixedArrays<Header>() && verifyFixedArrays<Compiled>()
-            && verifyFixedArrays<Active>() && verifyFixedArrays<ActiveCompiled>();
+        return verifyHeaderFixedArrays() && verifyCompiledFixedArrays()
+            && verifyActiveFixedArrays() && verifyActiveCompiledFixedArrays();
     });
     return valid && fixedChecks > 0 ? 0 : 2;
 }
@@ -681,7 +871,8 @@ static_assert(Header::Defaults().Cells.uncheckedAt(0).uncheckedAt(1).Value == 7)
 static_assert(Compiled::Defaults().Cells.uncheckedAt(1).uncheckedAt(0).Value == 7);
 int main()
 {
-    if (!verifyFixedDefaultEffects() || !verifyFixedDefaultUnwind())
+    if (!verifyFixedScalarBounds() || !verifyFixedDynamicSetRollback()
+        || !verifyFixedDefaultEffects() || !verifyFixedDefaultUnwind())
         return 2;
     const bool valid = fixedFloatingProfiles([] {
         return verifyFixedArrays<Header>() && verifyFixedArrays<Compiled>()
@@ -703,16 +894,23 @@ find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED
 pipelang_add_model(fixed_compiled PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}"
     SOURCE_ROOT src ENTRY Queries.pipe NAMESPACE fixed_compiled
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/compiled" COMPILATION COMPILED)
-add_executable(fixed_arrays main.cpp allocation.cpp)
+# Keep the ordinary, active-floating and default numeric consumers in
+# separate build targets. Each uses the same installed SDK and flags.
+add_library(fixed_ordinary OBJECT ordinary_checks.cpp)
+add_library(fixed_active_profiles OBJECT active_checks.cpp active_compiled_checks.cpp)
+add_executable(fixed_arrays main.cpp compiled_checks.cpp allocation.cpp)
 add_executable(fixed_array_headers standalone.cpp allocation.cpp)
-foreach(target fixed_arrays fixed_array_headers)
+foreach(target fixed_ordinary fixed_active_profiles fixed_arrays fixed_array_headers)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE "${FIXED_ARRAY_SDK_PREFIX}/include")
     target_compile_options(${target} PRIVATE -Wall -Wextra -Werror -ffp-contract=off)
 endforeach()
-target_link_libraries(fixed_arrays PRIVATE Threads::Threads fixed_compiled)
-target_compile_definitions(fixed_arrays PRIVATE PIPELANG_ACTIVE_HOST_FLOATING=1)
-target_compile_options(fixed_arrays PRIVATE -frounding-math)
+foreach(target fixed_ordinary fixed_active_profiles fixed_arrays)
+    target_link_libraries(${target} PRIVATE Threads::Threads fixed_compiled)
+    target_compile_definitions(${target} PRIVATE PIPELANG_ACTIVE_HOST_FLOATING=1)
+    target_compile_options(${target} PRIVATE -frounding-math)
+endforeach()
+target_link_libraries(fixed_arrays PRIVATE fixed_ordinary fixed_active_profiles)
 )cmake");
     invoke({nativeTool("cmake").string(), "-S", output.string(), "-B", (output / "initial-normal").string(),
         "-DFIXED_ARRAY_SDK_PREFIX=" + prefix.string(),
@@ -721,7 +919,8 @@ target_compile_options(fixed_arrays PRIVATE -frounding-math)
         "-G", "Ninja", "-DCMAKE_EXE_LINKER_FLAGS=-static",
 #endif
         "-DCMAKE_BUILD_TYPE=Release"});
-    for (const auto* target : {"fixed_compiled_implementation", "fixed_arrays", "fixed_array_headers"}) {
+    for (const auto* target : {"fixed_compiled_implementation", "fixed_ordinary", "fixed_active_profiles",
+                               "fixed_arrays", "fixed_array_headers"}) {
         try {
             invoke({nativeTool("cmake").string(), "--build", (output / "initial-normal").string(),
                 "--target", target, "--parallel", "1"});

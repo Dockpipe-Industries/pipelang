@@ -1,0 +1,105 @@
+{
+    "protocol": "pipelang.cpp-service.v1",
+    "header": "TemporaryProjectedWork.h",
+    "namespace": "callback_projection_proof",
+    "class": "TemporaryProjectedWork",
+    "symbol": "callback_projection_owner",
+    "port": "TemporaryProbePort",
+    "interface": "CallbackProjectionProof.ProbePort",
+    "fault": "CallbackProjectionProof.Fault",
+    "code": "FaultCode",
+    "result": "Result",
+    "status": "Status",
+    "wrongThread": "projection requires its owner",
+    "reentrant": "projection is active",
+    "nullPort": "projection requires its port",
+    "callbackProjection": "nativeStopToken",
+    "records": [
+        {
+            "source": "CallbackProjectionProof.Envelope",
+            "type": "TemporaryEnvelope",
+            "fields": {
+                "callback": {
+                    "member": "callback"
+                },
+                "primary": {
+                    "member": "primary"
+                },
+                "faults": {
+                    "member": "faults"
+                }
+            }
+        }
+    ],
+    "methods": [
+        {
+            "source": "Ping",
+            "name": "ping",
+            "callback": [
+                "token"
+            ]
+        },
+        {
+            "source": "Retain",
+            "name": "retain",
+            "argument": {
+                "type": "std::function<void(std::stop_token)>"
+            }
+        },
+        {
+            "source": "Invoke",
+            "name": "invoke"
+        },
+        {
+            "source": "Errors",
+            "name": "errors"
+        },
+        {
+            "source": "EchoCallback",
+            "name": "echoCallback",
+            "argument": {
+                "type": "std::function<void(std::stop_token)>"
+            }
+        },
+        {
+            "source": "EchoError",
+            "name": "echoError",
+            "argument": {
+                "type": "std::exception_ptr"
+            }
+        },
+        {
+            "source": "EchoErrors",
+            "name": "echoErrors",
+            "argument": {
+                "type": "std::vector<std::exception_ptr>"
+            }
+        },
+        {
+            "source": "EchoErrorArray",
+            "name": "echoErrorArray",
+            "argument": {
+                "type": "std::vector<std::exception_ptr>"
+            }
+        },
+        {
+            "source": "EchoCallbacks",
+            "name": "echoCallbacks",
+            "argument": {
+                "type": "std::vector<std::function<void(std::stop_token)>>"
+            }
+        },
+        {
+            "source": "EchoEnvelope",
+            "name": "echoEnvelope",
+            "argument": {
+                "type": "TemporaryEnvelope"
+            }
+        },
+        {
+            "source": "Clear",
+            "name": "clear"
+        }
+    ],
+    "callbackProjectionError": "Rejected"
+}

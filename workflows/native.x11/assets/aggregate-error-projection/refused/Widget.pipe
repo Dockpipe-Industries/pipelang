@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module AggregateReferenceRefusal;
+
+public Class Widget {
+    private int value;
+
+    public Widget(int value) {
+        this.value = value;
+    }
+}

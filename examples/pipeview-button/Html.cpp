@@ -1,4 +1,4 @@
-#include "Model.hpp"
+#include "ModelView.hpp"
 
 #include <iostream>
 #include <string_view>
@@ -9,16 +9,17 @@ using button_example::Settings;
 int main(int argc, char **argv)
 {
     Settings settings;
+    button_example::SettingsViewAdapter view(settings);
     if (argc != 1) {
-        if (argc != 2 || std::string_view(argv[1]) != "action=" + std::string(Settings::ControlId))
+        constexpr std::string_view field = "action=";
+        if (argc != 2 || !std::string_view(argv[1]).starts_with(field))
             return 2;
 
-        const auto result = settings.Save();
+        const auto result = view.activate(std::string_view(argv[1]).substr(field.size()));
         if (!result.is_success())
             return result.is_cancelled() ? 3 : 1;
     }
 
-    // Only the fixed, source-owned ASCII constants below enter markup.
     std::cout << R"(<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -34,8 +35,7 @@ button:focus { outline: 3px solid currentColor; outline-offset: -6px; }
 }
 </style>
 <form method="post">
-<button type="submit" name="action" id=")" << Settings::ControlId
-              << "\" value=\"" << Settings::ControlId << "\">" << Settings::Label << "</button>\n"
+)" << view.html() << "\n"
               << "<output>Saves: " << settings.snapshot().Saves << "</output>\n</form>\n</html>\n";
     return std::cout ? 0 : 1;
 }

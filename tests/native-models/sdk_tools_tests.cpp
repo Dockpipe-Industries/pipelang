@@ -634,6 +634,36 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     const auto model = nativeExecutable(prefix / "bin/pipelang-modelc");
     const auto view = nativeExecutable(prefix / "bin/pipelang-model-viewc");
     const auto generated = output / "installed-bindings";
+    const auto buttonSource = output / "Action.pview";
+    atomicWrite(buttonSource, R"(view Action(model: FixtureModel) {
+        Button(id: "discard", label: "A & <B>", width: 120, height: 40, clicked: model.Cancel);
+    })");
+    const auto resolve = [&](const std::string& backend) {
+        const auto destination = output / ("action-" + backend);
+        generateBindings(prefix, manifest, hash, model, view,
+            source / "tests/native-model-views/FixtureModel.pipe", buttonSource,
+            "native_tooling", destination, false, backend);
+        return readFile(destination / "ModelView.hpp", 1U << 20);
+    };
+    const auto nativeButton = resolve("native");
+    const auto htmlButton = resolve("html");
+    require(nativeButton.find("surface.centerText") != std::string::npos &&
+            nativeButton.find("model_.Cancel()") != std::string::npos &&
+            nativeButton.find("forgepipe") == std::string::npos,
+            "native binding lost the resolved action or introduced a host dependency");
+    require(htmlButton.find("A &amp; &lt;B&gt;") != std::string::npos &&
+            htmlButton.find("model_.Cancel()") != std::string::npos,
+            "HTML binding must encode text and keep the same typed action");
+    require(resolve("forgepipe").find("forgepipe::ui::Session") != std::string::npos,
+            "explicit ForgePipe backend lost its session");
+    refuse([&] { resolve("unknown"); }, "invalid backend", "unknown view backend");
+    refuse([&] {
+        generateBindings(prefix, manifest, hash, model, view,
+            source / "tests/native-model-views/FixtureModel.pipe",
+            source / "tests/native-model-views/Fixture.pview", "native_tooling",
+            output / "unsupported-layout", false, "native");
+    }, "unsupported native layout", "root Button");
+
     generateBindings(prefix, manifest, hash, model, view,
         source / "tests/native-model-views/FixtureModel.pipe", source / "tests/native-model-views/Fixture.pview",
         "native_tooling", generated, true);

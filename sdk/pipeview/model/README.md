@@ -126,3 +126,20 @@ See [the native dependency contract](../../native-dependencies/README.md). These
 optional profiles add no required Rust/Go/.NET toolchain to the compiler itself.
 Only a C ABI crosses this boundary; `.pipe` is still compiled by the native
 PipeLang compiler, not translated into another language by these profiles.
+
+### Experimental view backend selection
+
+`pipelang_add_model_bindings` accepts `VIEW_BACKEND` (SDK tool
+`bindings --view-backend`). Omission preserves the existing `forgepipe`
+adapter. The separate `native` and `html` outputs share the checked view
+parser and typed model resolution. Use distinct output directories and
+targets. Each emits a different ModelView.hpp for the selected host.
+
+The [button example](../../../examples/pipeview-button/README.md) covers one
+root Button with a nonempty label, explicit width and height of at least
+12, no sensitive flag or selected style and a synchronous zero-argument clicked action.
+Unsupported views and backend names fail generation. Native emits drawing
+calls and input methods. HTML emits a semantic submit button. Neither links
+ForgePipe, GTK or Qt. Existing [Qt bindings](../../../docs/concepts/pipelang-qt-model-bindings.md)
+wrap a model manifest in a QObject. Selecting Qt for the same view declaration
+remains planned.

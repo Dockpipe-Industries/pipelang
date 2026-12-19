@@ -43,6 +43,8 @@ struct View {
 };
 Json styleDescriptor(const View &view);
 Json compile(const Json &request);
+/// Lower a resolved button to standalone drawing and typed input operations.
+std::string emitButton(const View &view, const std::string &backend);
 std::string emit(const View &view);
 Json decode(const std::string &input);
 }

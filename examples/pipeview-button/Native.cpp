@@ -1,94 +1,122 @@
-#include "Model.hpp"
+#include "ModelView.hpp"
 
-#include <gtk/gtk.h>
+#include <cairo.h>
+#include <chrono>
+#include <cstdint>
 #include <iostream>
-#include <string_view>
+#include <memory>
+#include <stdexcept>
 
 namespace {
-using button_example::Settings;
+using View = button_example::SettingsViewAdapter;
 
-struct WindowState {
-    Settings settings;
-    bool dark;
-    int status = 0;
-};
-
-gboolean draw(GtkWidget *button, cairo_t *context, gpointer data)
+void require(bool condition, const char *message)
 {
-    const auto &state = *static_cast<WindowState *>(data);
-    const auto width = gtk_widget_get_allocated_width(button);
-    const auto height = gtk_widget_get_allocated_height(button);
+    if (!condition)
+        throw std::runtime_error(message);
+}
 
-    GdkRGBA background;
-    GdkRGBA foreground;
-    gdk_rgba_parse(&background, state.dark ? "#a8ceff" : "#174ea6");
-    gdk_rgba_parse(&foreground, state.dark ? "#162338" : "#ffffff");
-    gdk_cairo_set_source_rgba(context, &background);
-    cairo_paint(context);
+// An offscreen test sink. Geometry, color selection and input belong to the adapter.
+struct Image {
+    cairo_t *context;
 
-    gdk_cairo_set_source_rgba(context, &foreground);
-    if (gtk_widget_has_focus(button)) {
-        cairo_set_line_width(context, 3);
-        cairo_rectangle(context, 4.5, 4.5, width - 9, height - 9);
+    void color(unsigned rgb) const
+    {
+        cairo_set_source_rgb(context, (rgb >> 16) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
+    }
+
+    void fill(int x, int y, int width, int height, unsigned rgb) const
+    {
+        color(rgb);
+        cairo_rectangle(context, x, y, width, height);
+        cairo_fill(context);
+    }
+
+    void stroke(int x, int y, int width, int height, int thickness, unsigned rgb) const
+    {
+        color(rgb);
+        cairo_set_line_width(context, thickness);
+        cairo_rectangle(context, x, y, width, height);
         cairo_stroke(context);
     }
 
-    cairo_select_font_face(context, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(context, 18);
-    cairo_text_extents_t bounds;
-    const char *label = gtk_button_get_label(GTK_BUTTON(button));
-    cairo_text_extents(context, label, &bounds);
-    cairo_move_to(context, (width - bounds.width) / 2 - bounds.x_bearing,
-        (height - bounds.height) / 2 - bounds.y_bearing);
-    cairo_show_text(context, label);
-    return TRUE;
-}
-
-void activate(GtkButton *button, gpointer data)
-{
-    auto &state = *static_cast<WindowState *>(data);
-    const auto result = state.settings.Save();
-    if (!result.is_success()) {
-        state.status = result.is_cancelled() ? 3 : 1;
-        gtk_main_quit();
-        return;
+    void centerText(int width, int height, std::string_view label, unsigned rgb) const
+    {
+        color(rgb);
+        cairo_text_extents_t bounds;
+        // The compiler supplies a NUL-terminated literal.
+        cairo_text_extents(context, label.data(), &bounds);
+        cairo_move_to(context, (width - bounds.width) / 2 - bounds.x_bearing,
+            (height - bounds.height) / 2 - bounds.y_bearing);
+        cairo_show_text(context, label.data());
     }
 
-    const auto title = "Saves: " + std::to_string(state.settings.snapshot().Saves);
-    gtk_window_set_title(GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(button))), title.c_str());
-    std::cout << title << std::endl;
-}
-}
+    unsigned pixel(int x, int y) const
+    {
+        auto *surface = cairo_get_target(context);
+        cairo_surface_flush(surface);
+        const auto *row = cairo_image_surface_get_data(surface) + y * cairo_image_surface_get_stride(surface);
+        return reinterpret_cast<const std::uint32_t *>(row)[x] & 0xffffffu;
+    }
+};
 
-int main(int argc, char **argv)
+void checkRendering(View &view, Image &image, bool dark)
 {
-    if (argc != 2)
-        return 2;
-    const std::string_view theme(argv[1]);
-    if (theme != "light" && theme != "dark")
-        return 2;
+    const auto ink = dark ? 0x162338u : 0xffffffu;
+    const auto background = dark ? 0xa8ceffu : 0x174ea6u;
+    view.focus(false);
+    view.draw(image, dark);
+    require(image.pixel(4, 4) == background, "unexpected focus ring");
+    require(view.focus(true) && !view.focus(true), "focus invalidation");
+    view.draw(image, dark);
+    require(image.pixel(4, 4) == ink && image.pixel(9, 9) == background, "focus or background");
 
-    gtk_init(nullptr, nullptr);
-    WindowState state{Settings{}, theme == "dark"};
-    auto *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(window), "Saves: 0");
-    gtk_container_set_border_width(GTK_CONTAINER(window), 16);
+    bool visibleText = false;
+    for (int y = 12; y < View::height - 12; ++y)
+        for (int x = 12; x < View::width - 12; ++x)
+            visibleText |= image.pixel(x, y) != background;
+    require(visibleText, "missing label pixels");
+    const auto path = dark ? "dark.png" : "light.png";
+    require(cairo_surface_write_to_png(cairo_get_target(image.context), path) == CAIRO_STATUS_SUCCESS,
+        "failed to save rendered output");
+}
+}
 
-    auto *button = gtk_button_new_with_label(std::string(Settings::Label).c_str());
-    gtk_widget_set_name(button, std::string(Settings::ControlId).c_str());
-    gtk_widget_set_size_request(button, 160, 56);
-    gtk_container_add(GTK_CONTAINER(window), button);
+int main()
+{
+    static_assert(View::id == "save" && View::label == "Save");
+    static_assert(View::width == 160 && View::height == 56);
+    static_assert(View::contains(0, 0) && View::contains(159, 55));
+    static_assert(!View::contains(-1, 0) && !View::contains(0, 56));
 
-    auto *accessible = gtk_widget_get_accessible(button);
-    if (atk_object_get_role(accessible) != ATK_ROLE_PUSH_BUTTON ||
-        g_strcmp0(atk_object_get_name(accessible), gtk_button_get_label(GTK_BUTTON(button))) != 0)
-        return 1;
+    button_example::Settings settings;
+    View view(settings);
+    require(!view.key("Enter").is_success(), "unfocused key accepted");
+    require(!view.click(160, 0).is_success(), "outside click accepted");
+    require(view.click(80, 28).is_success(), "click rejected");
+    require(view.key("Enter").is_success() && view.key("Space").is_success(), "focused key rejected");
+    require(!view.key("Escape").is_success() && settings.snapshot().Saves == 3, "dispatch count");
 
-    g_signal_connect(button, "draw", G_CALLBACK(draw), &state);
-    g_signal_connect(button, "clicked", G_CALLBACK(activate), &state);
-    g_signal_connect(window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
-    gtk_widget_show_all(window);
-    gtk_window_set_focus(GTK_WINDOW(window), nullptr);
-    gtk_main();
-    return state.status;
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface(
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, View::width, View::height), cairo_surface_destroy);
+    std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(surface.get()), cairo_destroy);
+    cairo_select_font_face(context.get(), "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(context.get(), 18);
+    Image image{context.get()};
+    checkRendering(view, image, false);
+    checkRendering(view, image, true);
+
+    constexpr int draws = 10000;
+    const auto start = std::chrono::steady_clock::now();
+    for (int index = 0; index < draws; ++index)
+        view.draw(image, index % 2 == 0);
+    cairo_surface_flush(surface.get());
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    require(cairo_status(context.get()) == CAIRO_STATUS_SUCCESS, "drawing failed");
+    std::cout << draws << " warm draws, "
+              << std::chrono::duration<double, std::micro>(elapsed).count() / draws << " us/draw\n";
+
+    require(settings.Lock().is_success() && !view.enabled(), "enabled binding");
+    require(!view.click(10, 10).is_success() && !view.key("Space").is_success(), "disabled activation");
+    require(settings.snapshot().Saves == 3, "disabled click changed model");
 }

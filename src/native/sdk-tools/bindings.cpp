@@ -139,12 +139,13 @@ namespace {
 Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection, bool withView, const fs::path& descriptor = {},
+                      const fs::path& output, bool styleInspection, const std::string& backend, const fs::path& descriptor = {},
                       const fs::path& projectRoot = {}, const fs::path& sourceRoot = {},
                       const fs::path& entry = {}, bool compiled = false, bool planning = false,
                       const std::string& expectedPlan = {}, const std::string& numericEnvironment = {},
                       bool requireCompositionPlan = false, bool emitCompositionFactory = false,
                       const fs::path& sourceLibraries = {}) {
+    const bool withView = !backend.empty();
     require(!requireCompositionPlan || !projectRoot.empty(), "composition plans require PROJECT_ROOT");
     require(!emitCompositionFactory || (!projectRoot.empty() && !withView),
             "composition factories require a headless PROJECT_ROOT");
@@ -272,6 +273,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         Json request{{"protocol", viewProtocol}, {"source", viewBytes}, {"model_manifest", modelManifest},
                      {"namespace", nameSpace}, {"model_header", "Model.hpp"}};
         request["source_format"] = viewFormat;
+        if (backend != "forgepipe")
+            request["backend"] = backend;
         if (styleInspection)
             request["style_inspection"] = styleProtocol;
         viewResponse = compile(viewTool, request, viewProtocol, styleInspection);
@@ -359,6 +362,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         receipt["tools"]["model"]["protocol"] = selectedProtocol;
     }
     if (withView) {
+        if (backend != "forgepipe")
+            receipt["view_backend"] = backend;
         receipt["view_source_sha256"] = sha256(viewBytes);
         receipt["tools"]["view"] = {{"protocol", viewProtocol}, {"sha256", hashes.at("view")}};
     }
@@ -381,16 +386,17 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
 Json generateBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection) {
+                      const fs::path& output, bool styleInspection, const std::string& backend) {
+    require(backend == "forgepipe" || backend == "native" || backend == "html", "unknown view backend");
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, viewTool,
-        model, view, nameSpace, output, styleInspection, true);
+        model, view, nameSpace, output, styleInspection, backend);
 }
 
 Json generateSourceSetBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                               const fs::path& modelTool, const fs::path& descriptor,
                               const std::string& nameSpace, const fs::path& output) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, descriptor);
+        {}, {}, nameSpace, output, false, {}, descriptor);
 }
 
 Json generateProjectBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
@@ -400,7 +406,7 @@ Json generateProjectBindings(const fs::path& prefix, const fs::path& manifest, c
                              const std::string& numericEnvironment, bool requireCompositionPlan,
                              bool emitCompositionFactory, const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, {}, projectRoot, sourceRoot, entry, false, false, {}, numericEnvironment,
+        {}, {}, nameSpace, output, false, {}, {}, projectRoot, sourceRoot, entry, false, false, {}, numericEnvironment,
         requireCompositionPlan, emitCompositionFactory, sourceLibraries);
 }
 
@@ -408,7 +414,7 @@ Json generateModelBindings(const fs::path& prefix, const fs::path& manifest, con
                            const fs::path& modelTool, const fs::path& model,
                            const std::string& nameSpace, const fs::path& output) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        model, {}, nameSpace, output, false, false);
+        model, {}, nameSpace, output, false, {});
 }
 Json compiledProjectInformation(const fs::path& prefix, const fs::path& manifest,
                                 const std::string& manifestHash, const fs::path& modelTool,
@@ -417,7 +423,7 @@ Json compiledProjectInformation(const fs::path& prefix, const fs::path& manifest
                                 const std::string& numericEnvironment, bool emitCompositionFactory,
                                 const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, {}, false, false, {}, projectRoot, sourceRoot, entry, true, true, {}, numericEnvironment,
+        {}, {}, nameSpace, {}, false, {}, {}, projectRoot, sourceRoot, entry, true, true, {}, numericEnvironment,
         emitCompositionFactory, emitCompositionFactory, sourceLibraries);
 }
 
@@ -429,7 +435,7 @@ Json generateCompiledProjectBindings(const fs::path& prefix, const fs::path& man
                                      const std::string& numericEnvironment, bool requireCompositionPlan,
                                      bool emitCompositionFactory, const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, {}, projectRoot, sourceRoot, entry, true, false, expectedPlan, numericEnvironment,
+        {}, {}, nameSpace, output, false, {}, {}, projectRoot, sourceRoot, entry, true, false, expectedPlan, numericEnvironment,
         requireCompositionPlan, emitCompositionFactory, sourceLibraries);
 }
 

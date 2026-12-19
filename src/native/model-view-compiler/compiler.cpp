@@ -517,7 +517,10 @@ Json decode(const std::string &input)
 Json compile(const Json &request)
 {
     try {
-        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format"});
+        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend"});
+        const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
+        if (backend != "forgepipe" && backend != "native" && backend != "html")
+            throw std::runtime_error("unknown view backend");
         const bool inspectStyle = request.contains("style_inspection");
         if (inspectStyle && text(request, "style_inspection") != styleDescriptorProtocol)
             throw std::runtime_error("unsupported style inspection protocol");
@@ -550,7 +553,8 @@ Json compile(const Json &request)
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
         const auto view = parser.parse(nameSpace, header);
-        Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", emit(view)},
+        const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend);
+        Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
             {"manifest", {{"protocol", "pipelang.native-model-view-manifest.v1"}, {"name", view.name},
                 {"adapter", view.name + "Adapter"}, {"model", view.model}, {"namespace", nameSpace}}}};
         if (inspectStyle)

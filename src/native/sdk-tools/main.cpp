@@ -140,6 +140,7 @@ static int runCommand(int argc, char** argv) {
             const auto nameSpace = arguments.take("--namespace");
             const fs::path output = arguments.take("--output-directory");
             const bool inspection = withView && arguments.flag("--style-inspection");
+            const auto backend = withView ? arguments.optional("--view-backend", "forgepipe") : std::string{};
             const auto compilation = arguments.optional("--compilation", "header-only");
             require(compilation == "header-only" || compilation == "compiled", "unknown model compilation mode");
             const bool compiled = compilation == "compiled";
@@ -156,7 +157,7 @@ static int runCommand(int argc, char** argv) {
                     "composition factories require a headless project");
             arguments.finish();
             if (withView)
-                generateBindings(prefix, manifest, expected, modelTool, viewTool, model, view, nameSpace, output, inspection);
+                generateBindings(prefix, manifest, expected, modelTool, viewTool, model, view, nameSpace, output, inspection, backend);
             else if (compiled)
                 generateCompiledProjectBindings(prefix, manifest, expected, modelTool, projectRoot, sourceRoot,
                     entry, nameSpace, output, expectedPlan, numericEnvironment,

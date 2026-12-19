@@ -63,7 +63,7 @@ enum class ValueKind {
     ByteView, CStringTable, Buffer, RecordTable, HandleTable, HandleElement, HandleReference,
     BorrowedOwner, BorrowedOutput, BorrowedHandle, RetainedSlots, Table, EnumTable, CallTable, Scalar,
     Dictionary, Handle, Storage, OwnedOutput, BorrowedRecord, Pointer, View, Address,
-    LeaseStart, LeaseFrame, LeaseView, Void
+    LeaseStart, LeaseFrame, LeaseView, BorrowedPair, Void
 };
 enum class CallUse { Ordinary, Acquire, Release, RetainedRelease };
 
@@ -94,8 +94,13 @@ class Compiler {
 public:
     explicit Compiler(const CInteropSource& source) : source_(source) {}
 
-    std::string generate(std::string_view entry, std::string_view symbol, std::string_view operation,
-        std::string_view module, const std::set<std::string>& requiredSymbols, bool hostedOwner)
+    std::string generate(std::string_view entry,
+        std::string_view symbol,
+        std::string_view operation,
+        std::string_view module,
+        const std::set<std::string>& requiredSymbols,
+        bool hostedOwner,
+        BorrowedIdentifierAbi borrowed)
     {
         declareHeaders();
         declareTypes();
@@ -108,7 +113,19 @@ public:
                 refuse(0, "an optional module requires a checked operation");
             declareModule(module, requiredSymbols);
         }
-        emitEntry(entry, symbol);
+        if (borrowed.outputWords) {
+            if (!borrowed.enabled || borrowed.outputWords > 16384 / 4)
+                refuse(0, "borrowed integer reply exceeds the local storage budget");
+            outputWords_ = borrowed.outputWords;
+            localArrayBytes_ += outputWords_ * 4;
+        }
+        if (borrowed.outputBytes) {
+            if (!borrowed.enabled || borrowed.outputWords || borrowed.outputBytes > 16384)
+                refuse(0, "invalid borrowed byte reply or local storage budget exceeded");
+            outputBytes_ = borrowed.outputBytes;
+            localArrayBytes_ += outputBytes_;
+        }
+        emitEntry(entry, symbol, borrowed.enabled);
         if (!operation.empty())
             emitOperation(symbol, operation, hostedOwner);
         return output_.str();
@@ -1379,7 +1396,7 @@ int pl_enum_status(Enum value) {
         output_ << "return library.retain(request, reply, &key);\n}\n}\n";
     }
 
-    void emitEntry(std::string_view entry, std::string_view symbol)
+    void emitEntry(std::string_view entry, std::string_view symbol, bool borrowIdentifier)
     {
         const auto& program = source_.program;
         if (program.declarations.size() != 1 || !program.compositions.empty())
@@ -1399,7 +1416,15 @@ int pl_enum_status(Enum value) {
         if (names_.contains(std::string(symbol)))
             refuse(method.offset, "entry symbol conflicts with a C declaration");
 
-        if (!method.parameters.empty()) {
+        const bool directBytes = !operation_ && method.parameters.size() == 2 &&
+            wraps(method.parameters.front().type, "Lease") && is(method.parameters.back().type, "ByteView");
+        if (borrowIdentifier) {
+            if (!directBytes && (operation_ || method.parameters.empty() || !wraps(method.parameters.front().type, "Lease") ||
+                method.parameters.size() > 5 ||
+                !std::ranges::all_of(method.parameters.begin() + 1, method.parameters.end(),
+                    [](const Field& field) { return elementInteger(field.type); })))
+                refuse(method.offset, "borrowed identifier requires a direct frame with up to four integer inputs or one ByteView");
+        } else if (!method.parameters.empty()) {
             const auto& context = method.parameters.front().type;
             if (wraps(context, "LeaseStart") || wraps(context, "Lease"))
                 output_ << "#include <pipelang/native_lease.hpp>\n";
@@ -1444,6 +1469,17 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         }
         output_ << (dynamic_ ? "static int " : "extern \"C\" int ") << symbol << "(pthread_t pl_owner";
         for (const auto& parameter : method.parameters) {
+            if (borrowIdentifier && &parameter == &method.parameters.front()) {
+                const auto& acquire = leaseAcquisition(parameter.type, parameter.offset);
+                if (!unsignedHandle(acquire.declaration.result) || independentIdentifier(acquire))
+                    refuse(parameter.offset, "borrowed identifier requires a parent-owned unsigned resource");
+
+                output_ << ", " << cppType(leaseOwnerType(acquire), parameter.offset) << " pl_parent, "
+                        << cppType(acquire.declaration.result, parameter.offset) << " pl_identifier";
+                bind(locals, parameter.name,
+                    Value{parameter.type, "pl_parent", ValueKind::BorrowedPair, parameter.name}, parameter.offset);
+                continue;
+            }
             const bool startsLease = wraps(parameter.type, "LeaseStart");
             const bool usesLease = wraps(parameter.type, "Lease");
             const bool callOnly = wraps(parameter.type, "CallView");
@@ -1544,6 +1580,12 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                     parameter.offset);
                 continue;
             }
+            if (directBytes && &parameter == &method.parameters.back()) {
+                output_ << ", const void* pl_data, unsigned int pl_size";
+                bind(locals, parameter.name, Value{parameter.type, "pl_input", ValueKind::ByteView, parameter.name},
+                    parameter.offset);
+                continue;
+            }
             if (operation_ && is(parameter.type, "ByteView") && entryLease_ &&
                 (method.parameters.size() == 2 || viewedPayload)) {
                 byteStart_ = wraps(method.parameters.front().type, "LeaseStart");
@@ -1575,11 +1617,28 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             }
             bind(locals, parameter.name, std::move(value), parameter.offset);
         }
+        if (outputWords_)
+            output_ << ", int (*pl_reply)[" << outputWords_ << "]";
+        if (outputBytes_)
+            output_ << ", unsigned char (*pl_reply)[" << outputBytes_ << "], std::size_t* pl_length";
         output_ << R"CPP() noexcept {
     if (!pthread_equal(pl_owner, pthread_self()))
         return -1;
 )CPP";
+        if (outputWords_)
+            output_ << "    if (!pl_reply || reinterpret_cast<std::uintptr_t>(pl_reply) % alignof(int) != 0) return -2;\n";
+        if (outputBytes_) {
+            output_ << R"CPP(    if (!pl_reply || !pl_length ||
+        reinterpret_cast<std::uintptr_t>(pl_length) % alignof(std::size_t) != 0 ||
+        pl_overlapping_storage(pl_reply, sizeof(*pl_reply), pl_length, sizeof(*pl_length)))
+        return -2;
+)CPP";
+        }
         for (const auto& parameter : method.parameters) {
+            if (borrowIdentifier && &parameter == &method.parameters.front()) {
+                output_ << "    if (!pl_parent || !pl_identifier) return -2;\n";
+                continue;
+            }
             if (dictionaryParameter(parameter.type)) {
                 const auto name = localName(parameter.name);
                 output_ << "    if (!" << name << " || reinterpret_cast<std::uintptr_t>(" << name
@@ -1610,6 +1669,20 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                         << "), " << secondName << ", sizeof(*" << secondName << "))) return -2;\n";
             }
         }
+        if (directBytes) {
+            output_ << R"CPP(    if ((!pl_data && pl_size != 0) || pl_size > 1048576)
+        return -2;
+    struct pl_direct_view {
+        const void* data;
+        unsigned int length;
+    };
+    [[maybe_unused]] const pl_direct_view pl_input{pl_data, pl_size};
+)CPP";
+            if (outputWords_ || outputBytes_)
+                output_ << "    if (pl_size && pl_overlapping_storage(pl_data, pl_size, pl_reply, sizeof(*pl_reply))) return -2;\n";
+            if (outputBytes_)
+                output_ << "    if (pl_size && pl_overlapping_storage(pl_data, pl_size, pl_length, sizeof(*pl_length))) return -2;\n";
+        }
         output_ << R"CPP(    int pl_steps = 65536;
     const auto pl_tick = [&] {
         if (--pl_steps < 0)
@@ -1618,7 +1691,28 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     try {
 )CPP";
         // Publish only after all lexical releases and the entry itself have completed.
-        const bool staged = !pendingMaps.empty() || !pendingOutputs.empty();
+        const bool staged = outputWords_ || outputBytes_ || !pendingMaps.empty() || !pendingOutputs.empty();
+        if (outputWords_) {
+            output_ << "int pl_words[" << outputWords_ << "]{};\n"
+                    << R"CPP(std::size_t pl_written = 0;
+const auto pl_write_word = [&](int value) {
+    if (pl_written == sizeof(pl_words) / sizeof(int))
+        throw pl_invalid_access{};
+    pl_words[pl_written++] = value;
+};
+)CPP";
+        }
+        if (outputBytes_) {
+            output_ << "unsigned char pl_bytes[" << outputBytes_ << "];\n"
+                    << R"CPP(std::size_t pl_written = 0;
+auto pl_write_scalar = [&](auto value) {
+    if (sizeof(value) > sizeof(pl_bytes) - pl_written)
+        throw pl_invalid_access{};
+    std::memcpy(pl_bytes + pl_written, &value, sizeof(value));
+    pl_written += sizeof(value);
+};
+)CPP";
+        }
         if (staged) {
             for (const auto& name : pendingMaps)
                 output_ << "std::remove_pointer_t<decltype(" << name << ")> pl_pending_" << name << ";\n";
@@ -1636,6 +1730,18 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             refuse(method.offset, "output lease requires a standalone handle without a borrowed parent or an owned pair");
         if (staged) {
             output_ << "}();\nif (pl_outcome == 0) {\n";
+            if (outputWords_) {
+                if (!writesPacket_)
+                    refuse(method.offset, "borrowed integer reply requires writeCInt");
+                output_ << "if (pl_written != " << outputWords_ << ") return -2;\n"
+                        << "std::memcpy(pl_reply, pl_words, sizeof(pl_words));\n";
+            }
+            if (outputBytes_) {
+                if (!writesPacket_)
+                    refuse(method.offset, "borrowed byte reply requires scalar writes");
+                output_ << "std::memcpy(pl_reply, pl_bytes, pl_written);\n"
+                        << "*pl_length = pl_written;\n";
+            }
             for (const auto& name : pendingMaps)
                 output_ << name << "->swap(pl_pending_" << name << ");\n";
             for (const auto& name : pendingOutputs)
@@ -1834,6 +1940,14 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
             if (node->text == "Count")
                 return Value{cInt, "static_cast<int>(" + receiver.code + ".count())"};
             refuse(node->offset, "retained slots expose only IsPublished, Count, Length and bounded At");
+        }
+        if (receiver.kind == ValueKind::BorrowedPair) {
+            const auto& acquire = leaseAcquisition(receiver.type, node->offset);
+            if (node->text == "Owner")
+                return Value{leaseOwnerType(acquire), receiver.code, ValueKind::Handle, receiver.path + ".Owner"};
+            if (node->text == "Identifier")
+                return Value{acquire.declaration.result, "pl_identifier", ValueKind::Handle, receiver.path + ".Identifier"};
+            refuse(node->offset, "borrowed pair exposes only Owner and Identifier");
         }
         if (receiver.kind == ValueKind::LeaseFrame && node->text == "Identifier") {
             const auto& acquire = leaseAcquisition(receiver.type, node->offset);
@@ -2920,6 +3034,18 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 refuse(node->offset, "writeFloat32 requires a float32");
             if (action == "writeFloat" && !is(value.type, "float"))
                 refuse(node->offset, "writeFloat requires a float");
+            if (outputWords_) {
+                if (action != "writeCInt")
+                    refuse(node->offset, "borrowed integer replies accept only writeCInt");
+                writesPacket_ = true;
+                return Value{Type{"void", {}}, "pl_write_word(" + value.code + ")", ValueKind::Void};
+            }
+            if (outputBytes_) {
+                writesPacket_ = true;
+                const auto type = cppType(value.type, node->offset);
+                return Value{Type{"void", {}},
+                    "pl_write_scalar(static_cast<" + type + ">(" + value.code + "))", ValueKind::Void};
+            }
             operand = value.code;
         } else {
             const auto call = foreignCall(node->children[1], locals, CallUse::Ordinary);
@@ -3297,7 +3423,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     void emitByteSlice(const Statement& statement, Locals& locals)
     {
         const auto& call = statement.expression;
-        if (!operation_ || byteStart_ || !call || call->kind != "call" || call->children.size() != 3 ||
+        if (byteStart_ || !call || call->kind != "call" || call->children.size() != 3 ||
             call->children.front()->kind != "member" || call->children.front()->text != "Slice")
             refuse(statement.offset, "local ByteView requires a synchronous frame slice");
 
@@ -4487,6 +4613,8 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     std::set<std::string> localRecords_;
     std::set<std::string> localCharacterBuffers_;
     std::map<std::string, std::vector<std::string>> lexicalIdentifierOwners_;
+    std::size_t outputBytes_ = 0;
+    std::size_t outputWords_ = 0;
     std::size_t localArrayBytes_ = 0;
     unsigned borrowDepth_ = 0;
     bool writesPacket_ = false;
@@ -4519,10 +4647,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 std::string generateCInterop(const CInteropSource& source,
     std::string_view entry,
     std::string_view symbol,
-    std::string_view operation, std::string_view module,
-    const std::set<std::string>& requiredSymbols, bool hostedOwner)
+    std::string_view operation,
+    std::string_view module,
+    const std::set<std::string>& requiredSymbols,
+    bool hostedOwner,
+    BorrowedIdentifierAbi borrowed)
 {
-    return Compiler(source).generate(entry, symbol, operation, module, requiredSymbols, hostedOwner);
+    return Compiler(source).generate(entry, symbol, operation, module, requiredSymbols, hostedOwner, borrowed);
 }
 
 }

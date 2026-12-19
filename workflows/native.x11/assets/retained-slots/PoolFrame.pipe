@@ -1,0 +1,55 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.RetainedSlots;
+extern C {
+    include "TemporaryRetainedSlots.h";
+    opaque Device;
+    opaque Pool;
+    opaque Command;
+    opaque Allocator;
+    layout AllocationInfo(16, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+        cint mode = 12;
+    }
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    cint AllocateCommands(Ptr<Device> device, ConstRef<AllocationInfo> info,
+        RetainedOut<FixedArray<Ptr<Command>,2>> commands);
+    cint InspectCommand(Ptr<Command> command);
+}
+public Class PoolFrame {
+    public static cint Run(Lease<CreatePool> lease, cint action, cint mode) {
+        RetainedOut<FixedArray<Ptr<Command>,2>> commands = retainedSlots(lease);
+        if (action == 0) {
+            if (commands.IsPublished && mode != 8) {
+                writeCInt(0);
+                return 0;
+            }
+            AllocationInfo request = zeroed();
+            request.mode = mode;
+            request.count.SetOutputCount(commands);
+            if (mode == 7)
+                request.count = toCUInt(3);
+            cint status = AllocateCommands(lease.Owner,
+                addressWithHandle(request, request.pool, lease.Child), commands);
+            writeCInt(status);
+            if (mode == 5)
+                return 17;
+            if (mode == 6)
+                return 1073741824 * 2;
+            return 0;
+        }
+        if (action == 2) {
+            cint value = InspectCommand(commands.At(mode));
+            writeCInt(value);
+            return 0;
+        }
+        if (action == 1) {
+            writeCInt(-9);
+            endLease(lease);
+            return mode;
+        }
+        return 1;
+    }
+}

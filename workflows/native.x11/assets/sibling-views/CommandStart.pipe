@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Fence;
+    opaque Command;
+    opaque Allocator;
+    layout CommandInfo(8, 8) {
+        Ptr<Command> command = 0;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroyLinkedFence cint CreateCommandFence(Ptr<Device> device, ConstRef<CommandInfo> info,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyLinkedFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class CommandStart {
+    public static cint Run(LeaseStart<CreateCommandFence> lease, LeaseView<OpenDevice> device,
+        LeaseView<CreatePool> source, ByteView payload) {
+        RetainedOut<FixedArray<Ptr<Command>,2>> commands = retainedSlots(source);
+        cint index = payload.ReadCInt(0);
+        CommandInfo info = zeroed();
+        OwnedOut<Ptr<Fence>> fence = null;
+        cint status = 0;
+        using lease (lease, status = CreateCommandFence(device.Owner,
+            addressWithHandle(info, info.command, commands.At(index)), null, fence)) {
+        } finally {
+            DestroyLinkedFence(device.Owner, fence, null);
+        }
+        return status;
+    }
+}

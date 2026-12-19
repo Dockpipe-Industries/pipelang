@@ -1,0 +1,70 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Semaphore;
+    opaque Allocator;
+    layout RelatedInfo(24, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+        ConstRef<Ptr<Semaphore>> waits = 16;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroySemaphore cint CreateSemaphore(Ptr<Device> device, ConstRef<Allocator>? allocator, OwnedOut<Ptr<Semaphore>> semaphore) succeeds == 0;
+    release void DestroySemaphore(Ptr<Device> device, Ptr<Semaphore> semaphore, ConstRef<Allocator>? allocator);
+    layout MeasuredRow(8, 4) {
+        cuint index = 0;
+        cuint length = 4;
+    }
+    layout MeasuredTable(16, 8) {
+        cuint count = 0;
+        ConstRef<MeasuredRow> rows = 8;
+    }
+    cint ObserveTable(Ptr<Device> device, ConstRef<MeasuredTable> table);
+    cint ReadWords(Ptr<Device> device, culong bytes, ErasedPtr<culong> words);
+    cint ObserveRelated(Ptr<Device> device, ConstRef<RelatedInfo> info);
+}
+
+public Class BytePeerFrame {
+    public static cint Run(Lease<CreateSemaphore> lease, LeaseView<CreatePool> source, ByteView input) {
+        if (input.Length != toCUInt(8) || input.ReadCInt(0) != 0 || input.ReadCUInt(4) < toCUInt(173))
+            return 1;
+        if (input.ReadCUInt(4) == toCUInt(175)) {
+            writeCULong(input.ReadCULong(1));
+            return 0;
+        }
+        FixedArray<MeasuredRow,2> rows = [
+            MeasuredRow(toCUInt(7), toCUInt(11)),
+            MeasuredRow(toCUInt(8), toCUInt(13))
+        ];
+        MeasuredTable table = zeroed();
+        table.count = toCUInt(rows.Length);
+        if (input.ReadCUInt(4) != toCUInt(173))
+            table.count = toCUInt(3);
+        cint checked = ObserveTable(lease.Owner,
+            addressWithRecord(table, table.rows, tableRef(rows, table.count)));
+        if (checked != 0)
+            return 4;
+
+        RelatedInfo info = zeroed();
+        info.count = toCUInt(1);
+        cint observed = ObserveRelated(lease.Owner, addressWithRecord(info,
+            info.pool, source.Child, info.waits, handleRef(lease.Child, info.count)));
+        FixedArray<culong,2> words = zeroed();
+        cint readStatus = ReadWords(lease.Owner, words.ByteLength, addressOf(words));
+        if (readStatus != 0)
+            return 2;
+        if (words.At(0) != toCULong(toCUInt(17)) || words.At(1) != toCULong(toCUInt(31)))
+            return 3;
+        writeCInt(observed);
+        float32 fraction = toFloat32(0.5);
+        writeFloat32(fraction);
+        writeCULong(input.ReadCULong(0));
+        return 0;
+    }
+}

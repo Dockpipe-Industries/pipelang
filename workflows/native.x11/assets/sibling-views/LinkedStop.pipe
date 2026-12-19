@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Siblings;
+
+extern C {
+    include "TemporarySiblingViews.h";
+    opaque Device;
+    opaque Pool;
+    opaque Fence;
+    opaque Allocator;
+    layout AllocationInfo(16, 8) {
+        Ptr<Pool> pool = 0;
+        cuint count = 8;
+    }
+    acquire CloseDevice cint OpenDevice(cint index, OwnedOut<Ptr<Device>> device) succeeds == 0;
+    release void CloseDevice(Ptr<Device> device);
+    acquire DestroyPool cint CreatePool(Ptr<Device> device, ConstRef<Allocator>? allocator,
+        OwnedOut<Ptr<Pool>> pool) succeeds == 0;
+    release void DestroyPool(Ptr<Device> device, Ptr<Pool> pool, ConstRef<Allocator>? allocator);
+    acquire DestroyLinkedFence cint CreateLinkedFence(Ptr<Device> device, ConstRef<AllocationInfo> info,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Fence>> fence) succeeds == 0;
+    release void DestroyLinkedFence(Ptr<Device> device, Ptr<Fence> fence, ConstRef<Allocator>? allocator);
+}
+
+public Class LinkedStop {
+    public static cint Run(Lease<CreateLinkedFence> lease, cint action) {
+        if (action != 1)
+            return 1;
+        endLease(lease);
+        return 0;
+    }
+}

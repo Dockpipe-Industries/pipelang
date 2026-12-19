@@ -287,6 +287,22 @@ done
 # Generated snapshot sessions own input and output bytes independently of the
 # C++ caller, temporary HostedValue transport and hosted receiver lifetime.
 snapshot_bytes="$(dirname "$assets")/snapshot-bytes"
+reject_borrow() {
+    local name=$1 selection=$2 expected=$3
+    local stem="$proof/refuse-borrow-$name"
+    jq ".borrowedBytes = $selection" "$snapshot_bytes/TemporaryBufferSession.json" > "$stem.json"
+    if "$compiler" --project-root "$snapshot_bytes" --project-entry TemporaryBufferSession.pipe \
+            --entry SnapshotBytes.TemporaryBufferSession --cpp-owner "$stem.json" \
+            --output "$stem.hpp" > "$stem.log" 2>&1; then
+        printf 'Unexpected accepted snapshot borrow %s\n' "$name" >&2
+        exit 1
+    fi
+    grep -F "$expected" "$stem.log"
+    test ! -e "$stem.hpp"
+}
+reject_borrow duplicate '["Measure", "Measure"]' 'duplicate snapshot byte method'
+reject_borrow signature '["Reject"]' 'borrowed byte method requires a synchronous record and token'
+reject_borrow unknown '["Other"]' 'snapshot borrowedBytes requires a selected secondary method'
 "$compiler" --project-root "$snapshot_bytes" --project-entry TemporaryBufferSession.pipe \
     --entry SnapshotBytes.TemporaryBufferSession \
     --cpp-owner "$snapshot_bytes/TemporaryBufferSession.json" \
@@ -294,7 +310,7 @@ snapshot_bytes="$(dirname "$assets")/snapshot-bytes"
 for profile in debug release; do
     "$compiler" --project-root "$snapshot_bytes" --project-entry TemporaryBufferSession.pipe \
         --entry SnapshotBytes.TemporaryBufferSession.Read --host-symbol snapshot_bytes_receiver \
-        --host-method Store --host-method Reject --target linux-x64 --llc "$llc" \
+        --host-method Store --host-method Reject --host-method Measure --host-method MeasureWith --target linux-x64 --llc "$llc" \
         --profile "$profile" --output "$proof/snapshot-bytes-$profile.o"
     flags=(-O0 -g)
     if [[ $profile == release ]]; then

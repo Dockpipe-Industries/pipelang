@@ -11,7 +11,7 @@ source="$assets/PointerSample.pipe"
 work="$proof/results"
 mkdir "$work"
 symbols=(XGrabPointer XUngrabPointer XGetEventData XFreeEventData)
-wrap_flags=()
+wrap_flags=(-Wl,--wrap=XFlush)
 for symbol in "${symbols[@]}"; do
     wrap_flags+=("-Wl,--wrap=$symbol")
 done
@@ -120,10 +120,16 @@ check_lease_refusal() {
 
 check_lease_refusal lease-cookie CaptureFrame 'native lease requires one opaque owner' \
     's/Lease<XGrabPointer>/Lease<XGetEventData>/'
+check_lease_refusal lease-notify-other CaptureStart 'lease notification must take only the same owner' \
+    's/cint exhaustBudget)/cint exhaustBudget, Ptr<Display> other)/;s/XFlush(display)/XFlush(other)/'
+check_lease_refusal lease-notify-extra CaptureStart 'lease notification must take only the same owner' \
+    's/cint XFlush(Ptr<Display> display)/cint XFlush(Ptr<Display> display, cint extra)/;s/XFlush(display)/XFlush(display, exhaustBudget)/'
+check_lease_refusal lease-notify-release CaptureStart 'acquisition and release calls require their using and finally clauses' \
+    's/XFlush(display)/XUngrabPointer(display, CurrentTime)/'
 check_lease_refusal lease-wrong-context CaptureStart 'using lease requires a matching LeaseStart context' \
     's/using lease (capture,/using lease (display,/'
 check_lease_refusal lease-lexical-reacquire CaptureStart 'a lease entry cannot acquire its leased resource lexically' \
-    's/using lease (capture, /using (/'
+    's/using lease (capture, /using (/;/XFlush(display);/d'
 check_lease_refusal lease-status-assignment CaptureStart 'native lease cleanup status is returned separately by the SDK' \
     's/            XUngrabPointer/            grabStatus = XUngrabPointer/'
 check_lease_refusal lease-borrow-end CaptureFrame 'endLease requires a live frame lease outside a native borrow' \

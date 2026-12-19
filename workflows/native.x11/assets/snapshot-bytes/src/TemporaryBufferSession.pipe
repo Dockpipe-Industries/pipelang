@@ -19,6 +19,24 @@ public Class TemporaryBufferSession {
         return Result<ByteBuffer,TemporaryFault>.Success(retained);
     }
 
+    public Result<int,TemporaryFault> Measure(TemporaryLoan loan, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,TemporaryFault>.Cancelled(TemporaryFault("before measure"));
+        if (loan.ticket <= 0 || loan.length == 0)
+            return Result<int,TemporaryFault>.Failure(TemporaryFault("empty input"));
+        return Result<int,TemporaryFault>.Success(loan.length);
+    }
+
+    /// Keep the settings snapshot after returning the caller's loan.
+    public Result<int,TemporaryFault> MeasureWith(TemporaryLoan loan, ByteBuffer settings, int offset,
+        CancellationToken token) {
+        int length = try Measure(loan, token);
+        if (offset < 0 || offset > length)
+            return Result<int,TemporaryFault>.Failure(TemporaryFault("outside input"));
+        retained = settings;
+        return Result<int,TemporaryFault>.Success(length - offset);
+    }
+
     public Result<ByteBuffer,TemporaryFault> Reject(ByteBuffer bytes) {
         return Result<ByteBuffer,TemporaryFault>.Failure(TemporaryFault("rejected"));
     }

@@ -14,6 +14,10 @@ extern C {
 
 public Class PairLoss {
     public static cint Run(Lease<ChildAcquire> lease, cint command) {
+        if (command == 24) {
+            PairDestroyChild(lease.Owner, lease.Identifier, 23);
+            return retainParentAfterChildLoss(lease, 17);
+        }
         PairDestroyChild(lease.Owner, lease.Identifier, command);
         return endLeaseAfterChildLoss(lease, 17);
     }

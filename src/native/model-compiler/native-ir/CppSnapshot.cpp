@@ -24,7 +24,15 @@ public:
 
     std::string generate(const std::string& entry, const Json& descriptor)
     {
-        tools::exactObject(descriptor, {"protocol", "namespace", "method"}, {"methods", "evaluationSteps", "publication"}, "C++ snapshot");
+        tools::exactObject(descriptor, {"protocol", "namespace", "method"},
+            {"methods", "evaluationSteps", "publication", "borrowedBytes"}, "C++ snapshot");
+        if (descriptor.contains("borrowedBytes")) {
+            const auto& names = descriptor.at("borrowedBytes");
+            require(descriptor.contains("methods") && names.is_array() && !names.empty() && names.size() <= 63,
+                "snapshot borrowedBytes requires a nonempty array of session methods");
+            for (const auto& selected : names)
+                require(byteMethods_.insert(contract::identifier(selected)).second, "duplicate snapshot byte method");
+        }
         if (descriptor.contains("evaluationSteps")) {
             require(descriptor.contains("methods"), "snapshot evaluationSteps requires a session");
             const auto& steps = descriptor.at("evaluationSteps");
@@ -58,6 +66,7 @@ public:
 
 private:
     std::string evaluationArgument_;
+    std::set<std::string> byteMethods_;
 
     void emitResult(const Method& method, const std::string& resultName, const std::string& readName)
     {
@@ -113,15 +122,33 @@ private:
             emitResult(method, resultName, reader);
 
         body << "\n    " << resultName << " call_" << name << "(";
+        const bool borrowed = !primary && byteMethods_.erase(name) != 0;
+        std::string loanType;
+        if (borrowed) {
+            require(!method.asynchronous && method.parameters.size() >= 2 &&
+                method.parameters.back().type.name == "CancellationToken",
+                "borrowed byte method requires a synchronous record and token");
+            const auto& record = service::findType(program_, method.parameters.front().type.name);
+            require(record.kind == "Record" && record.fields.size() == 2 &&
+                record.fields[0].name == "ticket" && record.fields[0].type.name == "int" &&
+                record.fields[1].name == "length" && record.fields[1].type.name == "int",
+                "borrowed byte record requires int ticket and int length");
+            loanType = Json(record.sourceName).dump();
+            body << "std::span<const std::uint8_t> input";
+        }
+
         std::string arguments;
-        for (std::size_t i = 0; i < method.parameters.size(); ++i) {
+        const std::size_t first = borrowed ? 1 : 0;
+        const std::size_t end = method.parameters.size() - first;
+        for (std::size_t i = first; i < end; ++i) {
             const auto& type = method.parameters[i].type;
             const auto parameter = "arg_" + contract::identifier(method.parameters[i].name);
-            if (i != 0) {
+            if (i != 0)
                 body << ", ";
+            if (i != first)
                 arguments += ", ";
-            }
             if (type.name == "CancellationToken") {
+                require(!borrowed, "borrowed byte method requires a single final cancellation token");
                 body << "pipelang::model::CancellationToken " << parameter;
                 arguments += parameter;
                 continue;
@@ -142,6 +169,17 @@ private:
                 arguments += encode(type, parameter);
             }
         }
+        if (borrowed) {
+            body << ", pipelang::model::CancellationToken token)\n"
+                 << "    {\n        return " << reader << "(session_."
+                 << (arguments.empty() ? "callWithBytes(" : "callWithByteArguments(")
+                 << Json(name).dump() << ", " << loanType << ", input, token";
+            if (!arguments.empty())
+                body << ", " << arguments;
+            body << "));\n    }\n";
+            require(body.tellp() <= (4U << 20), "snapshot session exceeds 4 MiB");
+            return;
+        }
         body << ")\n    {\n        return " << reader << "(session_.call("
              << Json(primary ? "" : name).dump() << ", {" << arguments << "}));\n    }\n";
         require(body.tellp() <= (4U << 20), "snapshot session exceeds 4 MiB");
@@ -161,6 +199,7 @@ private:
             require(names.insert(name).second, "duplicate snapshot method");
             emitCall(body, service::lookup(program_, owner, name), name, false);
         }
+        require(byteMethods_.empty(), "snapshot borrowedBytes requires a selected secondary method");
         output_ << "class Session final {\npublic:\n"
                 << "    explicit Session(const pipelang::native_app_v19::HostedModel& receiver)\n"
                 << "        : session_(receiver, {}" << evaluationArgument_ << ") {}\n" << body.str()

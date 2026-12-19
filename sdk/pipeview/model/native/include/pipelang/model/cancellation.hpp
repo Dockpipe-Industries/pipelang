@@ -14,6 +14,10 @@ class HostedNativeStopToken;
 
 namespace pipelang::model {
 
+namespace detail {
+struct NativeTaskPollAccess;
+}
+
 class CancellationToken {
 public:
     bool is_cancelled() const {
@@ -33,6 +37,7 @@ public:
         return left;
     }
 private:
+    friend struct detail::NativeTaskPollAccess;
     friend class CancellationSource;
     friend class native_app_v19::HostedNativeStopToken;
     std::vector<std::shared_ptr<std::atomic<bool>>> flags_;

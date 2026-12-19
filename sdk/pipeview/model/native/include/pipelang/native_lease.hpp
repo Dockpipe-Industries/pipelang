@@ -2,6 +2,7 @@
 #pragma once
 
 #include "native_retained_slots.hpp"
+#include "native_staged_slot.hpp"
 #include "native_mapped_bytes.hpp"
 
 #include <atomic>
@@ -94,9 +95,14 @@ struct Resource {
     const void* enumType = nullptr;
     std::uint64_t enumBits = 0;
 
+    bool parentOnly() const noexcept
+    {
+        return parentRelease && !hasIdentifier;
+    }
+
     bool handleActive() const noexcept
     {
-        return release && (!phasedRelease || !handleReleased);
+        return release && !parentOnly() && (!phasedRelease || !handleReleased);
     }
 
     bool storageActive() const noexcept
@@ -133,14 +139,12 @@ struct Resource {
         return release && owner == candidate && key.overlaps(candidateKey);
     }
 
-    LeaseResult closeAfterChildLoss(int outcome) noexcept
+    void forgetLostChild() noexcept
     {
-        // Only the parent remains ours. Never invoke a release on an expired ID.
-        if (!parentRelease)
+        if (!parentRelease || !hasIdentifier)
             std::terminate();
-        release = nullptr;
         identifier = 0;
-        return close(outcome);
+        hasIdentifier = false;
     }
 
     LeaseResult close(int outcome = 0) noexcept
@@ -191,7 +195,7 @@ struct Resource {
                 result.cleanupStatus = status.resource.value;
             if (status.storage.reported)
                 result.parentCleanupStatus = status.storage.value;
-        } else if (callback) {
+        } else if (callback && (!parent || hasIdentifier)) {
             const auto status = callback(address, std::exchange(identifier, 0));
             if (status.reported)
                 result.cleanupStatus = status.value;
@@ -327,6 +331,7 @@ class NativeLeaseFrame {
     Resource& resource_;
     bool end_ = false;
     bool childLost_ = false;
+    bool retainParent_ = false;
 
 public:
     // Called by the checked generated entry.
@@ -375,12 +380,35 @@ public:
         return static_cast<Storage*>(storage);
     }
 
-    /// A linked acquisition may only observe a batch already published
-    /// by its dependency. Never allocate or initialize a schema on a read.
+    /// A read-only view can only observe a committed allocation.
     template<class Handle, std::size_t Extent>
     std::variant<const NativeRetainedSlots<Handle, Extent>*, RetainedSlotsError> retainedSlots() const
     {
-        using Storage = NativeRetainedSlots<Handle, Extent>;
+        return publishedStorage<NativeRetainedSlots<Handle, Extent>>();
+    }
+
+    template<class Handle, std::size_t Extent>
+    std::variant<NativeRetainedSlots<Handle, Extent>*, RetainedSlotsError> retainedSlots()
+    {
+        return writableStorage<NativeRetainedSlots<Handle, Extent>>();
+    }
+
+    template<class Handle>
+    std::variant<const NativeStagedSlot<Handle>*, RetainedSlotsError> stagedSlot() const
+    {
+        return publishedStorage<NativeStagedSlot<Handle>>();
+    }
+
+    template<class Handle>
+    std::variant<NativeStagedSlot<Handle>*, RetainedSlotsError> stagedSlot()
+    {
+        return writableStorage<NativeStagedSlot<Handle>>();
+    }
+
+private:
+    template<class Storage>
+    std::variant<const Storage*, RetainedSlotsError> publishedStorage() const
+    {
         if (!resource_.handleActive() || !resource_.retainedSlots)
             return RetainedSlotsError::NotPublished;
         if (resource_.retainedSlots->schema() != &Storage::identity)
@@ -391,10 +419,9 @@ public:
         return slots;
     }
 
-    template<class Handle, std::size_t Extent>
-    std::variant<NativeRetainedSlots<Handle, Extent>*, RetainedSlotsError> retainedSlots()
+    template<class Storage>
+    std::variant<Storage*, RetainedSlotsError> writableStorage()
     {
-        using Storage = NativeRetainedSlots<Handle, Extent>;
         if (!resource_.handleActive())
             return RetainedSlotsError::NotPublished;
         if (!resource_.retainedSlots) {
@@ -407,14 +434,17 @@ public:
             return RetainedSlotsError::WrongSchema;
         return static_cast<Storage*>(resource_.retainedSlots.get());
     }
+
+public:
     bool conflicts(Owner* owner, lease_detail::ResourceKey key) const noexcept
     {
         return resource_.conflicts(owner, key);
     }
     void end() noexcept { end_ = true; }
-    int endAfterChildLoss(int outcome) noexcept
+    int endAfterChildLoss(int outcome, bool retainParent = false) noexcept
     {
         childLost_ = true;
+        retainParent_ = retainParent;
         return outcome;
     }
 };
@@ -479,11 +509,15 @@ public:
         return {context.resource_.close(outcome)};
     }
 
-    template<class Entry, class... Arguments>
+    template<bool AllowParentCleanup = false, class Entry, class... Arguments>
     LeaseResult frame(Token token, Entry entry, Arguments&&... arguments) noexcept
     {
         if (const int status = check(token); status != 0)
             return {status};
+        // A lost identifier cannot be used again, even through a borrowed view.
+        // Only a cleanup frame with no resource access may run on the parent.
+        if (resource_.parentOnly() && !AllowParentCleanup)
+            return {Stale};
 
         Invocation invocation(busy_);
         discardedAllocation_ = false;
@@ -499,8 +533,11 @@ public:
                 context.end_ = true;
             }
         }
-        if (context.childLost_)
-            return resource_.closeAfterChildLoss(outcome);
+        if (context.childLost_) {
+            resource_.forgetLostChild();
+            if (!context.retainParent_)
+                return resource_.close(outcome);
+        }
         if (context.end_ || outcome < 0)
             return resource_.close(outcome);
 

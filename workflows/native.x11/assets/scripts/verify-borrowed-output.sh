@@ -13,20 +13,20 @@ compile_borrowed() {
         --c-interop-cxx "$cxx" --c-interop-include "$assets" --c-interop-include "$sdk/include"
 }
 for profile in debug release; do
-    for entry in Start Frame Stop; do
+    for entry in Start Frame Status Stop; do
         compile_borrowed "$assets/$entry.pipe" "$entry" "$profile" "$work/$entry.o"
     done
     "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread -UNDEBUG \
         -I"$sdk/include" -I"$assets" "$assets/TemporaryBorrowedOutputTest.cpp" \
-        "$work/Start.o" "$work/Frame.o" "$work/Stop.o" -o "$work/test-$profile"
+        "$work/Start.o" "$work/Frame.o" "$work/Status.o" "$work/Stop.o" -o "$work/test-$profile"
     env -i "$work/test-$profile"
     printf 'Borrowed output lifetime, null refusal, rollback and stale parent passed (%s).\n' "$profile"
 done
 reject_borrowed() {
-    local name=$1 expected=$2 mutation=$3
+    local name=$1 expected=$2 mutation=$3 entry=${4:-Frame}
     local stem="$work/refuse-$name"
-    sed "$mutation" "$assets/Frame.pipe" > "$stem.pipe"
-    if compile_borrowed "$stem.pipe" Frame debug "$stem.o" > "$stem.log" 2>&1; then
+    sed "$mutation" "$assets/$entry.pipe" > "$stem.pipe"
+    if compile_borrowed "$stem.pipe" "$entry" debug "$stem.o" > "$stem.log" 2>&1; then
         printf 'Unexpected borrowed output acceptance for %s\n' "$name" >&2
         exit 1
     fi
@@ -54,4 +54,14 @@ reject_borrowed mutable-parent 'invalid or duplicate C parameter parent' \
     's/GetBorrowChild(Ptr<BorrowParent> parent/GetBorrowChild(Ref<BorrowParent> parent/'
 reject_borrowed no-scalar-input 'invalid or duplicate C parameter child' \
     's/cuint family, cuint index/Ptr<BorrowChild> family, cuint index/'
+reject_borrowed missing-count 'count-bound request record' '/request[.]count[.]SetOutputCount(child)/d' Status
+reject_borrowed duplicate-count 'exactly one count binding' \
+    '/request[.]count[.]SetOutputCount(child)/a\        request.count.SetOutputCount(child);' Status
+reject_borrowed wrong-record 'count-bound request record' \
+    '/cint status =/i\        BorrowRequest other = zeroed();
+    s/addressOf(request)/addressOf(other)/' Status
+reject_borrowed ignored-status 'exact local initializer' \
+    's/cint status = RequestBorrowChild/RequestBorrowChild/' Status
+reject_borrowed reused-status 'unused local slot' \
+    '/cint status =/a\        cint repeated = RequestBorrowChild(lease.Owner, addressOf(request), child);' Status
 printf 'Borrowed output admission controls passed.\n'

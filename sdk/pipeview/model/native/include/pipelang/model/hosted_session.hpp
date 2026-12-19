@@ -59,22 +59,50 @@ public:
     HostedValue callWithInput(std::string_view method, const std::string& record,
         std::span<const float> input, model::CancellationToken token)
     {
+        return callWithSpan(method, record, input, token);
+    }
+
+    HostedValue callWithBytes(std::string_view method, const std::string& record,
+        std::span<const std::uint8_t> input, model::CancellationToken token)
+    {
+        return callWithSpan(method, record, input, token);
+    }
+
+    /// Lend input for the synchronous call only. Pass the owned arguments
+    /// between the loan record and the final cancellation token in source order.
+    template<class... Arguments>
+    HostedValue callWithByteArguments(std::string_view method, const std::string& record,
+        std::span<const std::uint8_t> input, model::CancellationToken token, const Arguments&... arguments)
+    {
+        return callWithSpan(method, record, input, token, arguments...);
+    }
+
+private:
+    template<class Element, class... Arguments>
+    HostedValue callWithSpan(std::string_view method, const std::string& record,
+        std::span<const Element> input, model::CancellationToken token, const Arguments&... arguments)
+    {
         scope_.requireOwner();
-        if (suspended_ || input.size() > std::numeric_limits<std::int64_t>::max() / sizeof(float))
+        if (suspended_ || input.size() > std::numeric_limits<std::int64_t>::max() / sizeof(Element))
             throw model::ExecutionFailure("invalid synchronous hosted input");
         const auto* bytes = reinterpret_cast<const std::uint8_t*>(input.data());
-        inputTicket_ = instance_.lendInput({bytes, input.size_bytes()});
-        input_ = input;
+        const auto ticket = instance_.lendInput({bytes, input.size_bytes()});
+        // Only a float loan can be read by the typed float callback.
+        if constexpr (std::is_same_v<Element, float>) {
+            inputTicket_ = ticket;
+            input_ = input;
+        }
         struct Release {
             HostedSession& session;
             ~Release() { session.endInput(); }
         } release{*this};
         return call(method, {HostedValue::fromRecord(record, {
-            {"ticket", HostedValue::fromInteger(inputTicket_)},
+            {"ticket", HostedValue::fromInteger(ticket)},
             {"length", HostedValue::fromInteger(static_cast<std::int64_t>(input.size()))}
-        }), token});
+        }), arguments..., token});
     }
 
+public:
     std::span<const float> input(const HostedValue& value) const
     {
         // Reading the caller's span is part of the current host callback.

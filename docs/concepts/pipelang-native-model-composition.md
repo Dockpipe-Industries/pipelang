@@ -1100,6 +1100,17 @@ values, flat scalar records, optional records and cancellation tokens.
 The descriptor selects methods by name. Their signatures come from
 the compiled class. Up to 63 distinct additional methods are admitted.
 
+List selected secondary methods in `borrowedBytes` to lend a read-only
+`std::span<const std::uint8_t>` for one synchronous invocation. Each method
+takes a record containing `int ticket` and `int length`, in that order,
+as its first argument and a cancellation token as its last. Ordinary
+snapshot input parameters may appear between them. For example,
+`Upload(Loan data, ByteBuffer settings, int slot, CancellationToken token)`
+borrows only `data`. The length is in bytes. Pass the record
+fields to `Native.CallBorrowed` during the invocation. The session retires
+the loan on return or failure. Ordinary ByteBuffer arguments still copy
+and retain their 1 MiB ceiling.
+
 The reader supports int, uint32, bool, float32, float, string, enums,
 acyclic records, lists and optional values. It rejects ambiguous short
 type names and recursive records. The receiver and native operations

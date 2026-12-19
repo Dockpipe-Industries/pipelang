@@ -25,6 +25,14 @@ for source in TemporarySiblingProvider TemporaryReentryProbe; do
 done
 entries=(DeviceStart DeviceStop PoolStart PoolPrepare SemaphoreStart SemaphoreStop FenceStart FenceStop SingleFence ByteFence SampleFence LinkedStart LinkedStop CommandStart CommandStop RelatedStart RelatedStop PeerFrame BytePeerFrame JoinedFrame Stats)
 operations=(siblings_device_start siblings_device_stop siblings_pool_start siblings_pool_prepare siblings_semaphore_start siblings_semaphore_stop siblings_fence_start siblings_fence_stop siblings_single_fence siblings_byte_fence siblings_sample_fence siblings_linked_start siblings_linked_stop siblings_command_start siblings_command_stop siblings_related_start siblings_related_stop siblings_peer siblings_byte_peer siblings_submit_impl siblings_stats)
+entries+=(StageCommand ReadCommand StageStop)
+operations+=(siblings_stage siblings_read_command siblings_stage_stop)
+entries+=(WordStart WordStop)
+operations+=(siblings_word_start siblings_word_stop)
+"$cxx" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
+    "$assets/TemporaryWordCopy.cpp" -o "$work/word-copy"
+env -i "$work/word-copy"
+printf 'Checked unaligned word copy and four MiB limit passed.\n'
 for profile in debug release; do
     objects=("$work/TemporarySiblingProvider.o" "$work/TemporaryReentryProbe.o")
     for index in "${!entries[@]}"; do
@@ -39,11 +47,12 @@ for profile in debug release; do
     /usr/bin/ar rcs "$work/operations.a" "${objects[@]}"
     /usr/bin/jq -n --arg digest "$(checksum "$work/operations.a")" '{
         abi:"pipelang.native-dependency.v1",target:"linux-x64",
-        cleanup_operations:["siblings_device_stop","siblings_pool_prepare","siblings_semaphore_stop","siblings_fence_stop","siblings_linked_stop","siblings_command_stop","siblings_related_stop"],
+        cleanup_operations:["siblings_word_stop","siblings_stage_stop","siblings_device_stop","siblings_pool_prepare","siblings_semaphore_stop","siblings_fence_stop","siblings_linked_stop","siblings_command_stop","siblings_related_stop"],
         archives:[{path:"operations.a",sha256:$digest,operations:[
             "siblings_device_start","siblings_device_stop","siblings_pool_start","siblings_pool_prepare",
             "siblings_semaphore_start","siblings_semaphore_stop","siblings_fence_start","siblings_fence_stop",
-            "siblings_single_fence","siblings_byte_fence","siblings_sample_fence",
+            "siblings_single_fence","siblings_byte_fence","siblings_sample_fence","siblings_word_start","siblings_word_stop",
+            "siblings_stage","siblings_read_command","siblings_stage_stop",
             "siblings_linked_start","siblings_linked_stop","siblings_command_start","siblings_command_stop","siblings_related_start","siblings_related_stop","siblings_peer","siblings_byte_peer","siblings_submit_impl","siblings_submit","siblings_stats"]}]
     }' > "$work/native.json"
     "$sdk/bin/pipelang" build --project-root "$work/app" --source-root src --project-entry Entry.pipe \
@@ -75,6 +84,15 @@ reject_frame() {
     test ! -e "$stem.o"
 }
 
+reject_frame WordStart transient-string 'wordRef cannot share a transient ByteView' \
+    's/WordInput(16, 8)/WordInput(24, 8)/; /ConstRef<cuint> words = 8;/a\        CString label = 16;
+    /WordInput info = zeroed();/a\        info.label.SetString(asCString(payload));'
+reject_frame WordStart external-byte-count "record's byte length field" \
+    's/wordRef(payload, info.bytes)/wordRef(payload, payload.Length)/'
+reject_frame WordStart wrong-word-input 'requires a ByteView' \
+    's/wordRef(payload, info.bytes)/wordRef(info.bytes, info.bytes)/'
+reject_frame WordStart wrong-word-type 'wordRef requires one cuint array' \
+    's/ConstRef<cuint> words/ConstRef<cint> words/'
 reject_frame SingleFence omitted-count 'handleRef requires a live borrowed handle' \
     's/handleRef(fence.Child, count)/handleRef(fence.Child)/'
 reject_frame SingleFence mismatched-count 'direct handleRef requires the matching preceding count' \
@@ -95,6 +113,22 @@ reject_frame JoinedFrame excessive-views 'one through three sibling views' \
     's/LeaseView<CreateFence> fence, cint slot/LeaseView<CreateFence> fence, LeaseView<CreateFence> extra, cint slot/'
 reject_frame JoinedFrame wrong-owner 'joined views require paired siblings with the same owner type' \
     's/LeaseView<CreateFence> fence/LeaseView<OpenDevice> fence/'
+reject_frame SingleFence nonempty-first 'explicit zero count' \
+    's/CheckInputs(fence.Owner, 0, null/CheckInputs(fence.Owner, 1, null/'
+reject_frame SingleFence nonempty-second 'explicit zero count' \
+    's/0, null, toCUInt(0), null/0, null, toCUInt(1), null/'
+reject_frame SingleFence dynamic-second 'explicit zero count' \
+    's/0, null, toCUInt(0), null/0, null, count, null/'
+reject_frame SingleFence middle-record-pointer 'explicit zero count' \
+    's/CheckInputs(fence.Owner, 0, null/CheckInputs(fence.Owner, 0, addressOf(result)/'
+reject_frame SingleFence missing-middle-count 'invalid or duplicate C parameter samples' \
+    's/cint readings, ConstRef<FenceReading>? samples/ConstRef<FenceReading>? samples/'
+reject_frame SingleFence nonempty-null 'explicit zero count' \
+    's/CheckOffsets(fence.Owner, toCUInt(0), null)/CheckOffsets(fence.Owner, toCUInt(1), null)/'
+reject_frame SingleFence variable-null 'explicit zero count' \
+    's/CheckOffsets(fence.Owner, toCUInt(0), null)/CheckOffsets(fence.Owner, count, null)/'
+reject_frame SingleFence unchecked-offsets 'explicit zero count' \
+    's/CheckOffsets(fence.Owner, toCUInt(0), null)/CheckOffsets(fence.Owner, toCUInt(0), addressOf(count))/'
 printf 'Checked sibling and handle reference refusals passed.\n'
 reject_frame ByteFence unsigned-offset 'scalar read requires a cint byte offset' \
     's/input.ReadCUInt(0)/input.ReadCUInt(input.Length)/'
@@ -157,3 +191,10 @@ reject_frame BytePeerFrame missing-word-offset 'scalar read requires a ByteView 
 printf 'Unsigned long input offset refusals passed.\n'
 
 bash "$(dirname "$0")/verify-mapped-bytes.sh" "$sdk" "$cxx" "$work/mapped" "$link_sdk" "$link_digest" "$llc"
+
+reject_frame ReadCommand read-only-discard 'Discard requires a live writable staged slot' \
+    '/stagedSlot(pool);/a\        slot.Discard();'
+reject_frame StageCommand multiple-staged 'stagedSlot requires a checked single-handle frame' \
+    's/Ptr<Command>,1/Ptr<Command>,2/g'
+reject_frame PoolPrepare discard-batch 'Discard requires a live writable staged slot' \
+    '/retainedSlots(pool);/a\        commands.Discard();'

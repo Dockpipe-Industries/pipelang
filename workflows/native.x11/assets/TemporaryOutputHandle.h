@@ -5,6 +5,8 @@ struct Stream;
 struct Allocator;
 enum StreamKind { Binary, Text };
 enum StreamStatus { Ready, Unavailable = -3 };
+enum PeerStatus : unsigned long { PeersReady, PeersFailed = 1UL << 32 };
+extern "C" PeerStatus FailedPeers(Stream*, unsigned*, Stream**);
 struct Version {
     unsigned revision;
     const char* client;

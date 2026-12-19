@@ -27,7 +27,15 @@ extern C {
         cuint signalCount = 40;
         ConstRef<Ptr<Semaphore>> signals = 48;
     }
-    void GetQueue(Ptr<Device> device, cuint family, cuint index, BorrowedOut<Ptr<Queue>> queue);
+    enum QueueStatus;
+    constant QueueStatus QueueReady;
+    layout QueueRequest(24,8) {
+        cuint count = 0;
+        Ptr<Fence> fence = 8;
+        ConstRef<Ptr<Semaphore>> waits = 16;
+    }
+    QueueStatus SelectQueue(Ptr<Device> device, ConstRef<QueueRequest> request,
+        BorrowedOut<Ptr<Queue>> queue);
     cint Submit(Ptr<Queue> queue, cuint count, ConstRef<Submission> submission, Ptr<Fence> fence);
     cint CheckOriginal(ConstRef<Submission> submission);
 }
@@ -48,7 +56,12 @@ public Class JoinedFrame {
             submit.commandCount = toCUInt(2);
         cuint stage = toCUInt(16);
         BorrowedOut<Ptr<Queue>> queue = null;
-        GetQueue(pool.Owner, toCUInt(0), toCUInt(0), queue);
+        QueueRequest request = zeroed();
+        request.count.SetOutputCount(queue);
+        QueueStatus selection = SelectQueue(pool.Owner, addressWithRecord(request,
+            request.fence, fence.Child, request.waits, handleRef(wait.Child, request.count)), queue);
+        if (selection != QueueReady)
+            return toInt(selection);
         cint status = Submit(queue, toCUInt(1),
             addressWithRecord(submit, submit.waits, handleRef(wait.Child, submit.waitCount),
                 submit.stages, stage, submit.commands, handleRef(commands.At(selected), submit.commandCount),

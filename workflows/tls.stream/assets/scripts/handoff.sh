@@ -126,7 +126,11 @@ if [[ "$provider" == openssl ]]; then
             ]
         }' > "$proof/openssl-native.json"
     if [[ "$target" == linux-x64 ]]; then
-        unit stage-transfer /bin/bash "$assets/scripts/stage-transfer.sh"
+        unit stage-transfer /usr/bin/env \
+            PIPELANG_TLS_SDK_PREFIX="$sdk" PIPELANG_TLS_STREAM_PROOF="$proof" \
+            PIPELANG_TLS_OPENSSL_ROOT="$PIPELANG_TLS_OPENSSL_ROOT" \
+            PIPELANG_TLS_OPENSSL_CRYPTO_SHA256="$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" \
+            /bin/bash "$assets/scripts/stage-transfer.sh"
         unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
             "$assets/handoff/ResolveIpv4.cpp" "$proof/provider/libPlatform.a" \
             "$runtime/libpipelang_native_app_runtime.a" -pthread -o "$proof/resolve-ipv4"

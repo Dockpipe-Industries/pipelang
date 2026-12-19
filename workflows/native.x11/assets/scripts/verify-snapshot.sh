@@ -12,6 +12,22 @@ mkdir -p "$work"
 compiler=("$native/pipelang-objectc" --project-root "$project" --project-entry Station.pipe)
 /usr/bin/jq 'del(.publication) | .namespace = "limited" | .evaluationSteps = 32' "$project/Station.json" > "$work/limited.json"
 "${compiler[@]}" --entry Weather.Station --cpp-owner "$work/limited.json" --output "$work/Limited.hpp"
+# Keep all original publication assertions while moving Delta and Connect
+# beyond the flat descriptor limit on a shared stateful receiver.
+mkdir -p "$work/grouped/src"
+cp "$project/src/"*.pipe "$work/grouped/src/"
+sed -i '$d' "$work/grouped/src/Station.pipe"
+additional=()
+for index in {1..58}; do
+    printf '    public Result<int,ReadingError> Channel%s() => Result<int,ReadingError>.Success(%s);\n' \
+        "$index" "$index" >> "$work/grouped/src/Station.pipe"
+    additional+=(--host-method "Channel$index")
+done
+printf '}\n' >> "$work/grouped/src/Station.pipe"
+/usr/bin/jq '.methods = .methods[:5] + [range(1;59) | "Channel" + tostring] |
+    .methodGroups = [["Delta"], ["Connect"]]' "$project/Station.json" > "$work/grouped.json"
+grouped=("$native/pipelang-objectc" --project-root "$work/grouped" --project-entry Station.pipe)
+"${grouped[@]}" --entry Weather.Station --cpp-owner "$work/grouped.json" --output "$work/Grouped.hpp"
 for profile in debug release; do
     flags=(-O0 -g)
     if [[ $profile == release ]]; then
@@ -25,6 +41,17 @@ for profile in debug release; do
         -I"$sdk/include" -I"$work" -I"$project" "$project/TemporarySnapshot.cpp" "$work/receiver-$profile.o" \
         "$native/libpipelang_native_app_runtime.a" -ldl -o "$work/run-$profile"
     env -i /usr/bin/timeout 15 "$work/run-$profile"
+
+    "${grouped[@]}" --entry Weather.Station.Read --host-symbol station --host-method Clear \
+        --host-method Fault --host-method Cancel --host-method Calibrate --host-method IsChannel \
+        "${additional[@]}" --host-method Delta --host-method Connect --target linux-x64 --llc "$llc" \
+        --profile "$profile" --output "$work/grouped-$profile.o"
+    sed 's/"Snapshot.hpp"/"Grouped.hpp"/' "$project/TemporarySnapshot.cpp" > "$work/TemporaryGrouped.cpp"
+    "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -pthread "${flags[@]}" \
+        -I"$sdk/include" -I"$work" -I"$project" "$work/TemporaryGrouped.cpp" "$work/grouped-$profile.o" \
+        "$native/libpipelang_native_app_runtime.a" -ldl -o "$work/grouped-$profile"
+    env -i /usr/bin/timeout 15 "$work/grouped-$profile"
+    printf 'Grouped snapshot publication shared one 66-method receiver (%s).\n' "$profile"
 done
 
 reject() {
@@ -81,3 +108,13 @@ reject '.publication.delivery.Delta.result.type = "bad()"' hpp 'invalid C++ owne
 reject 'del(.publication.collections.Delta)' hpp 'requires a collection for the same method'
 reject 'del(.publication.delivery.Connect)' hpp 'void publication requires a delivery binding'
 reject '.publication.delivery.Connect.publisher = "Connect"' hpp 'delivery publisher must publish a record'
+
+reject '.methods = [range(64) | tostring]' hpp 'invalid snapshot method count'
+reject 'del(.methods) | .methodGroups = [["Clear"]]' hpp 'methodGroups requires a session'
+reject '.methodGroups = []' hpp 'invalid snapshot method groups'
+reject '.methodGroups = [[]]' hpp 'invalid snapshot method group size'
+reject '.methodGroups = [[range(64) | tostring]]' hpp 'invalid snapshot method group size'
+reject '.methodGroups = [range(4) | [range(63) | tostring]]' hpp 'exceeds hosted method limit'
+reject '.methodGroups = [["Clear"]]' hpp 'duplicate snapshot method'
+reject '.methodGroups = [["Read"]]' hpp 'duplicate snapshot method'
+reject '.methodGroups = [["Unknown"]]' hpp 'expected one service operation Unknown'

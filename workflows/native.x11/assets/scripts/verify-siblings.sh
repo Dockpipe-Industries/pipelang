@@ -155,3 +155,5 @@ reject_frame BytePeerFrame unsigned-word-offset 'scalar read requires a cint byt
 reject_frame BytePeerFrame missing-word-offset 'scalar read requires a ByteView and one cint byte offset' \
     's/input.ReadCULong(0)/input.ReadCULong()/'
 printf 'Unsigned long input offset refusals passed.\n'
+
+bash "$(dirname "$0")/verify-mapped-bytes.sh" "$sdk" "$cxx" "$work/mapped" "$link_sdk" "$link_digest" "$llc"

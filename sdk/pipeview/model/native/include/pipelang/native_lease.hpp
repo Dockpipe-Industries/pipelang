@@ -2,6 +2,7 @@
 #pragma once
 
 #include "native_retained_slots.hpp"
+#include "native_mapped_bytes.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -146,9 +147,10 @@ struct Resource {
     {
         enumType = nullptr;
         enumBits = 0;
-        // Addresses remain alive through the complete parent cleanup callback.
-        // The parent alone releases their native objects.
-        const auto slots = std::move(retainedSlots);
+        // Unmap before child release. Retain other addresses through parent cleanup.
+        auto slots = std::move(retainedSlots);
+        if (slots && slots->schema() == &NativeMappedBytesStorage::identity)
+            slots.reset();
         LeaseResult result{outcome};
         const auto callback = std::exchange(release, nullptr);
         const auto parent = std::exchange(parentRelease, nullptr);
@@ -350,6 +352,29 @@ public:
     std::optional<lease_detail::ReleaseStatus> releaseStorage() noexcept { return resource_.releaseStorage(); }
     bool commitStorage() noexcept { return resource_.commitStorage(); }
 
+    /// One mapping belongs to the primary paired child, never to an address
+    /// borrowed from another frame. Its typed cleanup retains both owners.
+    template<class Child, auto Unmap>
+    std::variant<NativeMappedBytes<Owner, Child, Unmap>*, RetainedSlotsError> mappedBytes()
+    {
+        using Storage = NativeMappedBytes<Owner, Child, Unmap>;
+        if (!resource_.handleActive() || !resource_.child || !resource_.childRelease)
+            return RetainedSlotsError::NotPublished;
+        if (!resource_.retainedSlots) {
+            auto storage = std::unique_ptr<Storage>(new (std::nothrow) Storage(
+                resource_.owner, static_cast<Child*>(resource_.child)));
+            if (!storage)
+                return RetainedSlotsError::StorageUnavailable;
+            resource_.retainedSlots = std::move(storage);
+        }
+        if (resource_.retainedSlots->schema() != &NativeMappedBytesStorage::identity)
+            return RetainedSlotsError::WrongSchema;
+        auto* storage = static_cast<NativeMappedBytesStorage*>(resource_.retainedSlots.get());
+        if (storage->bindingSchema() != &Storage::bindingIdentity)
+            return RetainedSlotsError::WrongSchema;
+        return static_cast<Storage*>(storage);
+    }
+
     /// A linked acquisition may only observe a batch already published
     /// by its dependency. Never allocate or initialize a schema on a read.
     template<class Handle, std::size_t Extent>
@@ -447,6 +472,7 @@ public:
         if (outcome == 0 && context.publish_ && context.resource_.release) {
             resource_ = std::exchange(context.resource_, {});
             identity_ = lease_detail::nextIdentity();
+            discardedAllocation_ = false;
             return {{outcome}, Token(identity_)};
         }
 

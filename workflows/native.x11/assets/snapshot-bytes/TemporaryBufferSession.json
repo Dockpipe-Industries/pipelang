@@ -1,0 +1,6 @@
+{
+    "protocol": "pipelang.cpp-snapshot.v1",
+    "namespace": "snapshot_bytes",
+    "method": "Read",
+    "methods": ["Store", "Reject"]
+}

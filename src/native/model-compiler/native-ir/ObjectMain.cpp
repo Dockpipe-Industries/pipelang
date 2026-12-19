@@ -112,7 +112,12 @@ static int runCommand(int argc, char** argv)
         const bool exposeObjectReferences = arguments.flag("--host-object-references");
         const auto hostMethods = arguments.repeated("--host-method");
         const auto units = arguments.repeated("--static-unit");
-        const auto moduleUnit = arguments.optional("--module-unit");
+        const auto boundedUnit = arguments.optional("--bounded-module-unit");
+        const auto part = arguments.repeated("--module-part");
+        tools::require(part.empty() || !boundedUnit.empty(), "--module-part requires --bounded-module-unit");
+        const auto ordinaryUnit = arguments.optional("--module-unit");
+        tools::require(ordinaryUnit.empty() || boundedUnit.empty(), "choose only one module unit");
+        const auto& moduleUnit = boundedUnit.empty() ? ordinaryUnit : boundedUnit;
         tools::require((units.empty() && moduleUnit.empty()) || (units.size() <= 16 && !projectRoot.empty() && !cInterop &&
                        (owner || runtime || !hostSymbol.empty()) && numericSymbols.empty() &&
                        numericEnvironments.empty() && hostComposition.empty()),
@@ -275,7 +280,8 @@ static int runCommand(int argc, char** argv)
             }
             const auto& module = project ? project->entryModule() : standalone.front().name;
             if (!units.empty() || !moduleUnit.empty())
-                return models::native_ir::NativeStaticUnit::project(sources, module, units, entry, moduleUnit);
+                return models::native_ir::NativeStaticUnit::project(sources, module, units, entry, moduleUnit,
+                                                                    !boundedUnit.empty(), part);
             return models::CheckedProgram::project(sources, module, numeric, true);
         }();
         if (owner) {

@@ -29,7 +29,8 @@ class NativeStaticUnit {
 public:
     static CheckedProgram project(const std::vector<ModuleSource>& sources, const std::string& entry,
                                   const std::vector<std::string>& selectors, const std::string& method,
-                                  const std::string& moduleUnit)
+                                  const std::string& moduleUnit, bool bounded,
+                                  const std::vector<std::string>& part)
     {
         NativeStaticUnit index;
         std::set<std::string> requested;
@@ -53,7 +54,7 @@ public:
         tools::require(index.selected_.size() == requested.size(), "static unit requires one reachable source fragment");
         auto program = moduleUnit.empty()
             ? linkModules(index.application_, entry, true, true, true)
-            : NativeModuleUnit::bind(index.application_, entry, moduleUnit);
+            : NativeModuleUnit::bind(index.application_, entry, moduleUnit, bounded, part);
         for (auto& group : groups) {
             for (auto& name : group)
                 name = index.selected_.at(name);

@@ -1753,6 +1753,16 @@ Sets, dictionaries, queues and stacks use the same owned collection operations
 as invocations. Hosted iteration preserves its source snapshot and checked
 optional access reports errors through the source catch.
 
+A native dictionary keeps consecutive insertions in one ordered table.
+Values of up to two native words reside in the entry. Larger values share
+immutable storage across copies. Both representations charge the full
+payload size on insertion. Each version retains its count and ownership cost. A lookup from an older
+snapshot excludes keys inserted later. Replacing or removing a key, or
+writing through an older snapshot, creates a separate table. Restoring a
+construction checkpoint removes later insertions before reusing version
+numbers. The arena still admits at most 32 MiB of version charges and each
+dictionary retains the 4,096-element and 1 MiB ownership limits.
+
 A failed nested construction releases byte buffers, arrays, lists, queues,
 stacks, sets and dictionary versions allocated after its savepoint. Appending
 to a buffer, list, queue or stack backed by a block that predates the

@@ -1,0 +1,82 @@
+{
+    "protocol": "pipelang.cpp-job.v1",
+    "header": "TemporaryQueuedBytes.h",
+    "namespace": "bytequeueproof",
+    "class": "SmallCollector",
+    "method": "submit",
+    "symbol": "bytequeueproof_collector",
+    "interface": "ByteQueueProof.Input",
+    "admit": "Admit",
+    "execute": "Run",
+    "rejected": "Rejected",
+    "executor": "Executor",
+    "result": "Reply",
+    "status": "Status",
+    "arguments": [
+        {
+            "name": "limit",
+            "kind": "unsigned64",
+            "type": "std::size_t"
+        },
+        {
+            "name": "data",
+            "kind": "bytes"
+        }
+    ],
+    "callbacks": [
+        {
+            "source": "Limit",
+            "input": "limit",
+            "kind": "unsignedWords"
+        },
+        {
+            "source": "Size",
+            "input": "data",
+            "kind": "byteLength"
+        },
+        {
+            "source": "Read",
+            "input": "data",
+            "kind": "byteSlice"
+        }
+    ],
+    "error": {
+        "source": "ByteQueueProof.Fault",
+        "type": "Fault",
+        "message": "Message",
+        "fields": [
+            {
+                "source": "Code",
+                "kind": "enum",
+                "type": "FaultCode",
+                "values": {
+                    "Invalid": "Invalid",
+                    "Scheduler": "Scheduler",
+                    "Cancelled": "Cancelled"
+                }
+            },
+            {
+                "source": "High",
+                "kind": "int",
+                "type": "std::uint32_t"
+            },
+            {
+                "source": "Low",
+                "kind": "int",
+                "type": "std::uint32_t"
+            },
+            {
+                "source": "QueueCode",
+                "kind": "int",
+                "type": "int"
+            }
+        ]
+    },
+    "maximumResultBytes": 65536,
+    "byteResult": {
+        "count": "ChunkCount",
+        "read": "Chunk",
+        "maximumChunks": 256
+    },
+    "evaluationSteps": 4194304
+}

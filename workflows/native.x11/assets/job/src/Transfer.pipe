@@ -1,0 +1,90 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module QueueProof;
+
+public Class Transfer {
+    private JobInput input;
+
+    public Transfer(JobInput input) {
+        this.input = input;
+    }
+
+    private int Size() {
+        var length = input.Size();
+        if (!length.IsSuccess)
+            throw Error("size callback failed");
+        return length.Value;
+    }
+
+    private int LabelByte(int offset) {
+        var value = input.LabelByte(offset);
+        if (!value.IsSuccess)
+            throw Error("label callback failed");
+        return value.Value;
+    }
+
+    public Result<void,Fault> Admit(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, null, true, "before queue"));
+        var zero = input.FindLabelByte(0);
+        if (!zero.IsSuccess)
+            throw Error("label search callback failed");
+        if (zero.Value != -1)
+            return Result<void,Fault>.Failure(Fault(FaultCode.Invalid, 7, 11, false, "embedded zero"));
+        if (Size() > 3145728)
+            return Result<void,Fault>.Failure(Fault(FaultCode.Invalid, 8, null, false, "request too large"));
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<void,Fault> Rejected(int code, string message) {
+        return Result<void,Fault>.Failure(Fault(FaultCode.Scheduler, code, 19, false, message));
+    }
+
+    public Result<int,Fault> Run(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, null, true, "before work"));
+        if (LabelByte(0) == 33) {
+            try {
+                throw Error("original transfer fault");
+            } catch (Error primary) {
+                throw TransferFault(primary, -7, 13);
+            }
+        }
+        if (LabelByte(0) == 35 || LabelByte(0) == 36) {
+            int first = -1;
+            int count = 1;
+            if (LabelByte(0) == 36) {
+                first = 0;
+                count = 1048577;
+            }
+            var invalid = input.Read(first, count);
+            if (invalid.IsSuccess)
+                throw Error("invalid source slice was accepted");
+            throw Error(invalid.Error);
+        }
+        if (LabelByte(0) == 37) {
+            var invalid = input.FindLabelByte(-1);
+            if (invalid.IsSuccess)
+                throw Error("invalid byte search was accepted");
+            throw Error(invalid.Error);
+        }
+        int length = Size();
+        int offset = 0;
+        int total = 0;
+        while (offset < length) {
+            if (token.IsCancellationRequested)
+                return Result<int,Fault>.Cancelled(Fault(FaultCode.Cancelled, 0, null, true, "during work"));
+            int count = length - offset;
+            if (count > 65536)
+                count = 65536;
+            var read = input.Read(offset, count);
+            if (!read.IsSuccess || read.Value.Length != count)
+                throw Error("input slice callback failed");
+            var bytes = read.Value;
+            if (bytes.At(0) != 1u || bytes.At(bytes.Length - 1) != 1u)
+                throw Error("owned input changed while queued");
+            total = total + bytes.Length;
+            offset = offset + count;
+        }
+        return Result<int,Fault>.Success(total);
+    }
+}

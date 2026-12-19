@@ -1,0 +1,133 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module JsonOwnerProof;
+import PipeLang.Json;
+
+public Class ReaderOwner {
+    private int unrelated;
+    private ReaderState? current;
+    private ReaderState? retired;
+    private WriterState? orphan;
+    private List<ReaderState> kept = List<ReaderState>.Empty();
+
+    public ReaderOwner() {}
+
+    public int StoreInteger(int value) {
+        unrelated = value;
+        return unrelated;
+    }
+
+    public Result<int,string> Begin() {
+        if (current.HasValue)
+            return Result<int,string>.Failure("busy");
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        try reader.AppendDocument(document, ByteBuffer.FromUtf8("{\"value\":"));
+        current = new ReaderState(reader, document);
+        return Result<int,string>.Success(document);
+    }
+
+    public Result<int,string> Finish(CancellationToken token) {
+        if (!current.HasValue)
+            return Result<int,string>.Failure("not started");
+        int value = try current.Value.Finish(token);
+        current = null;
+        return Result<int,string>.Success(value);
+    }
+    public int Forget() {
+        current = null;
+        return 0;
+    }
+
+    public Result<int,string> LeakFailure() {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        return Result<int,string>.Failure("candidate refused");
+    }
+
+    public Result<int,string> LeakFault(int divisor) {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        return Result<int,string>.Success(1 / divisor);
+    }
+
+    public Result<int,string> LeakCancelled(CancellationToken token) {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        if (token.IsCancellationRequested)
+            return Result<int,string>.Cancelled("candidate cancelled");
+        return Result<int,string>.Success(document);
+    }
+
+    public Result<int,string> OpenWriter(CancellationToken token) {
+        if (!current.HasValue)
+            return Result<int,string>.Failure("not started");
+        return current.Value.OpenWriter(token);
+    }
+
+    public Result<int,string> FinishWriter(CancellationToken token) {
+        if (!current.HasValue)
+            return Result<int,string>.Failure("not started");
+        int length = try current.Value.FinishWriter(token);
+        current = null;
+        return Result<int,string>.Success(length);
+    }
+
+    public Result<int,string> Retire() {
+        if (!current.HasValue)
+            return Result<int,string>.Failure("not started");
+        int closed = try current.Value.Release();
+        retired = current;
+        current = null;
+        return Result<int,string>.Success(closed);
+    }
+
+    public Result<int,string> Stale(CancellationToken token) {
+        if (!retired.HasValue)
+            return Result<int,string>.Failure("not retired");
+        return retired.Value.Finish(token);
+    }
+
+    public Result<int,string> OrphanWriter(CancellationToken token) {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        try reader.AppendDocument(document, ByteBuffer.FromUtf8("{\"value\":7}"));
+        var root = try reader.CompleteDocument(document, token);
+        var output = Json.CreateValueOutput(reader, 65536);
+        try output.WriteValue(root, token);
+        orphan = new WriterState(output);
+        return Result<int,string>.Success(1);
+    }
+
+    public Result<int,string> FinishOrphan(CancellationToken token) {
+        if (!orphan.HasValue)
+            return Result<int,string>.Failure("writer not started");
+        int length = try orphan.Value.Finish(token);
+        orphan = null;
+        return Result<int,string>.Success(length);
+    }
+
+    public Result<int,string> Hold(int count) {
+        var candidate = List<ReaderState>.Empty();
+        for (int index = 0; index < count; index = index + 1) {
+            var reader = Json.CreateReader();
+            candidate.Add(new ReaderState(reader, -1));
+        }
+        kept = candidate;
+        return Result<int,string>.Success(kept.Count);
+    }
+
+    public int Drop() {
+        kept = List<ReaderState>.Empty();
+        return kept.Count;
+    }
+
+
+
+    public Result<int,string> ConstructorFault(int divisor) {
+        var reader = Json.CreateReader();
+        int document = try reader.BeginDocument(new JsonReadLimits {});
+        var abandoned = new FailingReaderState(reader, divisor);
+        return Result<int,string>.Success(document);
+    }
+
+}

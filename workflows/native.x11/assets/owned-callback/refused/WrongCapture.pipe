@@ -1,0 +1,16 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module OwnedWorkProof;
+
+public Class WrongCapture {
+    public WrongCapture() {}
+
+    public Result<int,string> Run() {
+        try {
+            throw Error("primary");
+        } catch (Error primary) {
+            var other = Error("replacement");
+            var captured = CapturedException.Capture(other);
+            return Result<int,string>.Success(captured.Message.Length);
+        }
+    }
+}

@@ -1,0 +1,34 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.DependentOutput;
+
+extern C {
+    include "TemporaryDependentOutput.h";
+    opaque Parent;
+    opaque Child;
+    opaque Allocator;
+    layout Request(16, 8) {
+        Ptr<Parent> source = 0;
+        cint mode = 8;
+    }
+    acquire CloseParent cint OpenParent(cint mode, OwnedOut<Ptr<Parent>> parent) succeeds == 0;
+    release cint CloseParent(Ptr<Parent> parent);
+    acquire Destroy cint Create(Ptr<Parent> parent, ConstRef<Request> request,
+        ConstRef<Allocator>? allocator, OwnedOut<Ptr<Child>> child) succeeds == 0;
+    release void Destroy(Ptr<Parent> parent, Ptr<Child> child, ConstRef<Allocator>? allocator);
+}
+
+public Class DependentStart {
+    public static cint Run(LeaseStart<Create> lease, LeaseView<OpenParent> source, cint mode) {
+        Request request = zeroed();
+        request.mode = mode;
+        OwnedOut<Ptr<Child>> child = null;
+        cint status = 0;
+        using lease (lease, status = Create(source.Owner, addressOf(request), null, child)) {
+            if (mode == 2)
+                return 17;
+        } finally {
+            Destroy(source.Owner, child, null);
+        }
+        return status;
+    }
+}

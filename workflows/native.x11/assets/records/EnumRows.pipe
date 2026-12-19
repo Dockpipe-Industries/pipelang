@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+extern C {
+    include "Records.h";
+    enum RowKind;
+    layout EnumRow(4, 4) {
+        RowKind kind = 0;
+    }
+    cint fetchKinds(Ref<cuint> count, Ptr<EnumRow>? rows);
+}
+
+public Class EnumRows {
+    public static cint Run(cint index, Out<cint> kind) {
+        FixedArray<EnumRow, 2> rows = zeroed();
+        cuint count = toCUInt(rows.Length);
+        cint status = fetchKinds(addressOf(count), rows);
+        if (status != 0)
+            return status;
+        kind = toInt(rows.At(index).kind);
+        return 0;
+    }
+}

@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.BorrowedOutput;
+extern C {
+    include "TemporaryBorrowedOutput.h";
+    opaque BorrowParent;
+    acquire CloseBorrowParent Ptr<BorrowParent> OpenBorrowParent(cint mode) succeeds != null;
+    release void CloseBorrowParent(Ptr<BorrowParent> parent);
+}
+public Class Stop {
+    public static cint Run(Lease<OpenBorrowParent> lease) {
+        endLease(lease);
+        return 0;
+    }
+}

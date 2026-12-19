@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CheckedFunctionProof;
+
+public model Class Measurement {
+    public pure Result<Receipt,Fault> Evaluate(Input input, float seconds) {
+        if (seconds < 0.0)
+            return Result<Receipt,Fault>.Cancelled(Fault.Cancelled);
+        if (!float.IsFinite(input.values.x) || !float.IsFinite(input.values.y)
+            || !float.IsFinite(input.exponent) || !float.IsFinite(seconds))
+            return Result<Receipt,Fault>.Failure(Fault.Invalid);
+        float length = float.Hypot(input.values.x, input.values.y);
+        float scale = float.Exp(input.exponent);
+        float wrapped = float.Remainder(seconds, 2.0);
+        float power = float.Pow(2.0, 3.0) + float.Sin(input.exponent)
+            + float.Cos(input.exponent) + float.Sqrt(4.0) + float.Log10(10.0);
+        return Result<Receipt,Fault>.Success(Receipt(Pair(length * scale, wrapped + power), true));
+    }
+
+    public Result<Receipt,Fault> Impure(Input input, float seconds) {
+        return Evaluate(input, seconds);
+    }
+}

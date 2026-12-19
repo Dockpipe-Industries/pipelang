@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Record LockedSource {
+    public string Path;
+    public int Bytes;
+    public string Sha256;
+}

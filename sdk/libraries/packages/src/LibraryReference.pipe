@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Record LibraryReference {
+    public string? Root;
+    public string? Descriptor;
+    public string? Sha256;
+    public string? SdkLibrary;
+    public string? SdkManifestSha256;
+}

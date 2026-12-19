@@ -1,0 +1,133 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageWorkflow;
+import PipeLang.Packages;
+
+/// <summary>The operator under test links FixtureTransport. All objects stay under the rehearsal root.</summary>
+public Class Upload {
+    private static Result<void,string> Copy(string source, string destination, CancellationToken token) {
+        string copied = try Host.Execute("cp", [source, destination], token);
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Equal(string left, string right, CancellationToken token) {
+        string match = try Host.Execute("cmp", [left, right], token);
+        return Result<void,string>.Success();
+    }
+
+    private static Array<string> Transfer(string source, string manifest, string admin, string registry, string origin, string previous) {
+        return ["operator", "upload", source, manifest, admin, registry, "--origin", origin, "--account",
+            "00000000000000000000000000000000", "--profile", admin + "/profile", "--previous", previous];
+    }
+
+    private static Result<void,string> Prepare(string root, string admin, string registry, string channel, CancellationToken token) {
+        string keys = root + "/fixture";
+        string source = admin + "/source";
+        string created = try Host.Execute("mkdir", ["-p", admin + "/profile.objects", source + "/src"], token);
+        string isolated = try Host.Execute("mkdir", [source + "/.pipelang"], token);
+        try Host.Write(admin + "/profile", "pipelang-packages-" + channel, token);
+        try Copy(keys + "/pipelang.pem", admin, token);
+        try Copy(keys + "/" + registry + ".pem", admin, token);
+        try Copy(keys + "/" + registry + ".key", admin + "/signing.key", token);
+        try Host.Write(admin + "/Example.owner", "pipelang", token);
+        try Host.Write(admin + "/head", "-", token);
+        try Copy(root + "/source/src/Api.pipe", source + "/src", token);
+        try Host.Write(source + "/README.md", "A sample readme.\n", token);
+        string project = try Host.Execute("jq", ["-e", "--arg", "registry", registry,
+            "{protocol:\"pipelang.packages.v1\",registry:$registry,sdk_sha256:.sdk_sha256,dependencies:[],publishers:[]," +
+            "package:{name:\"Example\",version:\"1.0.0\",description:\"A signed example.\",authors:[\"Someone other than the publisher\"]," +
+            "license:\"Apache-2.0\",repository:\"https://example.org/repo\",homepage:\"https://example.org\",keywords:[\"example\"],readme:\"README.md\"}}",
+            root + "/project/pipelang.json"], token);
+        return Host.Write(source + "/pipelang.json", project, token);
+    }
+
+    private static Result<void,string> Verify(string admin, string keys, string registry, string manifest,
+        string origin, string metadata, string first, CancellationToken token) {
+        string source = admin + "/source";
+        string bucket = admin + "/profile.objects";
+        string release = bucket + "/manifests/Example@1.0.0";
+        try Equal(bucket + "/current", origin + "/current", token);
+        try Equal(bucket + "/indexes/" + first + ".sig", origin + "/indexes/" + first + ".sig", token);
+        try Equal(release, source + "/release", token);
+        string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", keys + "/pipelang.pem",
+            "-signature", release + ".sig", release], token);
+        if (string.Utf8IndexOf(try Host.Read(release, token), " " + metadata, 0) < 0)
+            return Result<void,string>.Failure("upload.missing_metadata");
+        try Equal(bucket + "/blobs/" + metadata, source + "/release.json", token);
+        string checked = try Host.Execute("jq", ["-e", "--slurpfile", "input", source + "/pipelang.json", "--rawfile",
+            "readme", source + "/README.md", ".package == $input[0].package and .readme_text == $readme", bucket + "/blobs/" + metadata], token);
+        try Host.Write(admin + "/" + registry + ".floor", "0", token);
+        string user = try Host.Execute("jq", [".dependencies = [\"Example@1.0.0\"] | .publishers = [{name:\"Example\",publisher:\"pipelang\"}] | del(.package)",
+            source + "/pipelang.json"], token);
+        try Host.Write(admin + "/pipelang.json", user, token);
+        try Workflow.Check(keys + "/operator", ["update", admin, registry, manifest, bucket], "", token);
+        string locked = try Host.Execute("jq", ["-e", "--arg", "digest", metadata,
+            ".packages[0].metadata_sha256 == $digest", admin + "/pipelang.lock.json"], token);
+        return Result<void,string>.Success();
+    }
+
+    public static Result<void,string> Run(string root, string channel, string official, string manifest, CancellationToken token) {
+        string keys = root + "/fixture";
+        string tool = keys + "/operator";
+        string admin = root + "/upload/" + channel;
+        string source = admin + "/source";
+        string origin = root + "/" + channel;
+        string registry = "pipelang-" + channel;
+        string bucket = admin + "/profile.objects";
+        try Prepare(root, admin, registry, channel, token);
+        Array<string> promote = ["operator", "publish", source, manifest, admin, registry, "--primary", origin,
+            "--mirror", admin + "/backup", "--identity", "Example@1.0.0"];
+        var upload = Transfer(source, manifest, admin, registry, origin, "-");
+        try Workflow.Check(tool, ["operator", "sign", source, manifest, "-", "-", "--publisher", "pipelang", "--key", keys + "/pipelang.key"], "", token);
+        try Workflow.Check(official, promote, "registry.untrusted_channel", token);
+        try Host.Write(admin + "/Example.owner", "guest", token);
+        try Workflow.Check(tool, promote, "registry.untrusted_publisher", token);
+        try Host.Write(admin + "/Example.owner", "pipelang", token);
+        try Copy(root + "/admin/team.pem", admin + "/pipelang.pem", token);
+        try Workflow.Check(tool, promote, "registry.untrusted_publisher", token);
+        try Copy(keys + "/pipelang.pem", admin, token);
+        string original = try Host.Read(source + "/release.json", token);
+        try Host.Write(source + "/release.json", original + "tampered", token);
+        try Workflow.Check(tool, promote, "registry.metadata_digest", token);
+        try Host.Write(source + "/release.json", original, token);
+        try Copy(source + "/release.sig", admin + "/approved.sig", token);
+        string replaced = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", root + "/admin/publisher.key",
+            "-out", source + "/release.sig", source + "/release"], token);
+        try Workflow.Check(tool, promote, "package.tool_failed", token);
+        try Copy(admin + "/approved.sig", source + "/release.sig", token);
+        if (try Host.Read(admin + "/head", token) != "-")
+            return Result<void,string>.Failure("upload.head_changed");
+        try Workflow.Check(tool, promote, "", token);
+        try Workflow.Check(official, upload, "registry.untrusted_channel", token);
+        try Copy(root + "/admin/signing.key", admin + "/signing.key", token);
+        try Workflow.Check(tool, upload, "registry.untrusted_operator", token);
+        try Copy(keys + "/" + registry + ".key", admin + "/signing.key", token);
+        string metadata = try Host.Digest(source + "/release.json", token);
+        try Host.Write(origin + "/blobs/" + metadata, "changed", token);
+        try Workflow.Check(tool, upload, "registry.metadata_digest", token);
+        try Host.Write(origin + "/blobs/" + metadata, original, token);
+        if (try Host.Execute("find", [bucket, "-mindepth", "1", "-print", "-quit"], token) != "")
+            return Result<void,string>.Failure("upload.early_write");
+        try Workflow.Check(tool, upload, "", token);
+        string first = try Host.Read(bucket + "/current", token);
+        try Verify(admin, keys, registry, manifest, origin, metadata, first, token);
+
+        try Workflow.Check(tool, promote, "", token);
+        var retry = Transfer(source, manifest, admin, registry, origin, first);
+        string blob = "/blobs/" + try Host.Digest(root + "/source/src/Api.pipe", token);
+        try Host.Write(bucket + blob, "corrupt", token);
+        try Workflow.Check(tool, retry, "registry.r2_mismatch" + " " + string.Utf8Slice(blob, 1, string.Utf8Length(blob) - 1), token);
+        if (try Host.Read(bucket + "/current", token) != first || try Host.Read(bucket + blob, token) != "corrupt")
+            return Result<void,string>.Failure("upload.overwrite");
+        try Copy(origin + blob, bucket + blob, token);
+        try Host.Write(bucket + "/competing-writer", "", token);
+        try Workflow.Check(tool, retry, "registry.r2_request_failed", token);
+        if (try Host.Read(bucket + "/current", token) != first)
+            return Result<void,string>.Failure("upload.concurrent_write");
+        string finished = try Host.Execute("mv", [bucket + "/competing-writer", admin + "/finished"], token);
+        try Workflow.Check(tool, retry, "", token);
+        try Equal(bucket + "/current", origin + "/current", token);
+        if (try Host.Read(bucket + "/current", token) == first)
+            return Result<void,string>.Failure("upload.stale");
+        return Result<void,string>.Success();
+    }
+}

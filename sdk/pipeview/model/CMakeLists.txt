@@ -79,6 +79,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         target_compile_options(pipelang_native_app_runtime PRIVATE -ffunction-sections -fdata-sections)
     elseif(APPLE)
         target_compile_options(pipelang_native_app_runtime PRIVATE -mmacosx-version-min=11.0)
+        target_compile_options(pipelang_json_objects PRIVATE -mmacosx-version-min=11.0)
     endif()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-app-runtime-compiler"
         CONTENT "${CMAKE_CXX_COMPILER}\n")
@@ -116,6 +117,7 @@ install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native/byte-streams")
 
 install(TARGETS pipelang_model_runtime EXPORT PipeLangModelTargets)
+install(TARGETS pipelang-data RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-application")
 install(TARGETS pipelang-modelc pipelang-model-viewc pipelang-sdk-tool pipelang-contained pipelang-native pipelang
     pipelang-cpp-lexer pipelang-cpp-view-parser pipelang-cpp-emitter
     pipelang-native-cpp
@@ -213,5 +215,15 @@ add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/sdk/native-dependencies"
 configure_file(cmake/InstallModelManifest.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake" @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
+
+# Bootstrap the self-hosted client against the installed SDK, then seal the
+# inventory again so consumers verify the actual packaged binary as well.
+if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND
+    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    configure_file(cmake/InstallPackageClient.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
+endif()
 
 pipelang_native_finalize("${CMAKE_CURRENT_SOURCE_DIR}")

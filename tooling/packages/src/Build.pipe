@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+import PipeLang.Packages;
 
 import PipeLang.Processes;
 
@@ -19,7 +20,7 @@ public Class Build {
         string manifest = sdk + "/share/pipelang-model/sdk-manifest.json";
         string sdkPin = try Host.Digest(manifest, token);
         string linkPin = try Host.Digest(link + "/link-sdk.json", token);
-        string graph = try Host.Digest(project + "/packages.lock", token);
+        string graph = try Host.Digest(project + "/pipelang.lock.json", token);
         string inventory = try Inventory.Scan(project + "/src", token);
         string compilerPin = try Host.Digest(compiler, token);
         string llvmPin = try Host.Digest(llc, token);
@@ -47,6 +48,16 @@ public Class Build {
             "--profile", profile, "--llc", llc, "--linker", "/usr/bin/ld",
             "--link-sdk", link, "--link-sdk-sha256", linkPin, "--output", staging
         ];
+        // An installed package-aware CLI restores from the same verified cache.
+        // The pinned bootstrap compiler only accepts explicit source references.
+        if (try Storage.Exists(sdk + "/share/pipelang-model/native-application", "pipelang-packages", token)) {
+            arguments = [
+                "build", "--project-root", project, "--project-entry", entry, "--entry", method,
+                "--offline", "--cache", args.At(4), "--target", target, "--profile", profile,
+                "--llc", llc, "--linker", "/usr/bin/ld", "--link-sdk", link,
+                "--link-sdk-sha256", linkPin, "--output", staging
+            ];
+        }
         var result = Process.Run(compiler, arguments, project, 60000, 4096, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("package.cancelled");

@@ -1,0 +1,48 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+import PipeLang.Packages;
+
+public Class OfflineConsumerTests {
+    /// Build from relocated blobs without an origin and run both the fresh and reused binary.
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string tool = args.At(1);
+        string root = args.At(2);
+        string project = root + "/second";
+        string cache = RelocationTests.CacheRoot(root);
+        string directory = try Host.Execute("mkdir", [project + "/src"], token);
+        string source = try Host.Read(args.At(6), token);
+        try Host.Write(project + "/src/Consumer.pipe", source, token);
+
+        Array<string> build = [
+            "build", project, "local", args.At(3), cache, "-", args.At(4), args.At(5),
+            "linux-x64", "Consumer.pipe", "Consumer.Program.Run", "release"
+        ];
+        try RegistryTests.Expect(tool, build, root, "", token);
+        string executable = try CheckBuild(project, cache, "built", token);
+
+        try RegistryTests.Expect(tool, build, root, "", token);
+        string reused = try CheckBuild(project, cache, "hit", token);
+        if (reused != executable)
+            return Result<void,string>.Failure("warm restore selected a different artifact");
+
+        return Result<void,string>.Success();
+    }
+
+    private static Result<string,string> CheckBuild(string project,
+        string cache,
+        string expected,
+        CancellationToken token) {
+        if (try Host.Read(project + "/install.receipt", token) != "downloads=0\nbytes=0\n")
+            return Result<string,string>.Failure("offline build fetched sources");
+
+        string key = try Host.Digest(project + "/build.inputs", token);
+        string executable = cache + "/local/compiled/" + key;
+        string receipt = try Host.Read(project + "/build.receipt", token);
+        if (receipt != expected + " " + executable + "\n")
+            return Result<string,string>.Failure("unexpected build receipt " + receipt);
+
+        Array<string> arguments = [];
+        try RegistryTests.Expect(executable, arguments, project, "", token);
+        return Result<string,string>.Success(executable);
+    }
+}

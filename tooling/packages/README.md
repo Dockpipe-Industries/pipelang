@@ -1,14 +1,135 @@
-# Standalone source packages (experimental)
+# PipeLang source packages
 
-This standalone application is authored in PipeLang per #219. It consumes the
-installed SDK and leaves the native compiler, CLI and SDK contracts unchanged.
+The Linux x64 native SDK ships [PipeLang.Packages](../../sdk/libraries/packages/src)
+and the `pipelang package` commands built from it. To use the library directly,
+reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the
+same installed SDK manifest digest. Import `PipeLang.Packages` in your source. The installed CLI resolves its engine relative to the executable.
+There is no DockPipe runtime, project configuration or server dependency.
+The client uses GNU core utilities and findutils, OpenSSL for index verification
+and the linked PipeServe client for HTTPS. The native compiler still needs its
+[normal LLVM and link inputs](../../examples/native/README.md).
 
-Jamie reviewed the #219–222 contract and evidence plan in chat on 2026-12-12.
-This Linux x64 experiment uses the published PipeLang.Processes library (unsupported
-on ARM64) and trusted GNU tools and OpenSSL under /usr/bin. Use a private workspace
-with absolute normalized ASCII paths, no symlinks, and a single writer per project.
-Keep the trusted project configuration, public key and reviewed lock under version
-control. The lock is an authority on subsequent installs. Review its diff like code.
+## Using the installed CLI
+
+Use a private project with a `src` directory. Obtain the registry verification key
+and initial rollback floor from the trusted registry operator. For a mounted
+registry named `local`, place these files in the project as `local.pem` and
+`local.floor`. The following example assumes that the operator has published
+`Example@1.0.0` for your SDK and approved the publisher `team`.
+
+```sh
+pipelang package add Example@1.0.0 --publisher team --registry local --origin /srv/registry
+pipelang package install --origin /srv/registry
+pipelang package install --offline
+```
+
+Use `--project-root DIR` to work outside the current directory. Omit `--origin`
+for HTTPS and configure the registry's CA bundle. On first add, omitting
+`--registry` selects `pipelang-production`. See [public registries](#public-registries).
+A registry must have an active signed index. No signing key is trusted implicitly.
+
+* `add` selects an exact version and resolves it against the signed index.
+  Run it again with a different version to upgrade a direct dependency.
+  When introducing a dependency with new transitive publishers, review and
+  declare those bindings in the manifest before resolving.
+* `pipelang.json` contains the protocol, registry, SDK manifest SHA-256,
+  exact dependency identities and publisher bindings. The CLI fills in the
+  SDK digest. Commit this file with `pipelang.lock.json`, which also records
+  the resolved versions, graph edges, descriptor digests, source paths,
+  byte counts and SHA-256 checksums. Review both changes as source code.
+* `pipelang package update` re-resolves the declared versions after edits.
+  Pass `--origin /srv/registry` for the mounted example. Changing an existing
+  release in place fails. The manifest and lock are each replaced atomically.
+  If interrupted between writes, review the manifest and rerun update.
+* `pipelang package install` and `pipelang build --project-root DIR …` restore
+  from the lock without resolving newer versions. A missing or inconsistent
+  lock fails the build. Both accept `--offline`, `--cache DIR` and `--origin DIR`.
+  Use the usual native build flags and omit `--source-libraries` on managed
+  projects. Unmanaged projects retain explicit source-library selection.
+* Sources are verified on every restore. The cache defaults to
+  `$XDG_CACHE_HOME/pipelang/packages` or `$HOME/.cache/pipelang/packages`,
+  scoped by registry. Keep it private. The CLI holds exclusive directory
+  locks during restore and compilation. Ignore `.pipelang/` in version control.
+  This directory contains disposable compiler references and receipts.
+  Keep the registry's rollback floor protected across builds.
+
+## Package metadata and signing
+
+A consumer can omit the `package` member of `pipelang.json`. A publisher
+includes it alongside the existing registry, SDK pin, dependencies and publisher
+bindings. The value of `package` has this shape.
+
+```json
+{
+  "name": "Example",
+  "version": "1.0.0",
+  "description": "Source library for the example client.",
+  "authors": ["Example contributors"],
+  "license": "Apache-2.0",
+  "repository": "https://example.org/source",
+  "homepage": "https://example.org",
+  "keywords": ["client"],
+  "readme": "README.md"
+}
+```
+
+Use a regular UTF-8 file named README, README.md or README.txt at the project
+root. The canonical metadata document including README text must fit in 64 KiB.
+Use empty arrays for dependencies and publishers if the package has none.
+The authors list is descriptive. It never grants publication rights.
+
+```sh
+pipelang package pack --publisher pipelang
+```
+
+Packing requires no key. It writes `library.json`, `release.json` and `release`.
+Review all three files before signing. If the source inputs changed after
+packing, signing stops for review of the regenerated release. The signed release row includes the
+SHA-256 of the entire `release.json` document, including the README text.
+The registry serves it as `blobs/<metadata_sha256>` and publishes the signed
+row at `manifests/NAME@VERSION` with its adjacent `.sig`. The signed catalog
+and the consumer lock retain that same digest. Never reuse a release version
+after changing its metadata.
+
+## Official publishing authority
+
+Both official channels require the publisher ID `pipelang` and a release signature
+matching [the pinned publisher key](trust/pipelang.pem). The installed client
+and operator each pin distinct channel public keys for staging and production.
+Changing a project PEM, owner file or package author cannot replace these pins.
+Custom registries retain their independent ownership policy.
+
+Keep the three private keys outside checkouts and SDKs. Only the publisher
+needs the release key. Sign a reviewed release in the project directory with
+the dedicated publisher key, then transfer the signed files to the operator.
+
+```sh
+pipelang package sign --publisher pipelang --key "$PUBLISHER_KEY"
+```
+
+For each official admin directory, set `NAME.owner` to `pipelang` without a
+newline, supply `pipelang.pem` and the matching `REGISTRY.pem` from `trust/`,
+and point `signing.key` at the private key for that registry. Protect the
+directory and private files with modes 0700 and 0600 respectively. Both
+promotion and upload require the corresponding channel private key. The uploader
+rechecks every release signature and metadata digest before contacting R2.
+Rotation requires reviewing the new public PEMs, regenerating `OfficialKeys.pipe`
+with the [package workflow operator](../../workflows/packages/README.md) in `pins` mode
+and distributing rebuilt clients and operators. Never use fixture keys.
+
+Registry signatures protect accepted releases. Cloudflare controls direct
+bucket writes independently. Before deployment audit existing account access
+and grant separate bucket-scoped write credentials only to the owner.
+The local package workflow exercises both channel policies with a disposable
+operator build and verifies the actual operator rejects those test keys.
+
+## Development and registry operator tools
+
+The operator and rehearsal commands below are separate from the installed
+client. SDK installation compiles the client against the just-built SDK,
+then records the final executable in the SDK manifest. Release validation
+extracts that archive and tests a signed registry, an explicit upgrade,
+cold and offline builds, rejected input and cache corruption.
 
 ## Baseline before extension
 
@@ -36,14 +157,28 @@ and LLVM 22.1.2. No stable release was available.
   The baseline did not demonstrate descriptor generation, registry resolution,
   transitive updates or shared cache reuse. No DockPipe store is required.
 
-## Running the experiment
+## Maintaining the SDK library
+
+After editing the library, use the pinned build inputs below and run
+`"$PACKAGE_WORKFLOW_BIN" write` with `DOCKPIPE_STEP_CWD` set to the
+repository root. The package workflow regenerates the inventory with the
+compiled library and checks it byte for byte. Keep signing keys out of the build.
+
+## Running the operator workflow
+
+The workflow pins the Linux x64 SDK from 83c9c3368236cab294a837b439486f6770913646.
+Its manifest digest must match the build input and both installed SDK libraries
+in `libraries.json`. PipeLang.Json generates the descriptor and reference codecs.
+The package tool computes each source digest from the bytes it packs.
 
 Set PACKAGE_REHEARSAL to a fresh absolute directory outside the checkout for
 the disposable registry test (the workflow creates it). Set PACKAGE_SDK to that installed prefix, PACKAGE_LINK_SDK and PACKAGE_LINK_SHA256
 to the target link SDK and reviewed manifest digest, PACKAGE_LLC to LLVM llc
-and PACKAGE_OUTPUT to an absolute executable destination. Run the pinned DockPipe
-0.6.33 with DOCKPIPE_BIN absolute and --workflow-file workflows/packages/config.yml.
-The workflow builds the tool and runs its graph tests. Use the resulting binary
+and PACKAGE_OUTPUT to an absolute executable destination. Use a local DockPipe build with `trusted_executable`
+and set `DOCKPIPE_BIN` to its absolute path. Use `--workflow-file workflows/packages/config.yml`.
+The workflow exercises signed promotion, resolution, cache relocation and a
+native consumer built and run twice offline. It also rehearses R2 publication
+for each environment with an offline PipeLang transport double and disposable keys. Use the resulting binary
 with the following arguments.
 
 * `pack DIRECTORY NAME@VERSION OWNER SDK_SHA256 EDGES` scans DIRECTORY/src, writes
@@ -51,16 +186,18 @@ with the following arguments.
   Only flat ASCII .pipe filenames are supported. The ceiling is 128 files,
   1 MiB per file and 64 KiB per metadata file. The runtime evaluation limit
   can reject a smaller inventory. Graph depth is bounded to eight edges.
-* `update PROJECT REGISTRY SDK_MANIFEST ORIGIN` explicitly writes packages.lock.
-  PROJECT/packages begins with `REGISTRY SDK_SHA256 ROOTS` then one
-  `NAME OWNER` per line. Each name binds to this one registry. No search or
+* `update PROJECT REGISTRY SDK_MANIFEST ORIGIN` explicitly writes pipelang.lock.json.
+  Changing an existing locked release requires a new version. A failed update
+  leaves the lock intact. Use separate project roots for separate registries.
+  PROJECT/pipelang.json binds each approved publisher to a package name. No search or
   cross-registry fallback occurs. PROJECT/REGISTRY.pem is the pinned verification
   key. ORIGIN/current contains the SHA-256 of the active index without LF.
   Initialize PROJECT/REGISTRY.floor with 0 on first trusted bootstrap.
   ORIGIN/indexes/SHA256 starts with `index-v1 REGISTRY SEQUENCE EXPIRY` then concatenated
   release lines. The adjacent .sig signs the exact bytes (OpenSSL dgst -sha256).
   A row contains identity, owner, SDK pin, descriptor pin, edges and ordered
-  comma-separated path:size:sha256 triples. Use single spaces and LF.
+  comma-separated path:size:sha256 triples. A seventh field pins release metadata
+  and is required on official channels. Use single spaces and LF.
 * `verify PROJECT REGISTRY SDK_MANIFEST ROOT` reconstructs the graph from the lock,
   checks each ROOT/NAME@VERSION and atomically writes PROJECT/references.json.
   Only pass it to --source-libraries after success. Recreate it on relocation.
@@ -70,7 +207,7 @@ The generated PipeServe.Client descriptor pinned cfbca2dcfd1026a24e7648007e38f3f
 Two roots admitted the same lock. Changing, adding or moving a source, editing
 the descriptor or changing the requested version failed admission.
 
-## Cache and offline builds
+## Operator cache and offline builds
 
 Use one private cache per trust domain. Never restore executable caches from
 untrusted writers. Inside a domain, REGISTRY scopes blobs, sources-v1 and compiled
@@ -109,16 +246,36 @@ An active lease prevented eviction. A 512-byte budget, missing offline blob and
 corrupt restore failed. These are local observations for #221, #73 and PNP #23,
 not timing guarantees or proof of cooperative cancellation on both targets.
 
+## Running a custom registry
+
+On the registry host, use a new private directory and a separate publisher
+public key. The official channel names are reserved. The publisher keeps
+the private key and provides the signed project to the operator.
+
+```sh
+pipelang package init-registry --registry local --admin /srv/private
+pipelang package authorize --registry local --admin /srv/private \
+    --name Example --publisher team --public-key /secure/team.pem
+pipelang package publish --registry local --admin /srv/private \
+    --project-root /incoming/Example --identity Example@1.0.0 \
+    --primary /srv/registry --mirror /srv/recovery
+```
+
+Distribute only `local.pem` and `local.floor` from the private directory
+as client trust inputs. Serve the primary tree read-only. For R2, add
+`--bucket YOUR_BUCKET` to the upload command below for a custom registry.
+Official registries select their own fixed bucket. No DockPipe install is required.
+
 ## Registry ownership and recovery
 
 Use workflows/packages.publish/config.yml only with a disposable PACKAGE_REHEARSAL
-directory. Set PACKAGE_OUTPUT, PACKAGE_REGISTRY and PACKAGE_IDENTITY. The workflow
+directory. Set PIPELANG_CLI to the absolute path to the installed `pipelang` executable.
+Set PACKAGE_REGISTRY and PACKAGE_IDENTITY. The workflow
 takes a writer lease. PACKAGE_MODE defaults to stage. Publish and withdraw are
 explicit lowercase modes. The same layout can be exercised with the PipeLang
 rehearse command in workflows/packages/config.yml.
 
-1. The SDK owner runs pack under source/ and signs source/release to release.sig
-   using OpenSSL dgst -sha256 and their own key. The operator keeps admin/
+1. The publisher runs `pipelang package sign` in `source/` using their own key. The operator keeps admin/
    outside both origins. Bootstrap admin/head with a single dash. Supply
    NAME.owner (publisher identifier without LF), OWNER.pem, signing.key and
    REGISTRY.pem. Use distinct key pairs. Registry operators independently
@@ -151,12 +308,24 @@ rehearse command in workflows/packages/config.yml.
    before changing routing. Retain the original trust identity. Never reset the
    floor to make recovery succeed.
 
-For public static HTTPS use public-https in place of ORIGIN. Configure the
+## Public registries
+
+| Registry | HTTPS origin | R2 bucket |
+| --- | --- | --- |
+| pipelang-staging | https://packages-staging.pipelang.dev | pipelang-packages-staging |
+| pipelang-production | https://packages.pipelang.dev | pipelang-packages-production |
+
+With `public-https`, these two identities select fixed origins and disable mirror
+fallback. Supply each channel's own trusted .pem, .floor and .ca files. Never
+use the staging signing key, floor or cache for production. A dash still selects
+offline restore. Only add and update consult the signed release index.
+
+For other public static HTTPS registries use public-https in place of ORIGIN. Configure the
 trusted PROJECT/REGISTRY.public-origin and .public-mirror base URLs without
 trailing slashes or LF and a .ca PEM bundle. Only mark wholly public namespaces
-this way. The curl transport disables user configuration, proxies, redirects
+this way. The PipeServe client uses explicit CA roots and no ambient proxies, redirects
 and URL globbing. Only locked blob requests can fail over after a connection
-or DNS failure, a timeout without HTTP response, or HTTP 502/503/504.
+or DNS failure, a TCP connect timeout, or HTTP 502/503/504.
 Authorization, TLS, digest and signature errors fail closed. For local rehearsals
 only, public-outage selects a preapproved absolute mirror directory. Private
 registries use mounted paths with separate caches and no public configuration.
@@ -167,12 +336,111 @@ Local tests also covered a changed signed version, corrupted source and index,
 interrupted staging, two serialized promotions, rollback, withdrawal, a copied
 recovery tree and rejection of an old signature after changing the client key.
 
-The Terraform draft under registry/terraform separates private staging and
-release storage. The public hostname is opt-in. Before any provisioning, review
-DNS, TLS, scoped release identity, retention, rollback history, limits, billing
-alerts and recovery ownership with Jamie. Pin the independent public GitHub
-destination and test byte parity through the actual hosting adapters separately.
-No live R2 or GitHub Releases upload is implemented by the rehearsal. Transfer
-registry administration to pipelang-packages when available. PNP #19 and
-PipeServe #34 still own their full SDK consumer receipts. Keep the #14 pilot
-out of the PipeServe SDK dependency graph.
+## R2 publication
+
+DockPipe Cloud owns the buckets, TLS bindings and Terraform state under
+`infra/terraform/pipelang-packages`. Its custom domains default to disabled.
+Create independent admin, primary and recovery directories per registry.
+The local recovery tree is not the other environment.
+
+Under the same exclusive admin lease as promotion, run the following command
+after publishing to the local trees. Supply a private service profile via an absolute
+path outside the project and registry. PipeLang.Storage.S3 binds its endpoint and
+bucket before sending a request. The profile contains `endpoint`, `bucket`, `region`
+(`auto` for R2), `authority_file`, `access_key` and `secret_key`. Keep it private to
+the invoking user and remove it when the command exits.
+
+```sh
+pipelang package upload --admin "$admin" --registry "$registry" --origin "$primary" \
+    --account "$account_id" --previous "$previous" --profile "$profile"
+```
+
+Use `-` for the first publication only. Otherwise supply the digest in the
+last confirmed remote current pointer. Retain its signed local index. The tool
+checks the new signed head and increasing sequence, uploads the referenced
+blobs, manifests, index and signature with conditional creates, and verifies
+the downloaded bytes. It then switches current with no-store and an ETag
+condition. See [R2 conditional writes](https://developers.cloudflare.com/r2/api/s3/api/).
+If a request fails, compare remote current with the local head before retrying.
+A lost response can follow a committed write. Never force a pointer overwrite.
+After withdrawal, retain previously uploaded immutable objects for locked restores.
+
+The offline test double cannot qualify live credentials, DNS, certificates or
+R2 behavior. GitHub Releases mirroring and the PNP #19 and PipeServe #34
+consumer receipts remain separate work.
+
+## Offline SDK bootstrap and distribution
+
+The previous SDK can bootstrap the resolver with no registry or service credentials.
+For this first stage only, set `PIPELANG_PACKAGE_BOOTSTRAP_ONLY=1` before the Linux
+SDK install. The bootstrap client supports local registries and cached restores.
+It fails closed on network operations. Do not distribute this intermediate SDK.
+
+For the full client unset that flag. Use the previous SDK and reviewed cached
+packages to generate the dependency project references with
+`pipelang package install --offline`. The project needs `PipeServe.Client`,
+`PipeServe.Client.Native` and `PipeLang.Storage.S3` at their reviewed versions.
+Keep the referenced sources available on the build host. The installation
+takes four explicit inputs.
+
+| Build variable | Input |
+| --- | --- |
+| `PIPELANG_PACKAGE_REFERENCES` | Absolute path to the generated source library references |
+| `PIPELANG_PACKAGE_REFERENCES_SHA256` | Independently reviewed SHA-256 of those references |
+| `PIPELANG_PACKAGE_PROVIDER` | Absolute path to `transfer-native.json` from the SDK TLS workflow |
+| `PIPELANG_PACKAGE_PROVIDER_SHA256` | Independently reviewed digest of the provider descriptor |
+
+The installer binds SDK imports to the SDK being built and preserves the external
+descriptor pins. The compiler validates the referenced sources and provider archives.
+The final package executable includes the transport implementations. Installation
+does not invoke the new resolver, contact a registry or require a DockPipe runtime.
+Rebuild the SDK manifest after installing the executable. The normal CMake install
+does this automatically.
+
+### Local registry verification
+
+Use the relocated SDK test in `workflows/release/assets/scripts/test-installed-packages.sh`
+to create a disposable custom registry. Compile
+`workflows/packages/assets/peer` with `Peer.pipe` and entry `RegistryTests.Peer.Run`
+using the same full SDK, source references, compiler budget and native provider.
+Run the following test in a Linux container with networking disabled, no service
+credentials, and only the loopback interface. Map
+`00000000000000000000000000000000.r2.cloudflarestorage.com` to `127.0.0.1`
+in the container and allow the unprivileged peer to bind port 443.
+
+```sh
+PACKAGE_TEST_CLI="$relocated/bin/pipelang" PACKAGE_TEST_PEER="$peer" \
+    PACKAGE_TEST_PROJECT="$disposable_test_root" DOCKPIPE_STEP_CWD="$PWD" "$PACKAGE_WORKFLOW_BIN" network
+```
+
+The peer accepts disposable requests for one fixture bucket. The test exercises
+conditional object creation, generation checks, full readback, replay rejection,
+signed HTTPS installation, mirror restrictions and warm offline recovery.
+
+### Hosted Linux x64 inputs
+
+CI and the SDK candidate workflow stage the same versioned archive before
+starting the offline build. For local runs set `PIPELANG_PACKAGE_ARCHIVE` to
+its absolute path. The first compiler pass builds [the restore tool](inputs/src/Entry.pipe)
+from SDK imports alone. It verifies a private copy against the source-controlled
+[archive digest](inputs/linux-x64.sha256), extracts only after verification,
+and relocates the three source roots. The compiler checks source and provider
+pins during the second pass. A missing or corrupt bundle fails the build.
+
+The 0.1.0 input set contains PipeServe.Client, PipeServe.Client.Native and
+PipeLang.Storage.S3 at 0.1.0 and the Linux x64 transfer provider. To refresh,
+use the reviewed offline install described above. Stage the source directories
+as serve, http and s3 with the transfer descriptor and archives in provider.
+Run these commands from the staging directory with REFERENCES set to the
+absolute path of the generated library references. Review the resulting input
+set before updating the versioned asset URL and digest together.
+
+```sh
+jq '.libraries |= [ .[] | select(.root) | .root |= split("/")[-1] ]' "$REFERENCES" > references.json
+tar --format=ustar --sort=name --mode=u=rwX,go=rX --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -cf pipelang-package-inputs-0.1.0-linux-x64.tar references.json http serve s3 provider
+sha256sum < pipelang-package-inputs-0.1.0-linux-x64.tar | cut -d' ' -f1 > linux-x64.sha256
+```
+
+The release asset must exist before activating the hosted workflows.
+Never commit the provider archives or a developer's absolute library paths.

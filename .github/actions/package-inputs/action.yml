@@ -1,0 +1,15 @@
+name: Stage PipeLang offline SDK inputs
+description: Fetch the pinned Linux package sources and TLS provider before the offline SDK install.
+runs:
+  using: composite
+  steps:
+    - name: Fetch the versioned SDK input archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive=$(mktemp "$RUNNER_TEMP/pipelang-inputs.XXXXXXXX")
+        curl --disable --fail --silent --show-error --location --max-redirs 5 \
+          --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 16777216 \
+          --output "$archive" \
+          https://github.com/Dockpipe-Industries/pipelang/releases/download/package-inputs-v0.1.0/pipelang-package-inputs-0.1.0-linux-x64.tar
+        echo "PIPELANG_PACKAGE_ARCHIVE=$archive" >> "$GITHUB_ENV"

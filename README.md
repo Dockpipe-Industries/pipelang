@@ -7,7 +7,9 @@ compiler toolchains are required. Vendored C++ dependencies build offline.
 The supported native entrypoints are:
 
 - `pipelang`: configuration checking, compilation, invocation and materialization;
-  configuration profile `v0.0.0.1`, also used by editor diagnostics.
+  configuration profile `v0.0.0.1`, also used by editor diagnostics. The Linux x64
+  native SDK ships [PipeLang.Packages](tooling/packages/README.md) with
+  `pipelang package` for locked restores, signing and registry publication.
 - `pipelang-modelc`: typed models, modules, generic values, owned objects,
   interfaces, transactions, tasks and cancellation under explicit v1/v2/v3 protocols.
 - `pipelang-model-viewc`: typed model/view bindings and resolved authored styles.
@@ -25,6 +27,8 @@ is [here](docs/agents/tasks/native-toolchain-20261030.md).
 
 The default qualified development path requires Linux, cgroup v2, a working
 systemd user manager, CMake 3.21.1+, a C++20 compiler, POSIX shell and `strace`.
+Linux x64 SDK builds also require LLVM `llc`, GNU binutils, static GNU runtime
+libraries and `jq` to bootstrap the bundled package client.
 The first build compiles and independently qualifies native containment from
 source inside a capped systemd unit; it needs no prebuilt PipeLang SDK.
 

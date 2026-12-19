@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+import PipeLang.Packages;
 
 public Class CacheTests {
     public static Result<void,string> Run(CancellationToken token) {
@@ -11,12 +12,12 @@ public Class CacheTests {
         string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         try Host.Write(blobs + "/" + digest, "abc", token);
         string file = "Api.pipe:3:" + digest;
-        string descriptor = Format.Descriptor("Demo@1", file);
+        string descriptor = try LibraryMetadata.Descriptor("Demo@1", file, token);
         try Host.Write(root + "/library.json", descriptor, token);
         string pin = try Host.Digest(root + "/library.json", token);
         string header = "lock-v1 local " + digest + " Demo@1\nDemo@1 owner " + digest + " " + pin + " - ";
         string graph = header + file + "\n";
-        var cache = new Cache(scope, root + "/origin");
+        var cache = new Cache(scope, root + "/origin", new OfflineTransport());
         var unsorted = cache.Install(header + "Z.pipe:3:" + digest + "," + file + "\n", root, token);
         if (!unsorted.IsFailure || unsorted.Error != "package.unsorted_inventory")
             return Result<void,string>.Failure("unordered inventory was accepted");

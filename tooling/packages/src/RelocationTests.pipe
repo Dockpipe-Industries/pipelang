@@ -1,0 +1,54 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+import PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class RelocationTests {
+    /// Exercise JSON escaping in the local compiler references.
+    public static string CacheRoot(string root) {
+        return root + "/cache \"relocated\"\\local";
+    }
+
+    /// Restore only locked blobs in a new location and decode the generated compiler input.
+    public static Result<void,string> Run(string tool,
+        string root,
+        string manifest,
+        CancellationToken token) {
+        string project = root + "/second";
+        string cache = CacheRoot(root);
+        string scope = cache + "/local";
+        string directories = try Host.Execute("mkdir", ["-p", project, scope], token);
+        string copied = try Host.Execute("cp", ["-R", root + "/cache/local/blobs", scope], token);
+
+        string originalLock = try Host.Read(root + "/project/pipelang.lock.json", token);
+        string configuration = try Host.Read(root + "/project/pipelang.json", token);
+        try Host.Write(project + "/pipelang.json", configuration, token);
+        try Host.Write(project + "/pipelang.lock.json", originalLock, token);
+
+        Array<string> restore = ["install", project, "local", manifest, cache, "-"];
+        try RegistryTests.Expect(tool, restore, root, "", token);
+        if (try Host.Read(project + "/pipelang.lock.json", token) != originalLock)
+            return Result<void,string>.Failure("relocation rewrote the project lock");
+
+        if (try Host.Read(project + "/install.receipt", token) != "downloads=0\nbytes=0\n")
+            return Result<void,string>.Failure("offline relocation fetched data");
+
+        var bytes = try File.ReadBytes(project + "/references.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var references = try LibraryReferencesJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (references.Protocol != "pipelang.source-library-references.v1" || references.Libraries.Count != 1)
+            return Result<void,string>.Failure("invalid relocated compiler input");
+
+        var reference = references.Libraries.At(0);
+        string digest = try Host.Digest(root + "/source/library.json", token);
+        if (!reference.Root.HasValue || !reference.Descriptor.HasValue || !reference.Sha256.HasValue ||
+            reference.Root.Value != scope + "/sources-v1/" + digest ||
+            reference.Descriptor.Value != "library.json" || reference.Sha256.Value != digest)
+            return Result<void,string>.Failure("relocated compiler input changed its identity or root");
+
+        restore.Set(2, "other");
+        try RegistryTests.Expect(tool, restore, root, "package.registry_or_sdk_mismatch", token);
+        return Result<void,string>.Success();
+    }
+}

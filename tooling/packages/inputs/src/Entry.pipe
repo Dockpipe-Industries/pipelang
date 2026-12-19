@@ -1,0 +1,50 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+
+/// <summary>Restore the reviewed Linux transport inputs before the full client exists.</summary>
+public Class App {
+
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Count != 3)
+            return Result<void,string>.Failure("bootstrap.invalid_arguments");
+        string workspace = args.At(2);
+        string archivePath = workspace + "/offline.tar";
+        string expectedDigest = try Host.Read(args.At(1), token);
+        string copied = try Host.Execute("dd", ["if=" + args.At(0), "of=" + archivePath,
+            "bs=1M", "count=17", "conv=excl", "status=none"], token);
+        string digest = try Host.Digest(archivePath, token);
+        if (!Format.Hash(digest) || expectedDigest != digest + "\n")
+            return Result<void,string>.Failure("bootstrap.archive_mismatch");
+
+        // Only unpack the authenticated private copy. The install owns a fresh directory.
+        string extracted = try Host.Execute("tar", ["-xf", archivePath, "--no-same-owner",
+            "--no-same-permissions", "-C", workspace], token);
+        var inventory = try File.ReadBytes(workspace + "/references.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var portable = try LibraryReferencesJsonCodec.DecodeOwned(inventory, limits, true, token);
+        if (portable.Protocol != "pipelang.source-library-references.v1" || portable.Libraries.Count != 3)
+            return Result<void,string>.Failure("bootstrap.invalid_inventory");
+
+        var references = List<LibraryReference>.Empty();
+        string seen = "\n";
+        foreach (LibraryReference item in portable.Libraries) {
+            if (!item.Root.HasValue || !item.Descriptor.HasValue || !item.Sha256.HasValue ||
+                item.SdkLibrary.HasValue || item.SdkManifestSha256.HasValue || item.Descriptor.Value != "library.json")
+                return Result<void,string>.Failure("bootstrap.invalid_reference");
+            string name = item.Root.Value;
+            if ((name != "serve" && name != "http" && name != "s3") ||
+                string.Utf8IndexOf(seen, "\n" + name + "\n", 0) >= 0)
+                return Result<void,string>.Failure("bootstrap.invalid_root");
+            seen = seen + name + "\n";
+            string directory = workspace + "/" + name;
+            string hash = try Host.Digest(directory + "/library.json", token);
+            if (hash != item.Sha256.Value)
+                return Result<void,string>.Failure("bootstrap.descriptor_mismatch");
+            references.Add(LibraryReference(directory, "library.json", hash, null, null));
+        }
+        return LibraryMetadata.Publish(workspace + "/resolved.json", references, token);
+    }
+}

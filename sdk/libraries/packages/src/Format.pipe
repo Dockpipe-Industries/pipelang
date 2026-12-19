@@ -1,0 +1,72 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class Format {
+    public static List<string> Fields(string text, string separator) {
+        var fields = List<string>.Empty();
+        int start = 0;
+        int end = string.Utf8IndexOf(text, separator, start);
+        while (end >= 0) {
+            fields.Add(string.Utf8Slice(text, start, end - start));
+            start = end + 1;
+            end = string.Utf8IndexOf(text, separator, start);
+        }
+        fields.Add(string.Utf8Slice(text, start, string.Utf8Length(text) - start));
+        return fields;
+    }
+
+    public static bool Safe(string value) {
+        int size = string.Utf8Length(value);
+        if (size == 0 || size > 128 || string.StartsWith(value, ".") || string.StartsWith(value, "-"))
+            return false;
+        string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+        for (int index = 0; index < size; index = index + 1) {
+            int next = string.ByteAtOr(value, index, -1);
+            if (next > 127 || string.Utf8IndexOf(allowed, string.Utf8Slice(value, index, 1), 0) < 0)
+                return false;
+        }
+        return true;
+    }
+
+    // Only call on admitted ASCII names. Keep original spellings in descriptors.
+    public static string Fold(string name) {
+        string folded = "";
+        int start = 0;
+        int length = string.Utf8Length(name);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(name, index, -1);
+            if (code >= 65 && code <= 90) {
+                folded = folded + string.Utf8Slice(name, start, index - start) +
+                    string.Utf8Slice("abcdefghijklmnopqrstuvwxyz", code - 65, 1);
+                start = index + 1;
+            }
+        }
+        return folded + string.Utf8Slice(name, start, length - start);
+    }
+
+    public static bool Hash(string value) {
+        return LowerHex(value, 64);
+    }
+
+    public static bool LowerHex(string value, int length) {
+        if (string.Utf8Length(value) != length)
+            return false;
+        for (int index = 0; index < length; index = index + 1) {
+            int next = string.ByteAtOr(value, index, -1);
+            if ((next < 48 || next > 57) && (next < 97 || next > 102))
+                return false;
+        }
+        return true;
+    }
+
+    public static bool Identity(string value) {
+        var pair = Fields(value, "@");
+        return pair.Count == 2 && Safe(pair.At(0)) && Safe(pair.At(1));
+    }
+
+    public static bool Source(string path) {
+        int length = string.Utf8Length(path);
+        return length > 5 && length <= 128 && string.Utf8Slice(path, length - 5, 5) == ".pipe" &&
+            Safe(string.Utf8Slice(path, 0, length - 5));
+    }
+}

@@ -1,0 +1,131 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// One destination for a source in the current bounded inventory batch.
+/// Phase zero is immutable. Positive phases commit in ascending, stable order.
+public Record PublicationObject {
+    public int Index;
+    public string Key;
+    public int Phase;
+    public string ContentType;
+    public string CacheControl;
+}
+
+public json(snake_case) Record PublicationBatch {
+    public List<PublicationObject> Objects;
+}
+
+public json(snake_case) Record PublicationCommand {
+    public List<string> Arguments;
+}
+
+public Record PublicationFingerprint {
+    public string Size;
+    public string Sha256;
+}
+
+public json(snake_case) Record PublicationReview {
+    public int Schema;
+    public string Phase;
+    public string Bucket;
+    public string Endpoint;
+    public string Identity;
+    public List<PublicationFingerprint> Expected;
+    public List<PublicationFingerprint> Observed;
+}
+
+public Class Publication {
+    /// <summary>Validate an unencoded relative object key before saving a plan.</summary>
+    public static bool ValidKey(string key) {
+        int length = string.Utf8Length(key);
+        string path = "/" + key + "/";
+        if (length == 0 || length > 1024 || string.Utf8IndexOf(path, "//", 0) >= 0 ||
+            string.Utf8IndexOf(path, "/./", 0) >= 0 || string.Utf8IndexOf(path, "/../", 0) >= 0)
+            return false;
+        for (int index = 0; index < length; index = index + 1) {
+            int value = string.ByteAtOr(key, index, -1);
+            if (value < 32 || value == 92 || value == 127)
+                return false;
+        }
+        return true;
+    }
+
+    /// Emit a batch of destinations. The host retains ownership of file handles.
+    public static Result<void,string> Write(string path,
+        List<PublicationObject> objects,
+        CancellationToken token) {
+        foreach (PublicationObject item in objects) {
+            if (item.Index < 0 || item.Phase < 0 || !ValidKey(item.Key))
+                return Result<void,string>.Failure("publication.invalid_destination");
+        }
+        var batch = PublicationBatch(objects);
+        var bytes = try PublicationBatchJsonCodec.EncodeOwned(batch, 1048576, false, token);
+        return File.WriteBytesAtomic(path, bytes, 1048576, token);
+    }
+
+    /// Require the exact destination and payload receipt before any commit marker.
+    /// Recheck every metadata fingerprint before allowing the host to begin writes.
+    public static Result<void,string> Verify(string path,
+        string bucket,
+        string endpoint,
+        string identity,
+        CancellationToken token) {
+        var bytes = try File.ReadBytes(path, 1048576, token);
+        var limits = new JsonReadLimits { inputBytes = 1048576 };
+        var review = try PublicationReviewJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (review.Schema != 1 || review.Phase != "verified-head" ||
+            bucket == "" || review.Bucket != bucket || !string.StartsWith(endpoint, "https://") ||
+            review.Endpoint != endpoint || identity == "" || review.Identity != identity)
+            return Result<void,string>.Failure("Bulk payload verification must complete before publishing metadata");
+        if (review.Expected.Count != review.Observed.Count)
+            return Result<void,string>.Failure("Publication metadata changed after preparation");
+        for (int index = 0; index < review.Expected.Count; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("publication.cancelled");
+            var expected = review.Expected.At(index);
+            var observed = review.Observed.At(index);
+            if (expected.Size != observed.Size || expected.Sha256 != observed.Sha256)
+                return Result<void,string>.Failure("Publication metadata changed after preparation");
+        }
+        return Result<void,string>.Success();
+    }
+
+    /// Return an argument vector to the trusted process host without a shell.
+    public static Result<void,string> Command(string path,
+        Array<string> arguments,
+        CancellationToken token) {
+        var values = List<string>.Empty();
+        for (int index = 0; index < arguments.Count; index = index + 1)
+            values.Add(arguments.At(index));
+        var command = PublicationCommand(values);
+        var bytes = try PublicationCommandJsonCodec.EncodeOwned(command, 65536, false, token);
+        return File.WriteBytesAtomic(path, bytes, 65536, token);
+    }
+
+    /// Inspect the operator-selected mode before the host starts a transfer.
+    public static bool Enabled(string value) {
+        return value == "1" || Format.Fold(value) == "true";
+    }
+
+    /// Join a storage prefix and relative key without introducing a leading slash.
+    public static string Key(string prefix, string relative) {
+        if (prefix == "")
+            return relative;
+        return prefix + "/" + relative;
+    }
+
+    /// Match compound artifact extensions byte-for-byte.
+    public static bool EndsWith(string value, string suffix) {
+        int length = string.Utf8Length(suffix);
+        int offset = string.Utf8Length(value) - length;
+        if (offset < 0)
+            return false;
+        // A byte-length suffix may start in the middle of a UTF-8 scalar.
+        int first = string.ByteAtOr(value, offset, -1);
+        if (first >= 128 && first < 192)
+            return false;
+        return string.Utf8Slice(value, offset, length) == suffix;
+    }
+}

@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Packages;
+
+public Class App {
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        return PackageClient.Run(args, new OfflineTransport(), token);
+    }
+}

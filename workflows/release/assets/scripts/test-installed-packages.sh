@@ -1,0 +1,178 @@
+#!/bin/bash
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+repo=$1
+sdk=$2
+root=$3
+compiler=$4
+digest=$5
+model="$sdk/share/pipelang-model"
+runtime="$model/native-application"
+test -x "$runtime/pipelang-packages"
+mkdir -p "$root/project/src" "$root/home"
+printf '%s\n' "$compiler" > "$root/compiler"
+bash "$repo/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
+    "$runtime/pipelang-objectc" "$runtime/libpipelang_native_app_runtime.a" \
+    "$root/link" "$root/compiler" "$sdk/bin/pipelang-sdk-tool"
+
+# Build the disposable registry fixture using the same SDK as the consumer.
+jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}] | .libraries[].sdk_manifest_sha256 = $digest' \
+    "$repo/tooling/packages/libraries.json" > "$root/libraries.json"
+native=(--llc /usr/bin/llc --linker /usr/bin/ld --link-sdk "$root/link"
+    --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target linux-x64 --profile release)
+"$sdk/bin/pipelang" build --project-root "$repo/tooling/packages" --project-entry Entry.pipe --resource-budget "$repo/tooling/packages/compiler-budget.json" \
+    --entry Packages.App.Run --source-libraries "$root/libraries.json" \
+    --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest" \
+    "${native[@]}" --output "$root/operator"
+"$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
+"$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
+    /usr/bin/llc "$repo/workflows/packages/assets/consumer/Consumer.pipe"
+
+cd "$root/project"
+cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/
+cp "$root/registry/project/local.pem" .
+printf '0' > local.floor
+export HOME="$root/home" PATH="$sdk/bin:/usr/bin:/bin"
+unset DOCKPIPE_BIN XDG_CACHE_HOME
+origin="$root/registry/primary"
+
+reject() {
+    if "$@" > "$root/rejected.log" 2>&1; then
+        echo "Expected rejection of $*" >&2
+        exit 1
+    fi
+}
+
+pipelang package add Example@1.0.0 --publisher team --registry local --origin "$origin"
+jq -e --arg digest "$digest" '.protocol == "pipelang.packages.v1" and .registry == "local"
+    and .sdk_sha256 == $digest and .dependencies == ["Example@1.0.0"]' pipelang.json
+jq -e '.protocol == "pipelang.packages.lock.v1" and .packages[0].name == "Example"
+    and .packages[0].version == "1.0.0" and .packages[0].publisher == "team"
+    and (.packages[0].sources[0].sha256 | test("^[0-9a-f]{64}$"))' pipelang.lock.json
+cp pipelang.lock.json "$root/reviewed"
+cp pipelang.json "$root/manifest"
+pipelang package update --origin "$origin"
+reject pipelang package add Example@2.0.0 --publisher team --origin "$origin"
+reject pipelang package add Example@1.0.0 --publisher other --origin "$origin"
+cmp "$root/manifest" pipelang.json
+cmp "$root/reviewed" pipelang.lock.json
+reject pipelang package install --offline
+grep -Fq package.offline_miss "$root/rejected.log"
+
+build=(pipelang build --project-root "$PWD" --project-entry Consumer.pipe --entry Consumer.Program.Run "${native[@]}")
+"${build[@]}" --origin "$origin" --output "$root/cold"
+"$root/cold"
+grep -Fxq downloads=1 .pipelang/install.receipt
+pipelang package install --offline
+"${build[@]}" --offline --output "$root/warm"
+"$root/warm"
+grep -Fxq downloads=0 .pipelang/install.receipt
+cmp "$root/reviewed" pipelang.lock.json
+
+jq '.dependencies = ["Example@2.0.0"]' "$root/manifest" > pipelang.json
+reject "${build[@]}" --offline --output "$root/stale"
+test ! -e "$root/stale"
+cp "$root/manifest" pipelang.json
+jq '.packages[0].sources[0].path = "../escape.pipe"' "$root/reviewed" > pipelang.lock.json
+reject pipelang package install --offline
+grep -Fq package.unsafe_inventory "$root/rejected.log"
+cp "$root/reviewed" pipelang.lock.json
+blob=$(jq -r '.packages[0].sources[0].sha256' pipelang.lock.json)
+printf 'corrupt' > "$HOME/.cache/pipelang/packages/local/blobs/$blob"
+reject pipelang package install --offline
+grep -Fq package.corrupt_blob "$root/rejected.log"
+cmp "$root/reviewed" pipelang.lock.json
+
+# A new exact version may be selected explicitly after the prior version was withdrawn.
+registry="$root/registry"
+"$root/operator" pack "$registry/source" Example@1.0.1 team "$digest" -
+openssl dgst -sha256 -sign "$registry/admin/publisher.key" \
+    -out "$registry/source/release.sig" "$registry/source/release"
+"$root/operator" promote "$registry/admin" local "$registry/source" "$origin" \
+    "$registry/mirror" Example@1.0.1 publish
+pipelang package add Example@1.0.1 --publisher team --origin "$origin"
+jq -e '.dependencies == ["Example@1.0.1"]' pipelang.json
+jq -e '.packages[0].version == "1.0.1"' pipelang.lock.json
+pipelang package install --cache "$root/new-cache" --origin "$origin"
+
+# Resolve a direct dependency whose imported library is only present transitively.
+printf '%s' team > "$registry/admin/Other.owner"
+printf 'module Other;\npublic Class OtherApi {}\n' > "$registry/source/src/Api.pipe"
+"$root/operator" pack "$registry/source" Other@1.0.0 team "$digest" Example@1.0.1
+openssl dgst -sha256 -sign "$registry/admin/publisher.key" \
+    -out "$registry/source/release.sig" "$registry/source/release"
+"$root/operator" promote "$registry/admin" local "$registry/source" "$origin" \
+    "$registry/mirror" Other@1.0.0 publish
+jq '.publishers += [{"name":"Other","publisher":"team"}] | .dependencies = ["Other@1.0.0"]
+    | .sdk_imports = {libraries: ["PipeLang.Json"]}' \
+    "$root/manifest" > pipelang.json
+pipelang package update --origin "$origin"
+jq -e '[.packages[].name] == ["Example","Other"] and .packages[1].dependencies == ["Example@1.0.1"]' pipelang.lock.json
+pipelang package install --origin "$origin" --cache "$root/transitive-cache"
+grep -Fxq downloads=2 .pipelang/install.receipt
+jq -e --arg digest "$digest" '.libraries[0] == {sdk_library: "PipeLang.Json", sdk_manifest_sha256: $digest}
+    and (.libraries | length) == 3' .pipelang/references.json
+"${build[@]}" --offline --cache "$root/transitive-cache" --output "$root/transitive" \
+    --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest"
+"$root/transitive"
+
+# Packing creates no signature and needs no publisher credentials.
+mkdir -p "$root/author/src"
+cd "$root/author"
+cp "$registry/source/src/Api.pipe" src/
+printf 'Package documentation.\n' > README.md
+jq '.dependencies = [] | .publishers = [] | .package = {
+    name: "Other", version: "1.0.0", description: "Standalone library", authors: ["Example"],
+    license: "MIT", keywords: ["sample"], repository: "https://example.org/source",
+    homepage: "https://example.org", readme: "README.md"
+}' "$root/manifest" > pipelang.json
+pipelang package pack --publisher team
+test ! -e release.sig
+jq -e --rawfile readme README.md '.readme_text == $readme and .package.name == "Other"' release.json
+grep -Fq " $(sha256sum release.json | cut -d' ' -f1)" release
+# Operate an independent registry using only the relocated CLI.
+admin="$root/custom"
+channel=(--admin "$admin" --registry local)
+reject pipelang package init-registry --admin "$admin" --registry pipelang-production
+pipelang package init-registry "${channel[@]}"
+reject pipelang package init-registry "${channel[@]}"
+authorize=(pipelang package authorize "${channel[@]}" --name Other --publisher team)
+"${authorize[@]}" --public-key "$registry/admin/team.pem"
+reject "${authorize[@]}" --public-key "$admin/local.pem"
+publish=(pipelang package publish "${channel[@]}" --primary "$root/public" --mirror "$root/mirror" --identity Other@1.0.0)
+reject "${publish[@]}"
+printf 'Changed readme.\n' >> README.md
+reject pipelang package sign --key "$registry/admin/publisher.key" --publisher team
+grep -Fq package.release_changed "$root/rejected.log"
+test ! -e release.sig
+pipelang package sign --key "$registry/admin/publisher.key" --publisher team
+openssl dgst -sha256 -verify "$registry/admin/team.pem" -signature release.sig release
+printf ' ' >> release.json
+reject "${publish[@]}"
+pipelang package sign --key "$registry/admin/publisher.key" --publisher team
+"${publish[@]}"
+cmp "$root/public/current" "$root/mirror/current"
+printf "%s" example-custom > "$admin/profile"
+mkdir "$admin/profile.objects"
+upload=(--origin "$root/public" --account 00000000000000000000000000000000
+    --previous - --profile "$admin/profile")
+reject pipelang package upload "${channel[@]}" "${upload[@]}" --bucket pipelang-packages-production
+grep -Fq registry.invalid_bucket "$root/rejected.log"
+reject pipelang package upload "${channel[@]}" "${upload[@]}" --bucket example-custom
+test ! -e "$admin/profile.objects/current"
+"$root/operator" operator upload "$PWD" "$model/sdk-manifest.json" "$admin" local \
+    "${upload[@]}" --bucket example-custom
+cmp "$root/public/current" "$admin/profile.objects/current"
+mkdir "$root/reader"
+(
+    cd "$root/reader"
+    cp "$admin/local.pem" "$admin/local.floor" .
+    pipelang package add Other@1.0.0 --publisher team --registry local --origin "$admin/profile.objects"
+    pipelang package install --origin "$admin/profile.objects" --cache "$root/custom-cache"
+    pipelang package install --offline --cache "$root/custom-cache"
+)
+reject pipelang package add Example@1.0.1 --publisher team --origin "$origin" --registry local
+cp "$registry/project/local.pem" .
+printf '0' > local.floor
+pipelang package add Example@1.0.1 --publisher team --origin "$origin"
+jq -e '.package.name == "Other" and .dependencies == ["Example@1.0.1"]' pipelang.json

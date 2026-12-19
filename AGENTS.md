@@ -32,8 +32,8 @@ conformance fixtures. It imports no DockPipe implementation source. Consumers us
 versioned native compiler and SDK.
 
 This repository must contain zero Go/Python source, scripts, manifests and
-toolchain dependencies. Implement active compiler/CLI/SDK contracts in C++ and
-run development operations through DockPipe. Unused historical
+toolchain dependencies. Use C++ for native compiler, runtime and platform
+integration. Run development operations through DockPipe. Unused historical
 language profiles, Go APIs and research harnesses may be removed; do not recreate
 them solely because they exist. Preserve inherited uncommitted work in a verified
 snapshot outside the checkout before retirement. Workflow-specific scripts belong
@@ -82,6 +82,35 @@ Route tasks through `docs/agents/index.yaml`. Read focused architecture,
 validation and workflow guidance as needed. `docs/agents/backlog.md` records the
 gradual C++ migration direction and outstanding publication/qualification work.
 
+## Self-hosted SDK tools
+
+Write tool behavior in PipeLang whenever the language can express it. This
+includes argument validation, package policy, signing, publication and recovery.
+Keep reusable APIs in the owning SDK library and put the executable entry point
+in a thin PipeLang tool. Limit C++ integration to compiler and platform needs
+such as launching the installed tool and holding OS locks. Extend a general
+language capability when needed instead of creating a second implementation
+in shell, C++, or a consumer workflow.
+
+Ship the library with its SDK version and verify its source inventory through
+the SDK manifest. Build the CLI from that same library. A clean install must
+bootstrap offline without fetching itself. Test a relocated SDK with DockPipe
+absent, including a library consumer, successful operations, rejected tampering
+and failure paths. DockPipe orchestrates the installed commands and supplies
+runtime credentials. Keep operator keys outside SDKs, fixtures and logs.
+
+Keep registry policy in `PipeLang.Packages`. Link PipeServe.Client and
+PipeLang.Storage.S3 into the installed client from reviewed offline inputs.
+Never fetch those packages while building the resolver or substitute the
+bootstrap or fixture transport in a distributed SDK. Maintain the isolated
+network checks in `workflows/packages` when transport behavior changes.
+
+Use the versioned SDK contract for compatibility and its package tooling to
+produce descriptors, lockfiles and integrity hashes. Never hand-maintain a
+second checksum list in a consumer. Include a reproducible regeneration command
+and a check that fails on drift. If native code is needed for an operation,
+document the missing language capability and keep the exception narrow.
+
 ## Dependent pull or merge requests
 
 Use the curated `dorkpipe-pr-stacks` skill to verify the chain, number its layers,
@@ -126,3 +155,17 @@ Apply this rule to authored code, tests, fixtures, and build tooling.
 - Never trigger CodeRabbit reviews or re-reviews.
 - Address existing CodeRabbit findings when instructed.
 - Only a human may authorize an external review.
+
+## PipeLang ports and publication
+
+When porting a workflow, compare its invariants with other consumers first.
+Put reusable behavior in the owning PipeLang SDK library. Keep product formats,
+release ordering and provider-specific arguments in the consumer's PipeLang
+source. Limit host adapters to platform I/O, credential isolation and existing
+wire encodings. Never keep a second policy implementation as a fallback.
+
+Consume an explicit, versioned SDK artifact. Generate integrity data from the
+build and verify it before use. Compare old and new plans, including headers,
+signature sidecars, dry runs and failure paths. A failed payload receipt or
+a change to any metadata file must block every metadata write. Test the
+installed artifact outside the source checkout before retiring the old path.

@@ -10,6 +10,10 @@
 #include <atomic>
 #include <bit>
 #include <charconv>
+#if defined(__APPLE__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 260000
+#include <cerrno>
+#include <xlocale.h>
+#endif
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -946,10 +950,27 @@ double Reader::finiteFloat(NodeHandle node) const {
     const auto& value = state_->node(node);
     if (value.kind != Kind::Number)
         refuse("json.kind");
+#if defined(__APPLE__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 260000
+    // Apple libc++ only provides floating-point from_chars from macOS 26.
+    // The reader has already checked JSON syntax. Keep conversion independent
+    // of the process locale and reject overflow and underflow to zero.
+    const std::string text(value.text);
+    locale_t locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (!locale)
+        refuse("json.number_range");
+    char* end = nullptr;
+    errno = 0;
+    const double result = strtod_l(text.c_str(), &end, locale);
+    const int error = errno;
+    freelocale(locale);
+    if (end != text.data() + text.size() || !std::isfinite(result) || (error == ERANGE && result == 0))
+        refuse("json.number_range");
+#else
     double result = 0;
     const auto parsed = std::from_chars(value.text.data(), value.text.data() + value.text.size(), result);
     if (parsed.ec != std::errc{} || parsed.ptr != value.text.data() + value.text.size() || !std::isfinite(result))
         refuse("json.number_range");
+#endif
     return result;
 }
 

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+import PipeLang.Packages;
 
 import PipeLang.Processes;
 
@@ -13,7 +14,13 @@ public Class RegistryTests {
         string mirror = root + "/mirror";
         string directories = try Host.Execute("mkdir", ["-p", admin, source + "/src", project], token);
         string sdk = try Host.Digest(manifest, token);
-        try Host.Write(source + "/src/Api.pipe", "module Example;\npublic Class Api {}\n", token);
+        string api = "module Example;\n" +
+            "public Class Api {\n" +
+            "    public static int Version() {\n" +
+            "        return 1;\n" +
+            "    }\n" +
+            "}\n";
+        try Host.Write(source + "/src/Api.pipe", api, token);
         try Admission.Generate(source, "Example@1.0.0", "team", sdk, "-", token);
         try Host.Write(admin + "/Example.owner", "team", token);
         try Host.Write(admin + "/head", "-", token);
@@ -24,7 +31,8 @@ public Class RegistryTests {
         string key = try Host.Read(admin + "/local.pem", token);
         try Host.Write(project + "/local.pem", key, token);
         try Host.Write(project + "/local.floor", "0", token);
-        try Host.Write(project + "/packages", "local " + sdk + " Example@1.0.0\nExample team\n", token);
+        var selection = try ProjectManifest.Add(project, "local", sdk, "Example@1.0.0", "team", token);
+        try ProjectManifest.Write(project, selection, token);
 
         Array<string> promote = ["promote", admin, "local", source, primary, mirror, "Example@1.0.0", "publish"];
         Array<string> update = ["update", project, "local", manifest, primary];
@@ -32,6 +40,8 @@ public Class RegistryTests {
         try Expect(tool, promote, root, "", token);
         try Expect(tool, update, root, "", token);
         try Expect(tool, install, root, "", token);
+        try RelocationTests.Run(tool, root, manifest, token);
+
         string pin = try Host.Digest(source + "/src/Api.pipe", token);
         var changed = ByteBuffer.FromUtf8("module Example;\npublic Class Bad {}\n");
         var rejected = Registry.PublishBlob(admin, primary, changed, string.FromInt(changed.Length), pin, token);
@@ -56,7 +66,11 @@ public Class RegistryTests {
 
         promote.Set(7, "withdraw");
         try Expect(tool, promote, root, "", token);
+        string locked = try Host.Read(project + "/pipelang.lock.json", token);
         try Expect(tool, update, root, "package.unavailable", token);
+        if (try Host.Read(project + "/pipelang.lock.json", token) != locked)
+            return Result<void,string>.Failure("failed update changed the selected release");
+
         try Host.Write(primary + "/current", first, token);
         try Expect(tool, update, root, "package.rollback", token);
         return Result<void,string>.Success();
@@ -69,9 +83,14 @@ public Class RegistryTests {
         return Result<void,string>.Success();
     }
 
-    private static Result<void,string> Expect(string tool, Array<string> args, string root, string error,
+    /// Run one bounded registry operation and verify its expected outcome.
+    public static Result<void,string> Expect(string tool, Array<string> args, string root, string error,
         CancellationToken token) {
-        var result = Process.Run(tool, args, root, 15000, 4096, 4096, token);
+        int timeout = 15000;
+        if (args.Count > 0 && args.At(0) == "build")
+            timeout = 90000;
+
+        var result = Process.Run(tool, args, root, timeout, 4096, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("package.cancelled");
         if (result.outcome != ProcessOutcome.Exited || result.cleanupError != 0)
@@ -80,6 +99,9 @@ public Class RegistryTests {
             return Result<void,string>.Success();
         if (error != "" && result.exitCode != 0 && string.StartsWith(result.stderr.DecodeUtf8(), error))
             return Result<void,string>.Success();
+        if (args.Count == 0)
+            return Result<void,string>.Failure("consumer executable failed " + result.stderr.DecodeUtf8());
+
         return Result<void,string>.Failure(args.At(0) + " expected " + error + " received " + result.stderr.DecodeUtf8());
     }
 }

@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+// Generated from public PEMs by workflows/packages/assets/scripts/pin-keys.sh.
+module PipeLang.Packages;
+
+public Class OfficialKeys {
+    public const string Publisher = "647824c3dc82494125e843826513aca5fa77f25f37427c45eb9d699075e9fd7b";
+    public const string Staging = "640ab92b62b794458871b55906d8db98fa163b1ebb005d0b35208d163b870117";
+    public const string Production = "9be6f1f6a14d8c783a804c052ea317229f7e77c845767de87ca5de78ab0dab9d";
+}

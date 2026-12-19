@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+import PipeLang.Packages;
 
 public Class ResolutionTests {
     private const string Pin = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -14,12 +15,41 @@ public Class ResolutionTests {
         return resolver.Resolve("local", Pin, token);
     }
 
+    /// Exercise typed lock conversion in its own bounded invocation.
+    public static Result<void,string> Lock(CancellationToken token) {
+        string core = Release("Core@1", "-");
+        string app = Release("App@1", "Core@1");
+        string graph = try Resolve("App@1", app + core, token);
+        var document = try ProjectLock.FromGraph(graph, token);
+        if (document.Packages.Count != 2 || document.Packages.At(0).Name != "Core" ||
+            document.Packages.At(1).Dependencies.At(0) != "Core@1" ||
+            document.Packages.At(0).Sources.At(0).Sha256 != Pin)
+            return Result<void,string>.Failure("lock lost the transitive release or its source digest");
+
+        return Result<void,string>.Success();
+    }
+
     public static Result<void,string> Run(CancellationToken token) {
         string core = Release("Core@1", "-");
         string app = Release("App@1", "Core@1");
         string graph = try Resolve("App@1,Core@1", app + core, token);
         if (graph != "lock-v1 local " + Pin + " App@1,Core@1\n" + core + app)
             return Result<void,string>.Failure("expected one topological closure");
+
+        try Resolver.CheckUpdate(graph, graph, token);
+        string next = try Resolve("Core@2", Release("Core@2", "-"), token);
+        try Resolver.CheckUpdate(graph, next, token);
+        string changed = try Resolve("App@1", Release("App@1", "-"), token);
+        var replacement = Resolver.CheckUpdate(graph, changed, token);
+        if (!replacement.IsFailure || replacement.Error != "package.release_changed App@1")
+            return Result<void,string>.Failure("a locked release was redefined");
+
+        string staging = try RegistryOrigins.Primary("pipelang-staging", "", token);
+        string production = try RegistryOrigins.Primary("pipelang-production", "", token);
+        if (staging != "https://packages-staging.pipelang.dev" || production != "https://packages.pipelang.dev" ||
+            RegistryOrigins.AllowsMirror("pipelang-staging") || RegistryOrigins.AllowsMirror("pipelang-production") ||
+            !RegistryOrigins.AllowsMirror("local"))
+            return Result<void,string>.Failure("unexpected registry routing");
 
         var cycle = Resolve("App@1", app + Release("Core@1", "App@1"), token);
         if (!cycle.IsFailure || cycle.Error != "package.cycle App@1")
@@ -30,8 +60,6 @@ public Class ResolutionTests {
         var duplicate = Resolve("Core@1,core@1", core + Release("core@1", "-"), token);
         if (!duplicate.IsFailure || duplicate.Error != "package.duplicate_library core")
             return Result<void,string>.Failure("case-insensitive library collision was admitted");
-        if (Format.JsonPath("/x\"y\\z\n") != "/x\\u0022y\\u005cz\\u000a")
-            return Result<void,string>.Failure("invalid JSON path escaping");
         var denied = Resolve("Private@1", Release("Private@1", "-"), token);
         if (!denied.IsFailure || denied.Error != "package.unavailable Private ")
             return Result<void,string>.Failure("unmapped namespace was admitted");

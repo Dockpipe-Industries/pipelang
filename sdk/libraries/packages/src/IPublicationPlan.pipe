@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Write the product-specific plan under the lease. Return false only for an explicit skip.</summary>
+public source Interface IPublicationPlan {
+    Result<bool,string> Plan(Array<string> args, string prefix, string path, string mode, CancellationToken token);
+}

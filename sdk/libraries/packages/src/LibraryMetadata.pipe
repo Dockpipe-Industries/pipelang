@@ -1,0 +1,47 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class LibraryMetadata {
+    // Reserve one byte for the canonical trailing newline of both v1 files.
+    private const int MaximumJsonBytes = 65535;
+
+    /// Encode a validated package identity and its ordered file inventory.
+    public static Result<string,string> Descriptor(string identity,
+        string inventory,
+        CancellationToken token) {
+        var sources = List<LibrarySource>.Empty();
+
+        foreach (string entry in Format.Fields(inventory, ",")) {
+            var fields = Format.Fields(entry, ":");
+            if (fields.Count != 3 || !Format.Source(fields.At(0)) || !Format.Hash(fields.At(2)))
+                return Result<string,string>.Failure("package.unsafe_inventory");
+
+            sources.Add(LibrarySource(fields.At(0), fields.At(2)));
+        }
+
+        return Encode(identity, sources, token);
+    }
+
+    /// Encode the sources admitted during the filesystem scan.
+    public static Result<string,string> Encode(string identity,
+        List<LibrarySource> sources,
+        CancellationToken token) {
+        var parts = Format.Fields(identity, "@");
+        var descriptor = LibraryDescriptor("pipelang.source-library.v1",
+            parts.At(0), parts.At(1), "src", sources);
+        var bytes = try LibraryDescriptorJsonCodec.EncodeOwned(descriptor, MaximumJsonBytes, false, token);
+        return Result<string,string>.Success(bytes.DecodeUtf8() + "\n");
+    }
+
+    /// Publish compiler input only after all packages have passed admission.
+    public static Result<void,string> Publish(string destination,
+        List<LibraryReference> libraries,
+        CancellationToken token) {
+        var references = LibraryReferences("pipelang.source-library-references.v1", libraries);
+        var bytes = try LibraryReferencesJsonCodec.EncodeOwned(references, MaximumJsonBytes, false, token);
+
+        return Host.Write(destination, bytes.DecodeUtf8() + "\n", token);
+    }
+}

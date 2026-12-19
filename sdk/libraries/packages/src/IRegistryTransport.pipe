@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Network boundary supplied by the installed client. Offline resolution never opens a connection.</summary>
+public source Interface IRegistryTransport {
+    Result<ByteBuffer,string> Download(string origin, string path, string certificates, CancellationToken token);
+    Result<void,string> Commit(RegistryObject item, CancellationToken token);
+}
+
+/// <summary>Only current has a predecessor. A dash selects its initial conditional creation.</summary>
+public Record RegistryObject {
+    public string Profile;
+    public string Endpoint;
+    public string Bucket;
+    public string Key;
+    public string Path;
+    public string Digest;
+    public string Previous;
+}

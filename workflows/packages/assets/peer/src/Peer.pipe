@@ -1,0 +1,119 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module RegistryTests;
+
+import PipeLang.Packages;
+import PipeLang.Networking;
+import PipeLang.Tls;
+import PipeServe.Client.Native;
+
+/// <summary>Bounded loopback test peer for a disposable registry. Accept only fixture paths.</summary>
+public Class Peer {
+    public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        string root = args.At(0);
+        var cert = try File.ReadBytes(root + "/cert", 65536, token);
+        var key = try File.ReadBytes(root + "/key", 65536, token);
+        var listener = Tcp.Listen(2130706433, 443, Tcp.DeadlineAfter(180000).deadline, token);
+        if (listener.outcome != TcpOutcome.Success)
+            return Result<void,string>.Failure("fixture.bind_failed");
+        try {
+            try Host.Write(root + "/ready", "ready", token);
+            while (!token.IsCancellationRequested) {
+                var incoming = Tcp.Accept(listener.handle, Tcp.DeadlineAfter(30000).deadline, token);
+                if (incoming.outcome != TcpOutcome.Success)
+                    return Result<void,string>.Failure("fixture.accept_failed");
+                var tls = Tls.AcceptServerOnly(incoming.handle, cert, key, TlsKeyExchange.Compatible, token);
+                if (tls.IsSuccess)
+                    try Reply(root, tls.Value, token);
+            }
+        } finally {
+            var closed = Tcp.Close(listener.handle);
+        }
+        return Result<void,string>.Cancelled("fixture.cancelled");
+    }
+
+    private static string Header(string head, string name) {
+        string prefix = name + ": ";
+        foreach (string raw in Format.Fields(head, "\n")) {
+            string line = raw;
+            int size = string.Utf8Length(raw);
+            if (size > 0 && string.ByteAtOr(raw, size - 1, -1) == 13)
+                line = string.Utf8Slice(raw, 0, size - 1);
+            if (string.StartsWith(ClientRequestHead.LowerAscii(line), prefix))
+                return string.Utf8Slice(line, string.Utf8Length(prefix), string.Utf8Length(line) - string.Utf8Length(prefix));
+        }
+        return "";
+    }
+
+    private static Result<void,string> Reply(string root, TlsSession tls, CancellationToken token) {
+        var buffer = ByteBuffer.Empty();
+        int end = -1;
+        while (end < 0) {
+            var chunk = Tls.Read(tls, 16384, token);
+            if (!chunk.IsSuccess || chunk.Value.Length == 0 || buffer.Length > 16384)
+                return Result<void,string>.Failure("fixture.header");
+            buffer.Append(chunk.Value);
+            end = buffer.IndexOf(ByteBuffer.FromUtf8("\r\n\r\n"), 0);
+        }
+        string head = buffer.Slice(0, end).DecodeUtf8();
+        var line = Format.Fields(Format.Fields(head, "\n").At(0), " ");
+        string method = line.At(0);
+        string target = line.At(1);
+        if (!string.StartsWith(target, "/example-custom/") || string.Utf8IndexOf(target, "..", 0) >= 0 ||
+            string.Utf8IndexOf(target, "\\", 0) >= 0)
+            return Result<void,string>.Failure("fixture.target");
+        string file = root + target;
+        bool pointer = target == "/example-custom/current";
+        var existing = File.ReadBytes(file, 1048576, token);
+        string digest = "";
+        if (existing.IsSuccess)
+            digest = try Host.Digest(file, token);
+        string tag = "\"" + digest + "\"";
+        string status = "200 OK";
+        string headers = "";
+        var data = ByteBuffer.Empty();
+        int size = 0;
+        if (method == "PUT") {
+            int length = try Storage.Number(Header(head, "content-length"));
+            if (length > 1048576 || !string.StartsWith(Header(head, "authorization"), "AWS4-HMAC-SHA256 Credential=EXAMPLE/"))
+                return Result<void,string>.Failure("fixture.unsigned");
+            var body = buffer.Slice(end + 4, buffer.Length - end - 4);
+            while (body.Length < length) {
+                var part = Tls.Read(tls, 16384, token);
+                if (!part.IsSuccess || part.Value.Length == 0)
+                    return Result<void,string>.Failure("fixture.short_body");
+                body.Append(part.Value);
+            }
+            if (pointer && Header(head, "cache-control") != "no-store")
+                return Result<void,string>.Failure("fixture.cache");
+            if ((existing.IsSuccess && (!pointer || Header(head, "if-match") != tag)) ||
+                (!existing.IsSuccess && Header(head, "if-none-match") != "*")) {
+                status = "412 Precondition Failed";
+            } else {
+                try File.WriteBytesAtomic(file, body, 1048576, token);
+                if (try Host.Digest(file, token) != Header(head, "x-amz-content-sha256"))
+                    return Result<void,string>.Failure("fixture.digest");
+            }
+        } else if (!existing.IsSuccess) {
+            status = "404 Not Found";
+        } else {
+            size = existing.Value.Length;
+            if (method == "GET")
+                data = existing.Value;
+            headers = "ETag: " + tag + "\r\nx-amz-meta-sha256: " + digest + "\r\n";
+            if (pointer)
+                headers = headers + "Cache-Control: no-store\r\n";
+        }
+        var reply = ByteBuffer.FromUtf8("HTTP/1.1 " + status + "\r\nConnection: close\r\n" + headers +
+            "Content-Length: " + string.FromInt(size) + "\r\n\r\n");
+        reply.Append(data);
+        int offset = 0;
+        while (offset < reply.Length) {
+            var sent = Tls.Write(tls, reply.Slice(offset, reply.Length - offset), token);
+            if (!sent.IsSuccess || sent.Value == 0)
+                return Result<void,string>.Failure("fixture.write");
+            offset = offset + sent.Value;
+        }
+        var closed = Tls.Close(tls, token);
+        return Result<void,string>.Success();
+    }
+}

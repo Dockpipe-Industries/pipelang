@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Bootstrap builds can pack libraries and consume verified local files without a network provider.</summary>
+public Class OfflineTransport : IRegistryTransport {
+    public Result<ByteBuffer,string> Download(string origin, string path, string certificates, CancellationToken token) {
+        return Result<ByteBuffer,string>.Failure("package.network_unavailable");
+    }
+
+    public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
+        return Result<void,string>.Failure("package.network_unavailable");
+    }
+}

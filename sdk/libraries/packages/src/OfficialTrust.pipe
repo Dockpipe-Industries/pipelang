@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class OfficialTrust {
+    public const string PublisherId = "pipelang";
+
+    /// Require the exact public key for each official registry, independent of the operator directory.
+    public static Result<void,string> Channel(string registry, string key, CancellationToken token) {
+        if (!RegistryOrigins.IsOfficial(registry))
+            return Result<void,string>.Success();
+
+        string expected = OfficialKeys.Production;
+        if (registry == "pipelang-staging")
+            expected = OfficialKeys.Staging;
+        if (try Host.Digest(key, token) != expected)
+            return Result<void,string>.Failure("registry.untrusted_channel");
+        return Result<void,string>.Success();
+    }
+
+    /// Neither package authors nor a writable owner mapping can grant publication rights.
+    public static Result<void,string> Publisher(string admin, string owner, CancellationToken token) {
+        if (owner != OfficialTrust.PublisherId || try Host.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
+            return Result<void,string>.Failure("registry.untrusted_publisher");
+        return Result<void,string>.Success();
+    }
+
+    /// A signed index is public. Require possession of the matching private key for upload too.
+    public static Result<void,string> Operator(string admin, string registry, CancellationToken token) {
+        string key = admin + "/" + registry + ".pem";
+        try Channel(registry, key, token);
+        string checked = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+            "-check", "-noout", "-passin", "pass:"], token);
+        string publicKey = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+            "-pubout", "-passin", "pass:"], token);
+        if (publicKey != try Host.Read(key, token))
+            return Result<void,string>.Failure("registry.untrusted_operator");
+        return Result<void,string>.Success();
+    }
+}

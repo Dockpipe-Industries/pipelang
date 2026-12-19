@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Storage.S3;
+
+/// <summary>Registry objects require a conditional commit and full readback. Bulk receipts cannot authorize them.</summary>
+public Class RegistryReceipts : IReceiptStore {
+    public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
+        return Result<void,string>.Failure("registry.unexpected_bulk_receipt");
+    }
+}

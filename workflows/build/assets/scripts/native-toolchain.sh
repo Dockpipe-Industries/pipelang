@@ -48,6 +48,7 @@ if [ "${1:-}" != --inside ]; then
     run_native_job "$runner" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/job" \
             --estate "$estate" --timeout 3600 -- \
             /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
+            PIPELANG_PACKAGE_ARCHIVE="${PIPELANG_PACKAGE_ARCHIVE:-}" \
             PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
             PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_RUNNER="$runner" \
             PIPELANG_BUILD_NATIVE_OBJECT_PROOF="$native_objects" PIPELANG_BUILD_LINUX_SHARED_RUNTIME="$native_shared_runtime" \

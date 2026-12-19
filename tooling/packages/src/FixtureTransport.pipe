@@ -1,0 +1,44 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Packages;
+
+import PipeLang.Packages;
+
+/// <summary>Exercise signed registry policy offline. This type is excluded from the installed client.</summary>
+public Class FixtureTransport : IRegistryTransport {
+    public Result<ByteBuffer,string> Download(string origin, string path, string certificates, CancellationToken token) {
+        return Result<ByteBuffer,string>.Failure("fixture.unexpected_download");
+    }
+
+    public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
+        if (item.Endpoint != "https://00000000000000000000000000000000.r2.cloudflarestorage.com")
+            return Result<void,string>.Failure("fixture.unexpected_endpoint");
+        string bucket = try Host.Read(item.Profile, token);
+        if (bucket != item.Bucket)
+            return Result<void,string>.Failure("fixture.wrong_bucket");
+
+        string directory = item.Profile + ".objects";
+        var parts = Format.Fields(item.Key, "/");
+        if (parts.Count == 2) {
+            directory = directory + "/" + parts.At(0);
+            string created = try Host.Execute("mkdir", ["-p", directory], token);
+        }
+        string name = parts.At(parts.Count - 1);
+        string output = directory + "/" + name;
+        bool exists = try Storage.Exists(directory, name, token);
+        if (item.Key == "current") {
+            if (try Storage.Exists(directory, "competing-writer", token))
+                return Result<void,string>.Failure("registry.r2_request_failed");
+            if ((exists && item.Previous == "-") || (!exists && item.Previous != "-"))
+                return Result<void,string>.Failure("registry.r2_request_failed");
+            if (exists && try Host.Read(output, token) != item.Previous)
+                return Result<void,string>.Failure("registry.r2_mismatch current");
+        }
+        if (!exists || item.Key == "current") {
+            var bytes = try File.ReadBytes(item.Path, 1048576, token);
+            try File.WriteBytesAtomic(output, bytes, 1048576, token);
+        }
+        if (try Host.Digest(output, token) != item.Digest)
+            return Result<void,string>.Failure("registry.r2_mismatch " + item.Key);
+        return Result<void,string>.Success();
+    }
+}

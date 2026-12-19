@@ -1,8 +1,14 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+import PipeLang.Packages;
 
 public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count > 0 && arguments.At(0) == "operator")
+            return PackageClient.Run(arguments, new FixtureTransport(), token);
+        if (arguments.Count == 7 && arguments.At(0) == "test-consumer")
+            return OfflineConsumerTests.Run(arguments, token);
+
         if (arguments.Count == 4 && arguments.At(0) == "rehearse")
             return RegistryTests.Run(arguments.At(1), arguments.At(2), arguments.At(3), token);
         if (arguments.Count == 8 && arguments.At(0) == "promote")
@@ -13,6 +19,8 @@ public Class App {
             return CacheTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test-admission")
             return AdmissionTests.Run(token);
+        if (arguments.Count == 1 && arguments.At(0) == "test-lock")
+            return ResolutionTests.Lock(token);
         if (arguments.Count == 1 && arguments.At(0) == "test")
             return ResolutionTests.Run(token);
         if (arguments.Count == 6 && arguments.At(0) == "pack")
@@ -39,35 +47,30 @@ public Class App {
             string source = arguments.At(5);
             if (!string.StartsWith(source, "/") && source != "-" && source != "public-https" && source != "public-outage")
                 return Result<void,string>.Failure("package.invalid_origin");
-            if (arguments.At(5) == "public-outage") {
+            if (source == "public-outage") {
+                if (!RegistryOrigins.AllowsMirror(registry))
+                    return Result<void,string>.Failure("package.unapproved_mirror");
                 string mirror = try Host.Read(project + "/" + registry + ".public-mirror", token);
                 if (!string.StartsWith(mirror, "/"))
                     return Result<void,string>.Failure("package.unapproved_mirror");
                 arguments.Set(5, mirror);
             }
         }
-        string configuration = try Host.Read(project + "/packages", token);
-        string path = project + "/packages.lock";
-        if (operation == "update") {
-            string releases = try Catalog.Read(project, registry, location, token);
-            var resolver = new Resolver(configuration, releases);
-            string graph = try resolver.Resolve(registry, sdk, token);
-            return Host.Write(path, graph, token);
-        }
+        var selection = try ProjectManifest.Read(project, sdk, token);
+        if (selection.Registry != registry)
+            return Result<void,string>.Failure("package.registry_or_sdk_mismatch");
+        if (operation == "update")
+            return PackageClient.Update(project, selection, location, false, new OfflineTransport(), token);
 
-        string pinned = try Host.Read(path, token);
-        var locked = new Resolver(configuration, pinned);
-        string expected = try locked.Resolve(registry, sdk, token);
-        if (expected != pinned)
-            return Result<void,string>.Failure("package.stale_lock");
+        string pinned = try PackageClient.Locked(project, selection, token);
         if (operation == "build" && arguments.Count == 12) {
             try Host.Write(project + "/build.receipt", "", token);
-            var installed = new Cache(location + "/" + registry, arguments.At(5));
+            var installed = new Cache(location + "/" + registry, arguments.At(5), new OfflineTransport());
             try installed.Install(pinned, project, token);
             return Build.Run(arguments, token);
         }
         if (operation == "install" && arguments.Count == 6) {
-            var cache = new Cache(location + "/" + registry, arguments.At(5));
+            var cache = new Cache(location + "/" + registry, arguments.At(5), new OfflineTransport());
             return cache.Install(pinned, project, token);
         }
         if (operation == "verify")

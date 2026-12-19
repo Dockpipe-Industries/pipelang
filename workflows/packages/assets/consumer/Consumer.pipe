@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Consumer;
+
+import Example;
+
+public Class Program {
+    /// An imported release must supply the expected value on both cold and warm builds.
+    public static int Run() {
+        return Api.Version() - 1;
+    }
+}

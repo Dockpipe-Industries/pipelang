@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../support/profiling/CompilerProfile.hpp"
 #include "legacy.hpp"
+#include "PackageCommand.hpp"
 
 #include <iostream>
 #include <iterator>
@@ -22,6 +23,11 @@ int buildNativeExecutable(int argc, char** argv)
     const auto compiler = (executablePath().parent_path() / installPath).lexically_normal();
     regularFile(compiler);
     std::vector<std::string> invocation{compiler.string(), "--executable"};
+    pipelang::cli::PackageSession packages;
+    const int restored = packages.restore(arguments, invocation);
+    if (restored != 0)
+        return restored;
+
     auto remaining = arguments.rest();
     invocation.insert(invocation.end(), std::make_move_iterator(remaining.begin()),
                       std::make_move_iterator(remaining.end()));
@@ -39,6 +45,8 @@ int buildNativeExecutable(int argc, char** argv)
 static int runCommand(int argc, char** argv) {
     try {
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
+        if (argc >= 2 && std::string_view(argv[1]) == "package")
+            return pipelang::cli::PackageSession{}.command(argc, argv);
         if (argc >= 2 && std::string_view(argv[1]) == "build")
             return buildNativeExecutable(argc, argv);
 #endif
@@ -52,7 +60,8 @@ static int runCommand(int argc, char** argv) {
             std::cout << "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
-                         "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n";
+                         "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
+                         "pipelang package --help  Manage locked project dependencies.\n";
 #endif
         return status;
     } catch (const pipelang::legacy::Diagnostic& error) {

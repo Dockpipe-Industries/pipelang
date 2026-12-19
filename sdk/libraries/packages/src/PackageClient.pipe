@@ -1,0 +1,99 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class PackageClient {
+    /// Run an installed CLI request using the caller-selected SDK and private cache.
+    public static Result<void,string> Run(Array<string> args, IRegistryTransport network, CancellationToken token) {
+        if (args.Count > 0 && args.At(0) == "operator")
+            return Publishing.Run(args, network, token);
+        if (args.Count != 8)
+            return Result<void,string>.Failure("package.invalid_request");
+        string operation = args.At(0);
+        string project = args.At(1);
+        string sdk = try Host.Digest(args.At(2), token);
+        string cache = args.At(3);
+        string origin = args.At(4);
+        if (!string.StartsWith(project, "/") || !string.StartsWith(cache, "/") ||
+            (origin != "public-https" && origin != "-" && !string.StartsWith(origin, "/")))
+            return Result<void,string>.Failure("package.invalid_location");
+
+        if (operation == "add") {
+            var updated = try ProjectManifest.Add(project, args.At(5), sdk, args.At(6), args.At(7), token);
+            return Update(project, updated, origin, true, network, token);
+        }
+        var selection = try ProjectManifest.Read(project, sdk, token);
+        if (operation == "pack")
+            return Pack(project, selection, args.At(7), token);
+        if (operation == "update")
+            return Update(project, selection, origin, false, network, token);
+        if (operation != "install")
+            return Result<void,string>.Failure("package.invalid_operation");
+
+        var references = List<LibraryReference>.Empty();
+        if (selection.SdkImports.HasValue) {
+            foreach (string name in selection.SdkImports.Value.Libraries)
+                references.Add(LibraryReference(null, null, null, name, sdk));
+        }
+        if (selection.Dependencies.Count == 0) {
+            if (try Storage.Exists(project, "pipelang.lock.json", token))
+                return Result<void,string>.Failure("package.stale_lock");
+            return LibraryMetadata.Publish(project + "/.pipelang/references.json", references, token);
+        }
+        string pinned = try Locked(project, selection, token);
+        var store = new Cache(cache + "/" + selection.Registry, origin, network);
+        return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
+    }
+
+    /// Generate the descriptor and signed payload from the selected package metadata.
+    public static Result<void,string> Pack(string project,
+        PackageManifest selection,
+        string publisher,
+        CancellationToken token) {
+        if (!selection.Package.HasValue)
+            return Result<void,string>.Failure("package.missing_metadata");
+        var metadata = selection.Package.Value;
+        string identity = metadata.Name + "@" + metadata.Version;
+        string edges = try ProjectManifest.Identities(selection.Dependencies);
+        if (edges == "")
+            edges = "-";
+        return Admission.Generate(project, identity, publisher, selection.SdkSha256, edges, token);
+    }
+
+    /// Resolve only against the reviewed lock, including offline builds.
+    public static Result<string,string> Locked(string project,
+        PackageManifest selection,
+        CancellationToken token) {
+        if (!(try Storage.Exists(project, "pipelang.lock.json", token)))
+            return Result<string,string>.Failure("package.missing_lock: run pipelang package update");
+        string pinned = try ProjectLock.Read(project, token);
+        string configuration = try ProjectManifest.Configuration(selection);
+        var resolver = new Resolver(configuration, pinned);
+        string expected = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
+        if (expected != pinned)
+            return Result<string,string>.Failure("package.stale_lock");
+        return Result<string,string>.Success(pinned);
+    }
+
+    /// Resolve and encode before writing either file. Never change a pinned release in place.
+    public static Result<void,string> Update(string project,
+        PackageManifest selection,
+        string origin,
+        bool saveManifest,
+        IRegistryTransport network,
+        CancellationToken token) {
+        if (origin == "-")
+            return Result<void,string>.Failure("package.update_requires_origin");
+        string configuration = try ProjectManifest.Configuration(selection);
+        string releases = try Catalog.Read(project, selection.Registry, origin, network, token);
+        var resolver = new Resolver(configuration, releases);
+        string graph = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
+        if (try Storage.Exists(project, "pipelang.lock.json", token)) {
+            string previous = try ProjectLock.Read(project, token);
+            try Resolver.CheckUpdate(previous, graph, token);
+        }
+        string encoded = try ProjectLock.Encode(graph, token);
+        if (saveManifest)
+            try ProjectManifest.Write(project, selection, token);
+        return Host.Write(project + "/pipelang.lock.json", encoded, token);
+    }
+}

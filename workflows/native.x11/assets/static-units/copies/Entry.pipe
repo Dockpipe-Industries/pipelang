@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Snapshots;
+
+public Class Entry {
+    private static Snapshot Capture(int sequence) {
+        var bytes = ByteBuffer.Empty();
+        bytes.Add(57u);
+        var captured = Snapshot(sequence, bytes, "initial", 1234, 640, 480);
+        return captured;
+    }
+
+    public static int Run() {
+        var first = Capture(41);
+        var saved = first;
+        first = Capture(42);
+        if (saved.Sequence != 41 || first.Sequence != 42 || saved.Name != "initial")
+            return 1;
+        if (saved.Bytes.At(0) != 57u || saved.Timestamp != 1234 || saved.Width != 640 || saved.Height != 480)
+            return 2;
+        return 0;
+    }
+}

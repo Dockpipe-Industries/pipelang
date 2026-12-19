@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Snapshots;
+
+public Record Snapshot {
+    public int Sequence;
+    public ByteBuffer Bytes;
+    public string Name;
+    public int Timestamp;
+    public int Width;
+    public int Height;
+}

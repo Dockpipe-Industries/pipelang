@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueTypes;
+
+/// The storage type alone does not request floating-point arithmetic.
+public Record Measurement {
+    public float32 Magnitude;
+}

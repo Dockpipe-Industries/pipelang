@@ -1,0 +1,20 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module InlineScalarProof;
+
+public model Class Membership {
+    public pure float Unrelated(float input) {
+        return input;
+    }
+
+    public pure bool Contains(uint32 low, uint32 high, int index) {
+        if (index < 0 || index >= 64)
+            return false;
+        if (index < 32)
+            return (low & (1u << index)) != 0u;
+        return (high & (1u << (index - 32))) != 0u;
+    }
+
+    public pure bool Present(uint32 bits, int index) {
+        return index >= 0 && index < 8 && (bits & (1u << index)) != 0u;
+    }
+}

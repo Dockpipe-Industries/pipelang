@@ -1,0 +1,62 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueConsumer;
+import ValueUnit;
+import ValueTypes;
+
+public Class Entry {
+    private static Result<ByteBuffer,string> Select(Array<string> names, int index, CancellationToken token) {
+        return Parser.Select(names, index, token);
+    }
+
+    public static int Run() {
+        var names = Array<string>.Create(2, "first");
+        names.Set(1, "second");
+        var cancelled = Select(names, -1, CancellationToken.None);
+        if (!cancelled.IsCancelled || cancelled.Error != "cancelled")
+            return 1;
+        var failed = Select(names, 2, CancellationToken.None);
+        if (!failed.IsFailure || failed.Error != "index")
+            return 2;
+        var result = Select(names, 1, CancellationToken.None);
+        if (!result.IsSuccess || result.Value.DecodeUtf8() != "second")
+            return 3;
+        var reply = Decoder.Read(Packet(Kind.Ready, result.Value));
+        if (!reply.IsSuccess || reply.Value.KindCode != Kind.Ready || reply.Value.Data.DecodeUtf8() != "second")
+            return 4;
+        var invalid = Decoder.Read(Packet(Kind.Empty, ByteBuffer.Empty()));
+        if (!invalid.IsFailure || invalid.Error != Kind.Empty)
+            return 5;
+        Array<uint32>? optional = null;
+        var absent = Decoder.Values(optional);
+        if (!absent.IsSuccess || absent.Value.HasValue)
+            return 6;
+        optional = Array<uint32>.Create(0, 0u);
+        var empty = Decoder.Values(optional);
+        if (!empty.IsFailure || empty.Error != Kind.Empty)
+            return 7;
+        optional = Array<uint32>.Create(1, 42u);
+        var present = Decoder.Values(optional);
+        if (!present.IsSuccess || !present.Value.HasValue || present.Value.Value.At(0) != 42u)
+            return 8;
+        Result<int,Kind>? nested = null;
+        var nestedAbsent = Decoder.Nested(nested);
+        if (!nestedAbsent.IsSuccess || nestedAbsent.Value.HasValue)
+            return 9;
+        nested = Result<int,Kind>.Success(17);
+        var nestedSuccess = Decoder.Nested(nested);
+        if (!nestedSuccess.IsSuccess || !nestedSuccess.Value.HasValue ||
+            !nestedSuccess.Value.Value.IsSuccess || nestedSuccess.Value.Value.Value != 17)
+            return 10;
+        nested = Result<int,Kind>.Cancelled(Kind.Empty);
+        var nestedCancelled = Decoder.Nested(nested);
+        if (!nestedCancelled.IsSuccess || !nestedCancelled.Value.HasValue ||
+            !nestedCancelled.Value.Value.IsCancelled || nestedCancelled.Value.Value.Error != Kind.Empty)
+            return 11;
+        nested = Result<int,Kind>.Failure(Kind.Ready);
+        var nestedFailure = Decoder.Nested(nested);
+        if (!nestedFailure.IsSuccess || !nestedFailure.Value.HasValue ||
+            !nestedFailure.Value.Value.IsFailure || nestedFailure.Value.Value.Error != Kind.Ready)
+            return 12;
+        return 0;
+    }
+}

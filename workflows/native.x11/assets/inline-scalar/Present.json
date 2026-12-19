@@ -1,0 +1,15 @@
+{
+    "protocol": "pipelang.cpp-scalar-method.v1",
+    "header": "TemporaryMembership.h",
+    "class": "laboratory::Membership",
+    "name": "present",
+    "source": "Present",
+    "const": true,
+    "noexcept": true,
+    "inline": true,
+    "enumParameters": {"index": "laboratory::Port"},
+    "context": [
+        {"parameter": "bits", "member": "ports_", "unsignedWord": "byte"}
+    ],
+    "records": {}
+}

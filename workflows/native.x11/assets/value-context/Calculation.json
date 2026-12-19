@@ -1,0 +1,57 @@
+{
+  "protocol": "pipelang.cpp-calculation-context.v1",
+  "header": "TemporaryCalculation.h",
+  "class": "TemporaryCalculation",
+  "modelHeader": "Model.hpp",
+  "modelNamespace": "value_context",
+  "context": {
+    "parameter": "before",
+    "fields": {
+      "cells": {
+        "member": "m_cells",
+        "count": "count",
+        "element": {
+          "fields": {
+            "identifier": "identifier",
+            "weight": "weight"
+          }
+        }
+      },
+      "total": "m_total"
+    }
+  },
+  "error": {
+    "member": "m_error",
+    "message": "message"
+  },
+  "evaluationSteps": 65536,
+  "methods": [
+    {
+      "name": "Calculate",
+      "begin": "Begin",
+      "step": "Step",
+      "finish": "Finish",
+      "maximumTurns": 4,
+      "preserveStorage": true,
+      "publication": "state",
+      "arguments": [
+        {
+          "source": "mode",
+          "name": "mode",
+          "type": "int"
+        },
+        {
+          "source": "token",
+          "name": "token",
+          "type": "pipelang::model::CancellationToken",
+          "byReference": true
+        }
+      ],
+      "output": {
+        "name": "accepted",
+        "type": "int",
+        "source": "accepted"
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueContextWide;
+public model Class Kernel {
+    public pure Result<Commit,Fault> Pass(Wide before, CancellationToken token) {
+        return Result<Commit,Fault>.Success(Commit(before));
+    }
+}

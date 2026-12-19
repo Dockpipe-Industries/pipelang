@@ -1,0 +1,10 @@
+{
+  "protocol": "pipelang.cpp-value-context.v1",
+  "header": "TemporaryValueContext.h",
+  "class": "TemporaryValueContext",
+  "modelHeader": "Model.hpp",
+  "modelNamespace": "value_context_wide",
+  "context": { "parameter": "before", "fields": { "cells": { "member": "m_cells", "count": "count" } } },
+  "error": { "member": "m_error", "message": "message" },
+  "methods": [{ "name": "Pass", "source": "Pass", "publication": "state", "arguments": [{ "source": "token", "role": "none" }] }]
+}

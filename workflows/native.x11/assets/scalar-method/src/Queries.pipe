@@ -1,0 +1,46 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ScalarMethodProof;
+
+public model Class Queries {
+    public pure int? Selection(int mode, int value) {
+        if (mode != 2)
+            return null;
+        if (value < 0)
+            return 0;
+        if (value == 0)
+            return 1;
+        return 2;
+    }
+
+    public pure float Measure(Calibration calibration, Point point, float offset) {
+        return calibration.gain * float.Hypot(point.x, point.y) + offset;
+    }
+
+    public pure Result<int,Fault> Count(int value, int mode) {
+        if (mode == 1)
+            return Result<int,Fault>.Failure(Fault.Invalid);
+        if (mode == 2)
+            return Result<int,Fault>.Cancelled(Fault.Invalid);
+        if (mode == 3)
+            return Result<int,Fault>.Success(-1);
+        if (mode == 4)
+            return Result<int,Fault>.Success(4294967296);
+        return Result<int,Fault>.Success(value);
+    }
+
+    public pure bool Accept(float value) {
+        return value >= 0.0 && value <= 10.0;
+    }
+
+    public pure int Widen(uint32 value) {
+        return int.FromUInt32(value) + 1;
+    }
+
+    public pure int Overflow(uint32 value) {
+        return int.FromUInt32(value) + 9223372036854775807;
+    }
+
+    public float Impure(Calibration calibration, Point point, float offset) {
+        return Measure(calibration, point, offset);
+    }
+}

@@ -1,0 +1,26 @@
+{
+  "protocol": "pipelang.cpp-value-context.v1",
+  "header": "TemporaryNestedContext.h",
+  "class": "TemporaryNestedContext",
+  "modelHeader": "Model.hpp",
+  "modelNamespace": "value_context",
+  "context": {
+    "parameter": "before",
+    "fields": {
+      "group": { "member": "m_group", "fields": {
+        "cells": { "member": "cells", "count": "count", "element": { "fields": { "identifier": "identifier", "weight": "weight" } } },
+        "total": "total"
+      } },
+      "mirror": { "member": "m_mirror", "count": "$.group.count" }
+    }
+  },
+  "error": { "member": "m_error", "message": "message" },
+  "methods": [{
+    "name": "Append", "source": "Append", "publication": "state",
+    "arguments": [
+      { "source": "identifier", "name": "identifier", "type": "int" },
+      { "source": "weight", "name": "weight", "type": "double" },
+      { "source": "token", "role": "none" }
+    ]
+  }]
+}

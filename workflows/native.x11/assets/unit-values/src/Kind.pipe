@@ -1,0 +1,7 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueTypes;
+
+public Enum Kind {
+    Empty,
+    Ready
+}

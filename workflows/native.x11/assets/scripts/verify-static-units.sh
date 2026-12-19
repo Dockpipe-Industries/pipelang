@@ -1,0 +1,272 @@
+#!/bin/bash
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+sdk=$1
+proof=$3
+link_sdk=${4:?}
+link_digest=${5:?}
+llc=${6:?}
+assets=$(cd "$(dirname "$0")/../static-units" && pwd -P)
+compiler="$sdk/share/pipelang-model/native-application/pipelang-objectc"
+project="$proof/project"
+mkdir -p "$project/src"
+cp "$assets/src/"*.pipe "$project/src/"
+printf '{"tokens":135}\n' > "$proof/limit.json"
+common=(--project-root "$project" --project-entry Entry.pipe --entry PacketConsumer.Entry.Run
+    --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+refuse() {
+    local name=$1
+    local reason=$2
+    shift 2
+    if "$compiler" "${common[@]}" "$@" --output "$proof/$name" > "$proof/$name.log" 2>&1; then
+        printf 'Unexpected static unit acceptance for %s\n' "$name" >&2
+        exit 1
+    fi
+    test ! -e "$proof/$name"
+    grep -F "$reason" "$proof/$name.log"
+}
+# Compare the smallest successful segment budget with the same calls
+# compiled as a single source project. Replenishing it at a unit boundary
+# would let the imported version complete at a lower limit.
+minimum_steps() {
+    local application=$1
+    local low=1 high=1024 selected status output
+    while ((low < high)); do
+        selected=$(((low + high) / 2))
+        status=0
+        output=$(env -i "$application" "--evaluation-steps-per-segment=$selected" 2>&1) || status=$?
+        if [[ $status == 0 && "$output" == 0 ]]; then
+            high=$selected
+        elif [[ $status == 1 && "$output" == "source evaluation budget exceeded" ]]; then
+            low=$((selected + 1))
+        else
+            printf 'Unexpected evaluation outcome %s at %s steps: %s\n' "$status" "$selected" "$output" >&2
+            return 1
+        fi
+    done
+    if ((low == 1 || low == 1024)); then
+        return 1
+    fi
+    printf '%s\n' "$low"
+}
+
+refuse combined 'aggregate module token resource budget exceeded' --resource-budget "$proof/limit.json"
+refuse missing 'one reachable source fragment' --static-unit Missing
+refuse entry 'cannot supply the consuming project entry' --static-unit PacketConsumer
+for profile in debug release; do
+    "$compiler" "${common[@]}" --profile "$profile" --static-unit CheckedPackets \
+        --resource-budget "$proof/limit.json" --output "$proof/proof-$profile"
+    result=$(env -i "$proof/proof-$profile")
+    test "$result" = 0
+    "$compiler" "${common[@]}" --profile "$profile" --output "$proof/combined-$profile"
+    expected=$(minimum_steps "$proof/combined-$profile")
+    actual=$(minimum_steps "$proof/proof-$profile")
+    test "$actual" = "$expected"
+    printf 'Nested calls shared the same %s-step minimum (%s).\n' "$actual" "$profile"
+done
+sed -i 's/Packet.Total(bytes)/Packet.Total(5)/' "$project/src/Entry.pipe"
+refuse mismatch "no exact matching method overload for 'Total'" --static-unit CheckedPackets
+cp "$assets/src/Entry.pipe" "$project/src/Entry.pipe"
+sed -i 's/Packet.Total(bytes)/Packet.Read(bytes, 0)/' "$project/src/Entry.pipe"
+refuse hidden "no exact matching method overload for 'Read'" --static-unit CheckedPackets
+cp "$assets/src/Entry.pipe" "$project/src/Entry.pipe"
+sed -i '/public Class Packet {/a\    private int state;' "$project/src/Packet.pipe"
+refuse stateful 'one fieldless ordinary class' --static-unit CheckedPackets
+cp "$assets/src/Packet.pipe" "$project/src/Packet.pipe"
+sed -i '/public Class Packet {/a\    public Packet() {}' "$project/src/Packet.pipe"
+refuse constructor 'synchronous static methods' --static-unit CheckedPackets
+cp "$assets/src/Packet.pipe" "$project/src/Packet.pipe"
+printf '{"tokens":88}\n' > "$proof/narrow.json"
+refuse oversized 'token resource budget exceeded' --static-unit CheckedPackets --resource-budget "$proof/narrow.json"
+
+values="$proof/values"
+mkdir -p "$values/src"
+cp "$(dirname "$assets")/unit-values/src/"*.pipe "$values/src/"
+common=(--project-root "$values" --project-entry Entry.pipe --entry ValueConsumer.Entry.Run
+    --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+units=(--static-unit ValueUnit.Parser --static-unit ValueUnit.Decoder)
+for profile in debug release; do
+    "$compiler" "${common[@]}" "${units[@]}" --profile "$profile" --output "$proof/values-$profile"
+    observed=$(env -i "$proof/values-$profile")
+    test "$observed" = 0
+    printf 'Shared arrays, records, enums and typed result outcomes passed (%s).\n' "$profile"
+done
+cp "$values/src/Decoder.pipe" "$proof/optional-decoder.pipe"
+sed -i 's/public Class Decoder/public model Class Decoder/; s/public static /public pure /g' "$values/src/Decoder.pipe"
+for profile in debug release; do
+    "$compiler" "${common[@]}" "${units[@]}" --profile "$profile" --output "$proof/optional-model-$profile"
+    observed=$(env -i "$proof/optional-model-$profile")
+    test "$observed" = 0
+    printf 'Fieldless pure optional input, output and nested result outcomes passed (%s).\n' "$profile"
+done
+cp "$proof/optional-decoder.pipe" "$values/src/Decoder.pipe"
+sed -i '/public Class Decoder {/a\    public static Decoder? Echo(Decoder? value) {\n        return value;\n    }\n' "$values/src/Decoder.pipe"
+refuse optional-object 'static unit cannot transport object references' "${units[@]}"
+cp "$proof/optional-decoder.pipe" "$values/src/Decoder.pipe"
+sed -i '/public Class Decoder {/a\    public static Queue<int>? Echo(Queue<int>? value) {\n        return value;\n    }\n' "$values/src/Decoder.pipe"
+refuse optional-unsupported 'unsupported static unit value type: Optional<Queue<int>>' "${units[@]}"
+cp "$proof/optional-decoder.pipe" "$values/src/Decoder.pipe"
+refuse duplicate "duplicate static unit selector" "${units[@]}" --static-unit ValueUnit.Parser
+refuse ambiguous "selector must identify exactly one class" --static-unit ValueUnit
+sed -i 's/Decoder.Read(Packet(/Decoder.Read(OtherPacket(/' "$values/src/Entry.pipe"
+refuse nominal "no exact matching method overload for 'Read'" "${units[@]}"
+
+rounding="$(dirname "$assets")/unit-rounding"
+runtime="$sdk/share/pipelang-model/native-application"
+for profile in debug release; do
+    "$compiler" --project-root "$rounding" --project-entry Entry.pipe \
+        --entry RoundingConsumer.Entry.Run --host-symbol proof_unit_rounding \
+        --static-unit RoundingUnit.Conversion --target linux-x64 --llc "$llc" \
+        --profile "$profile" --output "$proof/rounding-$profile.o"
+    "$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -frounding-math \
+        -I"$sdk/include" "$rounding/TemporaryUnitRounding.cpp" "$proof/rounding-$profile.o" \
+        "$runtime/libpipelang_native_app_runtime.a" -ldl -o "$proof/rounding-$profile"
+    env -i /usr/bin/timeout 20 "$proof/rounding-$profile"
+    printf 'Hosted helper preserved binary32 rounding guards (%s).\n' "$profile"
+done
+
+group="$(dirname "$assets")/unit-group"
+common=(--project-root "$group" --project-entry Entry.pipe --entry PacketClient.Entry.Run
+    --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+units=(--static-unit Packet.Encoding.Decoder,Packet.Words.Reader)
+for profile in debug release; do
+    "$compiler" "${common[@]}" "${units[@]}" --profile "$profile" --output "$proof/group-$profile"
+    "$compiler" "${common[@]}" --profile "$profile" --output "$proof/ordinary-$profile"
+    observed=$(env -i "$proof/group-$profile")
+    test "$observed" = 0
+    actualSteps=$(minimum_steps "$proof/group-$profile")
+    expectedSteps=$(minimum_steps "$proof/ordinary-$profile")
+    test "$actualSteps" = "$expectedSteps"
+    printf 'Connected helpers share symbols and evaluation budget (%s).\n' "$profile"
+done
+refuse overlap "duplicate static unit selector" "${units[@]}" --static-unit Packet.Words.Reader
+refuse disconnected "outside the entry import closure" --static-unit Packet.Words.Reader,Packet.Encoding.Decoder
+refuse split "imported module was not supplied" --static-unit Packet.Encoding.Decoder --static-unit Packet.Words.Reader
+
+# One emitted module owns its debug types. Preserve authored files,
+# parameters and subprograms when several helpers share those types.
+readelf --debug-dump=info "$proof/group-debug" > "$proof/group.info"
+readelf --debug-dump=decodedline "$proof/group-debug" > "$proof/group.lines"
+test "$(grep -c 'DW_AT_producer.*PipeLang$' "$proof/group.info")" = 1
+grep -q 'DW_AT_name.*Packet.Encoding.Decoder.Scale$' "$proof/group.info"
+grep -q 'DW_TAG_formal_parameter' "$proof/group.info"
+grep -q 'DW_AT_name.*Packet.Words.Reader.Read$' "$proof/group.info"
+for file in Decoder Reader Entry; do
+    grep -q "$file.pipe" "$proof/group.lines"
+done
+printf 'Shared compilation unit retained helper locations and parameters.\n'
+
+pure="$proof/pure"
+mkdir -p "$pure/src"
+cp "$group/src/"*.pipe "$pure/src/"
+reader="$pure/src/Reader.pipe"
+sed -i 's/public Class Reader/public model Class Reader/
+    s/public static int Read/public pure int Read/
+    s/return int.FromUInt32(bytes.At(0));/return Decode(bytes.At(0));/
+    /^public model Class Reader {/a\    private pure int Decode(uint32 word) {\n        return int.FromUInt32(word);\n    }\n' "$reader"
+common=(--project-root "$pure" --project-entry Entry.pipe --entry PacketClient.Entry.Run
+    --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+for profile in debug release; do
+    "$compiler" "${common[@]}" --profile "$profile" --output "$proof/model-ordinary-$profile"
+    "$compiler" "${common[@]}" "${units[@]}" --profile "$profile" --output "$proof/model-unit-$profile"
+    observed=$(env -i "$proof/model-unit-$profile")
+    test "$observed" = 0
+    actualSteps=$(minimum_steps "$proof/model-unit-$profile")
+    expectedSteps=$(minimum_steps "$proof/model-ordinary-$profile")
+    test "$actualSteps" = "$expectedSteps"
+    printf 'Fieldless pure helper and nested call budgets passed (%s).\n' "$profile"
+done
+cp "$reader" "$proof/original-reader.pipe"
+sed -i 's/public pure int Read/public int Read/' "$reader"
+refuse effect 'fieldless model units require pure methods' "${units[@]}"
+cp "$proof/original-reader.pipe" "$reader"
+sed -i '/public model Class Reader {/a\    public Reader() {}' "$reader"
+refuse initializer 'fieldless model units require pure methods' "${units[@]}"
+cp "$proof/original-reader.pipe" "$reader"
+sed -i '/public model Class Reader {/a\    private int state;' "$reader"
+refuse stateful 'static unit requires one fieldless' "${units[@]}"
+cp "$proof/original-reader.pipe" "$reader"
+sed -i '/public Class Decoder {/a\    public static Reader Echo(Reader value) {\n        return value;\n    }\n' "$pure/src/Decoder.pipe"
+refuse reference 'unsupported static unit value type' "${units[@]}"
+
+receiver="$(dirname "$assets")/receiver-values"
+for profile in debug release; do
+    "$compiler" --project-root "$receiver" --project-entry Entry.pipe \
+        --entry ReceiverValues.Entry.Run --host-symbol proof_receiver_values \
+        --host-method Sequences --host-method Check --target linux-x64 --llc "$llc" \
+        --profile "$profile" --output "$proof/receiver-$profile.o"
+    "$2" -std=c++20 -Wall -Wextra -Werror -UNDEBUG -pthread -I"$sdk/include" \
+        "$receiver/TemporaryReceiverValues.cpp" "$proof/receiver-$profile.o" \
+        "$runtime/libpipelang_native_app_runtime.a" -ldl -o "$proof/receiver-$profile"
+    env -i /usr/bin/timeout 30 "$proof/receiver-$profile"
+    # Hosted debug keeps every charge, but shares one external relocation.
+    readelf -rW "$proof/receiver-$profile.o" > "$proof/receiver-$profile.relocations"
+    steps=$(awk '$5 == "pipelang_native_v19_step" { count++ } END { print count + 0 }' \
+        "$proof/receiver-$profile.relocations")
+    if [[ "$profile" == debug ]]; then
+        test "$steps" -eq 1
+    else
+        test "$steps" -gt 1
+    fi
+    printf 'Hosted %s step relocations: %d\n' "$profile" "$steps"
+    printf 'Hosted immutable array versions and queue/stack prefixes passed (%s).\n' "$profile"
+done
+
+modules="$proof/modules"
+mkdir -p "$modules/src"
+cp "$assets/modules/"*.pipe "$modules/src/"
+common=(--project-root "$modules" --project-entry Entry.pipe --entry Client.Entry.Run
+    --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld
+    --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest")
+# The two module closures must each fit the limit, including imported signatures.
+printf '{"tokens":165}\n' > "$proof/module-limit.json"
+refuse module-combined 'aggregate module token resource budget exceeded' --resource-budget "$proof/module-limit.json"
+refuse module-missing 'must name an imported module' --module-unit Unknown
+refuse module-entry 'cannot supply the project entry' --module-unit Client
+for profile in debug release; do
+    "$compiler" "${common[@]}" --profile "$profile" --output "$proof/ordinary-$profile"
+    "$compiler" "${common[@]}" --profile "$profile" --module-unit Totals \
+        --resource-budget "$proof/module-limit.json" --output "$proof/module-$profile"
+    observed=$(env -i "$proof/module-$profile")
+    test "$observed" = 0
+    expected=$(minimum_steps "$proof/ordinary-$profile")
+    actual=$(minimum_steps "$proof/module-$profile")
+    test "$actual" = "$expected"
+    printf 'Separate stateful module shared %s steps (%s).\n' "$actual" "$profile"
+done
+sed -i 's/first.Advance(5)/first.Twice(5)/' "$modules/src/Entry.pipe"
+refuse module-private "Entry.pipe:11: unknown or private object method" --module-unit Totals
+cp "$assets/modules/Entry.pipe" "$modules/src/"
+sed -i 's/return total;/return missingValue;/' "$modules/src/Accumulator.pipe"
+refuse module-body "missingValue" --module-unit Totals
+
+# Grow only the implementation. Its unchanged consumer signature still fits.
+cp "$assets/modules/Accumulator.pipe" "$modules/src/"
+for attempt in {1..7}; do
+    sed -i '/return total;/i\        total = ArithmeticPolicy.Add(total, 0);' "$modules/src/Accumulator.pipe"
+done
+refuse module-closure 'Accumulator.pipe:1: aggregate module token resource budget exceeded' \
+    --module-unit Totals --resource-budget "$proof/module-limit.json"
+
+cp "$assets/modules/Accumulator.pipe" "$modules/src/"
+printf '{"expressions":32}\n' > "$proof/module-expressions.json"
+refuse module-expressions 'aggregate module expression resource budget exceeded' \
+    --module-unit Totals --resource-budget "$proof/module-expressions.json"
+
+# A returned aggregate owns its saved value across child scratch reuse.
+copies="$proof/copies"
+mkdir -p "$copies/src"
+cp "$assets/copies/"*.pipe "$copies/src/"
+for profile in debug release; do
+    "$compiler" --project-root "$copies" --project-entry Entry.pipe --entry Snapshots.Entry.Run \
+        --target linux-x64 --llc "$llc" --executable --linker /usr/bin/ld \
+        --link-sdk "$link_sdk" --link-sdk-sha256 "$link_digest" \
+        --profile "$profile" --output "$proof/copies-$profile"
+    observed=$(env -i "$proof/copies-$profile")
+    test "$observed" = 0
+    printf 'Aggregate return and scratch reuse passed (%s).\n' "$profile"
+done

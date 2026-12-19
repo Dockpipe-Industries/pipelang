@@ -1,0 +1,70 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ValueContextProof;
+
+public model Class Calculation {
+    private Snapshot progress;
+    private int turns;
+    private int selectedMode;
+    private int beginnings;
+
+    public Result<void,Fault> Begin(Snapshot before, int mode, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Begin cancelled"));
+        if (mode == 2)
+            return Result<void,Fault>.Failure(Fault(FaultCode.Invalid, "Begin refused"));
+        progress = before;
+        selectedMode = mode;
+        turns = 0;
+        beginnings = beginnings + 1;
+        return Result<void,Fault>.Success();
+    }
+
+    public Result<bool,Fault> Step(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<bool,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Step token cancelled"));
+        turns = turns + 1;
+        progress.total = progress.total + 1;
+        if (turns == 2 && selectedMode == 3)
+            return Result<bool,Fault>.Failure(Fault(FaultCode.Invalid, "Step refused"));
+        if (turns == 2 && selectedMode == 4)
+            return Result<bool,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Step cancelled"));
+        if (selectedMode == 7) {
+            while (true)
+                progress.total = progress.total + 1;
+        }
+        if (selectedMode == 10)
+            return Result<bool,Fault>.Success(false);
+        return Result<bool,Fault>.Success(turns == 4);
+    }
+
+    public pure Result<IntegerCommit,Fault> Finish(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<IntegerCommit,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Finish token cancelled"));
+        if (selectedMode == 5)
+            return Result<IntegerCommit,Fault>.Failure(Fault(FaultCode.Invalid, "Finish refused"));
+        if (selectedMode == 6)
+            return Result<IntegerCommit,Fault>.Cancelled(Fault(FaultCode.Cancelled, "Finish cancelled"));
+        var checkpoint = progress;
+        if (selectedMode == 8)
+            checkpoint.total = 2147483648;
+        if (selectedMode == 9)
+            return Result<IntegerCommit,Fault>.Success(IntegerCommit(checkpoint, 2147483648));
+        return Result<IntegerCommit,Fault>.Success(IntegerCommit(checkpoint, turns + beginnings - 1));
+    }
+
+    public Result<bool,Fault> BadBegin(Snapshot before, int mode, CancellationToken token) {
+        return Result<bool,Fault>.Success(false);
+    }
+
+    public Result<int,Fault> BadStep(CancellationToken token) {
+        return Result<int,Fault>.Success(0);
+    }
+
+    public Result<bool,OtherFault> OtherFaultStep(CancellationToken token) {
+        return Result<bool,OtherFault>.Failure(OtherFault("different fault"));
+    }
+
+    public Result<bool,Fault> ExtraArgumentStep(CancellationToken token, int extra) {
+        return Result<bool,Fault>.Success(false);
+    }
+}

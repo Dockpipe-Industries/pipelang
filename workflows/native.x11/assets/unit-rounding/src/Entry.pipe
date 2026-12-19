@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module RoundingConsumer;
+import RoundingUnit;
+
+public Class Entry {
+    public Entry() {}
+
+    public int Run() {
+        return Conversion.Check(37);
+    }
+}

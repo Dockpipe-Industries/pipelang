@@ -1,0 +1,11 @@
+{
+    "protocol": "pipelang.cpp-static-model-function.v1",
+    "header": "TemporaryStaticFunctions.h",
+    "class": "TemporaryStaticFunctions",
+    "name": "Cancel",
+    "source": "Cancel",
+    "modelHeader": "Model.hpp",
+    "modelNamespace": "static_model",
+    "records": {},
+    "onFailure": "throw"
+}

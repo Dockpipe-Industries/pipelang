@@ -1887,8 +1887,16 @@ private:
         if (numericEmission_ && nativeProjection_.arrayOperations.contains(value.get())) {
             const auto& receiver = value->children.at(0)->children.at(0);
             const bool mutating = value->resolution == "collection_mutate_set";
-            std::string result = std::string("([&]() { auto") + (mutating ? "&" : "") +
-                " pl_array = " + expression(receiver) + "; auto pl_index = " + expression(value->children.at(1)) + "; ";
+            // Numeric index expressions are pure. A named local stays alive
+            // through this read, and the lambda still returns an owned element.
+            std::string binding = "auto";
+            if (mutating)
+                binding = "auto&";
+            else if (receiver->type.name == "FixedArray" && receiver->kind == "name" &&
+                     receiver->resolution == "local")
+                binding = "const auto&";
+            std::string result = "([&]() { " + binding + " pl_array = " + expression(receiver) +
+                "; auto pl_index = " + expression(value->children.at(1)) + "; ";
             const std::string element = receiver->type.name == "FixedArray"
                 ? "pl_array.uncheckedAt(static_cast<std::size_t>(pl_index))"
                 : "pl_array[static_cast<std::size_t>(pl_index)]";

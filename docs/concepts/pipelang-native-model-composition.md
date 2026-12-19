@@ -910,6 +910,13 @@ enum, closed integer/nullable record and typed Result operations acquire generat
 inspectable constant-evaluation contract. Result construction, outcome/error
 access and successful payload access preserve their existing runtime failures.
 
+A standalone numeric header can project `uint32.FromInt(value)` when the
+integer range at that call is entirely within 0 through 4294967295. Both
+bounds and any intermediate arithmetic must be proved. For example, a guard
+that returns early for negative values and values above 4294967295 makes the
+remaining conversion total. The generated code retains the checked conversion.
+Without the proof, the ordinary model still checks the conversion at runtime.
+
 Floating methods preserve the caller's native C++ compilation policy: natural
 arithmetic and comparisons, safe integer-to-floating and widening casts, guarded
 floating-to-integer casts, and standard math calls. Literal folding, contraction,

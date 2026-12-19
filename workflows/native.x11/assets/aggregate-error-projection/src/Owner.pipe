@@ -1,0 +1,87 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module AggregateProjectionProof;
+
+public Class Owner {
+    private Port port;
+
+    public Owner(Port port) {
+        this.port = port;
+    }
+
+    private Fault Empty(FaultCode code,
+        string message) {
+        return Fault(code, message, List<CapturedException>.Empty(), null,
+            0, "", false, 0u, 0.0f, List<int>.Empty());
+    }
+
+    /// Forward the complete typed host result, including cancellation and arrays.
+    public Result<void,Fault> Ping(CancellationToken token) {
+        return port.Ping(token);
+    }
+
+    /// Publish a Source-owned native aggregate without reconstructing causes.
+    public Result<void,Fault> Fail(List<CapturedException> input,
+        CancellationToken token) {
+        var positions = List<int>.Empty();
+        positions.Add(7);
+        positions.Add(9);
+        return Result<void,Fault>.Failure(Fault(FaultCode.UnexpectedTask,
+            "source aggregate", input, null, 17, "source fields", true, 42u, 1.5f, positions));
+    }
+
+    /// Verify successful host transport of existing captured exception values.
+    public Result<List<CapturedException>,Fault> Faults(CancellationToken token) {
+        return port.Faults(token);
+    }
+
+    /// Return an owned host callback through the checked Source host boundary.
+    public Result<CancellationCallback?,Fault> Callback(CancellationToken token) {
+        return port.Callback(token);
+    }
+
+    /// Transport an owned callback back to the injected host without widening sharing.
+    public Result<void,Fault> Accept(CancellationCallback? input,
+        CancellationToken token) {
+        return port.Accept(input, token);
+    }
+
+    /// Capture the original failure from a host-returned callback as aggregate data.
+    public Result<void,Fault> InvokeReturned(CancellationToken token) {
+        var supplied = port.Callback(token);
+        if (supplied.IsCancelled)
+            return Result<void,Fault>.Cancelled(supplied.Error);
+        if (!supplied.IsSuccess)
+            return Result<void,Fault>.Failure(supplied.Error);
+        if (supplied.Value == null)
+            return Result<void,Fault>.Failure(Empty(FaultCode.Rejected, "callback is empty"));
+        try {
+            supplied.Value.Value.Invoke(token);
+        } catch (Error primary) {
+            var captured = CapturedException.Capture(primary);
+            var failures = List<CapturedException>.Empty();
+            failures.Add(captured);
+            return Result<void,Fault>.Failure(Fault(FaultCode.UnexpectedTask,
+                captured.Message, failures, captured, 0, "", false, 0u, 0.0f, List<int>.Empty()));
+        }
+        return Result<void,Fault>.Success();
+    }
+
+    /// Source cancellation uses the explicit empty payload defaults of the native ABI.
+    public Result<void,Fault> Cancel(CancellationToken token) {
+        return Result<void,Fault>.Cancelled(Empty(FaultCode.Cancelled, "source cancelled"));
+    }
+
+    /// A nonempty cancellation payload cannot be silently dropped by a native ABI.
+    public Result<void,Fault> BadCancel(List<CapturedException> input,
+        CancellationToken token) {
+        return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled,
+            "payload cancellation", input, null, 0, "", false, 0u, 0.0f, List<int>.Empty()));
+    }
+
+    /// Zero defaults retain binary32 sign so negative zero is not discarded.
+    public Result<void,Fault> NegativeZeroCancel(CancellationToken token) {
+        return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled,
+            "signed zero cancellation", List<CapturedException>.Empty(), null,
+            0, "", false, 0u, -0.0f, List<int>.Empty()));
+    }
+}

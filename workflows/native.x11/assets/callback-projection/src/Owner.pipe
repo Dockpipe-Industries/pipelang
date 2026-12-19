@@ -1,0 +1,92 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CallbackProjectionProof;
+
+public Class Owner {
+    private ProbePort port;
+    private CancellationCallback? retained;
+    private List<CapturedException> faults;
+
+    public Owner(ProbePort port) {
+        this.port = port;
+        retained = null;
+        faults = List<CapturedException>.Empty();
+    }
+
+    /// Keep an ordinary injected port in the compatibility projection control.
+    public Result<void,Fault> Ping(CancellationToken token) {
+        return port.Ping(token);
+    }
+
+    /// Admission cancellation precedes nullable callback validation and retention.
+    public Result<void,Fault> Retain(CancellationCallback? input,
+        CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<void,Fault>.Cancelled(Fault(FaultCode.Cancelled, "retention cancelled"));
+        if (input == null)
+            return Result<void,Fault>.Failure(Fault(FaultCode.Rejected, "callback is empty"));
+        retained = input;
+        return Result<void,Fault>.Success();
+    }
+
+    /// Invoke exactly once with the explicit current token, including cancellation.
+    public Result<void,Fault> Invoke(CancellationToken token) {
+        if (retained == null)
+            return Result<void,Fault>.Failure(Fault(FaultCode.Rejected, "callback is missing"));
+        try {
+            retained.Value.Invoke(token);
+        } catch (Error primary) {
+            var captured = CapturedException.Capture(primary);
+            faults.Add(captured);
+            return Result<void,Fault>.Failure(Fault(FaultCode.Rejected, captured.Message));
+        }
+        return Result<void,Fault>.Success();
+    }
+
+    /// Publish original retained faults in invocation order.
+    public Result<List<CapturedException>,Fault> Errors(CancellationToken token) {
+        return Result<List<CapturedException>,Fault>.Success(faults);
+    }
+
+    /// Return an owned callback independently of this receiver's lifetime.
+    public Result<CancellationCallback?,Fault> EchoCallback(CancellationCallback? input,
+        CancellationToken token) {
+        return Result<CancellationCallback?,Fault>.Success(input);
+    }
+
+    /// Preserve nullable original native exceptions without reconstructing text.
+    public Result<CapturedException?,Fault> EchoError(CapturedException? input,
+        CancellationToken token) {
+        return Result<CapturedException?,Fault>.Success(input);
+    }
+
+    /// Keep list shape and native exception order through both directions.
+    public Result<List<CapturedException>,Fault> EchoErrors(List<CapturedException> input,
+        CancellationToken token) {
+        return Result<List<CapturedException>,Fault>.Success(input);
+    }
+
+    /// Preserve fixed native sequence shape for captured exceptions.
+    public Result<Array<CapturedException>,Fault> EchoErrorArray(Array<CapturedException> input,
+        CancellationToken token) {
+        return Result<Array<CapturedException>,Fault>.Success(input);
+    }
+
+    /// Keep each callback's independent ownership in a bounded sequence.
+    public Result<List<CancellationCallback>,Fault> EchoCallbacks(List<CancellationCallback> input,
+        CancellationToken token) {
+        return Result<List<CancellationCallback>,Fault>.Success(input);
+    }
+
+    /// Exercise the same owned codecs inside a mapped value record.
+    public Result<Envelope,Fault> EchoEnvelope(Envelope input,
+        CancellationToken token) {
+        return Result<Envelope,Fault>.Success(input);
+    }
+
+    /// Retire Source's references without invalidating published native copies.
+    public Result<void,Fault> Clear(CancellationToken token) {
+        retained = null;
+        faults = List<CapturedException>.Empty();
+        return Result<void,Fault>.Success();
+    }
+}

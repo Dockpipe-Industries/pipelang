@@ -1,0 +1,49 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#pragma once
+#include "TemporarySubmission.h"
+#include "TemporaryRelatedInfo.h"
+#include "TemporaryAllocationInfo.h"
+#include "TemporaryCommandInfo.h"
+#include "TemporaryFenceReading.h"
+struct Device;
+struct Pool;
+struct Semaphore;
+struct Fence;
+struct Queue;
+struct Allocator;
+enum Channel { ChannelLeft = 3, ChannelRight = 7 };
+enum AlternateChannel { AlternateRight = 7 };
+extern "C" int OpenDevice(int, Device**);
+extern "C" void CloseDevice(Device*);
+extern "C" int CreatePool(Device*, const Allocator*, Pool**);
+extern "C" void DestroyPool(Device*, Pool*, const Allocator*);
+extern "C" int CreateSemaphore(Device*, const Allocator*, Semaphore**);
+extern "C" void DestroySemaphore(Device*, Semaphore*, const Allocator*);
+extern "C" int CreateFence(Device*, const Allocator*, Fence**);
+extern "C" void DestroyFence(Device*, Fence*, const Allocator*);
+extern "C" void GetQueue(Device*, unsigned, unsigned, Queue**);
+extern "C" int Submit(Queue*, unsigned, const Submission*, Fence*);
+extern "C" int CheckOriginal(const Submission*);
+extern "C" int WaitFences(Device*, unsigned, Fence* const*, unsigned, unsigned long);
+extern "C" int ResetFences(Device*, unsigned, Fence* const*);
+extern "C" int SiblingStats(int);
+extern "C" int AllocateCommands(Device*, const AllocationInfo*, Command**);
+extern "C" int CreateLinkedFence(Device*, const AllocationInfo*, const Allocator*, Fence**);
+extern "C" void DestroyLinkedFence(Device*, Fence*, const Allocator*);
+extern "C" int CreateCommandFence(Device*, const CommandInfo*, const Allocator*, Fence**);
+extern "C" int CreateRelatedFence(Device*, const RelatedInfo*, const Allocator*, Fence**);
+extern "C" int ObservePool(Device*, Pool*, Semaphore*);
+extern "C" int ObserveRelated(Device*, const RelatedInfo*);
+extern "C" int ReadWords(Device*, unsigned long, void*);
+
+struct MeasuredRow {
+    unsigned index;
+    unsigned length;
+};
+
+struct MeasuredTable {
+    unsigned count;
+    const MeasuredRow* rows;
+};
+
+extern "C" int ObserveTable(Device*, const MeasuredTable*);

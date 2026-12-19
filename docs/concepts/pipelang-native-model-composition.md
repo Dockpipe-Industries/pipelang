@@ -1098,7 +1098,14 @@ from the array. Each `call_<method>` returns a detached result, including
 a `std::monostate` for successful void methods. Inputs can be scalar
 values, flat scalar records, optional records and cancellation tokens.
 The descriptor selects methods by name. Their signatures come from
-the compiled class. Up to 63 distinct additional methods are admitted.
+the compiled class. The flat list admits up to 63 distinct additional
+methods. To share the same receiver across more operations, append
+`"methodGroups": [["Calibrate", "Connect"], ["Publish"]]` alongside
+`methods`. Each additional array contains one to 63 names. Export the
+primary first, then the flat list followed by each group in order. The
+whole session admits 256 methods including its primary. Names must be
+unique across the session. Publication and borrowed inputs can select
+operations from any group.
 
 List selected secondary methods in `borrowedBytes` to lend a read-only
 `std::span<const std::uint8_t>` for one synchronous invocation. Each method

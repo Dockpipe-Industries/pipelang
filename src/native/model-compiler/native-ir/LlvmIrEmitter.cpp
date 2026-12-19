@@ -4722,7 +4722,13 @@ define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %wor
     output << "!llvm.dbg.cu = !{!" << compilationUnit << "}\n"
            << '!' << compilationUnit << " = distinct !DICompileUnit(language: DW_LANG_C, file: !" << metadata
            << ", producer: \"PipeLang\", isOptimized: " << (debug ? "false" : "true")
-           << ", runtimeVersion: 0, emissionKind: " << (debug ? "FullDebug" : "LineTablesOnly") << ")\n"
+           << ", runtimeVersion: 0, emissionKind: " << (debug ? "FullDebug" : "LineTablesOnly");
+    // Hosted Linux objects carry the complete type and subprogram graph.
+    // Avoid duplicating its names in optional DWARF 4 accelerator tables
+    // inside the bounded object passed to the linker.
+    if (debug && program.hosted && target.name == "linux-x64")
+        output << ", nameTableKind: None";
+    output << ")\n"
            << '!' << metadata << " = !DIFile(filename: \"" << llvmString(functions.back().sourceFile)
            << "\", directory: \"" << directory << "\")\n"
            << "!llvm.module.flags = !{!0, !1}\n"

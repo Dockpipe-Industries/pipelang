@@ -1196,6 +1196,11 @@ exports a hosted binding. Read the generated path from the target's
 `PIPELANG_NATIVE_OBJECT` property when linking that object with the
 application and its matching PipeLang runtime archive.
 
+Linux x64 hosted debug objects retain full DWARF 4 types, scopes,
+parameters, locals and line tables. They omit the optional `.debug_pubnames`
+and `.debug_pubtypes` indexes to keep duplicate names out of the 2 MiB
+prelink budget. Debuggers can build lookup indexes from the debug entries.
+
 In the Linux x64 debug profile, GDB steps from a hosted method into
 the original declaration of a synchronous helper. The workflow checks the
 source argument and receiver identity at that stop, and checks the argument

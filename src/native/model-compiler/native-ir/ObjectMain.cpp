@@ -16,12 +16,35 @@
 #include "../../sdk-tools/source_set.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <iostream>
 
 namespace {
 
 using namespace pipelang;
 namespace fs = std::filesystem;
+
+/// Absence selects the status-only ABI. A reply count requires exactly
+/// one positive integer and an explicit borrowed parent and identifier.
+models::BorrowedIdentifierAbi borrowedIdentifierAbi(tools::Arguments& arguments)
+{
+    models::BorrowedIdentifierAbi abi;
+    abi.enabled = arguments.flag("--c-interop-borrow-identifier");
+    const auto words = arguments.repeated("--c-interop-output-words");
+    const auto bytes = arguments.repeated("--c-interop-output-bytes");
+    if (words.empty() && bytes.empty())
+        return abi;
+
+    tools::require(abi.enabled && words.size() + bytes.size() == 1,
+        "choose one reply count with --c-interop-borrow-identifier");
+    const auto& count = words.empty() ? bytes.front() : words.front();
+    auto& capacity = words.empty() ? abi.outputBytes : abi.outputWords;
+    const auto end = count.data() + count.size();
+    const auto parsed = std::from_chars(count.data(), end, capacity);
+    tools::require(parsed.ec == std::errc{} && parsed.ptr == end && capacity != 0,
+        "borrowed reply count requires a positive decimal integer");
+    return abi;
+}
 
 const models::ModuleSource* findSource(const std::vector<models::ModuleSource>& sources,
                                       std::string_view path)
@@ -78,13 +101,17 @@ static int runCommand(int argc, char** argv)
         const auto cInteropSymbol = arguments.optional("--c-interop-symbol");
         const auto operation = arguments.optional("--c-interop-operation");
         const auto module = arguments.optional("--c-interop-module");
+        const auto borrowed = borrowedIdentifierAbi(arguments);
+        tools::require(!borrowed.enabled || (operation.empty() && module.empty()),
+            "borrowed identifiers require a direct entry");
         const bool hostedOwner = arguments.flag("--c-interop-hosted-owner");
         tools::require(!hostedOwner || !operation.empty(),
             "--c-interop-hosted-owner requires a checked operation");
         const auto requiredSources = arguments.repeated("--c-interop-require-source");
         tools::require(requiredSources.empty() || (!module.empty() && requiredSources.size() <= 32),
             "module preflight accepts at most 32 companion C interop sources and requires --c-interop-module");
-        const bool cInterop = !module.empty() || !operation.empty() || !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
+        const bool cInterop = borrowed.enabled || !module.empty() || !operation.empty() ||
+            !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
         const fs::path ownerContract = arguments.optional("--cpp-owner");
         const bool owner = !ownerContract.empty();
         const fs::path requestedLlc = (cInterop || owner) ? arguments.optional("--llc") : arguments.take("--llc");
@@ -196,7 +223,7 @@ static int runCommand(int argc, char** argv)
             fragment.path = sourceFile.filename().string();
             fragment.source = tools::readFile(sourceFile, 64U << 10);
             const auto object = models::native_ir::compileCInteropObject(fragment.source, entry,
-                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes, operation, module, requiredSources, hostedOwner);
+                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes, operation, module, requiredSources, hostedOwner, borrowed);
             tools::require(tools::readFile(sourceFile, 64U << 10) == fragment.source,
                 "native source changed during compilation");
             tools::verifyResourceBudgetUnchanged();

@@ -28,6 +28,12 @@ struct LeaseResult {
 
 namespace lease_detail {
 
+// Entry status is the native cint ABI. A wider failure could otherwise
+// become zero before publication or retirement is decided.
+template<class Entry, class Context, class... Arguments>
+concept LeaseEntry = std::is_same_v<
+    std::invoke_result_t<Entry&, const pthread_t&, Context*, Arguments&&...>, int>;
+
 template<class Enum>
 inline constexpr unsigned char enumIdentity = 0;
 
@@ -213,6 +219,9 @@ struct Resource {
 
 template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseOwner;
+
+template<class Owner, auto Acquisition, auto Release>
+class NativeTransferablePair;
 
 template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseStart {
@@ -487,6 +496,7 @@ public:
 
 template<class Owner, auto Acquisition, auto Release>
 class NativeLeaseOwner {
+    friend class NativeTransferablePair<Owner, Acquisition, Release>;
     using Resource = lease_detail::Resource<Owner>;
 
 public:
@@ -523,6 +533,7 @@ public:
     }
 
     template<class Entry, class... Arguments>
+        requires lease_detail::LeaseEntry<Entry, StartContext, Arguments...>
     StartResult start(Entry entry, Arguments&&... arguments) noexcept
     {
         if (!onOwnerThread())
@@ -546,6 +557,7 @@ public:
     }
 
     template<bool AllowParentCleanup = false, class Entry, class... Arguments>
+        requires lease_detail::LeaseEntry<Entry, FrameContext, Arguments...>
     LeaseResult frame(Token token, Entry entry, Arguments&&... arguments) noexcept
     {
         if (const int status = check(token); status != 0)

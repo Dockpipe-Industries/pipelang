@@ -50,13 +50,16 @@ async function verifyRoutes(origin) {
     console.log('Recovered from early disconnect and rejected', cases.length, 'invalid requests');
 }
 
-async function verify(page, origin, action, colorScheme) {
-    const initial = await page.goto(origin);
-    assert.equal(initial.status(), 200);
-    assert.match(initial.headers()['content-security-policy'], /default-src 'none'/);
-    const html = await initial.text();
+async function verifyPage(page, response, saves) {
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().method(), 'GET');
+    assert.match(response.headers()['content-security-policy'], /default-src 'none'/);
+    const html = await response.text();
     assert.doesNotMatch(html, /<script|onclick|javascript:/i);
-    assert.match(html, /<output>Saves: 0<\/output>/);
+    assert.equal(await page.locator('output').innerText(), 'Saves: ' + saves);
+}
+
+async function activate(page, action, colorScheme, saves) {
     await page.keyboard.press('Tab');
     const session = await page.context().newCDPSession(page);
     const tree = await session.send('Accessibility.getFullAXTree');
@@ -80,10 +83,13 @@ async function verify(page, origin, action, colorScheme) {
         await page.keyboard.press(action);
 
     const response = await navigation;
-    assert.equal(response.status(), 200);
-    assert.equal(response.request().method(), 'POST');
-    assert.equal(response.request().postData(), 'action=save');
-    assert.match(await response.text(), /<output>Saves: 1<\/output>/);
+    await verifyPage(page, response, saves);
+    const submitted = response.request().redirectedFrom();
+    assert.equal(submitted.method(), 'POST');
+    assert.equal(submitted.postData(), 'action=save');
+    const redirect = await submitted.response();
+    assert.equal(redirect.status(), 303);
+    assert.equal(redirect.headers().location, '/');
 }
 
 try {
@@ -94,10 +100,10 @@ try {
     const port = Number(readFileSync(portFile, 'utf8'));
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
     const origin = 'https://127.0.0.1:' + port;
-    await verifyRoutes(origin);
     browser = await chromium.launch({ headless: true });
     console.log(browser.version(), origin);
 
+    let saves = 0;
     for (const colorScheme of ['light', 'dark']) {
         const page = await browser.newPage({
             javaScriptEnabled: false,
@@ -111,12 +117,24 @@ try {
             if (request.method() === 'POST')
                 posts.push(request.postData());
         });
-        for (const action of ['Enter', 'Space', 'pointer']) {
+        await verifyPage(page, await page.goto(origin), saves);
+        for (const action of ['Enter', 'Space', 'pointer', 'pointer']) {
             const before = posts.length;
-            await verify(page, origin, action, colorScheme);
+            saves += 1;
+            await activate(page, action, colorScheme, saves);
             assert.deepEqual(posts.slice(before), ['action=save']);
-            console.log(colorScheme, action, 'Save focused, single POST, Saves: 1');
+            console.log(colorScheme, action, 'POST -> 303 -> GET, saves', saves);
         }
+
+        // Exercise rejections against nonzero state before verifying the refreshed count.
+        if (colorScheme === 'light')
+            await verifyRoutes(origin);
+
+        const beforeRefresh = posts.length;
+        await verifyPage(page, await page.reload(), saves);
+        assert.equal(posts.length, beforeRefresh);
+        await page.screenshot({ path: join(directory, colorScheme + '-refreshed.png') });
+        console.log(colorScheme, 'refresh preserved', saves, 'without another POST');
         await page.close();
     }
 } finally {

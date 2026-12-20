@@ -4,8 +4,13 @@ This Linux x64 example uses the [installed PipeServe host](https://github.com/Do
 PipeServe owns the TLS listener, HTTP framing, client certificate allowlist and
 response serialization. PipeView generates the HTML and action binding.
 ButtonApplication.pipe handles the route and calls the generated adapter
-directly with a fresh Settings instance per request. The executable has no
-renderer path or PipeLang.Processes dependency.
+directly. The executable has no renderer path or PipeLang.Processes dependency.
+
+The application owns one Settings instance for the lifetime of its serial
+request loop. All admitted clients share the in-memory count. A successful
+POST increments it once and returns a 303 redirect to `/`. Following that
+redirect and refreshing the page both use GET. Restarting the server resets
+the count to zero.
 
 ## Build
 
@@ -72,8 +77,10 @@ env -u DISPLAY -u WAYLAND_DISPLAY NODE_EXTRA_CA_CERTS="$TEST/ca.crt" \
     node "$SOURCE/serve/live.mjs" "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
 ```
 
-The driver starts the actual server, exercises an early TLS disconnect and
-rejected requests, then checks focus, accessible name and single submissions
-for Enter, Space and click in both themes. It writes light.png and dark.png.
+The driver starts the server and checks an early TLS disconnect and
+rejected requests with a nonzero count. It verifies focus, name and submission
+for Enter, Space and two successive clicks in each theme. Reloading after
+four and eight saves must preserve the count without sending another POST.
+The test writes focused and refreshed screenshots for each theme.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.

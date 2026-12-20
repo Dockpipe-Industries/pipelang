@@ -7,13 +7,19 @@ import Settings;
 
 /// <summary>Routes one same-origin form to the compiled HTML projection.</summary>
 public Class ButtonApplication : IHttpApplication {
+    private Settings settings;
     public string authority = "";
+
+    /// <summary>Owns one model for the lifetime of this application.</summary>
+    public ButtonApplication() {
+        settings = new Settings();
+    }
 
     private static Result<HttpResponse,string> Reject(int status) {
         return Result<HttpResponse,string>.Success(new HttpResponse { status = status });
     }
 
-    /// <summary>Renders a fresh model for each request. PipeView admits and dispatches POST actions.</summary>
+    /// <summary>Projects the current state on GET and redirects after a successful form action.</summary>
     public async Task<Result<HttpResponse,string>> Handle(HttpRequest request,
         CancellationToken cancellation) {
         if (cancellation.IsCancellationRequested)
@@ -23,7 +29,6 @@ public Class ButtonApplication : IHttpApplication {
         if (request.path != "/")
             return Reject(404);
 
-        var settings = new Settings();
         if (request.method == "POST") {
             if (!request.headers.ContainsKey("origin") || request.headers.At("origin") != "https://" + authority)
                 return Reject(403);
@@ -34,6 +39,11 @@ public Class ButtonApplication : IHttpApplication {
             bool accepted = try SettingsViewAdapter.Submit(settings, request.body);
             if (!accepted)
                 return Reject(400);
+
+            // Refresh the projection without replaying the submitted action.
+            var redirect = new HttpResponse { status = 303 };
+            redirect.headers.Add("Location", "/");
+            return Result<HttpResponse,string>.Success(redirect);
         } else if (request.method != "GET") {
             var response = new HttpResponse { status = 405 };
             response.headers.Add("Allow", "GET, POST");

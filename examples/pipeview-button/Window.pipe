@@ -1,0 +1,58 @@
+module PipeView.Example;
+
+extern C {
+    include "Window.h";
+
+    opaque Display;
+    layout WindowState(24, 8) {
+        culong window = 0;
+        culong key = 8;
+        cuint width = 16;
+        cuint height = 20;
+    }
+    layout XEvent(192, 8) {
+        cint type = 0;
+        XKeyEvent xkey = 0;
+    }
+    layout XKeyEvent(96, 8) {
+        cuint keycode = 84;
+    }
+
+    constant culong None;
+    constant cint KeyPress;
+    constant clong ButtonEvents;
+
+    culong XDefaultRootWindow(Ptr<Display> display);
+    culong XCreateSimpleWindow(Ptr<Display> display, culong parent, cint x, cint y,
+        cuint width, cuint height, cuint borderWidth, culong border, culong background);
+    cint XSelectInput(Ptr<Display> display, culong window, clong mask);
+    cint XMapWindow(Ptr<Display> display, culong window);
+    cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
+    culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
+}
+
+public Class WindowHost {
+    // The host owns the display and window lifetime. The first call maps the
+    // window. Each subsequent call delivers one X event on the same thread.
+    public static cint Step(Ptr<Display> display, Ref<WindowState> state, Ref<XEvent> event) {
+        if (state.window == None) {
+            culong root = XDefaultRootWindow(display);
+            state.window = XCreateSimpleWindow(display, root, 0, 0, state.width, state.height,
+                toCUInt(0), None, None);
+            if (state.window == None)
+                return 1;
+            cint selected = XSelectInput(display, state.window, ButtonEvents);
+            cint mapped = XMapWindow(display, state.window);
+            if (selected == 0 || mapped == 0)
+                return 2;
+            return 0;
+        }
+
+        cint status = XNextEvent(display, addressOf(event));
+        if (status != 0)
+            return 3;
+        if (event.type == KeyPress)
+            state.key = XLookupKeysym(addressOf(event.xkey), 0);
+        return 0;
+    }
+}

@@ -1,6 +1,6 @@
 #include "ModelView.hpp"
+#include "CairoSurface.hpp"
 
-#include <cairo.h>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -16,41 +16,7 @@ void require(bool condition, const char *message)
         throw std::runtime_error(message);
 }
 
-// An offscreen test sink. Geometry, color selection and input belong to the adapter.
-struct Image {
-    cairo_t *context;
-
-    void color(unsigned rgb) const
-    {
-        cairo_set_source_rgb(context, (rgb >> 16) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
-    }
-
-    void fill(int x, int y, int width, int height, unsigned rgb) const
-    {
-        color(rgb);
-        cairo_rectangle(context, x, y, width, height);
-        cairo_fill(context);
-    }
-
-    void stroke(int x, int y, int width, int height, int thickness, unsigned rgb) const
-    {
-        color(rgb);
-        cairo_set_line_width(context, thickness);
-        cairo_rectangle(context, x, y, width, height);
-        cairo_stroke(context);
-    }
-
-    void centerText(int width, int height, std::string_view label, unsigned rgb) const
-    {
-        color(rgb);
-        cairo_text_extents_t bounds;
-        // The compiler supplies a NUL-terminated literal.
-        cairo_text_extents(context, label.data(), &bounds);
-        cairo_move_to(context, (width - bounds.width) / 2 - bounds.x_bearing,
-            (height - bounds.height) / 2 - bounds.y_bearing);
-        cairo_show_text(context, label.data());
-    }
-
+struct Image : CairoSurface {
     unsigned pixel(int x, int y) const
     {
         auto *surface = cairo_get_target(context);

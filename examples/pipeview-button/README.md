@@ -6,10 +6,10 @@ consumer workflow with `CMAKE_PREFIX_PATH` set to an installed PipeLangModel
 configuration only requires the SDK and a C++20 toolchain. Set
 `BUILD_NATIVE_BUTTON=ON` to add the Cairo image test (pkg-config and Cairo).
 
-Both targets resolve Settings.pview against Settings.pipe at build time.
+Both backends resolve Settings.pview against Settings.pipe at build time.
 The view supplies the ID, label, dimensions, enabled getter and clicked
 binding. The model counts calls as an observable test result. It does not
-persist settings. Each target has its own generated directory and executable.
+persist settings. Each backend has its own generated directory.
 
 ## Native compiler proof
 
@@ -27,10 +27,25 @@ in its working directory. It measures 10,000 alternating warm repaints on one
 projection, rasterization and the final flush. It excludes PNG encoding,
 window presentation and input. Run CTest with verbose output to see the mean.
 
-This is an offscreen compiler test. The OS window, font service, input and
-accessibility bridge through PipeLang native interop remain future work.
-The generated label is available for accessible naming. No screen reader,
-display device or real native input is exercised.
+## Linux x64 window
+
+Set `BUILD_X11_BUTTON=ON` with a NativeObject SDK, Xlib development headers
+and Cairo with Xlib support. This also builds the image test. The installed
+object compiler checks Window.pipe against the C ABI in Window.h. PipeLang
+creates and maps the window, selects events, waits for each event and
+resolves key symbols. Window.cpp owns the X connection, window manager
+messages, repeat filtering, pointer sequences and Cairo surface. Both native
+executables use the same generated SettingsViewAdapter and Cairo primitives.
+
+`button-window light` and `button-window dark` draw the button at a 16-pixel
+inset. Tab focuses it. Return, Space and primary clicks activate it. The title
+reports the model count. Escape or the window manager close command exits.
+
+Run CTest with Xvfb, xvfb-run, xauth, xdotool, xwd and Bash installed.
+WindowInput starts a private X server with TCP disabled. It captures the
+window before and after Tab, sends XTEST input and checks the title for each
+expected count in both themes. No physical device or OS accessibility bridge
+is qualified by this test.
 
 ## Standalone HTML
 

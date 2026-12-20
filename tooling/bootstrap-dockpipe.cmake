@@ -34,6 +34,35 @@ if(system STREQUAL "windows" AND architecture STREQUAL "arm64")
     set(architecture amd64)
 endif()
 set(target "${system}/${architecture}")
+# The restricted M6 workflow is pinned independently of this checkout.
+# Reuse the same checked producer as the hosted PR jobs on that runner.
+if(APPLE AND architecture STREQUAL "arm64" AND NOT DEFINED ARCHIVE AND
+   "$ENV{GITHUB_EVENT_NAME}" STREQUAL "pull_request" AND
+   OUTPUT_DIRECTORY STREQUAL "$ENV{RUNNER_TEMP}/dockpipe")
+    set(tools "$ENV{RUNNER_TEMP}/dockpipe-pr-tools")
+    if(EXISTS "${tools}")
+        message(FATAL_ERROR "Use fresh bootstrap scratch")
+    endif()
+    file(MAKE_DIRECTORY "${tools}")
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/Dockpipe-Industries/dockpipe/f4dd4073440988b53fa8971c44c3adc461f00adb/.github/actions/locked-cli/build.cmake"
+        "${tools}/build.cmake" TLS_VERIFY ON TIMEOUT 60
+        EXPECTED_HASH SHA256=75a34691552faa81feaa80d0312ae2b86b0871f3ef39fee92c3f99562a12b711)
+    file(DOWNLOAD "https://go.dev/dl/go1.26.12.darwin-arm64.tar.gz"
+        "${tools}/go.tar.gz" TLS_VERIFY ON TIMEOUT 180
+        EXPECTED_HASH SHA256=8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d)
+    file(ARCHIVE_EXTRACT INPUT "${tools}/go.tar.gz" DESTINATION "${tools}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+        "PATH=${tools}/go/bin:$ENV{PATH}" "GOROOT=${tools}/go"
+        "GOPATH=${tools}/modules" "GOCACHE=${tools}/cache"
+        "${CMAKE_COMMAND}" -P "${tools}/build.cmake"
+        WORKING_DIRECTORY "${source_root}" RESULT_VARIABLE result TIMEOUT 1200)
+    file(REMOVE_RECURSE "${tools}")
+    if(NOT result STREQUAL "0")
+        message(FATAL_ERROR "M6 candidate reproduction failed: ${result}")
+    endif()
+    return()
+endif()
 foreach(key url sha256 size_bytes executable executable_size_bytes)
     string(JSON ${key} GET "${lock}" dockpipe artifacts "${target}" "${key}")
 endforeach()

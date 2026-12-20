@@ -100,13 +100,13 @@ jobs:
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: bash workflows/check/assets/scripts/native-ci-contracts.sh
       - &candidate
-        if: github.event_name == 'pull_request' && runner.os == 'macOS'
-        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@f4dd4073440988b53fa8971c44c3adc461f00adb
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && runner.os == 'macOS'
+        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@713a234d6aeb70f39280a7aad7c8d6008c55d990
       - &dockpipe
         name: Install checksum-locked DockPipe
-        if: github.event_name != 'pull_request' || runner.os == 'Linux'
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) || runner.os == 'Linux' }}
         env:
-          BUILD_CANDIDATE: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' }}
+          BUILD_CANDIDATE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && runner.os == 'Linux' }}
         run: >-
           cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
           -DBUILD_CANDIDATE="$BUILD_CANDIDATE" -P tooling/bootstrap-dockpipe.cmake

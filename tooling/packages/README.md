@@ -419,7 +419,9 @@ signed HTTPS installation, mirror restrictions and warm offline recovery.
 
 ### Hosted Linux x64 inputs
 
-CI and the SDK candidate workflow stage the same versioned archive before
+Pull requests build the pinned dependencies from public sources. Other CI
+runs and SDK candidates fetch the digest-addressed archive from DockPipe
+staging and check its SHA-256 before
 starting the offline build. For local runs set `PIPELANG_PACKAGE_ARCHIVE` to
 its absolute path. The first compiler pass builds [the restore tool](inputs/src/Entry.pipe)
 from SDK imports alone. It verifies a private copy against the source-controlled

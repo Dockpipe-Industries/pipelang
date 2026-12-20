@@ -28,10 +28,10 @@ jobs:
         with:
           persist-credentials: false
       - &candidate
-        if: github.event_name == 'pull_request'
-        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@f4dd4073440988b53fa8971c44c3adc461f00adb
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev'))
+        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@713a234d6aeb70f39280a7aad7c8d6008c55d990
       - &release_cli
-        if: github.event_name != 'pull_request'
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
         name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
       - &dockpipe

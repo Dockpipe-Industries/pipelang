@@ -9,10 +9,13 @@ runs:
       run: |
         set -euo pipefail
         archive=$(mktemp "$RUNNER_TEMP/pipelang-inputs.XXXXXXXX")
+        pin=$(cat tooling/packages/inputs/linux-x64.sha256)
+        [[ $pin =~ ^[0-9a-f]{64}$ ]] || exit 1
         curl --disable --fail --silent --show-error --location --max-redirs 5 \
           --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 16777216 \
           --output "$archive" \
-          https://github.com/Dockpipe-Industries/pipelang/releases/download/package-inputs-v0.1.0/pipelang-package-inputs-0.1.0-linux-x64.tar
+          "https://packages.staging.dockpipe.com/packages/candidates/native-bootstrap/$pin/pipelang-package-inputs-0.1.0-linux-x64.tar"
+        echo "$pin  $archive" | sha256sum --check
         echo "PIPELANG_PACKAGE_ARCHIVE=$archive" >> "$GITHUB_ENV"
     - name: Stage locked public sources for offline PR installation
       if: github.event_name == 'pull_request'

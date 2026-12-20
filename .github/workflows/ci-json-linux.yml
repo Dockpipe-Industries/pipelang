@@ -67,7 +67,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Install checksum-locked DockPipe
         env:
-          BUILD_CANDIDATE: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' }}
+          BUILD_CANDIDATE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && runner.os == 'Linux' }}
         run: >-
           cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
           -DBUILD_CANDIDATE="$BUILD_CANDIDATE" -P tooling/bootstrap-dockpipe.cmake

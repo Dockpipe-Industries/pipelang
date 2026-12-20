@@ -204,8 +204,10 @@ public:
         drainer = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested()) {
                 drainError = drain();
-                if (drainError || wait(10) != WAIT_TIMEOUT)
+                if (drainError || (!output.reader.get() && !diagnostic.reader.get()))
                     return;
+                // A descendant can keep either writer alive after the leader exits.
+                std::this_thread::sleep_for(10ms);
             }
         });
     }
@@ -398,8 +400,20 @@ ManagedProcessResult ManagedProcesses::stop(std::int64_t handle, std::int64_t gr
     // Console-free children cannot receive Unix signals. Drain during the
     // grace interval before terminating the owned job and its descendants.
     const auto deadline = Clock::now() + std::chrono::milliseconds(grace);
-    while (!child.drainError && Clock::now() < deadline && child.wait(5) == WAIT_TIMEOUT)
+    while (!child.drainError && Clock::now() < deadline) {
         child.drainError = child.drain();
+        if (child.drainError)
+            break;
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+        if (!QueryInformationJobObject(child.job.get(), JobObjectBasicAccountingInformation,
+                                       &accounting, sizeof(accounting), nullptr)) {
+            child.drainError = GetLastError();
+            break;
+        }
+        if (!accounting.ActiveProcesses)
+            break;
+        std::this_thread::sleep_until(std::min(deadline, Clock::now() + 5ms));
+    }
     result.cleanupError = child.finish(static_cast<DWORD>(reap));
     if (result.cleanupError) {
         result.outcome = Outcome::Failed;

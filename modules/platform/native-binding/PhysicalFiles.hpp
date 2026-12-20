@@ -144,12 +144,16 @@ char scratchType;
 
 std::string_view hostTarget()
 {
-#if defined(_WIN32) && defined(__x86_64__)
+#if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
+    return "windows-arm64";
+#elif defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
     return "windows-x64";
 #elif defined(__APPLE__) && defined(__aarch64__)
     return "macos-arm64";
 #elif defined(__APPLE__) && defined(__x86_64__)
     return "macos-x64";
+#elif defined(__linux__) && defined(__aarch64__)
+    return "linux-arm64";
 #elif defined(__linux__) && defined(__x86_64__)
     return "linux-x64";
 #else
@@ -168,9 +172,10 @@ bool matchesHost(const fs::path& path)
         return false;
     std::uint32_t offset = 0;
     std::memcpy(&offset, header.data() + 60, sizeof(offset));
+    const auto signature = hostTarget() == "windows-arm64" ? "PE\0\0\x64\xaa" : "PE\0\0\x64\x86";
     input.seekg(offset);
     return input.read(reinterpret_cast<char*>(header.data()), header.size()) &&
-           !std::memcmp(header.data(), "PE\0\0\x64\x86", 6) &&
+           !std::memcmp(header.data(), signature, 6) &&
            (header[22] & 2) && !(header[23] & 0x20) && header[24] == 11 && header[25] == 2;
 #elif defined(__APPLE__)
 #if defined(__x86_64__)
@@ -180,8 +185,11 @@ bool matchesHost(const fs::path& path)
 #endif
     return !std::memcmp(header.data(), signature, 8) && header[12] == 2 && ::access(path.c_str(), X_OK) == 0;
 #else
+    const auto machine = hostTarget() == "linux-arm64" ? 183 : 62;
+    // Accept ET_EXEC and ET_DYN (PIE), never ET_REL.
     return !std::memcmp(header.data(), "\x7f" "ELF\x02\x01\x01", 7) &&
-           header[18] == 62 && header[19] == 0 && ::access(path.c_str(), X_OK) == 0;
+           (header[16] == 2 || header[16] == 3) && header[17] == 0 &&
+           header[18] == machine && header[19] == 0 && ::access(path.c_str(), X_OK) == 0;
 #endif
 }
 }
@@ -243,7 +251,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(copy_exclusive)
 {
     withPaths(*request, *reply, true, [&](const auto& source, const auto& target) -> int64_t {
         directories(source.parent_path());
-        requirePath(physicalKind(source) == fs::file_type::regular &&
+        requirePath(request->scalar >= 0 && physicalKind(source) == fs::file_type::regular &&
                     fs::file_size(source) <= static_cast<uint64_t>(request->scalar) &&
                     fs::copy_file(source, target, fs::copy_options::none));
         return 0;
@@ -322,6 +330,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(release_tree)
     }
 }
 
+#ifndef PIPELANG_TRANSFER_CLIENT
 // Return a private, persistent directory. Unlike scratch_tree it belongs to the caller.
 PIPELANG_DEFINE_DEPENDENCY_V1(unique_directory)
 {
@@ -340,6 +349,9 @@ PIPELANG_DEFINE_DEPENDENCY_V1(unique_directory)
 }
 
 
+#endif
+
+#ifndef PIPELANG_TRANSFER_PROVIDER
 /// Sorted regular names with optional in-tree aliases. Never traverse directory links.
 PIPELANG_DEFINE_DEPENDENCY_V1(physical_files)
 {
@@ -419,3 +431,4 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_member)
         cancelled(*request, *reply);
     }
 }
+#endif

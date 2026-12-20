@@ -10,7 +10,8 @@ proof=${PIPELANG_PLATFORM_PROOF:?Select a new absolute proof directory}
 assets=$(cd "$(dirname "$0")/.." && pwd -P)
 root=$(cd "$assets/../../.." && pwd -P)
 native="$root/sdk/pipeview/model/native"
-case "${1:-}" in
+mode=${1:-${PIPELANG_PLATFORM_MODE:-}}
+case "$mode" in
     ""|--build-only) ;;
     *) exit 2 ;;
 esac
@@ -44,10 +45,13 @@ mkdir "$proof"
     "$file_link" -o "$proof/range$suffix"
 "$compiler" "${common[@]}" "$assets/$fixture.cpp" "$native/src/$process.cpp" -o "$proof/process$suffix"
 
-if [[ "${1:-}" != --build-only ]]; then
+"$compiler" "${common[@]}" "$assets/PlatformRuntime.cpp" "$root/modules/platform/native-binding/Platform.cpp" \
+    "$native/src/NativeDependencyResources.cpp" "$native/src/$process.cpp" "$tcp_link" "$file_link" -o "$proof/platform$suffix"
+
+if [[ "$mode" != --build-only ]]; then
     cd "$proof"
     export INHERIT_TEST=parent
-    for contract in tcp files range process; do
+    for contract in tcp files range process platform; do
         "./$contract$suffix"
     done
 fi

@@ -7,7 +7,9 @@
 #include <thread>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <windows.h>
 #include <stdexcept>
 
 namespace {
@@ -21,6 +23,41 @@ void check(bool condition, const char* step)
 
 int worker(int argc, char** argv)
 {
+    if (std::string_view(argv[1]) == "descendant") {
+        // Let the launcher exit first. More than the capture pipe can hold
+        // must pass through the background drainer before Stop is called.
+        Sleep(150);
+        const std::string block(8192, 'x');
+        for (int i = 0; i < 32; ++i) {
+            if (std::fwrite(block.data(), 1, block.size(), stdout) != block.size())
+                return 4;
+        }
+        std::fflush(stdout);
+        std::ofstream("drained").close();
+        while (!std::filesystem::exists("finish"))
+            Sleep(10);
+        Sleep(200);
+        std::fputs("graceful", stderr);
+        return 0;
+    }
+    if (std::string_view(argv[1]) == "launcher") {
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION child{};
+        const auto path = std::filesystem::absolute(argv[0]).wstring();
+        std::wstring command = L"worker descendant";
+        if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                            nullptr, nullptr, &startup, &child))
+            return 5;
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+        std::puts("ready");
+        return 0;
+    }
     if (std::string_view(argv[1]) == "capture") {
         if (argc != 4 || std::string_view(argv[2]) != "hello \"quoted\"\\" || *argv[3])
             return 3;
@@ -59,6 +96,20 @@ void exercise(const std::string& path, const std::string& directory)
     const auto stopped = processes.stop(child.handle, 0, 1000);
     check(stopped.outcome == ManagedProcessOutcome::Stopped && !stopped.cleanupError, "stop and reap");
     check(processes.stop(child.handle, 0, 500).outcome == ManagedProcessOutcome::InvalidRequest, "retired handle");
+
+    constexpr std::array<std::string_view, 1> launcher{"launcher"};
+    const auto group = processes.start(path, launcher, directory, {}, 100, {});
+    check(group.outcome == ManagedProcessOutcome::Started, "launch group");
+    const auto started = processes.readReady(group.handle, 64, 2500, {});
+    check(started.outcome == ManagedProcessOutcome::Ready, "launcher ready");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!std::filesystem::exists("drained") && std::chrono::steady_clock::now() < deadline)
+        Sleep(10);
+    check(std::filesystem::exists("drained"), "descendant stdout drained after leader exit");
+    std::ofstream("finish").close();
+    const auto groupStop = processes.stop(group.handle, 2000, 1000);
+    check(groupStop.outcome == ManagedProcessOutcome::Stopped && !groupStop.cleanupError, "stop job");
+    check(groupStop.standardError.bytes == "graceful", "descendant stderr during grace");
 
     const auto finished = processes.start(path, print, directory, {}, 100, {});
     const auto done = processes.readReady(finished.handle, 64, 2500, {});

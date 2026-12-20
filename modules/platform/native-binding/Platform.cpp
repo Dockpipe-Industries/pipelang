@@ -254,6 +254,8 @@ PIPELANG_DEFINE_DEPENDENCY_V1(system_root)
     if (cancelled(*request, *reply))
         return;
 #ifdef _WIN32
+    if (!request->output_capacity)
+        return;
     std::array<wchar_t, MAX_PATH + 1> directory{};
     const auto size = GetSystemWindowsDirectoryW(directory.data(), static_cast<UINT>(directory.size()));
     if (!size || size >= directory.size())
@@ -321,16 +323,8 @@ PIPELANG_DEFINE_DEPENDENCY_V1(release_directory)
     }
 }
 
-// Flush before returning so a closed output stream cannot silently lose a report.
-PIPELANG_DEFINE_DEPENDENCY_V1(write_stdout)
-{
-    *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
-    if (cancelled(*request, *reply) || !request->size || request->size > 1048576)
-        return;
-    if (std::fwrite(request->bytes, 1, request->size, stdout) == request->size &&
-        std::fflush(stdout) == 0)
-        *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
-}
-
+#include "StandardOutput.hpp"
 #include "PhysicalFiles.hpp"
+#ifndef PIPELANG_TRANSFER_CLIENT
 #include "Environment.hpp"
+#endif

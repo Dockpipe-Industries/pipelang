@@ -40,7 +40,8 @@ jq -e --arg target "$target" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" 
 build_archive() {
     local source=$1
     local name=$2
-    "$cxx" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+    shift 2
+    "$cxx" "$@" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
         "-I$sdk/include" "-I$openssl/include" -c "$source" -o "$proof/$name.o"
     "$archiver" rcs "$proof/lib$name.a" "$proof/$name.o"
     mv "$proof/lib$name.a" "$provider/"
@@ -48,7 +49,11 @@ build_archive() {
 
 build_archive modules/crypto-stream/native-binding/OpenSsl.cpp OpenSsl
 build_archive modules/file-streams/native-binding/FileRange.cpp FileRange
-build_archive modules/platform/native-binding/Platform.cpp Platform
+platform_flags=(-DPIPELANG_TRANSFER_PROVIDER)
+if [[ ${PIPELANG_TRANSFER_RELEASE_TOOLS:-0} != 1 ]]; then
+    platform_flags+=(-DPIPELANG_TRANSFER_CLIENT)
+fi
+build_archive modules/platform/native-binding/Platform.cpp Platform "${platform_flags[@]}"
 
 jq --arg mac "$(digest "$provider/libOpenSsl.a")" \
     --arg platform "$(digest "$provider/libPlatform.a")" \

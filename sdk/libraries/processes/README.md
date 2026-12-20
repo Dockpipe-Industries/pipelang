@@ -46,7 +46,15 @@ still drains the stream, with the truncation flag set if any bytes are
 discarded. Captures are `ByteBuffer` values, including binary output. Decode
 only known UTF-8 diagnostics. Truncation may split a UTF-8 sequence.
 
-Each call owns its direct child, streams and wait. Once the child finishes,
+Each call owns its direct child, streams and wait.
+
+On Windows each blocking launch owns a separate kill-on-close job. On exit,
+timeout or cancellation, the SDK terminates the job, waits up to 250 ms for
+the leader and drains queued output on successful cleanup. A cleanup failure
+is reported in `cleanupError`. Closing the job ends ownership. Windows has
+no deferred reaper or fixed blocking-call quota. OS resource limits apply.
+
+On POSIX, once the child finishes,
 or the timeout or cancellation is observed, the SDK sends SIGKILL to the
 private process group and the direct child where applicable, then reaps the
 direct child. The call drains bytes already queued and closes both pipes even
@@ -63,7 +71,7 @@ may continue running until it exits or the OS completes termination. The SDK
 reserves one of 128 wait slots per active or deferred child. When all slots
 are occupied, launch fails with `EAGAIN`.
 
-The 128 wait slots for blocking calls are independent of managed child admission.
+The 128 POSIX wait slots for blocking calls are independent of managed child admission.
 
 ## Managed children
 
@@ -93,7 +101,7 @@ return ReportResults(ready, stopped);
   entries and replaces the inherited environment. Use an empty array for an
   empty environment. Empty names, missing separators, duplicate names, and NULs
   are invalid. At most 1,024 entries and 1 MiB of environment storage are
-  admitted. The OS may enforce a lower total. Managed launches share 32
+  admitted. The OS may enforce a lower total. On POSIX, managed launches share 32
   process-wide wait slots across frames, including deferred children. When the
   managed quota is full, `Start` returns `LaunchFailed` with `EAGAIN`.
 - `ReadReady(handle, maximumBytes, timeoutMilliseconds, cancellation)` reads
@@ -110,7 +118,7 @@ return ReportResults(ready, stopped);
   the attempt and keeps only the configured stderr prefix.
 - `Stop(handle, graceMilliseconds, reapMilliseconds)` returns the bounded
   stderr prefix and normally consumes the handle. Starting cleanup ends the
-  readiness operation. A nonzero grace sends SIGTERM to the group, then starts
+  readiness operation. On POSIX a nonzero grace sends SIGTERM to the group, then starts
   the configured window for all group members to exit.
   When the grace expires, the runtime sends SIGKILL to the remaining group and
   direct child and waits up to the reap limit. Zero grace starts with SIGKILL.
@@ -129,16 +137,21 @@ Every started handle belongs to the native frame that launched it. Synchronous
 helpers in that frame can use it. A different invocation rejects the handle.
 A `Stopped` or `ReapDeferred` outcome invalidates it. Call `Stop` in `finally` and keep its
 result alongside the primary outcome. A frame that unwinds with outstanding handles
-closes their streams and attempts SIGKILL. If signaling is refused during
+closes their streams. On POSIX it attempts SIGKILL. If signaling is refused during
 teardown, the shared reaper retries SIGKILL for up to one second. After that
 window, it gives up group signaling permanently and waits only for the direct
 child to exit. An exited child is then reaped and releases the slot even if
 signaling was refused. The reaper issues no further group signals after giving
 up the leader's PID. Descendants may outlive the managed child if the OS
-continues to refuse termination or if they leave the process group. On Windows, the SDK assigns the suspended child to a kill-on-close job
+continues to refuse termination or if they leave the process group.
+
+On Windows, the SDK assigns the suspended child to a kill-on-close job
 before resuming it. Use absolute drive paths and a command line shorter than
 32,767 UTF-16 code units. Environment names compare case-insensitively.
-Windows drains output during the grace period, then terminates the job.
+Windows drains both pipes after readiness, even after the leader exits.
+Stop allows the entire job to exit during grace, then terminates remaining
+members and waits for the leader within the reap limit. A failed cleanup
+retains the handle for retry. Frame teardown closes the job.
 Console-free Windows children receive no POSIX termination signal.
 The Windows implementation limits a frame to 64 live children. Other
 direct native platforms report `Unsupported` for the managed operations.

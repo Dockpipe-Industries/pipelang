@@ -78,11 +78,12 @@ account.
 ```bash
 PIPELANG_PLATFORM_CXX=/usr/bin/c++ \
 PIPELANG_PLATFORM_PROOF="$(mktemp -d)/runtime" \
-bash workflows/native.debug/assets/scripts/verify-platform-runtime.sh
+"$DOCKPIPE_BIN" --workflow-file workflows/native.debug/platform.yml
 ```
 
-For Windows, select the LLVM-MinGW C++ compiler and pass `--build-only`.
-Run `tcp.exe`, `files.exe`, `range.exe` and `process.exe` in a fresh
+For Windows, set `PIPELANG_PLATFORM_CXX` to the absolute LLVM-MinGW C++ compiler
+path and set `PIPELANG_PLATFORM_MODE=--build-only` on the same invocation.
+Run `tcp.exe`, `files.exe`, `range.exe`, `platform.exe` and `process.exe` in a fresh
 directory on Windows with `INHERIT_TEST=parent`. The managed child must
 receive only the environment its caller supplies. Also run the storage
 package's receipt test against the pinned file provider before qualifying

@@ -111,7 +111,7 @@ public:
 
     int receive(ProcessCapture& capture, std::size_t maximum)
     {
-        std::array<char, 8192> bytes;
+        std::array<char, 8192> bytes{};
         const auto count = ::read(reader.get(), bytes.data(), bytes.size());
         if (count < 0)
             return errno == EAGAIN || errno == EINTR ? 0 : errno;

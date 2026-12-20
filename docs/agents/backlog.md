@@ -444,6 +444,11 @@ acceptance evidence and updated capability documentation before expansion.
   conditions/lists/custom components only with equivalence tests. Reuse all core
   styles, state/action and backend machinery. Treat Qt `.ui` import as a separate,
   explicitly scoped interoperability feature, not PipeView XML compatibility.
+- [ ] Use the [language replacement contract](../concepts/pipelang-foundation-contracts.md#live-script-replacement)
+  and [PipeView acceptance cases](../../sdk/pipeview/model/README.md#live-view-and-logic-replacement)
+  for PV-07 and PV-08. Developer opt-outs apply to indirect edits too.
+  Deliver [localized bindings](../../sdk/pipeview/model/README.md#localized-text-and-accessible-names)
+  incrementally with touched UI.
 - [ ] **PV-07 — Transactional style/view hot reload.** Start with styles and
   declarative structure while retaining unsaved settings, compatible focus/scroll
   and live model identity. Test invalid edits, removed controls, subscription

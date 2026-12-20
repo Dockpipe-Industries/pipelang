@@ -7,6 +7,67 @@ Nothing here changes a language version, parser, runtime, editor or acceptance p
 All pseudocode below is **illustrative, unaccepted syntax**. An example's predicted result is a
 proposed acceptance oracle, not a report that today's compiler executes it.
 
+## Live script replacement
+
+Foundational requirement, pending implementation and installed proof.
+[Language story 283](https://github.com/Dockpipe-Industries/pipelang/issues/283)
+owns this contract. [PipeView](../../sdk/pipeview/model/README.md#live-view-and-logic-replacement)
+and [ForgePipe](https://github.com/Dockpipe-Industries/forgepipe/issues/17)
+consume it. No annotation spelling or backend support is implied.
+
+A developer can declare a module or component non-reloadable in source.
+The compiler must expose the protected owner and boundary in artifact
+metadata. Tooling and runtime must enforce it, including indirect dependency
+edits and parent recreation. An unaffected sibling can still change.
+Missing or incompatible metadata fails closed. Never require a naming
+convention, editor setting or runtime registration to express protection.
+
+An optional editor-independent host interface accepts a compiled candidate,
+the expected live generation and cancellation. Inspection must report the
+affected dependency closure, compatibility decision and reason without
+mutating the running program. Check target, ABI, exported signatures,
+stable state identities, layout, captured values and resource ownership.
+Reject a stale plan at commit. Offer three decisions.
+
+| Decision | Required invariant |
+| --- | --- |
+| Live replacement | Compatible state and owner identities survive. Only future calls enter the new code. |
+| Scoped recreation | Both the affected owner and host explicitly support recreation. Stage a replacement with validated state transfer. Never recreate a protected descendant. |
+| Restart required | Identify the incompatible or protected owner, reason and minimum restart scope. Do not automatically restart. |
+
+Prepare and validate off the live path. At a host-declared safe point stop
+new entries into the affected scope. Drain active calls within a bound or
+defer without unloading live code. Never transplant a running stack.
+Account for callbacks, borrowed memory, pending tasks and native handles.
+Require explicit ownership transfer or refuse the edit. Fence completions
+by generation. Do not cancel unrelated work. Before commit, cancellation,
+failed preparation or timeout discards only staged resources and resumes
+the intact generation. Publish code and state together once. Retire old
+subscriptions and handles exactly once after the last user exits. Surface
+post-commit cleanup faults separately without replaying the swap.
+
+### Installed acceptance cases
+
+Run these through the same host interface without an editor. Record generation,
+output, state identity, live handles, callbacks, latency and peak bytes.
+
+1. Start a counter at 10 with an increment of 1. After one tick prepare
+   an increment of 2. Finish the current tick at 11, swap between ticks
+   and observe 13 on the next tick with the same state and one new generation.
+2. Change the stored type incompatibly, then attempt to replace a protected
+   child through its parent. Require actionable restart decisions and no
+   change in generation or ownership. Tick the original logic again.
+3. Hold an active callback, cancel preparation and inject a failed constructor.
+   Check each case independently for unchanged state and zero staged leaks.
+   Retry a compatible edit. Deliver a stale completion and assert no mutation.
+4. Opt in to recreation of one disposable child. Verify one disposal,
+   unchanged sibling identity and no duplicate subscriptions. Repeat with
+   a protected child and require refusal before construction.
+
+Compare a production build with reload excluded against the ordinary compiled
+path. Require no mandatory watcher, compiler, editor, reload service or extra
+per-call dispatch. Keep production artifact checks in force.
+
 ## Compatibility and common execution contract
 
 Retain the frozen legacy entrypoint and all explicitly selected accepted versions. Add capabilities

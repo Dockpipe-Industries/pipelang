@@ -32,6 +32,7 @@ done
         split("\n") | map(select(length > 0) | split("  ") |
             {root:(.[1] | split("/")[0]), descriptor:"library.json", sha256:.[0]}) |
         {protocol:"pipelang.source-library-references.v1", libraries:.}' > references.json
-    tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    # GNU tar 1.34 and 1.35 disagree on unused device fields in ustar headers.
+    tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         --mode='u=rwX,go=rX' -cf ../sources.tar references.json http serve s3
 )

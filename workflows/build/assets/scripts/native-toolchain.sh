@@ -48,6 +48,7 @@ if [ "${1:-}" != --inside ]; then
     run_native_job "$runner" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/job" \
             --estate "$estate" --timeout 3600 -- \
             /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
+            PIPELANG_PACKAGE_SOURCE_DIRECTORY="${PIPELANG_PACKAGE_SOURCE_DIRECTORY:-}" \
             PIPELANG_PACKAGE_ARCHIVE="${PIPELANG_PACKAGE_ARCHIVE:-}" \
             PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
             PIPELANG_NATIVE_BUILD_DIRECTORY="$build" PIPELANG_NATIVE_RUNNER="$runner" \
@@ -110,7 +111,8 @@ unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
 set -- "$PIPELANG_CMAKE" --install "$build" --prefix "$proof/sdk"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
     # The install unit starts with a clean environment, independent of the coordinator.
-    set -- /usr/bin/env PIPELANG_PACKAGE_ARCHIVE="${PIPELANG_PACKAGE_ARCHIVE:-}" PATH="$PATH" "$@"
+    set -- /usr/bin/env PIPELANG_PACKAGE_SOURCE_DIRECTORY="${PIPELANG_PACKAGE_SOURCE_DIRECTORY:-}" \
+        PIPELANG_PACKAGE_ARCHIVE="${PIPELANG_PACKAGE_ARCHIVE:-}" PATH="$PATH" "$@"
 fi
 unit install "$@"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then

@@ -1,0 +1,72 @@
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "linux-x64",
+  "archives": [
+    {
+      "path": "libArchive.a",
+      "operations": [
+        "codec_close",
+        "codec_open",
+        "codec_step",
+        "gzip_close",
+        "gzip_open",
+        "gzip_step"
+      ]
+    },
+    {
+      "path": "libFileRange.a",
+      "operations": [
+        "create_output",
+        "exclusive_lock",
+        "file_present",
+        "finish_output",
+        "read_range",
+        "release_lock",
+        "sync_replacement",
+        "utc_basic",
+        "write_output"
+      ]
+    },
+    {
+      "path": "libPlatform.a",
+      "operations": [
+        "archive_program",
+        "copy_exclusive",
+        "current_executable",
+        "environment_value",
+        "executable_target",
+        "host_target",
+        "physical_directory",
+        "physical_files",
+        "physical_member",
+        "physical_stat",
+        "release_directory",
+        "release_tree",
+        "rename_exclusive",
+        "resolve_ipv4",
+        "same_tree",
+        "scratch_tree",
+        "system_root",
+        "temporary_directory",
+        "unique_directory",
+        "unlink_regular",
+        "wait_milliseconds",
+        "write_stdout"
+      ]
+    },
+    {
+      "path": "libOpenSsl.a",
+      "operations": [
+        "mac_sha256",
+        "checksum_md5_begin",
+        "digest_begin",
+        "digest_update",
+        "digest_finish"
+      ]
+    },
+    {
+      "path": "libcrypto.a",
+      "operations": []
+    }
+  ]
+}

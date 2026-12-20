@@ -32,6 +32,13 @@ compile_client() {
 }
 
 archive=${PIPELANG_PACKAGE_ARCHIVE:-}
+source_directory=${PIPELANG_PACKAGE_SOURCE_DIRECTORY:-}
+archive_lock=linux-x64.sha256
+if [[ -n $source_directory ]]; then
+    [[ $source_directory == /* && -z $archive ]] || exit 1
+    archive="$source_directory/sources.tar"
+    archive_lock=linux-x64-sources.sha256
+fi
 if [[ -n $archive && ${PIPELANG_PACKAGE_BOOTSTRAP_ONLY:-0} == 1 ]]; then
     echo "Choose the offline bundle or the bootstrap-only client" >&2
     exit 1
@@ -45,7 +52,11 @@ if [[ -n $archive ]]; then
     project="$repo/tooling/packages/inputs"
     compile_client "$stage/restore"
     mkdir "$stage/inputs"
-    "$stage/restore" "$archive" "$project/linux-x64.sha256" "$stage/inputs"
+    "$stage/restore" "$archive" "$project/$archive_lock" "$stage/inputs"
+    if [[ -n $source_directory ]]; then
+        (cd "$repo" && bash workflows/tls.stream/assets/scripts/package-provider.sh \
+            "$sdk" "$stage/inputs" "$source_directory/openssl.tar.gz")
+    fi
     PIPELANG_PACKAGE_REFERENCES="$stage/inputs/resolved.json"
     PIPELANG_PACKAGE_PROVIDER="$stage/inputs/provider/transfer-native.json"
     PIPELANG_PACKAGE_REFERENCES_SHA256=$(sha256sum < "$PIPELANG_PACKAGE_REFERENCES" | cut -d' ' -f1)

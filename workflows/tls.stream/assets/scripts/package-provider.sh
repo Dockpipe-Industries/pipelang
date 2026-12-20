@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+# shellcheck disable=SC2034 # The sourced provider functions consume the build context.
+set -euo pipefail
+
+# The SDK install unit already runs under containment. Keep generated inputs
+# in its private staging directory and never fetch anything here.
+sdk=$1
+proof=$2
+assets="$PWD/workflows/tls.stream/assets"
+target=linux-x64
+configuration=linux-x86_64
+archive="$proof/openssl.tar.gz"
+test "$(uname -sm)" = "Linux x86_64"
+mkdir "$proof/source" "$proof/provider"
+cp -- "$3" "$archive"
+
+unit() {
+    local name=$1
+    shift
+    printf 'Package provider: %s\n' "$name"
+    "$@"
+}
+
+digest() {
+    sha256sum < "$1" | cut -d' ' -f1
+}
+
+source "$assets/scripts/openssl-build.sh"
+source "$assets/scripts/openssl-transfer.sh"
+build_static_openssl
+PIPELANG_TLS_OPENSSL_ROOT="$proof/install"
+PIPELANG_TLS_OPENSSL_CRYPTO_SHA256=$(digest "$proof/install/lib/libcrypto.a")
+PIPELANG_TLS_OPENSSL_SSL_SHA256=$(digest "$proof/install/lib/libssl.a")
+stage_openssl_transfer

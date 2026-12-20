@@ -4,6 +4,7 @@ runs:
   using: composite
   steps:
     - name: Fetch the versioned SDK input archive
+      if: github.event_name != 'pull_request'
       shell: bash
       run: |
         set -euo pipefail
@@ -13,3 +14,27 @@ runs:
           --output "$archive" \
           https://github.com/Dockpipe-Industries/pipelang/releases/download/package-inputs-v0.1.0/pipelang-package-inputs-0.1.0-linux-x64.tar
         echo "PIPELANG_PACKAGE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+    - name: Stage locked public sources for offline PR installation
+      if: github.event_name == 'pull_request'
+      shell: bash
+      run: |
+        set -euo pipefail
+        scratch=$(mktemp -d "$RUNNER_TEMP/package-sources.XXXXXXXX")
+        fetch_source() {
+          local repo=$1
+          local revision=$2
+          local destination="$scratch/$repo"
+          git init -q "$destination"
+          git -C "$destination" fetch --depth 1 --no-tags "https://github.com/Dockpipe-Industries/$repo.git" "$revision"
+          git -C "$destination" -c core.autocrlf=false checkout -q --detach "$revision"
+        }
+        fetch_source pipeserve 276b15ae3c91567f3acdca3f696d0c8306cb36ed
+        fetch_source pipelang-packages 35bbff800aa9155cd9b7b36e773471ebbeea45d9
+        bash workflows/build/assets/scripts/stage-package-sources.sh \
+          "$scratch/pipeserve" "$scratch/pipelang-packages" "$scratch/inputs"
+        echo "$(cat tooling/packages/inputs/linux-x64-sources.sha256)  $scratch/sources.tar" | sha256sum --check
+        curl --disable --fail --silent --show-error --location --max-redirs 5 \
+          --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize 67108864 \
+          --output "$scratch/openssl.tar.gz" \
+          https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+        echo "PIPELANG_PACKAGE_SOURCE_DIRECTORY=$scratch" >> "$GITHUB_ENV"

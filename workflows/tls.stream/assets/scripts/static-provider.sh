@@ -35,11 +35,5 @@ unit() {
     "$runner" unit --output "$proof/units/$name" --estate "$proof" --timeout 600 -- "$@"
 }
 
-unit extract /usr/bin/tar -xf "$archive" --strip-components=1 -C "$proof/source"
-cd "$proof/source"
-unit configure /usr/bin/env CC=/usr/bin/gcc /usr/bin/perl ./Configure "$configuration" \
-    no-shared no-pinshared no-dso no-sock no-quic no-engine no-tests \
-    "--prefix=$proof/install" --libdir=lib
-unit build /usr/bin/make -j1 build_libs
-unit install /usr/bin/make -j1 install_dev
-sha256sum "$proof/install/lib/libssl.a" "$proof/install/lib/libcrypto.a" > "$proof/provider.sha256"
+source "$(dirname "$0")/openssl-build.sh"
+build_static_openssl

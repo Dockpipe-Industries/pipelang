@@ -107,7 +107,12 @@ if [ "$native_objects" = ON ]; then
         --target pipelang_native_app_runtime
 fi
 unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
-unit install "$PIPELANG_CMAKE" --install "$build" --prefix "$proof/sdk"
+set -- "$PIPELANG_CMAKE" --install "$build" --prefix "$proof/sdk"
+if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
+    # The install unit starts with a clean environment, independent of the coordinator.
+    set -- /usr/bin/env PIPELANG_PACKAGE_ARCHIVE="${PIPELANG_PACKAGE_ARCHIVE:-}" PATH="$PATH" "$@"
+fi
+unit install "$@"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
     stream_manifest="$proof/sdk/share/pipelang-model/sdk-manifest.json"
     stream_digest=$(sha256sum "$stream_manifest" | cut -d' ' -f1)

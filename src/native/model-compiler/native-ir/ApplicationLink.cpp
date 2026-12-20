@@ -465,6 +465,9 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
         }
     } else
         details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
+    // Legacy SDKs without Winsock can still link programs that do not use TCP.
+    if (target_.format == ObjectFormat::Coff && files.contains("link/libws2_32.a"))
+        details.windowsSystemLibraries.emplace_back("libws2_32.a");
     return details;
 }
 
@@ -511,6 +514,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                     fs::copy_file(from, to);
             }
         }
+        for (const auto& library : sdkDetails_.windowsSystemLibraries)
+            fs::copy_file(sdkInputs / library, stage.path / "sdk" / library);
         sdkInputs = "sdk";
     } else if (mac) {
         fs::create_directory(executable.parent_path());
@@ -569,6 +574,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             command.push_back((sdkInputs / linuxNonsharedLibc).generic_string());
         if (sdkDetails_.hasLinuxMath)
             command.push_back((sdkInputs / "libm.a").generic_string());
+        for (const auto& library : sdkDetails_.windowsSystemLibraries)
+            command.push_back((sdkInputs / library).generic_string());
         command.push_back("--end-group");
     }
     appendInputs(inputs.termination);

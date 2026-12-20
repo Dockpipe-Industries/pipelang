@@ -40,6 +40,31 @@ cmake -DOUTPUT_DIRECTORY=/absolute/tools/dockpipe -P tooling/bootstrap-dockpipe.
 export DOCKPIPE_BIN=/absolute/tools/dockpipe/dockpipe
 ```
 
+Before the candidate is published, pass `-DARCHIVE=/absolute/path/to/archive`
+to use a verified local archive. On Linux, `-DBUILD_CANDIDATE=ON` instead uses
+Docker Buildx and a pinned DockPipe recipe to reproduce the exact executable
+from public source. Linux pull requests use this option explicitly. Download
+errors never select it automatically. Both paths check the executable digest,
+size and version before installation. Release jobs require the locked archive.
+
+The lock's source SHA, version, tag and per-platform identities come from
+the reviewed `cli-candidate.json`. To regenerate it, first verify the candidate
+and all five archives using DockPipe's CLI candidate workflow. Then run
+
+```sh
+jq '{
+  schema: 1,
+  dockpipe: {
+    version, release: .tag, source_sha,
+    artifacts: (.tag as $tag | .artifacts | map_values({
+      url: ("https://github.com/Dockpipe-Industries/dockpipe/releases/download/" + $tag + "/" + .name),
+      size_bytes, sha256, executable, executable_size_bytes, executable_sha256
+    }))
+  }
+}' "$MANIFEST" > dockpipe.lock.json
+```
+
+Set `dockpipe_version` in `dockpipe.config.json` to the same version.
 Then run the default workflows, with no native feature flags:
 
 ```sh

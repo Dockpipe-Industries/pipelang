@@ -79,3 +79,11 @@ Opening the page as a file exercises rendering only.
 For interactive verification serve both methods at the same URL, disable page
 scripting, Tab to Save and try Enter, Space and pointer click from fresh pages.
 Expect one POST and “Saves: 1” each time. The browser owns focus and navigation.
+
+## Serve the form over HTTPS
+
+The optional [PipeServe consumer](serve/README.md) implements the installed
+PipeServe application interface in PipeLang. It accepts GET and same-origin
+POST at `/` on a mutual-TLS loopback listener. It runs the same `button-html`
+executable for each request. The desktop and standalone HTML builds keep
+their existing dependencies.

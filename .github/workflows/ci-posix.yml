@@ -99,8 +99,12 @@ jobs:
       - name: Exercise native CI contracts without credentials
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: bash workflows/check/assets/scripts/native-ci-contracts.sh
+      - &candidate
+        if: github.event_name == 'pull_request' && runner.os == 'macOS'
+        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@f4dd4073440988b53fa8971c44c3adc461f00adb
       - &dockpipe
         name: Install checksum-locked DockPipe
+        if: github.event_name != 'pull_request' || runner.os == 'Linux'
         env:
           BUILD_CANDIDATE: ${{ github.event_name == 'pull_request' && runner.os == 'Linux' }}
         run: >-
@@ -197,6 +201,7 @@ jobs:
       - *verify
       - *prepare
       - *prepare_macos
+      - *candidate
       - *dockpipe
       - &before_download
         name: Measure disk space before SDK download
@@ -302,6 +307,7 @@ jobs:
       - *verify
       - *prepare
       - *prepare_macos
+      - *candidate
       - *dockpipe
       - *before_download
       - *download

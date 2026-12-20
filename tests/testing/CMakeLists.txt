@@ -16,22 +16,38 @@ set(testing_references "${CMAKE_CURRENT_BINARY_DIR}/testing-libraries.json")
 file(WRITE "${testing_references}"
     "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[{\"root\":\"${testing_library_json}\",\"descriptor\":\"library.json\",\"sha256\":\"${testing_library_sha256}\"}]}\n")
 
+# Pair small generated partitions on the qualified Linux x64 toolchain.
+# The async suite selects its own policy for instrumented builds.
+set(testing_batch_options)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"
+        AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+        AND NOT DEFINED CMAKE_UNITY_BUILD AND NOT DEFINED CMAKE_UNITY_BUILD_BATCH_SIZE)
+    list(APPEND testing_batch_options BATCH_IMPLEMENTATIONS)
+endif()
+
 pipelang_add_model(testing_model
     PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}"
     ENTRY Entry.pipe
     NAMESPACE pipelang_testing
     SOURCE_LIBRARIES "${testing_references}"
     COMPILATION COMPILED
+    ${testing_batch_options}
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 option(PIPELANG_TESTING_SANITIZERS "Instrument the source library and native result checker" OFF)
 if(PIPELANG_TESTING_SANITIZERS)
     set(fixture_sanitizers address,undefined)
+    set(sanitizer_debug -g)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"
+            AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # Match the JSON fixture policy for line-numbered sanitizer stacks.
+        set(sanitizer_debug -g1)
+    endif()
     if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
         set(fixture_sanitizers undefined)
     endif()
     target_compile_options(testing_model INTERFACE
-        -O1 -g -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+        -O1 "${sanitizer_debug}" -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
     target_link_options(testing_model INTERFACE -fsanitize=${fixture_sanitizers})
 elseif(WIN32)
     target_link_options(testing_model INTERFACE -static)

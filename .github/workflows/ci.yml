@@ -35,6 +35,7 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   change-scope:
     name: Check native change scope
@@ -125,6 +126,13 @@ jobs:
                 echo 'Native matrix required because a fixture changed.'
                 exit 0
                 ;;
+              .github/workflows/ci.yml)
+                if [[ "$GITHUB_EVENT_NAME" != pull_request || "$TARGET_BRANCH" != dev ]] ||
+                   ! bash workflows/check/assets/scripts/manual-action-only.sh "$BASE_SHA" "$HEAD_SHA"; then
+                  echo 'Native matrix required for a workflow change.'
+                  exit 0
+                fi
+                ;;
               docs/*.md|README.md|SECURITY.md|.github/workflows/codeql.yml|.github/codeql/codeql-config.yml)
                 ;;
               *)
@@ -134,7 +142,7 @@ jobs:
             esac
           done < "$changed_paths"
 
-          echo 'Native matrix skipped for a verified docs and CodeQL change.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Native matrix skipped for a verified prose, CodeQL or manual SARIF pin change.' >> "$GITHUB_STEP_SUMMARY"
           echo 'skip_native=true' >> "$GITHUB_OUTPUT"
 
   linux-x64:
@@ -149,7 +157,7 @@ jobs:
       architecture: x86_64
       shared-runtime: &shared-compiler-comparison ${{ github.event_name == 'workflow_dispatch' && inputs.compiler_compare_go && inputs.linux_shared_runtime }}
       json: true
-      json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+      dev-evidence: ${{ (github.event_name == 'pull_request' && github.base_ref == 'dev') || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.ref_protected) }}
   analyzer-code-scanning:
     name: Upload PipeLang analyzer qualification
     needs: linux-x64
@@ -231,7 +239,7 @@ jobs:
       shared-runtime: *shared-compiler-comparison
       resource-profile: gnu-conservative-gc
       json: true
-      json-shadow: ${{ github.base_ref == 'dev' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+      dev-evidence: ${{ (github.event_name == 'pull_request' && github.base_ref == 'dev') || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.ref_protected) }}
   test-linux-arm64:
     needs: linux-arm64
     if: ${{ !cancelled() && needs.linux-arm64.result != 'skipped' }}

@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# No credentials or network. Exercise the same helpers as the hosted workflow.
+set -euo pipefail
+scripts="$PWD/workflows/test/assets/scripts"
+routing="$PWD/workflows/check/assets/scripts/manual-action-only.sh"
+workspace=$(mktemp -d)
+trap 'rm -rf -- "$workspace"' EXIT
+
+reject() {
+    if "$@" > "$workspace/unexpected.log" 2>&1; then
+        printf 'Unexpected acceptance: %s\n' "$*" >&2
+        exit 1
+    fi
+}
+
+export GITHUB_OUTPUT="$workspace/output"
+export GITHUB_STEP_SUMMARY="$workspace/summary"
+export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$workspace/sdk-proof"
+export PIPELANG_CXX_RESOURCE_PROFILE=system
+export DOCKPIPE_BIN=/usr/bin/true ImageOS=fixture ImageVersion=1
+mkdir -p "$workspace/sdk-proof"/{sdk,build}
+printf '%s\n' sdk > "$workspace/sdk-proof/sdk/manifest"
+
+mkdir "$workspace/source"
+cp .github/workflows/ci.yml "$workspace/ci.yml"
+cd "$workspace/source"
+git init -q
+mkdir -p .github/workflows workflows/test/assets/scripts tests/json
+workflow=.github/workflows/ci.yml
+cp "$workspace/ci.yml" "$workflow"
+
+snapshot() {
+    git add -- .
+    GITHUB_SHA=$(git write-tree)
+    export GITHUB_SHA
+}
+
+snapshot
+base=$GITHUB_SHA
+sed -i -E 's@(github/codeql-action/upload-sarif.)[a-f0-9]{40}@\10000000000000000000000000000000000000000@' "$workflow"
+snapshot
+bash "$routing" "$base" "$GITHUB_SHA"
+echo '# additional change' >> "$workflow"
+snapshot
+reject bash "$routing" "$base" "$GITHUB_SHA"
+
+key() {
+    : > "$GITHUB_OUTPUT"
+    bash "$scripts/native-evidence.sh" fingerprint "$1" || return 1
+    cut -d= -f2 "$GITHUB_OUTPUT"
+}
+
+flow=$(key compiler-flow)
+core=$(key libraries-core)
+json=$(key libraries-json)
+normal=$(key json-normal)
+[[ "$normal" != "$(key json-sanitizer)" ]]
+echo model > tests/json/Entry.pipe
+snapshot
+[[ "$flow" == "$(key compiler-flow)" && "$core" == "$(key libraries-core)" ]]
+[[ "$json" != "$(key libraries-json)" && "$normal" != "$(key json-normal)" ]]
+echo flow > workflows/test/assets/scripts/native-tests-compiler-flow.sh
+snapshot
+[[ "$flow" != "$(key compiler-flow)" && "$core" == "$(key libraries-core)" ]]
+echo changed > shared
+snapshot
+[[ "$core" != "$(key libraries-core)" ]]
+echo stale >> shared
+reject bash "$scripts/native-evidence.sh" fingerprint libraries-core
+snapshot
+core=$(key libraries-core)
+echo sdk-change >> "$workspace/sdk-proof/sdk/manifest"
+[[ "$core" != "$(key libraries-core)" ]]
+echo 'Routing, change scope and SDK invalidation passed'
+
+export GITHUB_REPOSITORY=Dockpipe-Industries/pipelang
+export GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=dev BASE_SHA="$base"
+export TEST_KEY="$core"
+gh() {
+    case "$2" in
+        */actions/workflows/ci.yml/runs\?*)
+            jq -n '{workflow_runs: [{head_sha: env.BASE_SHA, head_branch: "dev",
+                head_repository: {full_name: env.GITHUB_REPOSITORY}, event: "push",
+                path: ".github/workflows/ci.yml", conclusion: "success", id: 7, run_attempt: 2}]}'
+            ;;
+        */actions/runs/7/artifacts\?*)
+            jq -n '{artifacts: [{expired: false, workflow_run: {id: 7}, id: 23,
+                name: ("proof-2-" + env.TEST_KEY + "-" + env.TEST_KEY)}]}'
+            ;;
+        *) return 1 ;;
+    esac
+}
+export -f gh
+: > "$GITHUB_OUTPUT"
+bash "$scripts/native-evidence.sh" lookup "$core"
+grep -qx artifact=23 "$GITHUB_OUTPUT"
+reject bash "$scripts/native-evidence.sh" lookup "$flow"
+GITHUB_BASE_REF=staging reject bash "$scripts/native-evidence.sh" lookup "$core"
+GITHUB_EVENT_NAME=push reject bash "$scripts/native-evidence.sh" lookup "$core"
+echo 'Prior run provenance checks passed'
+
+cd "$workspace"
+mkdir build restore
+for root in build restore; do
+    printf '%s\n' json_sample > "$root/json-contracts.txt"
+    printf 'add_test(json_sample "%s/%s/json_sample")\n' "$workspace" "$root" > "$root/CTestTestfile.cmake"
+done
+cp /usr/bin/true build/json_sample
+archive="$workspace/contracts.tar.gz"
+checksum=$(bash "$scripts/json-binaries.sh" seal "$workspace/build" "$archive")
+reject bash "$scripts/json-binaries.sh" restore "$workspace/restore" "$archive" "$flow"
+echo json_missing >> restore/json-contracts.txt
+reject bash "$scripts/json-binaries.sh" restore "$workspace/restore" "$archive" "$checksum"
+cp build/json-contracts.txt restore/
+bash "$scripts/json-binaries.sh" restore "$workspace/restore" "$archive" "$checksum"
+cmp build/json_sample restore/json_sample
+echo 'JSON inventory and checksum contracts passed'
+
+budget() {
+    awk -v arch=x86_64 -v shard=toolchain-build -f "$scripts/native-budget.awk" "$1"
+}
+echo 'platform,shard,unit,mode,outcome,elapsed_seconds' > timings
+for unit in build build-model-compiler sdk-tests; do
+    echo "Linux-x86_64,toolchain-build,$unit,default,completed,100" >> timings
+done
+budget timings
+sed s/100/700/g timings > slow
+reject budget slow
+head -3 timings > missing
+reject budget missing
+echo 'Timing budgets passed'

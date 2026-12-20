@@ -136,6 +136,8 @@ enable_testing()
 
 # Linux CI timings and headroom are recorded in README.md.
 function(add_json_contract target normal_seconds sanitizer_seconds arm64_sanitizer_seconds)
+    # Bind reuse to this configuration's registered binaries, including sanitizer mode.
+    set_property(DIRECTORY APPEND PROPERTY PIPELANG_JSON_CONTRACTS "${target}")
     add_test(NAME "${target}" COMMAND "${target}" ${ARGN})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|aarch64|arm64)$")
@@ -200,3 +202,8 @@ set_tests_properties(
     PROPERTIES LABELS "json;json-installed-sdk;json-generated-source")
 set_tests_properties(json_document_writer_source_contracts
     PROPERTIES LABELS "json;json-installed-sdk;json-generated-source;json-file-io")
+
+get_property(contract_targets DIRECTORY PROPERTY PIPELANG_JSON_CONTRACTS)
+list(SORT contract_targets)
+string(REPLACE ";" "\n" contract_inventory "${contract_targets}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/json-contracts.txt" "${contract_inventory}\n")

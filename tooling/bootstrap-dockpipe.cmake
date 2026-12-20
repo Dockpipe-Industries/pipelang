@@ -57,13 +57,12 @@ if(APPLE AND architecture STREQUAL "arm64" AND NOT DEFINED ARCHIVE AND
     if(NOT recipe_hash STREQUAL "75a34691552faa81feaa80d0312ae2b86b0871f3ef39fee92c3f99562a12b711")
         message(FATAL_ERROR "Unexpected DockPipe bootstrap recipe")
     endif()
-    find_program(go_launcher go HINTS /opt/homebrew/bin REQUIRED)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-        "GOENV=off" "GOWORK=off" "GOTOOLCHAIN=go1.26.12"
-        "GOSUMDB=sum.golang.org" "GOPATH=${tools}/modules"
-        "${go_launcher}" env GOROOT
-        OUTPUT_VARIABLE go_root OUTPUT_STRIP_TRAILING_WHITESPACE
-        TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+    set(go_root "${tools}/go")
+    file(DOWNLOAD
+        "https://github.com/actions/go-versions/releases/download/1.26.12-48338781608/go-1.26.12-darwin-arm64.tar.gz"
+        "${tools}/go.tar.gz" TLS_VERIFY ON TIMEOUT 180
+        EXPECTED_HASH SHA256=9cd01a8385883b7d70a292e349a9c3a9147bc8ce64a4f1228d2adb2c03c5d40e)
+    file(ARCHIVE_EXTRACT INPUT "${tools}/go.tar.gz" DESTINATION "${go_root}")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E env
         "PATH=${go_root}/bin:$ENV{PATH}" "GOROOT=${go_root}"
         "GOPATH=${tools}/modules" "GOCACHE=${tools}/cache"

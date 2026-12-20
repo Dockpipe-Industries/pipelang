@@ -706,6 +706,9 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
             nativeButton.find("forgepipe") == std::string::npos,
             "native binding lost the resolved action or introduced a host dependency");
     require(htmlButton.find("A &amp; &lt;B&gt;") != std::string::npos &&
+            htmlButton.find("PipeViewSubmit(") != std::string::npos &&
+            htmlButton.find("PipeViewHtml(") != std::string::npos &&
+            htmlButton.find("PipeViewInteger_Saving") == std::string::npos &&
             htmlButton.find("model_.Cancel()") != std::string::npos,
             "HTML binding must encode text and keep the same typed action");
     require(resolve("forgepipe").find("forgepipe::ui::Session") != std::string::npos,

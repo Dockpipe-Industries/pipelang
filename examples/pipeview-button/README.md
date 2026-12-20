@@ -1,10 +1,16 @@
 # Compile one PipeView button for two outputs
 
 Copy this directory outside the repository. Configure a Release build in a
-consumer workflow with `CMAKE_PREFIX_PATH` set to an installed PipeLangModel
-0.1.0 SDK built with view backend selection. Build and run CTest. The default
-configuration only requires the SDK and a C++20 toolchain. Set
-`BUILD_NATIVE_BUTTON=ON` to add the Cairo image test (pkg-config and Cairo).
+consumer workflow with CMAKE_PREFIX_PATH set to an installed PipeLangModel
+0.1.0 NativeObject SDK with both button ABIs. The two PipeLang hosts currently
+target Linux x64. A C++20 toolchain compiles the generated bindings. Build
+and run CTest. The default builds only the standalone HTML host.
+
+Enable BUILD_X11_BUTTON to test both hosts together. The consumer needs only
+CMakeLists.txt, Settings.pipe, Settings.pview, Html.pipe, Html.h, FormTest.cmake,
+Window.pipe, Window.h, Draw.pipe and WindowTest.sh. Neither host requires
+handwritten C++ application code. BUILD_NATIVE_BUTTON separately enables
+the C++ image oracle, which requires pkg-config and Cairo.
 
 Both backends resolve Settings.pview against Settings.pipe at build time.
 The view supplies the ID, label, dimensions, enabled getter and clicked
@@ -59,9 +65,14 @@ in both themes. No physical device or OS accessibility bridge is qualified.
 ## Standalone HTML
 
 `VIEW_BACKEND html` generates escaped button markup and typed submission
-handling. Serve `button-html` stdout as text/html on GET. For POST pass the
+handling. Html.pipe validates the request, dispatches through the generated
+adapter and writes the page and CSS. Html.h declares the generated decimal
+accessor for Settings.Saves. The host accepts up to 4095 bytes of escaped
+button markup and one action field with a maximum 64-byte ID.
+
+Serve `button-html` stdout as text/html on GET. For POST pass the
 complete URL-encoded body as one argument through an argument vector.
-The host accepts one action field. The adapter checks its ID and availability
+The adapter checks its ID and availability
 before calling the resolved method. Each request creates a fresh model.
 Opening the page as a file exercises rendering only.
 

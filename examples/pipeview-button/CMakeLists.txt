@@ -17,9 +17,32 @@ function(resolve_button backend)
         OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${backend}-generated")
 endfunction()
 
+function(compile_entry name entry symbol)
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+        COMMAND "${PipeLangModel_OBJECTC}" --source "${CMAKE_CURRENT_SOURCE_DIR}/${name}.pipe"
+            --entry "PipeView.Example.${entry}" --target linux-x64
+            --c-interop-cxx "${CMAKE_CXX_COMPILER}" --c-interop-symbol "${symbol}"
+            --c-interop-include "${CMAKE_CURRENT_SOURCE_DIR}"
+            --c-interop-include "${PipeLangModel_SDK_PREFIX}/include"
+            --profile release --output "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
+        DEPENDS "${name}.pipe" ${ARGN} "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
+        VERBATIM COMMENT "Compile checked interop for ${name}.pipe")
+endfunction()
+
+if(BUILD_HTML_BUTTON OR BUILD_X11_BUTTON)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
+            OR NOT PipeLangModel_OBJECTC)
+        message(FATAL_ERROR "The PipeLang host needs a Linux x64 NativeObject SDK")
+    endif()
+endif()
+
 if(BUILD_HTML_BUTTON)
     resolve_button(html)
-    add_executable(button-html Html.cpp)
+    compile_entry(Html HtmlHost.Run pipelang_button_run Html.h)
+    set(adapter "${CMAKE_CURRENT_BINARY_DIR}/html-generated/ModelView.hpp")
+    set_source_files_properties("${adapter}" PROPERTIES LANGUAGE CXX HEADER_FILE_ONLY FALSE)
+    add_executable(button-html "${adapter}" Html.o)
+    target_compile_definitions(button-html PRIVATE PIPELANG_HTML_BUTTON_MAIN)
     target_link_libraries(button-html PRIVATE settings-html)
     if(BUILD_TESTING)
         add_test(NAME ButtonForm COMMAND "${CMAKE_COMMAND}"
@@ -42,25 +65,9 @@ if(BUILD_NATIVE_BUTTON)
     endif()
 endif()
 
-function(compile_entry name entry symbol)
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
-        COMMAND "${PipeLangModel_OBJECTC}" --source "${CMAKE_CURRENT_SOURCE_DIR}/${name}.pipe"
-            --entry "PipeView.Example.${entry}" --target linux-x64
-            --c-interop-cxx "${CMAKE_CXX_COMPILER}" --c-interop-symbol "${symbol}"
-            --c-interop-include "${CMAKE_CURRENT_SOURCE_DIR}"
-            --c-interop-include "${PipeLangModel_SDK_PREFIX}/include"
-            --profile release --output "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
-        DEPENDS "${name}.pipe" Window.h "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
-        VERBATIM COMMENT "Compile checked interop for ${name}.pipe")
-endfunction()
-
 if(BUILD_X11_BUTTON)
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
-            OR NOT PipeLangModel_OBJECTC)
-        message(FATAL_ERROR "The X11 example needs a Linux x64 NativeObject SDK")
-    endif()
     pkg_check_modules(X11_SURFACE REQUIRED IMPORTED_TARGET cairo-xlib x11)
-    compile_entry(Window WindowHost.Run pipelang_button_run)
+    compile_entry(Window WindowHost.Run pipelang_button_run Window.h)
     compile_entry(Draw Draw.Paint paint_button)
 
     set(adapter "${CMAKE_CURRENT_BINARY_DIR}/native-generated/ModelView.hpp")

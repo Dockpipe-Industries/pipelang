@@ -553,7 +553,7 @@ Json compile(const Json &request)
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
         const auto view = parser.parse(nameSpace, header);
-        const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend);
+        const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
             {"manifest", {{"protocol", "pipelang.native-model-view-manifest.v1"}, {"name", view.name},
                 {"adapter", view.name + "Adapter"}, {"model", view.model}, {"namespace", nameSpace}}}};

@@ -207,3 +207,13 @@ acquisition may take a non-null secondary handle directly from a lookup on
 its first owner, as in the Xlib visual used to create a Cairo surface. The
 lookup's remaining arguments and the acquisition's other arguments must be
 scalars. The secondary handle cannot be saved as a local.
+
+For HTML, compile the separate generated ModelView.hpp once with
+`PIPELANG_HTML_BUTTON_MAIN`. The same owner-thread entry contract supplies
+a fresh model per invocation. The host uses `pipelang/pipeview/form.h` to read
+arguments, submit the exact ID suffix of a form field and copy the escaped
+button markup. For each public `int` field, the compiler emits a
+`PipeViewInteger_<field>` function that copies its current decimal value
+into a caller-owned buffer. The example's Html.h declares the one symbol
+it uses. The Linux x64 PipeLang host writes a complete page to stdout.
+HTTP transport remains the caller's responsibility.

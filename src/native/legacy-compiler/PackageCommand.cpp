@@ -6,7 +6,9 @@
 
 #ifdef __linux__
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -36,8 +38,27 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
 #ifdef __linux__
 int lease(const fs::path& directory)
 {
-    int descriptor = open(directory.c_str(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
+    // Each directory is selected independently by the caller. Lock the same
+    // directory that was validated, even when a parent is a symlink.
+    auto selected = directory;
+    if (!selected.has_filename())
+        selected = selected.parent_path();
+
+    struct stat expected {};
+    require(lstat(selected.c_str(), &expected) == 0 && S_ISDIR(expected.st_mode),
+        "expected a package directory, not a symlink: " + directory.string());
+
+    char resolved[PATH_MAX];
+    require(realpath(selected.c_str(), resolved) != nullptr,
+        "cannot resolve package directory " + directory.string());
+    const int descriptor = open(resolved, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
     require(descriptor >= 0, "cannot open package directory " + directory.string());
+
+    struct stat opened {};
+    if (fstat(descriptor, &opened) != 0 || opened.st_dev != expected.st_dev || opened.st_ino != expected.st_ino) {
+        close(descriptor);
+        throw std::runtime_error("package directory changed: " + directory.string());
+    }
     if (flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
         close(descriptor);
         throw std::runtime_error("package directory is busy: " + directory.string());

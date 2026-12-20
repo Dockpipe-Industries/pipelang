@@ -63,6 +63,11 @@ build=(pipelang build --project-root "$PWD" --project-entry Consumer.pipe --entr
 "${build[@]}" --origin "$origin" --output "$root/cold"
 "$root/cold"
 grep -Fxq downloads=1 .pipelang/install.receipt
+ln -s "$HOME/.cache/pipelang/packages" "$root/cache-link"
+reject pipelang package install --offline --cache "$root/cache-link/"
+grep -Fq 'expected a package directory' "$root/rejected.log"
+reject flock "$HOME/.cache/pipelang/packages" pipelang package install --offline
+grep -Fq 'package directory is busy' "$root/rejected.log"
 pipelang package install --offline
 "${build[@]}" --offline --output "$root/warm"
 "$root/warm"

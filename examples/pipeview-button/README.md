@@ -29,23 +29,32 @@ window presentation and input. Run CTest with verbose output to see the mean.
 
 ## Linux x64 window
 
-Set `BUILD_X11_BUTTON=ON` with a NativeObject SDK, Xlib development headers
-and Cairo with Xlib support. This also builds the image test. The installed
-object compiler checks Window.pipe against the C ABI in Window.h. PipeLang
-creates and maps the window, selects events, waits for each event and
-resolves key symbols. Window.cpp owns the X connection, window manager
-messages, repeat filtering, pointer sequences and Cairo surface. Both native
-executables use the same generated SettingsViewAdapter and Cairo primitives.
+For a window without handwritten C++ application code, configure with
+`BUILD_X11_BUTTON=ON`, `BUILD_HTML_BUTTON=OFF` and `BUILD_NATIVE_BUTTON=OFF`.
+Use an installed NativeObject SDK with the PipeView button ABI, pkg-config,
+Xlib development headers and Cairo with Xlib support. The HTML consumer and
+C++ image test can also be enabled independently.
+
+The installed object compiler builds Window.pipe and Draw.pipe. Window.h
+declares the event mask, key state layout and ABI between the two objects.
+The SDK generates the C++ entry point and typed model adapter from the
+same Settings.pview and Settings.pipe used by the image test. Window.pipe
+owns the display, window manager protocol, focus changes, repeat filtering
+and pointer sequences. Draw.pipe uses the generated projection to draw text,
+background and focus ring. It releases the Cairo context and surface after
+each repaint.
 
 `button-window light` and `button-window dark` draw the button at a 16-pixel
-inset. Tab focuses it. Return, Space and primary clicks activate it. The title
-reports the model count. Escape or the window manager close command exits.
+inset. Tab focuses it. Return, Space and primary clicks activate it. The window
+title shows the label. Each successful action prints the label once to stdout.
+Escape or the window manager close command exits. This bounded example needs
+XKB detectable repeat, accepts up to 4095 label bytes and runs within the
+interop entry's 65,536-step budget. Sustained input can exhaust that budget.
 
-Run CTest with Xvfb, xvfb-run, xauth, xdotool, xwd and Bash installed.
+Run CTest with Xvfb, xvfb-run, xauth, xdotool, xwd, stdbuf and Bash installed.
 WindowInput starts a private X server with TCP disabled. It captures the
-window before and after Tab, sends XTEST input and checks the title for each
-expected count in both themes. No physical device or OS accessibility bridge
-is qualified by this test.
+window before and after Tab, sends XTEST input and checks the activation log
+in both themes. No physical device or OS accessibility bridge is qualified.
 
 ## Standalone HTML
 

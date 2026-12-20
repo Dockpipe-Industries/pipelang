@@ -9,24 +9,25 @@ esac
 
 expect_count() {
     for attempt in {1..100}; do
-        if [ "$(xdotool getwindowname "$window")" = "Save | $1" ]; then
+        if [ "$(wc -l < "$log")" -eq "$1" ]; then
             return
         fi
         sleep 0.02
     done
-    echo "Expected $1 saves, got $(xdotool getwindowname "$window")" >&2
+    echo "Expected $1 saves, got $(wc -l < "$log")" >&2
     exit 1
 }
 
 for theme in light dark; do
-    "$1" "$theme" &
+    log="$theme.log"
+    stdbuf -oL "$1" "$theme" > "$log" &
     process=$!
     trap 'kill "$process" 2>/dev/null || true' EXIT
-    window=$(timeout 4 xdotool search --onlyvisible --sync --name '^Save [|] 0$')
+    window=$(timeout 4 xdotool search --onlyvisible --sync --name '^Save$')
     xdotool windowfocus --sync "$window"
     xwd -silent -id "$window" -out "$theme-initial.xwd"
 
-    # Focus must visibly change before an activation changes the title.
+    # Focus must visibly change before an activation is accepted.
     xdotool key Return Tab
     for attempt in {1..50}; do
         xwd -silent -id "$window" -out "$theme-focused.xwd"
@@ -58,6 +59,7 @@ for theme in light dark; do
     expect_count 4
     xdotool key Escape
     wait "$process"
+    diff -u <(printf "Save\nSave\nSave\nSave\n") "$log"
     trap - EXIT
     echo "$theme passed Tab, Return, Space, pointer, drag cancellation and Escape"
 done

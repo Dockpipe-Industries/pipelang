@@ -193,3 +193,17 @@ calls and input methods. HTML emits a semantic submit button. Neither links
 ForgePipe, GTK or Qt. Existing [Qt bindings](../../../docs/concepts/pipelang-qt-model-bindings.md)
 wrap a model manifest in a QObject. Selecting Qt for the same view declaration
 remains planned.
+
+For a single native button, compiling the generated ModelView.hpp once with
+`PIPELANG_NATIVE_BUTTON_MAIN` supplies an entry point and the C ABI in
+`pipelang/pipeview/button.h`. The generated code owns the model and lends the
+button to `pipelang_button_run` on the owner thread. A PipeLang host can copy
+the label and arguments, project colors and geometry, hit-test, set focus and
+dispatch the resolved action. The button handle expires when the host returns.
+
+The Linux x64 example uses checked binary64 addition, subtraction and
+multiplication in C interop. Nonfinite results fail the entry. A scoped
+acquisition may take a non-null secondary handle directly from a lookup on
+its first owner, as in the Xlib visual used to create a Cairo surface. The
+lookup's remaining arguments and the acquisition's other arguments must be
+scalars. The secondary handle cannot be saved as a local.

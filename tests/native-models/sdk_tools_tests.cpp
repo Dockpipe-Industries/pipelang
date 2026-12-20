@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../src/native/model-compiler/CInteropCompiler.hpp"
 #include "../../src/native/sdk-tools/bindings.hpp"
 #include "../../src/native/sdk-tools/source_set.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
@@ -40,6 +41,59 @@ void refuse(Operation operation, const std::string& contract = "invalid input",
     }
     throw std::runtime_error("operation unexpectedly accepted " + contract);
 }
+
+void borrowedAcquisitionContracts()
+{
+    const std::string source = R"pipe(module Test.Lifetime;
+
+extern C {
+    include "Handles.h";
+    opaque Owner;
+    opaque Child;
+    opaque Surface;
+    Ptr<Child> Lookup(Ptr<Owner> owner, cint slot);
+    acquire Drop Ptr<Surface> Open(Ptr<Owner> owner, Ptr<Child> child) succeeds != null;
+    release void Drop(Ptr<Surface> surface);
+    void Paint(Ptr<Surface> surface, float position);
+}
+
+public Class Probe {
+    public static cint Run(Ptr<Owner> owner, Ptr<Owner> other) {
+        using (Ptr<Surface> surface = Open(owner, Lookup(owner, 1))) {
+            float position = (8.0 - 2.0) * 0.5 + 1.0;
+            Paint(surface, position);
+            return 0;
+        } finally {
+            Drop(surface);
+        }
+        return 1;
+    }
+}
+)pipe";
+    const auto compile = [](const std::string& input) {
+        return pipelang::models::generateCInterop(pipelang::models::parseCInterop(input),
+            "Test.Lifetime.Probe.Run", "probe_entry", {}, {}, {}, false, {});
+    };
+    const auto generated = compile(source);
+    require(generated.find("pl_required_handle(::Lookup(") != std::string::npos &&
+            generated.find("pl_finite((") != std::string::npos,
+            "missing required handle or finite arithmetic check");
+
+    const auto replace = [&](const std::string& from, const std::string& to) {
+        auto changed = source;
+        changed.replace(changed.find(from), from.size(), to);
+        return changed;
+    };
+    refuse([&] { compile(replace("Lookup(owner, 1)", "Lookup(other, 1)")); },
+        "unrelated borrowed owner", "must share the first owner");
+    refuse([&] { compile(replace("Lookup(owner, 1)", "Lookup(owner, 1.0)")); },
+        "incorrect lookup argument", "argument type mismatch");
+    refuse([&] { compile(replace("8.0 - 2.0", "8.0 - 2")); },
+        "implicit operand conversion", "same type");
+    refuse([&] { compile(replace("float position =", "Ptr<Child> escaped = Lookup(owner, 1); float position =")); },
+        "borrowed handle stored in local", "requires immediate consumption");
+}
+
 Json modelManifest() {
     return {{"protocol", "pipelang.native-model-manifest.v1"}, {"namespace", "fixture"},
             {"records", Json::array()}, {"enums", Json::array()}, {"interfaces", Json::array()},
@@ -865,6 +919,8 @@ int main(int argc, char** argv) {
         const auto self = fs::canonical(argv[0]);
         sdkCheck = "static method manifests";
         staticMethodManifestContracts();
+        sdkCheck = "borrowed acquisition arguments";
+        borrowedAcquisitionContracts();
         sdkCheck = "process and filesystem primitives";
         primitiveContracts(output, self);
         sdkCheck = "SDK admission and publication";

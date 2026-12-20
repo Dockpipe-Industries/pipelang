@@ -2,19 +2,29 @@
 
 #include <X11/Xlib.h>
 #include <pthread.h>
+#include <pipelang/pipeview/button.h>
 
-struct WindowState {
-    Window window;
-    KeySym key;
-    unsigned width;
-    unsigned height;
-};
+#define ButtonEvents (ExposureMask | KeyPressMask | KeyReleaseMask | \
+                      ButtonPressMask | ButtonReleaseMask | FocusChangeMask | StructureNotifyMask)
 
-constexpr long ButtonEvents = ExposureMask | KeyPressMask | KeyReleaseMask |
-    ButtonPressMask | ButtonReleaseMask | FocusChangeMask | StructureNotifyMask;
+typedef struct InputState {
+    int held[256];
+} InputState;
 
-/// Map the window or read one event. Zero indicates success.
-extern "C" int button_window_step(pthread_t owner,
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// Entry compiled from Draw.pipe. Zero indicates a completed paint.
+int paint_button(pthread_t owner,
     Display *display,
-    WindowState *state,
-    XEvent *event) noexcept;
+    Window window,
+    PipeViewButton *button,
+    int width,
+    int height,
+    int margin,
+    int dark);
+
+#ifdef __cplusplus
+}
+#endif

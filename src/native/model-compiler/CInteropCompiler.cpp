@@ -623,6 +623,21 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 namespace {
 struct pl_invalid_access {};
 
+[[maybe_unused]] double pl_finite(double value)
+{
+    if (!std::isfinite(value))
+        throw pl_invalid_access{};
+    return value;
+}
+
+template<class T>
+T* pl_required_handle(T* handle)
+{
+    if (!handle)
+        throw pl_invalid_access{};
+    return handle;
+}
+
 template<class View>
 View pl_byte_slice(const View& source, int offset, int length)
 {
@@ -2106,6 +2121,8 @@ auto pl_write_scalar = [&](auto value) {
         if ((op == "&" || op == "|" || op == "^") &&
             (left.type == cInt || is(left.type, "cuint") || is(left.type, "clong") || is(left.type, "culong")))
             return Value{left.type, ordinary};
+        if (is(left.type, "float") && (op == "+" || op == "-" || op == "*"))
+            return Value{left.type, "pl_finite(" + ordinary + ')'};
         if (op == "+" && left.type == cInt)
             return Value{cInt, "pl_add(" + left.code + ", " + right.code + ')'};
         if (op == "*" && left.type == cInt)
@@ -2628,6 +2645,34 @@ auto pl_write_scalar = [&](auto value) {
                 result.value.code += ", ";
             const auto& operand = node->children[index + 1];
             const auto& expected = method.parameters[index].type;
+            // A display-like owner can lend a secondary handle to a lexical
+            // acquisition. The lookup and acquisition share the first owner,
+            // and the secondary handle never enters the PipeLang locals.
+            if (use == CallUse::Acquire && wraps(method.result, "Ptr") &&
+                wraps(expected, "Ptr") && opaque(expected.arguments.front()) &&
+                operand->kind == "call" && !operand->children.empty() &&
+                operand->children.front()->kind == "name" && imports_.contains(operand->children.front()->text)) {
+                const auto& lookup = *imports_.at(operand->children.front()->text);
+                const auto& parameters = lookup.declaration.parameters;
+                // Only one borrowed argument can participate. A second lookup could
+                // invalidate the first before the acquisition consumes it.
+                for (std::size_t sibling = 1; sibling < method.parameters.size(); ++sibling) {
+                    if (sibling != index && !scalar(method.parameters[sibling].type))
+                        refuse(operand->offset, "borrowed acquisition requires scalar siblings");
+                }
+                if (entryLease_ || index == 0 || result.owners.empty() || lookup.declaration.result != expected ||
+                    parameters.empty() || parameters.front().type != method.parameters.front().type ||
+                    !wraps(parameters.front().type, "Ptr") ||
+                    !std::ranges::all_of(parameters.begin() + 1, parameters.end(), [](const auto& input) {
+                        return scalar(input.type);
+                    }))
+                    refuse(operand->offset, "borrowed acquisition argument requires an owner and scalar lookup");
+                const auto borrowed = foreignCall(operand, locals, CallUse::Ordinary);
+                if (borrowed.owners.size() != 1 || borrowed.owners.front() != result.owners.front())
+                    refuse(operand->offset, "borrowed acquisition argument must share the first owner");
+                result.value.code += "pl_required_handle(" + borrowed.value.code + ')';
+                continue;
+            }
             if (wraps(expected, "ConstRef") && elementInteger(expected.arguments.front())) {
                 // The preceding handleRef has already checked its type and count
                 // argument. Its runtime guard rejects non-unit counts before entry.

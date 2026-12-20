@@ -6,11 +6,17 @@ response serialization. PipeView generates the HTML and action binding.
 ButtonApplication.pipe handles the route and calls the generated adapter
 directly. The executable has no renderer path or PipeLang.Processes dependency.
 
-The application owns one Settings instance for the lifetime of its serial
-request loop. All admitted clients share the in-memory count. A successful
-POST increments it once and returns a 303 redirect to `/`. Following that
-redirect and refreshing the page both use GET. Restarting the server resets
-the count to zero.
+ButtonSessions.pipe keeps a Settings instance per browser session in the
+application. On GET, a missing or unknown session starts at zero. The app
+reads a fresh UUID from Linux `/proc/sys/kernel/random/uuid` and issues a
+host-only `__Host-PipeView` session cookie with Secure, HttpOnly and
+SameSite=Strict. It pairs the ID with the verified client fingerprint.
+Tabs sharing the same cookie and client identity share a model.
+
+A same-origin POST requires an existing session and increments the count
+once on success. The 303 redirect to `/` and subsequent refreshes use GET.
+Clearing cookies starts a fresh session on the next GET. The bounded serial
+listener retains all models until it stops. Restarting discards them.
 
 ## Build
 
@@ -77,10 +83,12 @@ env -u DISPLAY -u WAYLAND_DISPLAY NODE_EXTRA_CA_CERTS="$TEST/ca.crt" \
     node "$SOURCE/serve/live.mjs" "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
 ```
 
-The driver starts the server and checks an early TLS disconnect and
-rejected requests with a nonzero count. It verifies focus, name and submission
-for Enter, Space and two successive clicks in each theme. Reloading after
-four and eight saves must preserve the count without sending another POST.
+The driver opens two isolated Chromium contexts with the same client
+certificate and separate cookies. It checks focus and accessible name, then
+interleaves Enter, Space and pointer saves in both themes. After an early
+TLS disconnect and rejected requests, the light and dark pages must refresh
+at five and four saves respectively without another POST. Clearing the light
+cookies must reset only that page to zero.
 The test writes focused and refreshed screenshots for each theme.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.

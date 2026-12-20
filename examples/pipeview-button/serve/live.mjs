@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { request } from 'node:https';
 import { connect } from 'node:tls';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +16,7 @@ assert.ok(!existsSync(portFile), 'Use a fresh test directory');
 const listener = spawn(server, [], { cwd: directory, stdio: 'inherit', timeout: 60000 });
 let browser;
 
-async function verifyRoutes(origin) {
+async function verifyRoutes(origin, context) {
     const credentials = { cert: readFileSync(certPath), key: readFileSync(keyPath) };
     // A TLS probe may close before sending any request. The next client must still be served.
     const probe = connect({ ...credentials, signal: AbortSignal.timeout(5000), host: '127.0.0.1', port: Number(new URL(origin).port) });
@@ -27,6 +26,9 @@ async function verifyRoutes(origin) {
 
     const form = { origin, 'content-type': 'application/x-www-form-urlencoded' };
     const cases = [
+        ['POST', '/', { ...form, cookie: 'other=1' }, 'action=save', 403],
+        ['POST', '/', { ...form, cookie: '__Host-PipeView=unknown' }, 'action=save', 403],
+        ['GET', '/', { cookie: '__Host-PipeView=a; __Host-PipeView=b' }, '', 400],
         ['GET', '/missing', {}, '', 404],
         ['PUT', '/', {}, '', 405],
         ['POST', '/', { origin }, 'action=save', 415],
@@ -37,15 +39,16 @@ async function verifyRoutes(origin) {
         ['POST', '/', form, 'action=save\0', 400]
     ];
     for (const [method, path, headers, body, status] of cases) {
-        const response = await new Promise((resolve, reject) => {
-            const options = { ...credentials, method, headers, agent: false, signal: AbortSignal.timeout(5000) };
-            const client = request(origin + path, options, resolve);
-            client.on('error', reject);
-            client.end(body);
+        const response = await context.request.fetch(origin + path, {
+            method,
+            headers,
+            data: body,
+            maxRedirects: 0,
+            timeout: 5000
         });
-        assert.equal(response.statusCode, status, method + ' ' + path);
-        for await (const chunk of response)
-            assert.equal(chunk.length, 0);
+        assert.equal(response.status(), status, method + ' ' + path);
+        assert.equal((await response.body()).length, 0);
+        await response.dispose();
     }
     console.log('Recovered from early disconnect and rejected', cases.length, 'invalid requests');
 }
@@ -53,6 +56,7 @@ async function verifyRoutes(origin) {
 async function verifyPage(page, response, saves) {
     assert.equal(response.status(), 200);
     assert.equal(response.request().method(), 'GET');
+    assert.equal(response.headers()['cache-control'], 'no-store');
     assert.match(response.headers()['content-security-policy'], /default-src 'none'/);
     const html = await response.text();
     assert.doesNotMatch(html, /<script|onclick|javascript:/i);
@@ -103,40 +107,66 @@ try {
     browser = await chromium.launch({ headless: true });
     console.log(browser.version(), origin);
 
-    let saves = 0;
-    for (const colorScheme of ['light', 'dark']) {
-        const page = await browser.newPage({
+    async function openSession(colorScheme) {
+        const context = await browser.newContext({
             javaScriptEnabled: false,
             viewport: { width: 320, height: 160 },
             colorScheme,
             clientCertificates: [{ origin, certPath, keyPath }]
         });
+        const page = await context.newPage();
         page.setDefaultTimeout(5000);
         const posts = [];
         page.on('request', request => {
             if (request.method() === 'POST')
                 posts.push(request.postData());
         });
-        await verifyPage(page, await page.goto(origin), saves);
-        for (const action of ['Enter', 'Space', 'pointer', 'pointer']) {
-            const before = posts.length;
-            saves += 1;
-            await activate(page, action, colorScheme, saves);
-            assert.deepEqual(posts.slice(before), ['action=save']);
-            console.log(colorScheme, action, 'POST -> 303 -> GET, saves', saves);
-        }
+        await verifyPage(page, await page.goto(origin), 0);
+        const cookie = (await context.cookies(origin)).find(item => item.name === '__Host-PipeView');
+        assert.ok(cookie?.value && cookie.secure && cookie.httpOnly);
+        assert.equal(cookie.sameSite, 'Strict');
+        assert.equal(cookie.path, '/');
+        assert.equal(cookie.expires, -1);
+        console.log(colorScheme, 'new session at zero');
+        return { context, page, posts, colorScheme, cookie, saves: 0 };
+    }
 
-        // Exercise rejections against nonzero state before verifying the refreshed count.
-        if (colorScheme === 'light')
-            await verifyRoutes(origin);
+    async function save(user, action) {
+        const before = user.posts.length;
+        user.saves += 1;
+        await activate(user.page, action, user.colorScheme, user.saves);
+        assert.deepEqual(user.posts.slice(before), ['action=save']);
+        console.log(user.colorScheme, action, 'POST -> 303 -> GET, saves', user.saves);
+    }
 
-        const beforeRefresh = posts.length;
+    async function refresh({ page, posts, saves, colorScheme }) {
+        const before = posts.length;
         await verifyPage(page, await page.reload(), saves);
-        assert.equal(posts.length, beforeRefresh);
+        assert.equal(posts.length, before);
         await page.screenshot({ path: join(directory, colorScheme + '-refreshed.png') });
         console.log(colorScheme, 'refresh preserved', saves, 'without another POST');
-        await page.close();
     }
+
+    const light = await openSession('light');
+    await save(light, 'Enter');
+    await save(light, 'Space');
+    const dark = await openSession('dark');
+    assert.ok(light.cookie.value !== dark.cookie.value);
+    await save(dark, 'Enter');
+    await save(light, 'pointer');
+    await save(dark, 'Space');
+    await save(light, 'pointer');
+    await save(dark, 'pointer');
+    await save(dark, 'pointer');
+    await save(light, 'pointer');
+
+    await verifyRoutes(origin, light.context);
+    await refresh(light);
+    await refresh(dark);
+    await light.context.clearCookies();
+    await verifyPage(light.page, await light.page.reload(), 0);
+    console.log('light restarted at zero after clearing cookies');
+    await refresh(dark);
 } finally {
     await browser?.close();
     listener.kill();

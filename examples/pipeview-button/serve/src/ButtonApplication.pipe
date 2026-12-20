@@ -7,12 +7,12 @@ import Settings;
 
 /// <summary>Routes one same-origin form to the compiled HTML projection.</summary>
 public Class ButtonApplication : IHttpApplication {
-    private Settings settings;
+    private ButtonSessions sessions;
     public string authority = "";
 
-    /// <summary>Owns one model for the lifetime of this application.</summary>
+    /// <summary>Keeps session state in the application across requests.</summary>
     public ButtonApplication() {
-        settings = new Settings();
+        sessions = new ButtonSessions();
     }
 
     private static Result<HttpResponse,string> Reject(int status) {
@@ -29,6 +29,11 @@ public Class ButtonApplication : IHttpApplication {
         if (request.path != "/")
             return Reject(404);
 
+        var cookie = ButtonSessions.ReadCookie(request);
+        if (!cookie.IsSuccess)
+            return Reject(400);
+        string peer = request.peerFingerprint;
+        string id = cookie.Value;
         if (request.method == "POST") {
             if (!request.headers.ContainsKey("origin") || request.headers.At("origin") != "https://" + authority)
                 return Reject(403);
@@ -36,7 +41,9 @@ public Class ButtonApplication : IHttpApplication {
                 request.headers.At("content-type") != "application/x-www-form-urlencoded")
                 return Reject(415);
 
-            bool accepted = try SettingsViewAdapter.Submit(settings, request.body);
+            if (!sessions.Contains(peer, id))
+                return Reject(403);
+            bool accepted = try SettingsViewAdapter.Submit(sessions.Lookup(peer, id), request.body);
             if (!accepted)
                 return Reject(400);
 
@@ -52,11 +59,14 @@ public Class ButtonApplication : IHttpApplication {
             return Reject(400);
         }
 
+        var page = new HttpResponse { contentType = "text/html; charset=utf-8" };
+        if (!sessions.Contains(peer, id)) {
+            id = try sessions.Create(peer, cancellation);
+            page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
+        }
+        var settings = sessions.Lookup(peer, id);
         string markup = SettingsViewAdapter.Html(settings);
-        var page = new HttpResponse {
-            contentType = "text/html; charset=utf-8",
-            body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves))
-        };
+        page.body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves));
         page.headers.Add("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
         return Result<HttpResponse,string>.Success(page);
     }

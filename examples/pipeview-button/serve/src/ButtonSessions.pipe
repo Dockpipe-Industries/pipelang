@@ -1,0 +1,68 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeServe.Http;
+import Settings;
+
+/// <summary>Holds one model per browser session for the bounded, serial demo listener.</summary>
+public Class ButtonSessions {
+    private const string CookiePrefix = "__Host-PipeView=";
+    private Dictionary<string,Settings> models = Dictionary<string,Settings>.Empty();
+
+    /// <summary>Finds the application cookie among unrelated cookies. Rejects ambiguous headers.</summary>
+    public static Result<string,string> ReadCookie(HttpRequest request) {
+        if (!request.headers.ContainsKey("cookie"))
+            return Result<string,string>.Success("");
+
+        var syntax = new HttpSyntax();
+        string header = request.headers.At("cookie");
+        int length = string.Utf8Length(header);
+        int start = 0;
+        string id = "";
+        bool found = false;
+        while (start < length) {
+            int end = string.Utf8IndexOf(header, ";", start);
+            if (end < 0)
+                end = length;
+            string part = syntax.TrimAscii(string.Utf8Slice(header, start, end - start));
+            if (string.StartsWith(part, CookiePrefix)) {
+                if (found)
+                    return Result<string,string>.Failure("duplicate session cookie");
+                found = true;
+                int offset = string.Utf8Length(CookiePrefix);
+                id = string.Utf8Slice(part, offset, string.Utf8Length(part) - offset);
+            }
+            start = end + 1;
+        }
+        return Result<string,string>.Success(id);
+    }
+
+    /// <summary>Looks up an existing model only for the verified client that created it.</summary>
+    public bool Contains(string peer, string id) {
+        return models.ContainsKey(peer + ":" + id);
+    }
+
+    /// <summary>Returns the model for an admitted session.</summary>
+    public Settings Lookup(string peer, string id) {
+        return models.At(peer + ":" + id);
+    }
+
+    /// <summary>Formats a host-only session cookie.</summary>
+    public static string Cookie(string id) {
+        return CookiePrefix + id + "; Path=/; Secure; HttpOnly; SameSite=Strict";
+    }
+
+    /// <summary>Issues a new session on GET. Never adopts a client-supplied identifier.</summary>
+    public Result<string,string> Create(string peer, CancellationToken cancellation) {
+        var bytes = try File.ReadBytes("/proc/sys/kernel/random/uuid", 37, cancellation);
+        if (bytes.Length != 37 || bytes.At(36) != 10u)
+            return Result<string,string>.Failure("session identifier unavailable");
+
+        string id = bytes.Slice(0, 36).DecodeUtf8();
+        if (Contains(peer, id))
+            return Result<string,string>.Failure("session identifier collision");
+
+        models.Add(peer + ":" + id, new Settings());
+        return Result<string,string>.Success(id);
+    }
+}

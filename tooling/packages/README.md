@@ -419,17 +419,18 @@ signed HTTPS installation, mirror restrictions and warm offline recovery.
 
 ### Hosted Linux x64 inputs
 
-Pull requests build the pinned dependencies from public sources. Other CI
+Pull requests compare every source file in the verified archive with the pinned
+public sources, then rebuild the provider from source. Other CI
 runs and SDK candidates fetch the digest-addressed archive from DockPipe
-staging and check its SHA-256 before
-starting the offline build. For local runs set `PIPELANG_PACKAGE_ARCHIVE` to
+staging and check its SHA-256 before starting the offline build.
+For local runs set `PIPELANG_PACKAGE_ARCHIVE` to
 its absolute path. The first compiler pass builds [the restore tool](inputs/src/Entry.pipe)
 from SDK imports alone. It verifies a private copy against the source-controlled
 [archive digest](inputs/linux-x64.sha256), extracts only after verification,
 and relocates the three source roots. The compiler checks source and provider
 pins during the second pass. A missing or corrupt bundle fails the build.
 
-The 0.1.0 input set contains PipeServe.Client, PipeServe.Client.Native and
+The 0.1.1 input set contains PipeServe.Client, PipeServe.Client.Native and
 PipeLang.Storage.S3 at 0.1.0 and the Linux x64 transfer provider. To refresh,
 use the reviewed offline install described above. Stage the source directories
 as serve, http and s3 with the transfer descriptor and archives in provider.
@@ -440,9 +441,9 @@ set before updating the versioned asset URL and digest together.
 ```sh
 jq '.libraries |= [ .[] | select(.root) | .root |= split("/")[-1] ]' "$REFERENCES" > references.json
 tar --format=ustar --sort=name --mode=u=rwX,go=rX --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    -cf pipelang-package-inputs-0.1.0-linux-x64.tar references.json http serve s3 provider
-sha256sum < pipelang-package-inputs-0.1.0-linux-x64.tar | cut -d' ' -f1 > linux-x64.sha256
+    -cf pipelang-package-inputs-0.1.1-linux-x64.tar references.json http serve s3 provider
+sha256sum < pipelang-package-inputs-0.1.1-linux-x64.tar | cut -d' ' -f1 > linux-x64.sha256
 ```
 
-The release asset must exist before activating the hosted workflows.
+The staging object must exist before activating the hosted workflows.
 Never commit the provider archives or a developer's absolute library paths.

@@ -44,6 +44,8 @@ Json compile(const fs::path& tool, const Json& request, const std::string& proto
         throw std::runtime_error("native compiler refused source: " + response.at("diagnostics").dump());
     }
     std::set<std::string> required{"protocol", "ok", "header", "manifest"};
+    if (protocol == viewProtocol && request.value("backend", "") == "html")
+        required.insert("pipe_source");
     if (inspection)
         required.insert("style_descriptor");
     if (protocol == "pipelang.native-model-project.v1" || protocol == "pipelang.native-model-project.v2") {
@@ -333,6 +335,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
     }
     if (withView) {
         outputs["ModelView.hpp"] = viewResponse.at("header").get<std::string>();
+        if (backend == "html")
+            outputs["ModelView.pipe"] = text(viewResponse.at("pipe_source"), "generated PipeView source", 1U << 20);
         outputs["view.json"] = canonical(viewResponse.at("manifest"));
     }
     if (styleInspection)

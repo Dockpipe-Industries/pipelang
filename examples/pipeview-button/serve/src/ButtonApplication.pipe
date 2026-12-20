@@ -1,28 +1,29 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module ButtonDemo;
 
-import PipeLang.Processes;
 import PipeServe.Http;
+import PipeView.Generated.SettingsView;
+import Settings;
 
 /// <summary>Routes one same-origin form to the compiled HTML projection.</summary>
 public Class ButtonApplication : IHttpApplication {
-    public string renderer = "";
     public string authority = "";
 
     private static Result<HttpResponse,string> Reject(int status) {
         return Result<HttpResponse,string>.Success(new HttpResponse { status = status });
     }
 
-    /// <summary>Passes one complete ASCII form argument on POST and none on GET.
-    /// Only the generated adapter decides whether the submitted ID is enabled.</summary>
+    /// <summary>Renders a fresh model for each request. PipeView admits and dispatches POST actions.</summary>
     public async Task<Result<HttpResponse,string>> Handle(HttpRequest request,
         CancellationToken cancellation) {
+        if (cancellation.IsCancellationRequested)
+            return Result<HttpResponse,string>.Cancelled("request cancelled");
         if (request.headers.At("host") != authority)
             return Reject(400);
         if (request.path != "/")
             return Reject(404);
 
-        var arguments = Array<string>.Create(0, "");
+        var settings = new Settings();
         if (request.method == "POST") {
             if (!request.headers.ContainsKey("origin") || request.headers.At("origin") != "https://" + authority)
                 return Reject(403);
@@ -30,15 +31,9 @@ public Class ButtonApplication : IHttpApplication {
                 request.headers.At("content-type") != "application/x-www-form-urlencoded")
                 return Reject(415);
 
-            // The generated control uses a seven-byte prefix and an ID of at most 64 bytes.
-            if (request.body.Length < 8 || request.body.Length > 71)
+            bool accepted = try SettingsViewAdapter.Submit(settings, request.body);
+            if (!accepted)
                 return Reject(400);
-            for (int index = 0; index < request.body.Length; index = index + 1) {
-                var octet = request.body.At(index);
-                if (octet < 33u || octet > 126u)
-                    return Reject(400);
-            }
-            arguments = Array<string>.Create(1, request.body.DecodeUtf8());
         } else if (request.method != "GET") {
             var response = new HttpResponse { status = 405 };
             response.headers.Add("Allow", "GET, POST");
@@ -47,18 +42,11 @@ public Class ButtonApplication : IHttpApplication {
             return Reject(400);
         }
 
-        var rendered = Process.Run(renderer, arguments, "/", 5000, HttpLimits.MaximumResponseBytes, 1024, cancellation);
-        if (rendered.outcome == ProcessOutcome.Cancelled && rendered.cleanupError == 0)
-            return Result<HttpResponse,string>.Cancelled("render cancelled");
-        if (rendered.outcome != ProcessOutcome.Exited || rendered.cleanupError != 0 || rendered.stdoutTruncated)
-            return Result<HttpResponse,string>.Failure("render failed");
-        if (rendered.exitCode != 0) {
-            if (request.method == "POST" && (rendered.exitCode == 1 || rendered.exitCode == 2))
-                return Reject(400);
-            return Result<HttpResponse,string>.Failure("render failed");
-        }
-
-        var page = new HttpResponse { contentType = "text/html; charset=utf-8", body = rendered.stdout };
+        string markup = SettingsViewAdapter.Html(settings);
+        var page = new HttpResponse {
+            contentType = "text/html; charset=utf-8",
+            body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves))
+        };
         page.headers.Add("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
         return Result<HttpResponse,string>.Success(page);
     }

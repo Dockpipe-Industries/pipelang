@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-const [server, renderer, directory, certPath, keyPath, playwright] = process.argv.slice(2);
+const [server, directory, certPath, keyPath, playwright] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(playwright));
 const portFile = join(directory, 'listener.port');
 assert.ok(!existsSync(portFile), 'Use a fresh test directory');
-const listener = spawn(server, [renderer], { cwd: directory, stdio: 'inherit', timeout: 60000 });
+const listener = spawn(server, [], { cwd: directory, stdio: 'inherit', timeout: 60000 });
 let browser;
 
 async function verifyRoutes(origin) {
@@ -32,6 +32,7 @@ async function verifyRoutes(origin) {
         ['POST', '/', { origin }, 'action=save', 415],
         ['POST', '/', { ...form, origin: 'https://example.invalid' }, 'action=save', 403],
         ['POST', '/', form, 'action=other', 400],
+        ['POST', '/', form, Buffer.from([0xff, 0x00]), 400],
         ['POST', '/', form, 'action=save&action=save', 400],
         ['POST', '/', form, 'action=save\0', 400]
     ];

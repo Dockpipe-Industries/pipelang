@@ -217,3 +217,15 @@ button markup. For each public `int` field, the compiler emits a
 into a caller-owned buffer. The example's Html.h declares the one symbol
 it uses. The Linux x64 PipeLang host writes a complete page to stdout.
 HTTP transport remains the caller's responsibility.
+
+HTML resolution also produces `ModelView.pipe` and records its digest in
+`bindings.json`. To render in an ordinary PipeLang application, include
+that file and the original model in the project. Name the model file after
+the model class so its implicit module matches the generated import.
+Import `PipeView.Generated.<view>` and call `<view>Adapter.Html(instance)`
+for the escaped control. `Submit(instance, body)` accepts the complete
+form as a ByteBuffer. It compares the exact field and checks availability
+before dispatch. Unknown or disabled actions return success with false.
+Action cancellation and failure propagate through the result. The
+[PipeServe example](../../../examples/pipeview-button/serve/README.md)
+compiles both sources into one listener.

@@ -184,10 +184,12 @@ private:
             if (!getter || !getter->at("pure").get<bool>() || getter->at("async").get<bool>()
                 || !getter->at("parameters").empty() || !scalar(getter->at("returnType").get<std::string>()))
                 fail("binding requires a public pure zero-argument scalar getter");
+            binding.sourceExpression = "instance." + name + "()";
             binding.expression = "model_." + name + "()";
             binding.type = getter->at("returnType");
         } else {
             const Json *owner = model_;
+            binding.sourceExpression = "instance";
             binding.expression = "snapshot";
             std::size_t depth = 0;
             while (true) {
@@ -200,6 +202,7 @@ private:
                 }
                 if (!field)
                     fail("unknown public typed model field: " + name);
+                binding.sourceExpression += "." + name;
                 binding.expression += "." + name;
                 binding.type = field->at("type");
                 if (peek().kind != "dot")
@@ -232,6 +235,7 @@ private:
             fail("event requires a public effect method");
         result.asynchronous = declaration->at("async").get<bool>();
         const auto returnType = declaration->at("returnType").get<std::string>();
+        result.returnType = returnType;
         if (result.asynchronous && (returnType.rfind("Task<Result<", 0) != 0
             || returnType.size() < 21 || returnType.substr(returnType.size() - 9) != ",string>>"))
             fail("async event action must return Task<Result<T,string>>");
@@ -302,11 +306,13 @@ private:
                     fail("enabled is inactive on layout containers");
                 if (peek().kind == "boolean") {
                     node.enabledExpression = take("boolean").literal;
+                    node.enabledSource = node.enabledExpression;
                 } else {
                     const auto enabled = read();
                     if (enabled.type != "bool")
                         fail("enabled binding requires bool");
                     node.enabledExpression = enabled.expression;
+                    node.enabledSource = enabled.sourceExpression;
                 }
             } else if (property == "changed" || property == "clicked") {
                 const bool editControl = node.kind == "Toggle" || node.kind == "TextField" || node.kind == "PercentStepper";
@@ -557,6 +563,8 @@ Json compile(const Json &request)
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
             {"manifest", {{"protocol", "pipelang.native-model-view-manifest.v1"}, {"name", view.name},
                 {"adapter", view.name + "Adapter"}, {"model", view.model}, {"namespace", nameSpace}}}};
+        if (backend == "html")
+            response["pipe_source"] = emitHtmlSource(view);
         if (inspectStyle)
             response["style_descriptor"] = styleDescriptor(view);
         return response;

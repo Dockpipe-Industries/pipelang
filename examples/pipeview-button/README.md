@@ -84,6 +84,6 @@ Expect one POST and “Saves: 1” each time. The browser owns focus and navigat
 
 The optional [PipeServe consumer](serve/README.md) implements the installed
 PipeServe application interface in PipeLang. It accepts GET and same-origin
-POST at `/` on a mutual-TLS loopback listener. It runs the same `button-html`
-executable for each request. The desktop and standalone HTML builds keep
-their existing dependencies.
+POST at `/` on a mutual-TLS loopback listener. It compiles the generated
+`ModelView.pipe` and `Settings.pipe` into the server and renders in process.
+The desktop and standalone HTML builds keep their existing dependencies.

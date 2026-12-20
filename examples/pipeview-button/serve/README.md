@@ -2,26 +2,36 @@
 
 This Linux x64 example uses the [installed PipeServe host](https://github.com/Dockpipe-Industries/pipeserve/blob/ed6a05f9c2b410920c3d92625c43119c61494cfa/docs/inbound-host.md).
 PipeServe owns the TLS listener, HTTP framing, client certificate allowlist and
-response serialization. ButtonApplication.pipe handles the route and runs the
-[compiled HTML consumer](../README.md) with a five-second deadline, bounded
-output and no shell. This costs one child process per valid request and gives
-each invocation a fresh Settings model. The application never parses .pview
-at runtime.
+response serialization. PipeView generates the HTML and action binding.
+ButtonApplication.pipe handles the route and calls the generated adapter
+directly with a fresh Settings instance per request. The executable has no
+renderer path or PipeLang.Processes dependency.
 
 ## Build
 
-Build button-html first. In a consumer workflow, select absolute paths to
+In a consumer workflow, select absolute paths to
 the installed PipeLang SDK (`SDK`), native link SDK (`LINK`), installed
 PipeServe host prefix (`PIPESERVE`), TLS provider's native.json (`TLS`),
-LLVM llc (`LLC`), this serve directory (`SOURCE`) and a fresh build directory
+LLVM llc (`LLC`), the pipeview-button example directory (`SOURCE`) and a fresh build directory
 (`OUT`). Supply the verified manifest digests in `SDK_SHA`, `LINK_SHA` and
 `TLS_SHA`. The example below pins the host descriptor tested with PipeServe
 dev revision ed6a05f9. It uses the OpenSSL provider.
 
 ```sh
+mkdir -p "$OUT/project/src"
+cp "$SOURCE"/serve/src/*.pipe "$SOURCE/Settings.pipe" "$OUT/project/src/"
+
+"$SDK/bin/pipelang-sdk-tool" bindings --view-backend html \
+    --sdk-prefix "$SDK" --sdk-manifest "$SDK/share/pipelang-model/sdk-manifest.json" \
+    --sdk-manifest-sha256 "$SDK_SHA" --model-compiler "$SDK/bin/pipelang-modelc" \
+    --view-compiler "$SDK/bin/pipelang-model-viewc" --namespace button_example \
+    --model "$OUT/project/src/Settings.pipe" --view "$SOURCE/Settings.pview" \
+    --output-directory "$OUT/bindings"
+cp "$OUT/bindings/ModelView.pipe" "$OUT/project/src/"
+
 jq -n --arg sdk "$SDK_SHA" --arg host "$PIPESERVE/share/pipeserve/host" '{
     protocol: "pipelang.source-library-references.v1",
-    libraries: ((["Native", "Networking", "Tls", "Processes"] | map({
+    libraries: ((["Native", "Networking", "Tls"] | map({
         sdk_library: ("PipeLang." + .), sdk_manifest_sha256: $sdk
     })) + [{
         root: $host,
@@ -30,7 +40,7 @@ jq -n --arg sdk "$SDK_SHA" --arg host "$PIPESERVE/share/pipeserve/host" '{
     }])
 }' > "$OUT/libraries.json"
 
-"$SDK/bin/pipelang" build --project-root "$SOURCE" --project-entry ButtonServer.pipe \
+"$SDK/bin/pipelang" build --project-root "$OUT/project" --project-entry ButtonServer.pipe \
     --source-libraries "$OUT/libraries.json" --sdk-prefix "$SDK" \
     --sdk-manifest "$SDK/share/pipelang-model/sdk-manifest.json" --sdk-manifest-sha256 "$SDK_SHA" \
     --link-sdk "$LINK" --link-sdk-sha256 "$LINK_SHA" --target linux-x64 --profile release \
@@ -46,8 +56,7 @@ Use a fresh private directory with test-only `ca.crt`, `server.crt` and
 of DER as 64 lowercase hexadecimal bytes without a newline. Keep the
 client key separate. Use a client certificate issued by the same test CA.
 
-Run `"$OUT/button-serve" "$HTML"` from that directory, with `HTML` the
-absolute path to the trusted button-html executable. Read the ephemeral
+Run `"$OUT/button-serve"` from that directory. Read the ephemeral
 port from listener.port and visit `https://127.0.0.1:PORT/` with the test
 client identity. Only a same-origin form POST is accepted. This demo stops
 after 64 connection attempts, three consecutive transport failures or
@@ -60,7 +69,7 @@ and headless Chromium installed.
 
 ```sh
 env -u DISPLAY -u WAYLAND_DISPLAY NODE_EXTRA_CA_CERTS="$TEST/ca.crt" \
-    node "$SOURCE/live.mjs" "$OUT/button-serve" "$HTML" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
+    node "$SOURCE/serve/live.mjs" "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
 ```
 
 The driver starts the actual server, exercises an early TLS disconnect and

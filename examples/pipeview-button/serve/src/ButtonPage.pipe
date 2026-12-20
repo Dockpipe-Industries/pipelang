@@ -1,0 +1,20 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+/// <summary>Wraps the generated control and current save count in a script-free form.</summary>
+public Class ButtonPage {
+    /// <summary>Accepts escaped button markup from PipeView.</summary>
+    public static pure string Render(string markup, int saves) {
+        return "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+            + "<title>Settings</title>\n<style>\n"
+            + "body { color: #162338; background: white; }\n"
+            + "button { background: #174ea6; color: white; border: none; padding: 1rem 3rem; font: bold 18px sans-serif; }\n"
+            + "button:focus { outline: 3px solid currentColor; outline-offset: -6px; }\n"
+            + "@media (prefers-color-scheme: dark) {\n"
+            + "    body { color: white; background: #162338; }\n"
+            + "    button { background: #a8ceff; color: #162338; }\n"
+            + "}\n</style>\n<form method=\"post\">\n"
+            + markup + "\n<output>Saves: " + string.FromInt(saves) + "</output>\n</form>\n</html>\n";
+    }
+}

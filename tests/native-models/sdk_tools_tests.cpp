@@ -690,7 +690,7 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     const auto generated = output / "installed-bindings";
     const auto buttonSource = output / "Action.pview";
     atomicWrite(buttonSource, R"(view Action(model: FixtureModel) {
-        Button(id: "discard", label: "A & <B>", width: 120, height: 40, clicked: model.Cancel);
+        Button(id: "discard", label: "A & <B>", width: 120, height: 40, enabled: bind model.Draft.Enabled, clicked: model.Cancel);
     })");
     const auto resolve = [&](const std::string& backend) {
         const auto destination = output / ("action-" + backend);
@@ -701,6 +701,13 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     };
     const auto nativeButton = resolve("native");
     const auto htmlButton = resolve("html");
+    const auto pipeSource = readFile(output / "action-html/ModelView.pipe", 1U << 20);
+    require(pipeSource.find("A &amp; &lt;B&gt;") != std::string::npos &&
+            pipeSource.find("instance.Draft.Enabled") != std::string::npos &&
+            pipeSource.find("action=discard") != std::string::npos &&
+            pipeSource.find("try instance.Cancel();") != std::string::npos &&
+            !fs::exists(output / "action-native/ModelView.pipe"),
+            "only HTML should publish a PipeLang projection with checked action dispatch");
     require(nativeButton.find("surface.centerText") != std::string::npos &&
             nativeButton.find("model_.Cancel()") != std::string::npos &&
             nativeButton.find("forgepipe") == std::string::npos,

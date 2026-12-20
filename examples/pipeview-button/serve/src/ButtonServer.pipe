@@ -10,20 +10,14 @@ public Class ButtonServer {
     private const int MaximumPemBytes = 262144;
     private const int MaximumConnections = 64;
 
-    /// <summary>Accepts the absolute path of the compiled HTML host and reads test credentials
-    /// from the working directory. The port file is written after binding succeeds.</summary>
-    public static async Task<Result<int,string>> Run(Array<string> arguments,
-        CancellationToken cancellation) {
-        if (arguments.Length != 1 || !string.StartsWith(arguments.At(0), "/"))
-            return Result<int,string>.Failure("expected an absolute path to button-html");
-
+    /// <summary>Reads the test credentials and publishes a port once the listener is bound.</summary>
+    public static async Task<Result<int,string>> Run(CancellationToken cancellation) {
         var trust = try File.ReadBytes("ca.crt", MaximumPemBytes, cancellation);
         var certificate = try File.ReadBytes("server.crt", MaximumPemBytes, cancellation);
         var key = try File.ReadBytes("server.key", MaximumPemBytes, cancellation);
         var fingerprint = try File.ReadBytes("allowed-fingerprint", 64, cancellation);
         var credentials = TlsCredentials(trust, certificate, key);
         var application = new ButtonApplication();
-        application.renderer = arguments.At(0);
 
         var host = try TlsHost.Open(Loopback, 0, credentials, TlsKeyExchange.Compatible,
             application, [fingerprint.DecodeUtf8()], cancellation);

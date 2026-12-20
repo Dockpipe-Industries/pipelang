@@ -44,10 +44,19 @@ if(APPLE AND architecture STREQUAL "arm64" AND NOT DEFINED ARCHIVE AND
         message(FATAL_ERROR "Use fresh bootstrap scratch")
     endif()
     file(MAKE_DIRECTORY "${tools}")
-    file(DOWNLOAD
-        "https://raw.githubusercontent.com/Dockpipe-Industries/dockpipe/f4dd4073440988b53fa8971c44c3adc461f00adb/.github/actions/locked-cli/build.cmake"
-        "${tools}/build.cmake" TLS_VERIFY ON TIMEOUT 60
-        EXPECTED_HASH SHA256=75a34691552faa81feaa80d0312ae2b86b0871f3ef39fee92c3f99562a12b711)
+    set(recipe f4dd4073440988b53fa8971c44c3adc461f00adb)
+    execute_process(COMMAND git init --quiet "${tools}/producer"
+        TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND git -C "${tools}/producer" fetch --no-tags --depth 1
+        https://github.com/Dockpipe-Industries/dockpipe.git "${recipe}"
+        TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND git -C "${tools}/producer" show
+        "${recipe}:.github/actions/locked-cli/build.cmake"
+        OUTPUT_FILE "${tools}/build.cmake" TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
+    file(SHA256 "${tools}/build.cmake" recipe_hash)
+    if(NOT recipe_hash STREQUAL "75a34691552faa81feaa80d0312ae2b86b0871f3ef39fee92c3f99562a12b711")
+        message(FATAL_ERROR "Unexpected DockPipe bootstrap recipe")
+    endif()
     file(DOWNLOAD "https://go.dev/dl/go1.26.12.darwin-arm64.tar.gz"
         "${tools}/go.tar.gz" TLS_VERIFY ON TIMEOUT 180
         EXPECTED_HASH SHA256=8b4ad658d0e26c675a8ea1577dd19720e0abaa71d1b74745fb780e271889674d)

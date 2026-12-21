@@ -2,6 +2,7 @@
 // Test driver only. The PipeServe process owns the HTTPS listener.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { connect } from 'node:tls';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -99,7 +100,12 @@ async function activate(page, action, colorScheme, saves) {
 }
 
 function launch() {
-    return spawn(server, [], { cwd: directory, stdio: 'inherit', timeout: 60000 });
+    // Decoding all 256 entries exceeds the default 65,536-step segment.
+    return spawn(server, ['--evaluation-steps-per-segment=524288'], {
+        cwd: directory,
+        stdio: 'inherit',
+        timeout: 60000
+    });
 }
 
 async function verifyInvalidStore() {
@@ -135,6 +141,38 @@ async function verifyFailedWrite(origin, context) {
     console.log('Failed snapshot write returned 500');
 }
 
+function uptimeSeconds() {
+    return Math.floor(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]));
+}
+
+function readModels() {
+    return JSON.parse(readFileSync(store, 'utf8')).models;
+}
+
+function prepareFullStore() {
+    // Shorten only the remaining time in the stopped server's test fixture.
+    // Both real sessions start equally close to the production idle deadline.
+    const document = JSON.parse(readFileSync(store, 'utf8'));
+    const models = Object.values(document.models);
+    assert.equal(models.length, 2);
+    const now = uptimeSeconds();
+    const deadline = now + 8;
+    for (const model of models) {
+        assert.ok(model.expires_at > now && model.expires_at <= now + 1800);
+        model.expires_at = deadline;
+    }
+    const prefix = '0'.repeat(64) + ':';
+    for (let index = 0; index < 254; index++) {
+        document.models[prefix + randomUUID()] = {
+            saves: 0,
+            locked: false,
+            expires_at: now + 1800
+        };
+    }
+    writeFileSync(store, JSON.stringify(document));
+    return deadline;
+}
+
 async function startServer() {
     listener = launch();
     for (let attempt = 0; attempt < 100 && !existsSync(portFile); attempt++) {
@@ -160,14 +198,18 @@ try {
     browser = await chromium.launch({ headless: true });
     console.log(browser.version(), origin);
 
-    async function openSession(colorScheme, saves = 0, storageState = undefined) {
-        const context = await browser.newContext({
+    async function createContext(colorScheme, storageState) {
+        return browser.newContext({
             javaScriptEnabled: false,
             storageState,
             viewport: { width: 320, height: 160 },
             colorScheme,
             clientCertificates: [{ origin, certPath, keyPath }]
         });
+    }
+
+    async function openSession(colorScheme, saves = 0, storageState = undefined) {
+        const context = await createContext(colorScheme, storageState);
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
         const posts = [];
@@ -244,6 +286,76 @@ try {
     await refresh(light);
     await refresh(dark);
 
+    await stopServer();
+    // The previous app version persisted the same counts without clock fields.
+    const legacy = readModels();
+    for (const model of Object.values(legacy))
+        delete model.expires_at;
+    writeFileSync(store, JSON.stringify({ models: legacy }));
+    origin = await startServer();
+    const migrated = Object.values(readModels());
+    assert.deepEqual(migrated.map(model => model.saves).sort(), [5, 6]);
+    assert.ok(migrated.every(model => model.expires_at > uptimeSeconds()));
+    console.log('Legacy session counts migrated with deadlines');
+    await stopServer();
+
+    const deadline = prepareFullStore();
+    origin = await startServer();
+    assert.equal(Object.keys(readModels()).length, 256);
+    dark = await resume(dark);
+    const cookies = await light.context.cookies();
+    await light.context.close();
+    const idle = await createContext('light', { cookies, origins: [] });
+    const invalid = await idle.request.post(origin, {
+        headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+        data: 'action=other',
+        timeout: 5000
+    });
+    assert.equal(invalid.status(), 400);
+    await invalid.dispose();
+    const before = Object.values(readModels());
+    assert.equal(before.find(model => model.saves === light.saves).expires_at, deadline);
+    assert.ok(before.find(model => model.saves === dark.saves).expires_at > deadline);
+    while (uptimeSeconds() < deadline)
+        await delay(100);
+
+    const stale = await idle.request.post(origin, {
+        headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+        data: 'action=save',
+        maxRedirects: 0,
+        timeout: 5000
+    });
+    assert.equal(stale.status(), 403);
+    await stale.dispose();
+    await idle.close();
+    const expired = light.cookie.value;
+    light = await openSession('light', 0, { cookies, origins: [] });
+    assert.ok(light.cookie.value !== expired);
+    await light.page.screenshot({ path: join(directory, 'light-expired.png') });
+    const remaining = Object.keys(readModels());
+    assert.equal(remaining.length, 256);
+    assert.ok(!remaining.some(key => key.endsWith(':' + expired)));
+    await refresh(dark);
+    console.log('Expired POST rejected, idle slot reused at capacity, active session preserved');
+
+    // A deadline reached during downtime must be pruned before any request.
+    await stopServer();
+    const document = JSON.parse(readFileSync(store, 'utf8'));
+    for (const model of Object.values(document.models)) {
+        if (model.saves === 0)
+            model.expires_at = uptimeSeconds();
+    }
+    writeFileSync(store, JSON.stringify(document));
+    origin = await startServer();
+    assert.equal(Object.keys(readModels()).length, 1);
+    dark = await resume(dark);
+    await save(dark, 'pointer');
+    await refresh(dark);
+    console.log('Restart pruned 255 inactive sessions and retained the active count');
+
+    await light.context.close();
+    light = await openSession('light');
+    await save(light, 'pointer');
     await light.context.clearCookies();
     await verifyPage(light.page, await light.page.reload(), 0);
     console.log('light restarted at zero after clearing cookies');

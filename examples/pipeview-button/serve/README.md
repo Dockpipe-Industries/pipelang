@@ -16,7 +16,7 @@ Tabs sharing the same cookie and client identity share a model.
 A same-origin POST requires an existing session and increments the count
 once on success. The 303 redirect to `/` and subsequent refreshes use GET.
 Clearing cookies starts a fresh session on the next GET. Restarting the server
-restores each model when the browser still has its cookie and uses the same
+restores each unexpired model when the browser keeps its cookie and the same
 client certificate.
 
 ## Application storage
@@ -31,15 +31,23 @@ directory for a manual run. The test driver creates its own file.
 
 Keep the file private because it contains session IDs and certificate
 fingerprints. Reuse that directory across restarts with just one server at
-a time. Startup requires a readable, valid snapshot. A new session or save
+a time. Startup requires a readable, valid snapshot. Each successful page load or save
 replaces the file atomically before publishing the model in memory and
 returning success. A failed write leaves the previous model active.
 
 This serial demo rewrites the whole file and allows 256 sessions and 64 KiB.
-Clearing a cookie leaves its old record on disk. There is no automatic
-expiry or eviction. At capacity the app refuses new sessions. Atomic
-replacement supports process restarts without guaranteeing durability
-through power loss.
+After 30 minutes without a successful GET or save, a session expires.
+Rejected requests never extend the deadline. An expired POST returns 403.
+The next GET receives a new cookie and a zero count. Startup and successful
+writes remove expired records before enforcing capacity. If all 256 sessions
+are active the app refuses new ones. Clearing a cookie leaves the previous
+record until its idle deadline. There is no background cleanup thread.
+
+The snapshot pairs deadlines in Linux uptime seconds with the kernel boot
+ID. Time spent stopped or suspended counts toward inactivity. A machine
+reboot invalidates all sessions. Older snapshots without clock fields get
+one 30-minute grace period when first loaded. Atomic replacement supports
+process restarts without guaranteeing durability through power loss.
 
 ## Build
 
@@ -90,7 +98,9 @@ Use a fresh private directory with test-only `ca.crt`, `server.crt` and
 of DER as 64 lowercase hexadecimal bytes without a newline. Keep the
 client key separate. Use a client certificate issued by the same test CA.
 
-Run `"$OUT/button-serve"` from that directory. Read the ephemeral
+Run `"$OUT/button-serve" --evaluation-steps-per-segment=524288` from that
+directory. The full 256-entry JSON snapshot exceeds the launcher default
+of 65,536 evaluation steps. Read the ephemeral
 port from listener.port and visit `https://127.0.0.1:PORT/` with the test
 client identity. Only a same-origin form POST is accepted. This demo stops
 after 64 connection attempts, three consecutive transport failures or
@@ -118,7 +128,16 @@ The driver stops the server, waits for exit and starts a new process in
 the same directory. It carries only each context's cookies into a fresh
 context so Playwright can bind the client certificate to the new port.
 GET must restore five and four saves. Further saves and refreshes must
-show six and five. Clearing the light session's cookies resets only that
-page to zero. The driver captures focus, restored and refreshed pages.
+show six and five. The driver also checks migration of the previous snapshot
+format without losing either count.
+
+With the server stopped, the driver adds 254 synthetic records and shortens
+the two browser sessions’ remaining lifetimes to eight seconds. Only the
+dark session renews. After the real deadline, the light session must receive
+403 on POST and start at zero on GET, reusing the expired slot. The driver
+then marks 255 records expired while stopped. Startup must retain just the
+active dark session at five saves. A further click must advance it to six.
+The driver checks cookie clearing and captures focused, restored, expired
+and refreshed pages.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.

@@ -5,4 +5,5 @@ module ButtonDemo;
 public Record StoredSettings {
     public int Saves;
     public bool Locked;
+    public int? ExpiresAt;
 }

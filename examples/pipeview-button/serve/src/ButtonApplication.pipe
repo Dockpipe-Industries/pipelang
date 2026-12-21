@@ -34,6 +34,7 @@ public Class ButtonApplication : IHttpApplication {
             return Reject(400);
         string peer = request.peerFingerprint;
         string id = cookie.Value;
+        int now = try SessionClock.Now(cancellation);
         if (request.method == "POST") {
             if (!request.headers.ContainsKey("origin") || request.headers.At("origin") != "https://" + authority)
                 return Reject(403);
@@ -41,17 +42,14 @@ public Class ButtonApplication : IHttpApplication {
                 request.headers.At("content-type") != "application/x-www-form-urlencoded")
                 return Reject(415);
 
-            if (!sessions.Contains(peer, id))
+            if (!sessions.Active(peer, id, now))
                 return Reject(403);
-            var current = sessions.Lookup(peer, id);
-            var candidate = new Settings();
-            candidate.Saves = current.Saves;
-            candidate.Locked = current.Locked;
+            var candidate = sessions.Lookup(peer, id);
             bool accepted = try SettingsViewAdapter.Submit(candidate, request.body);
             if (!accepted)
                 return Reject(400);
 
-            try sessions.Commit(peer, id, candidate, cancellation);
+            try sessions.Commit(peer, id, candidate, now, cancellation);
 
             // Refresh the projection without replaying the submitted action.
             var redirect = new HttpResponse { status = 303 };
@@ -66,9 +64,11 @@ public Class ButtonApplication : IHttpApplication {
         }
 
         var page = new HttpResponse { contentType = "text/html; charset=utf-8" };
-        if (!sessions.Contains(peer, id)) {
-            id = try sessions.Create(peer, cancellation);
+        if (!sessions.Active(peer, id, now)) {
+            id = try sessions.Create(peer, now, cancellation);
             page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
+        } else {
+            try sessions.Commit(peer, id, sessions.Lookup(peer, id), now, cancellation);
         }
         var settings = sessions.Lookup(peer, id);
         string markup = SettingsViewAdapter.Html(settings);

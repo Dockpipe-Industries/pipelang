@@ -13,7 +13,9 @@ public Class ButtonSessions {
     private const int FingerprintBytes = 64;
     private const int SessionIdBytes = 36;
     private const string CookiePrefix = "__Host-PipeView=";
-    private Dictionary<string,Settings> models = Dictionary<string,Settings>.Empty();
+    private const int IdleSeconds = 1800;
+    private string bootId = "";
+    private Dictionary<string,StoredSettings> models = Dictionary<string,StoredSettings>.Empty();
 
     /// <summary>Loads the private document before opening the listener.</summary>
     public static Result<ButtonSessions,string> Load(CancellationToken cancellation) {
@@ -24,31 +26,55 @@ public Class ButtonSessions {
             return Result<ButtonSessions,string>.Failure("too many stored sessions");
 
         var sessions = new ButtonSessions();
+        sessions.bootId = try SessionClock.BootId(cancellation);
+        int now = try SessionClock.Now(cancellation);
+        bool legacy = !document.BootId.HasValue;
         foreach (KeyValuePair<string,StoredSettings> item in document.Models) {
-            if (item.Value.Saves < 0 || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
-                || string.Utf8IndexOf(item.Key, ":", 0) != FingerprintBytes)
+            var model = item.Value;
+            if (model.Saves < 0 || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
+                || string.Utf8IndexOf(item.Key, ":", 0) != FingerprintBytes
+                || document.BootId.HasValue != model.ExpiresAt.HasValue)
                 return Result<ButtonSessions,string>.Failure("invalid stored session");
-            var settings = new Settings();
-            settings.Saves = item.Value.Saves;
-            settings.Locked = item.Value.Locked;
-            sessions.models.Add(item.Key, settings);
+
+            // Give pre-expiry snapshots one grace interval, persisted before listening.
+            if (legacy) {
+                model.ExpiresAt = now + IdleSeconds;
+            } else if (document.BootId.Value != sessions.bootId || model.ExpiresAt.Value <= now) {
+                continue;
+            } else if (model.ExpiresAt.Value > now + IdleSeconds) {
+                return Result<ButtonSessions,string>.Failure("invalid session deadline");
+            }
+            sessions.models.Add(item.Key, model);
         }
+        if (legacy || sessions.models.Count != document.Models.Count)
+            try sessions.Publish(sessions.models, cancellation);
         return Result<ButtonSessions,string>.Success(sessions);
     }
 
-    /// <summary>Publishes a candidate only after replacing the document succeeds.</summary>
-    public Result<void,string> Commit(string peer, string id, Settings candidate, CancellationToken cancellation) {
-        string key = peer + ":" + id;
-        var stored = Dictionary<string,StoredSettings>.Empty();
-        foreach (KeyValuePair<string,Settings> item in models) {
-            stored.Add(item.Key, new StoredSettings { Saves = item.Value.Saves, Locked = item.Value.Locked });
-        }
-        stored.Set(key, new StoredSettings { Saves = candidate.Saves, Locked = candidate.Locked });
-        var document = new SessionSnapshot { Models = stored };
+    private Result<void,string> Publish(Dictionary<string,StoredSettings> next, CancellationToken cancellation) {
+        var document = new SessionSnapshot { BootId = bootId, Models = next };
         var bytes = try SessionSnapshotJsonCodec.EncodeOwned(document, MaximumBytes, false, cancellation);
         try File.WriteBytesAtomic(SnapshotPath, bytes, MaximumBytes, cancellation);
-        models.Set(key, candidate);
+        models = next;
         return Result<void,string>.Success();
+    }
+
+    /// <summary>Reclaims idle slots before checking capacity and committing renewed activity.</summary>
+    public Result<void,string> Commit(string peer, string id, Settings candidate, int now,
+        CancellationToken cancellation) {
+        var next = Dictionary<string,StoredSettings>.Empty();
+        foreach (KeyValuePair<string,StoredSettings> item in models) {
+            if (item.Value.ExpiresAt.Value > now)
+                next.Add(item.Key, item.Value);
+        }
+        next.Set(peer + ":" + id, new StoredSettings {
+            Saves = candidate.Saves,
+            Locked = candidate.Locked,
+            ExpiresAt = now + IdleSeconds
+        });
+        if (next.Count > MaximumSessions)
+            return Result<void,string>.Failure("session capacity reached");
+        return Publish(next, cancellation);
     }
 
     /// <summary>Finds the application cookie among unrelated cookies. Rejects ambiguous headers.</summary>
@@ -80,13 +106,18 @@ public Class ButtonSessions {
     }
 
     /// <summary>Looks up an existing model only for the verified client that created it.</summary>
-    public bool Contains(string peer, string id) {
-        return models.ContainsKey(peer + ":" + id);
+    public bool Active(string peer, string id, int now) {
+        string key = peer + ":" + id;
+        return models.ContainsKey(key) && models.At(key).ExpiresAt.Value > now;
     }
 
     /// <summary>Returns the model for an admitted session.</summary>
     public Settings Lookup(string peer, string id) {
-        return models.At(peer + ":" + id);
+        var stored = models.At(peer + ":" + id);
+        var settings = new Settings();
+        settings.Saves = stored.Saves;
+        settings.Locked = stored.Locked;
+        return settings;
     }
 
     /// <summary>Formats a host-only session cookie.</summary>
@@ -95,19 +126,16 @@ public Class ButtonSessions {
     }
 
     /// <summary>Issues a new session on GET. Never adopts a client-supplied identifier.</summary>
-    public Result<string,string> Create(string peer, CancellationToken cancellation) {
-        if (models.Count >= MaximumSessions)
-            return Result<string,string>.Failure("session capacity reached");
-
+    public Result<string,string> Create(string peer, int now, CancellationToken cancellation) {
         var bytes = try File.ReadBytes("/proc/sys/kernel/random/uuid", SessionIdBytes + 1, cancellation);
         if (bytes.Length != SessionIdBytes + 1 || bytes.At(SessionIdBytes) != 10u)
             return Result<string,string>.Failure("session identifier unavailable");
 
         string id = bytes.Slice(0, SessionIdBytes).DecodeUtf8();
-        if (Contains(peer, id))
+        if (models.ContainsKey(peer + ":" + id))
             return Result<string,string>.Failure("session identifier collision");
 
-        try Commit(peer, id, new Settings(), cancellation);
+        try Commit(peer, id, new Settings(), now, cancellation);
         return Result<string,string>.Success(id);
     }
 }

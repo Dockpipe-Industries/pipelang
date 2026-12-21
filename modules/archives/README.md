@@ -28,8 +28,15 @@ offsets and end record. Unsupported layouts fail closed.
 
 Both writers verify before returning success. Verification streams bounded
 data and never extracts a path from the archive. ArchiveIO.Check separately
-checks a single gzip stream with a specified expanded length. These checks
-do not authenticate the sender.
+checks a single gzip stream with an exact expanded length. Zero accepts a
+complete member with no payload. An empty file, a truncated trailer and
+trailing bytes all fail. These checks do not authenticate the sender.
+
+The [gzip regression](../../workflows/native.debug/assets/archive-gzip/src/Entry.pipe)
+uses the archive and native libraries with the providers below. Run
+`NativeProof.ArchiveGzip.App.Run` with one fresh absolute directory and the
+archive tooling budget of `PIPELANG_APPLICATION_STEPS=33554432`. Expect a
+result of zero.
 
 ## Native providers
 
@@ -37,7 +44,10 @@ Compile the C++20 adapters under native-binding against the installed v1
 dependency headers. Link zlib from [the source pin](zlib.lock.json) using
 adler32, crc32, deflate, trees, zutil, inflate, inftrees and inffast. Preserve
 the upstream license. The gzip adapter handles deterministic gzip and bounded
-integrity checks. The codec adapter exposes incremental raw compression,
+integrity checks. For verification, `gzip_open` takes the UTF-8 selector
+`verify` and a nonnegative expanded length in the scalar. Empty selector
+bytes preserve the original compression call (zero) and legacy verification
+calls (positive lengths). The codec adapter exposes incremental raw compression,
 gzip/raw inflation, byte consumption and CRC-32. Compression handles are
 invocation-owned and retired on close. PipeLang owns the container formats.
 

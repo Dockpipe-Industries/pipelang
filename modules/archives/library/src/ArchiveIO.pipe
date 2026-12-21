@@ -36,7 +36,7 @@ public Class ArchiveIO {
     /// <summary>Require exactly one complete gzip member including trailer and exact expanded length.</summary>
     public static Result<void,string> Check(string path, int expanded, CancellationToken token) {
         int size = try Size(path, expanded + 1048576, token);
-        var start = NativePacket(expanded, ByteBuffer.Empty());
+        var start = NativePacket(expanded, ByteBuffer.FromUtf8("verify"));
         var opened = try Require(Native.Call("gzip_open", start, 0, token), "inflate");
         var result = Scan(path, size, opened.scalar, token);
         var close = NativePacket(opened.scalar, ByteBuffer.Empty());

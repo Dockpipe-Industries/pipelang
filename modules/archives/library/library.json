@@ -6,7 +6,7 @@
   "sources": [
     {
       "path": "ArchiveIO.pipe",
-      "sha256": "390172a255e9e2a26bc4dbb5ad759fb704d6bac75a2dd504d3b1226c389ce76b"
+      "sha256": "9e2f46a70a2d5a87297579ab197f90fdb460521c78831d70d8874793e3f9dcf1"
     },
     {
       "path": "InflateReader.pipe",

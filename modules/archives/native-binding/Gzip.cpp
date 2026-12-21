@@ -4,6 +4,7 @@
 #include <array>
 #include <memory>
 #include <new>
+#include <string_view>
 
 namespace {
 char streamType;
@@ -23,9 +24,9 @@ struct Stream {
             deflateEnd(&state);
     }
 
-    bool open(int64_t expected)
+    bool open(bool verify, int64_t expected)
     {
-        checking = expected > 0;
+        checking = verify;
         remaining = expected;
         if (checking)
             return inflateInit2(&state, 31) == Z_OK;
@@ -47,10 +48,20 @@ bool cancelled(const pipelang_dependency_request_v1& input, pipelang_dependency_
 PIPELANG_DEFINE_DEPENDENCY_V1(gzip_open)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
-    if (cancelled(*request, *reply) || request->size)
+    if (cancelled(*request, *reply) || request->scalar < 0)
         return;
+
+    // Legacy callers used an empty packet for both compression and nonempty checks.
+    bool verify = request->scalar > 0;
+    if (request->size != 0) {
+        const std::string_view mode(reinterpret_cast<const char*>(request->bytes), request->size);
+        if (mode != "verify")
+            return;
+        verify = true;
+    }
+
     std::unique_ptr<Stream> stream(new (std::nothrow) Stream);
-    if (!stream || !stream->open(request->scalar))
+    if (!stream || !stream->open(verify, request->scalar))
         return;
     if (pipelang_dependency_publish_v1(request, &streamType, stream.get(),
             [](void* raw) { delete static_cast<Stream*>(raw); }, &reply->scalar)) {

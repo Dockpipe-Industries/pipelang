@@ -1,0 +1,54 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ArchiveGzip;
+
+import PipeLang.Archives;
+import PipeLang.Native;
+
+public Class App {
+    /// <summary>Run in a fresh directory supplied as an absolute path.</summary>
+    public static int Run(Array<string> arguments) {
+        if (arguments.Count != 1)
+            return 1;
+        string root = arguments.At(0);
+        var start = NativePacket(0, ByteBuffer.Empty());
+        var opened = Native.Call("gzip_open", start, 0, CancellationToken.None);
+        if (!opened.IsSuccess)
+            return 2;
+        var finish = NativePacket(opened.Value.scalar, ByteBuffer.Empty());
+        var compressed = Native.Call("gzip_step", finish, 262144, CancellationToken.None);
+        var closed = Native.Call("gzip_close", finish, 0, CancellationToken.None);
+        if (!compressed.IsSuccess || !closed.IsSuccess)
+            return 3;
+
+        string empty = root + "/empty.gz";
+        var bytes = compressed.Value.bytes;
+        int memberSize = bytes.Length;
+        if (!File.WriteBytesAtomic(empty, bytes, 262144, CancellationToken.None).IsSuccess)
+            return 4;
+        if (!ArchiveIO.Check(empty, 0, CancellationToken.None).IsSuccess)
+            return 5;
+        if (!ArchiveIO.Check(empty, 1, CancellationToken.None).IsFailure)
+            return 6;
+
+        string invalid = root + "/invalid.gz";
+        var truncated = bytes.Slice(0, bytes.Length - 1);
+        if (!File.WriteBytesAtomic(invalid, truncated, 262144, CancellationToken.None).IsSuccess ||
+            !ArchiveIO.Check(invalid, 0, CancellationToken.None).IsFailure)
+            return 7;
+        bytes.Add(0u);
+        if (!File.WriteBytesAtomic(invalid, bytes, 262144, CancellationToken.None).IsSuccess ||
+            !ArchiveIO.Check(invalid, 0, CancellationToken.None).IsFailure)
+            return 8;
+
+        var files = List<TarFile>.Empty();
+        files.Add(TarFile("sample.gz", empty, memberSize, 420));
+        var writer = new TarGzip();
+        string archive = root + "/payload.tar.gz";
+        if (!writer.Write(files, archive, CancellationToken.None).IsSuccess)
+            return 9;
+        if (!ArchiveIO.Check(archive, 10240, CancellationToken.None).IsSuccess ||
+            !ArchiveIO.Check(archive, 0, CancellationToken.None).IsFailure)
+            return 10;
+        return 0;
+    }
+}

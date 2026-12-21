@@ -1842,6 +1842,8 @@ private:
             throw Diagnostic("Json service management requires direct-native emission", value->offset);
         if (value->resolution == "file_read_bytes")
             throw Diagnostic("File.ReadBytes requires the direct native backend", value->offset);
+        if (value->resolution == "file_write_bytes_durable")
+            throw Diagnostic("File.WriteBytesDurable requires the direct native backend", value->offset);
         if (value->resolution == "file_write_bytes_atomic")
             throw Diagnostic("File.WriteBytesAtomic requires the direct native backend", value->offset);
         if (value->resolution == "tcp_call" || value->resolution == "tcp_wait")

@@ -31,9 +31,13 @@ directory for a manual run. The test driver creates its own file.
 
 Keep the file private because it contains session IDs and certificate
 fingerprints. Reuse that directory across restarts with just one server at
-a time. Startup requires a readable, valid snapshot. Each successful page load or save
-replaces the file atomically before publishing the model in memory and
-returning success. A failed write leaves the previous model active.
+a time. Startup requires a readable, valid snapshot. For each page load or
+save, ButtonSessions calls [File.WriteBytesDurable](../../../docs/concepts/pipelang-direct-native.md#durable-file-replacement)
+before updating memory or returning success. The SDK syncs the staging file,
+renames it and syncs the parent directory. Failures before rename preserve
+the previous model. If the directory sync fails after rename, the app
+reports failure and stops serving. Restart from the visible snapshot and
+check the count before retrying a save.
 
 This serial demo rewrites the whole file and allows 256 sessions and 64 KiB.
 After 30 minutes without a successful GET or save, a session expires.
@@ -54,8 +58,9 @@ For upgrades, start this version once before rebooting. It converts previous
 uptime deadlines on the original boot without renewing them. A previous
 boot's uptime alone cannot establish how long a session has been idle, so
 the app drops those records. Snapshots predating the expiry feature receive
-one 30-minute grace period. Atomic replacement supports orderly restarts
-without guaranteeing durability through power loss.
+one 30-minute grace period. Provision the directory on persistent storage
+that honors flushes. This protects acknowledged saves across a hard shutdown.
+A save interrupted before its response may already have committed.
 
 ## Build
 
@@ -158,3 +163,15 @@ two profiles and renew only one before reboot. Reopen the profiles at the
 new listener port after the idle deadline and before the renewed deadline.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.
+
+## Hard shutdown check
+
+Use a disposable Linux VM with a private persistent ext4 disk and a
+flush-aware virtual drive. Keep Chromium outside the guest with page
+JavaScript disabled and two separate persistent profiles. For each profile,
+save once and verify a count of one. In the second profile, save again.
+On receipt of the POST's 303 response, kill the VM process from the host
+without a guest shutdown, sync or unmount. Boot a fresh VM from the same
+disk before the idle deadline. Keep the certificate and browser profiles.
+The second profile must show two saves, then three after another click.
+The first profile must still show one. Reopening the second must show three.

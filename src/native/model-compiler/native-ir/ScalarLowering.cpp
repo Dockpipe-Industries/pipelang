@@ -1631,14 +1631,17 @@ private:
                 {expression->offset, FileReadCall{result, type, arguments[0], arguments[1], arguments[2]}});
             return {type, result};
         }
-        if (expression->resolution == "file_write_bytes_atomic") {
+        if (expression->resolution.starts_with("file_write_bytes_")) {
+            const bool durable = expression->resolution == "file_write_bytes_durable";
             if (!function_.usesRuntime() || function_.construction())
-                throw Diagnostic("File.WriteBytesAtomic requires a native application invocation", expression->offset);
+                throw Diagnostic("File." + expression->children.front()->text +
+                                 " requires a native application invocation", expression->offset);
             const auto type = layouts_.type(expression->type, expression->offset);
             const auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
             const Register result{registers_++};
             function_.blocks[block].instructions.push_back(
-                {expression->offset, FileWriteCall{result, type, arguments[0], arguments[1], arguments[2], arguments[3]}});
+                {expression->offset, FileWriteCall{result, type, arguments[0], arguments[1],
+                                                   arguments[2], arguments[3], durable}});
             return {type, result};
         }
         if (expression->resolution.starts_with("workspace_")) {

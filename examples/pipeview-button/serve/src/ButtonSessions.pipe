@@ -7,6 +7,9 @@ import Settings;
 
 /// <summary>Holds one model per browser session for the bounded, serial demo listener.</summary>
 public Class ButtonSessions {
+    /// <summary>A visible rename with uncertain durability requires a reload before serving more requests.</summary>
+    public bool RequiresRestart = false;
+
     private const string SnapshotPath = "sessions.json";
     private const int MaximumBytes = 65536;
     private const int MaximumSessions = 256;
@@ -70,7 +73,12 @@ public Class ButtonSessions {
     private Result<void,string> Publish(Dictionary<string,StoredSettings> next, CancellationToken cancellation) {
         var document = new SessionSnapshot { Clock = Clock, Models = next };
         var bytes = try SessionSnapshotJsonCodec.EncodeOwned(document, MaximumBytes, false, cancellation);
-        try File.WriteBytesAtomic(SnapshotPath, bytes, MaximumBytes, cancellation);
+        var written = File.WriteBytesDurable(SnapshotPath, bytes, MaximumBytes, cancellation);
+        if (!written.IsSuccess) {
+            if (written.IsFailure && written.Error == "file.durability_unknown")
+                RequiresRestart = true;
+            return written;
+        }
         models = next;
         return Result<void,string>.Success();
     }

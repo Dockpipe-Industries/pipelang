@@ -30,6 +30,8 @@ public Class ButtonServer {
             int consecutiveFailures = 0;
             for (int index = 0; index < MaximumConnections; index = index + 1) {
                 var response = await host.ProcessNext(cancellation);
+                if (sessions.RequiresRestart)
+                    return Result<int,string>.Failure("session durability uncertain, restart required");
                 if (response.IsCancelled)
                     return Result<int,string>.Cancelled(response.Error);
 

@@ -17,6 +17,15 @@ constexpr auto cancelled = "file.cancelled";
 constexpr std::string_view stagingPrefix = ".pipelang-output-";
 
 #ifndef _WIN32
+bool syncDescriptor(int descriptor)
+{
+    while (::fsync(descriptor) != 0) {
+        if (errno != EINTR)
+            return false;
+    }
+    return true;
+}
+
 class OutputDirectory {
 public:
     explicit OutputDirectory(const std::string& path)
@@ -126,7 +135,8 @@ private:
 }
 
 model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const std::uint8_t> bytes,
-                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation)
+                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation,
+                                        FilePublication publication)
 {
     if (cancellation.is_cancelled())
         return WriteResult::Cancelled(cancelled);
@@ -142,6 +152,7 @@ model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const 
         return WriteResult::Failure("file.invalid_path");
 
 #ifdef _WIN32
+    (void)publication;
     return WriteResult::Failure("file.unsupported");
 #else
     const std::string parent(separator == std::string_view::npos ? "." : path.substr(0, separator + 1));
@@ -173,12 +184,18 @@ model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const 
     }
     if (cancellation.is_cancelled())
         return stage.abort(cancelled);
+    if (publication == FilePublication::Durable && !syncDescriptor(stage.descriptor()))
+        return stage.abort("file.sync_failed");
     if (!stage.close())
         return stage.abort("file.close_failed");
     if (cancellation.is_cancelled())
         return stage.abort(cancelled);
     if (!stage.publish(destination))
         return stage.abort("file.publish_failed");
+
+    // Rename has committed visibility. Finish the directory sync even on late cancellation.
+    if (publication == FilePublication::Durable && !syncDescriptor(directory.descriptor()))
+        return WriteResult::Failure("file.durability_unknown");
 
     return WriteResult::Success();
 #endif

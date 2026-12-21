@@ -23,7 +23,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 6dd0469, including tests.
+packages/PipeKit.Controls from PipeKit commit 12aa470, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -52,6 +52,9 @@ a fresh OUT after each reviewed change.
 Use the installed model SDK, X11, Cairo Xlib and GIO development files.
 The input tests need Xvfb, xauth, xdotool, xwd, gsettings and the GNOME
 desktop schemas with the color-scheme key.
+The portal test also needs dbus-run-session, gdbus and gjs. Its GJS fixture
+runs only on a private test bus. Neither backend loads it at runtime.
+
 In a consumer workflow, run the following with absolute paths to the example,
 the restored controls cache and the SDK. The desktop build runs offline
 and has no PipeServe dependency.
@@ -92,10 +95,12 @@ NODE_EXTRA_CA_CERTS="$TEST/ca.crt" node "$SOURCE/serve/form.mjs" \
 
 The packaged FilamentLight and FilamentDark styles feed both resolvers.
 Launch `"$OUT/window/settings-window"` with no argument or `--theme=system`
-to follow the GNOME color-scheme setting at startup and while running.
-The default preference and missing schemas use light. Pass `--theme=dark`
-or `--theme=light` to keep a fixed palette. The Xvfb tests use private
-GSettings keyfiles and check live changes while a draft has focus.
+to follow the XDG Settings portal at startup and while running. PipeView
+uses GNOME color-scheme when the portal is unavailable or has no preference,
+then defaults to light. Pass `--theme=dark` or `--theme=light` to keep a fixed
+palette. Xvfb tests use private GSettings keyfiles and a private D-Bus
+session. They check live changes, fallback, unrelated signals and portal
+restart while an unsaved draft has focus.
 
 The browser uses its preferred color scheme. The driver starts in light
 mode and changes to dark at a narrow viewport. Append `dark` to the driver

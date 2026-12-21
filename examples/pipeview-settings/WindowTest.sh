@@ -10,7 +10,9 @@ esac
 # Never change the user's preferences or contact a running desktop.
 store=$(mktemp -d "$PWD/preference.XXXXXXXX")
 export GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME="$store" HOME="$store"
-export DBUS_SESSION_BUS_ADDRESS=unix:path="$store/no-session"
+if [[ $2 != portal ]]; then
+    export DBUS_SESSION_BUS_ADDRESS=unix:path="$store/no-session"
+fi
 export G_DEBUG=fatal-criticals
 unset GSETTINGS_SCHEMA_DIR
 set_scheme() {
@@ -18,9 +20,38 @@ set_scheme() {
     test "$(gsettings get org.gnome.desktop.interface color-scheme)" = "'$1'"
 }
 
+portal_pid=
+start_portal() {
+    gjs "$(dirname "$0")/PortalFixture.js" &
+    portal_pid=$!
+    gdbus wait --session --timeout 4 org.freedesktop.portal.Desktop
+}
+
+stop_portal() {
+    if [[ -n $portal_pid ]]; then
+        kill "$portal_pid" 2>/dev/null || true
+        wait "$portal_pid" 2>/dev/null || true
+        portal_pid=
+    fi
+}
+
+change_portal() {
+    gdbus call --session --dest org.freedesktop.portal.Desktop \
+        --object-path /org/freedesktop/portal/desktop \
+        --method org.freedesktop.portal.Settings.Change "$1" "$2" >/dev/null
+}
+
 mode=$2
 arguments=()
 case "$mode" in
+    portal)
+        test -n "${PIPEVIEW_TEST_BUS:-}"
+        test "$PIPEVIEW_TEST_BUS" = "$DBUS_SESSION_BUS_ADDRESS"
+        theme=dark
+        set_scheme prefer-light
+        trap stop_portal EXIT
+        start_portal
+        ;;
     fallback)
         theme=light
         set_scheme prefer-dark
@@ -77,7 +108,7 @@ else
     "$1" "${arguments[@]}" &
 fi
 process=$!
-trap 'kill "$process" 2>/dev/null || true' EXIT
+trap 'kill "$process" 2>/dev/null || true; stop_portal' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
 xdotool getwindowgeometry --shell "$window" > geometry.txt
 grep -qx WIDTH=540 geometry.txt
@@ -126,28 +157,53 @@ click_row 1
 xdotool type --delay 35 'Lee Jones'
 # No input or expose request between the write and the new pixels.
 capture draft
-set_scheme prefer-light
-if [[ $mode == auto || $mode == system ]]; then
+await_paper() {
     for attempt in {1..20}; do
-        capture switched
-        if expect_pixel switched 10 10 ffffff 2>/dev/null; then
-            break
+        capture "$1"
+        if expect_pixel "$1" 10 10 "$2" 2>/dev/null; then
+            return
         fi
     done
-    expect_pixel switched 10 10 ffffff
+    expect_pixel "$1" 10 10 "$2"
+}
+
+if [[ $mode == portal ]]; then
+    # The initial portal value was dark even though GNOME requested light.
+    set_scheme prefer-dark
+    change_portal color-scheme 2
+    await_paper switched ffffff
+    expect_pixel switched 27 115 174ea6
+    change_portal contrast 1
+    capture unrelated
+    cmp switched.pixels unrelated.pixels
+    change_portal color-scheme 0
+    await_paper neutral 162338
+    set_scheme prefer-light
+    await_paper gnome ffffff
+    change_portal color-scheme 1
+    await_paper preferred 162338
+    change_portal color-scheme 99
+    await_paper unknown ffffff
+    change_portal color-scheme 1
+    await_paper previous 162338
+    stop_portal
+    await_paper disconnected ffffff
+    start_portal
+    await_paper returned 162338
+elif [[ $mode == auto || $mode == system ]]; then
+    set_scheme prefer-light
+    await_paper switched ffffff
     expect_pixel switched 27 115 174ea6
     expect_pixel switched 470 400 174ea6
+    set_scheme prefer-dark
+    await_paper returned 162338
 else
+    set_scheme prefer-light
     capture switched
     cmp draft.pixels switched.pixels
-fi
-set_scheme prefer-dark
-for attempt in {1..20}; do
+    set_scheme prefer-dark
     capture returned
-    if cmp -s draft.pixels returned.pixels; then
-        break
-    fi
-done
+fi
 cmp draft.pixels returned.pixels
 xdotool key Tab
 xdotool type --delay 35 lee

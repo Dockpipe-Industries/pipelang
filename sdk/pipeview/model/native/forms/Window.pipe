@@ -71,6 +71,7 @@ extern C {
     cint XPending(Ptr<Display> display);
     cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
+    cuint FormPortalScheme(Ptr<PipeViewForm> form);
     cint FormPreference(Ptr<PipeViewForm> form, CString key);
     void FormSetDark(Ptr<PipeViewForm> form, cint dark);
     cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
@@ -130,18 +131,29 @@ public Class WindowHost {
             cint descriptor = XConnectionNumber(display);
             cint automatic = FormWatchDisplay(form, descriptor, "org.gnome.desktop.interface", "color-scheme");
             cint dark = 0;
-            if (automatic != 0) {
-                // GDesktopColorScheme prefers dark only for value 1.
-                cint initial = FormPreference(form, "color-scheme");
-                if (initial == 1)
-                    dark = 1;
-                FormSetDark(form, dark);
-            }
-
+            cint checkTheme = automatic;
             bool repaint = true;
             while (true) {
                 cint ready = 0;
                 while (ready == 0) {
+                    if (checkTheme != 0) {
+                        cuint scheme = FormPortalScheme(form);
+                        cint nextDark = 0;
+                        if (scheme == toCUInt(1)) {
+                            nextDark = 1;
+                        } else if (scheme != toCUInt(2)) {
+                            // No explicit portal preference. Consult GNOME, then default to light.
+                            cint preference = FormPreference(form, "color-scheme");
+                            if (preference == 1)
+                                nextDark = 1;
+                        }
+                        if (nextDark != dark) {
+                            dark = nextDark;
+                            FormSetDark(form, dark);
+                            repaint = true;
+                        }
+                        checkTheme = 0;
+                    }
                     if (repaint) {
                         cint drawn = paint_form(owner, display, window, form, width, height, focus, rowHeight);
                         if (drawn != 0)
@@ -157,18 +169,7 @@ public Class WindowHost {
                         cint block = 0;
                         if (ready == 0)
                             block = 1;
-                        cint dispatched = g_main_context_iteration(null, block);
-                        if (dispatched != 0) {
-                            cint preference = FormPreference(form, "color-scheme");
-                            cint nextDark = 0;
-                            if (preference == 1)
-                                nextDark = 1;
-                            if (nextDark != dark) {
-                                dark = nextDark;
-                                FormSetDark(form, dark);
-                                repaint = true;
-                            }
-                        }
+                        checkTheme = g_main_context_iteration(null, block);
                     }
                 }
                 cint status = XNextEvent(display, addressOf(event));

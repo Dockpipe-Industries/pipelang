@@ -19,4 +19,9 @@ if(BUILD_TESTING)
                 bash "${CMAKE_CURRENT_SOURCE_DIR}/WindowTest.sh" "$<TARGET_FILE:settings-window>" "${theme}")
         set_tests_properties(SettingsInput-${theme} PROPERTIES TIMEOUT 30 WORKING_DIRECTORY "${captures}")
     endforeach()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/portal")
+    add_test(NAME SettingsPortal
+        COMMAND "${XVFB_RUN}" -a -s "-screen 0 900x760x24 -nolisten tcp"
+            bash "${CMAKE_CURRENT_SOURCE_DIR}/PortalTest.sh" "$<TARGET_FILE:settings-window>")
+    set_tests_properties(SettingsPortal PROPERTIES TIMEOUT 45 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/portal")
 endif()

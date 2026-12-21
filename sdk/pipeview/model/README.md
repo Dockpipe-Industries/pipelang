@@ -275,11 +275,18 @@ Inheritance and token references use the existing PipeView style rules.
 
 Native compiles the styles into constant palettes. The Linux X11 host
 requires gio-2.0 and uses the GLib main context to wait for X input and
-GSettings notifications. With no argument or `--theme=system` it follows
-`org.gnome.desktop.interface color-scheme` at startup and on changes.
-Only `prefer-dark` selects dark. A missing schema or key falls back to
-light. Desktops with different settings providers are not covered.
-`--theme=light` and `--theme=dark` bypass preference monitoring.
+notifications from the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)
+and GSettings. With no argument or `--theme=system`, PipeView reads
+`org.freedesktop.appearance` through ReadAll and follows SettingChanged.
+The initial read has a 350 ms timeout. A replacement service triggers an
+asynchronous refresh. An intervening signal supersedes a pending reply.
+
+The portal values 1 and 2 select dark and light respectively. With no
+preference, an unknown value or a missing provider, PipeView consults
+`org.gnome.desktop.interface color-scheme`. Only `prefer-dark` selects dark.
+Missing schemas and keys fall back to light. The explicit `--theme=light`
+and `--theme=dark` options bypass both providers.
+
 The generated HTML adapter's
 `Palette()` supplies a CSS root rule with variables such as
 `--light-background` and `--dark-background`. Include it before the

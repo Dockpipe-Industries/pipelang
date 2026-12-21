@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 int FormWatchDisplay(PipeViewForm *form, int fd, const char *schema, const char *key);
+unsigned FormPortalScheme(PipeViewForm *form);
 int FormPreference(PipeViewForm *form, const char *key);
 void FormSetDark(PipeViewForm *form, int dark);
 int FormCount(void);

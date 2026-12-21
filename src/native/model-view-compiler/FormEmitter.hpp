@@ -102,41 +102,132 @@ inline std::string header(const View &view, Literal quote, bool native)
     bool dark = false;
     bool automatic = false;
     GSettings *settings = nullptr;
+    GDBusProxy *portal = nullptr;
     GPollFD display{};
 
     ~PipeViewForm()
     {
-        if (settings) {
+        if (settings || portal)
             g_main_context_remove_poll(nullptr, &display);
-            g_object_unref(settings);
-        }
+        g_clear_object(&portal);
+        g_clear_object(&settings);
     }
 };
 
-// The default context retains the poll record until the form is destroyed.
+// Keep asynchronous replies on the proxy's context. They never borrow the
+// form and cannot supersede a newer signal or a change of service owner.
+static unsigned nextPortalRevision(GDBusProxy *proxy)
+{
+    auto *object = G_OBJECT(proxy);
+    unsigned revision = GPOINTER_TO_UINT(g_object_get_data(object, "revision")) + 1;
+    g_object_set_data(object, "revision", GUINT_TO_POINTER(revision));
+    return revision;
+}
+
+static void cacheScheme(GDBusProxy *proxy, GVariant *value)
+{
+    unsigned scheme = 0;
+    if (value && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32))
+        scheme = g_variant_get_uint32(value);
+    g_object_set_data(G_OBJECT(proxy), "color-scheme", GUINT_TO_POINTER(scheme));
+}
+
+static void readAppearance(GDBusProxy *proxy, GVariant *reply)
+{
+    if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(a{sa{sv}})")))
+        return;
+    g_autoptr(GVariant) namespaces = g_variant_get_child_value(reply, 0);
+    g_autoptr(GVariant) appearance = g_variant_lookup_value(namespaces,
+        "org.freedesktop.appearance", G_VARIANT_TYPE_VARDICT);
+    if (appearance) {
+        g_autoptr(GVariant) value = g_variant_lookup_value(appearance, "color-scheme", G_VARIANT_TYPE_UINT32);
+        cacheScheme(proxy, value);
+    }
+}
+
+static GVariant *appearanceRequest()
+{
+    const char *names[] = {"org.freedesktop.appearance", nullptr};
+    return g_variant_new("(^as)", names);
+}
+
+static void portalOwnerChanged(GObject *object, GParamSpec *, gpointer)
+{
+    auto *proxy = G_DBUS_PROXY(object);
+    const unsigned revision = nextPortalRevision(proxy);
+    cacheScheme(proxy, nullptr);
+    g_autofree char *owner = g_dbus_proxy_get_name_owner(proxy);
+    if (!owner)
+        return;
+    g_dbus_proxy_call(proxy, "ReadAll", appearanceRequest(), G_DBUS_CALL_FLAGS_NO_AUTO_START,
+        1000, nullptr, [](GObject *source, GAsyncResult *result, gpointer tag) {
+            auto *provider = G_DBUS_PROXY(source);
+            g_autoptr(GVariant) reply = g_dbus_proxy_call_finish(provider, result, nullptr);
+            if (tag == g_object_get_data(source, "revision"))
+                readAppearance(provider, reply);
+        }, GUINT_TO_POINTER(revision));
+}
+
+static void portalSignal(GDBusProxy *proxy, const char *, const char *signal, GVariant *args, gpointer)
+{
+    if (std::strcmp(signal, "SettingChanged") || !g_variant_is_of_type(args, G_VARIANT_TYPE("(ssv)")))
+        return;
+    const char *group;
+    const char *key;
+    g_autoptr(GVariant) value = nullptr;
+    g_variant_get(args, "(&s&sv)", &group, &key, &value);
+    if (std::strcmp(group, "org.freedesktop.appearance") || std::strcmp(key, "color-scheme"))
+        return;
+    nextPortalRevision(proxy);
+    cacheScheme(proxy, value);
+}
+
+static GDBusProxy *watchPortal()
+{
+    const auto flags = static_cast<GDBusProxyFlags>(G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES |
+        G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION);
+    auto *proxy = g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION, flags, nullptr,
+        "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Settings", nullptr, nullptr);
+    if (proxy) {
+        g_signal_connect(proxy, "g-signal", G_CALLBACK(portalSignal), nullptr);
+        g_signal_connect(proxy, "notify::g-name-owner", G_CALLBACK(portalOwnerChanged), nullptr);
+        // ReadAll works with both portal versions. Bound the initial read before first paint.
+        g_autoptr(GVariant) reply = g_dbus_proxy_call_sync(proxy, "ReadAll", appearanceRequest(),
+            G_DBUS_CALL_FLAGS_NONE, 350, nullptr, nullptr);
+        readAppearance(proxy, reply);
+    }
+    return proxy;
+}
+
 extern "C" int FormWatchDisplay(PipeViewForm *form, int fd, const char *schemaName, const char *key)
 {
     if (!form->automatic)
         return 0;
+    form->portal = watchPortal();
     auto *source = g_settings_schema_source_get_default();
-    if (!source)
-        return 0;
-    auto *schema = g_settings_schema_source_lookup(source, schemaName, true);
-    if (!schema)
-        return 0;
-    if (g_settings_schema_has_key(schema, key))
-        form->settings = g_settings_new_full(schema, nullptr, nullptr);
-    g_settings_schema_unref(schema);
-    if (!form->settings)
+    if (source) {
+        g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup(source, schemaName, true);
+        if (schema && g_settings_schema_has_key(schema, key))
+            form->settings = g_settings_new_full(schema, nullptr, nullptr);
+    }
+    if (!form->settings && !form->portal)
         return 0;
     form->display = {fd, G_IO_IN, 0};
     g_main_context_add_poll(nullptr, &form->display, G_PRIORITY_DEFAULT);
     return 1;
 }
 
+extern "C" unsigned FormPortalScheme(PipeViewForm *form)
+{
+    if (!form->portal)
+        return 0;
+    return GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(form->portal), "color-scheme"));
+}
+
 extern "C" int FormPreference(PipeViewForm *form, const char *key)
 {
-    return g_settings_get_enum(form->settings, key);
+    return form->settings ? g_settings_get_enum(form->settings, key) : 0;
 }
 
 extern "C" void FormSetDark(PipeViewForm *form, int dark)

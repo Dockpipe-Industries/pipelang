@@ -70,6 +70,13 @@ mv "$proof/install" "$proof/relocated"
 package="$proof/relocated"
 library="$package/share/comparison"
 dependencies="$package/lib/native.json"
+
+/usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+    "-I$sdk/include" tests/crypto-comparison/ProviderCancellation.cpp \
+    "$package/lib/libcomparison.a" "$package/lib/libcrypto.a" \
+    -Wl,--wrap=CRYPTO_memcmp -pthread -ldl -o "$proof/provider-cancellation"
+"$proof/provider-cancellation"
+
 cp tests/crypto-comparison/Entry.pipe "$proof/consumer/src/"
 jq -n --arg sdk "$PIPELANG_CRYPTO_SDK_SHA256" --arg library "$library" \
     --arg pin "$(digest "$library/library.json")" '{
@@ -94,5 +101,5 @@ done
 
 test "$("$proof/Run")" = 0
 test "$("$proof/Cancel" --cancel-body-after-ms=100)" = 0
-sha256sum "$manifest" "$dependencies" "$library/library.json" "$proof/Run" "$proof/Cancel" > "$proof/qualified.sha256"
+sha256sum "$manifest" "$dependencies" "$library/library.json" "$proof/Run" "$proof/Cancel" "$proof/provider-cancellation" > "$proof/qualified.sha256"
 echo "Digest comparison, malformed inputs, recovery and cancellation passed"

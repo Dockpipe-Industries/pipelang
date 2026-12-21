@@ -293,6 +293,46 @@ void readAdmissionPreservesBytes(NativeTcp& tcp, const TcpResult& listener)
     close(tcp, server.handle);
 }
 
+void writeStagingOwnsOnlyTheSendableRange()
+{
+    std::vector<std::uint8_t> source(pipelang::model::maximumByteBufferBytes, 0);
+    source.back() = 42;
+    const auto last = static_cast<std::int64_t>(source.size() - 1);
+
+    std::vector<std::uint8_t> storage;
+    TcpRequest single{TcpOperation::Write, 0, 1, last, 0, source};
+    single.stageWrite(storage);
+    source.back() = 0;
+    require(storage.size() == 1 && storage.front() == 42 && single.bytes.data() == storage.data(),
+            "single-byte write retained the source or copied unrelated bytes");
+    require(single.offset == 0 && single.amount == 1, "single-byte write was not rebased");
+
+    source[1] = 7;
+    source[maximumTcpChunk] = 9;
+    TcpRequest partial{TcpOperation::Write, 0, maximumTcpChunk + 1, 1, 0, source};
+    partial.stageWrite(storage);
+    require(storage.size() == maximumTcpChunk && partial.bytes.size() == maximumTcpChunk &&
+            partial.offset == 0 && partial.amount == maximumTcpChunk &&
+            storage.front() == 7 && storage.back() == 9, "partial write staged the wrong chunk");
+
+    NativeTcp tcp;
+    const auto expires = deadline(tcp, 1000);
+    auto reject = [&](std::int64_t offset, std::int64_t amount) {
+        std::vector<std::uint8_t> rejected;
+        TcpRequest request{TcpOperation::Write, 0, amount, offset, expires, source};
+        request.stageWrite(rejected);
+        require(rejected.empty() && request.bytes.empty(), "invalid write retained source bytes");
+        require(tcp.invoke(request, {}).outcome == TcpOutcome::InvalidRequest,
+                "invalid write range was accepted after staging");
+    };
+
+    reject(-1, 1);
+    reject(0, 0);
+    reject(last + 1, 1);
+    reject(last + 2, 1);
+    reject(1, last + 1);
+}
+
 void pendingReadRetainsOnlyItsReservation()
 {
     NativeBytes storage;
@@ -454,6 +494,7 @@ extern "C" int __wrap_close(int fd)
 
 int main()
 {
+    writeStagingOwnsOnlyTheSendableRange();
     pendingReadRetainsOnlyItsReservation();
     byteReclamationPreservesLiveAllocations();
     byteCollectionRearmsUnderPressure();

@@ -3267,8 +3267,7 @@ void prepareTcpTransfer(RuntimeFrame& frame, TcpRequest request, CancellationTok
     // Only the owner touches the byte arena. A worker owns its bounded copy
     // even if the source frame is cancelled before publication.
     if (request.operation == TcpOperation::Write) {
-        transfer->bytes.assign(request.bytes.begin(), request.bytes.end());
-        request.bytes = transfer->bytes;
+        request.stageWrite(transfer->bytes);
     } else if (request.amount > 0 && std::cmp_less_equal(request.amount, maximumByteBufferBytes) &&
                !cancellation.is_cancelled()) {
         const auto capacity = static_cast<std::size_t>(std::min(request.amount, maximumTcpChunk));

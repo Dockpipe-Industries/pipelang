@@ -3,20 +3,48 @@
 
 #include <pipelang/model/byte_buffer.hpp>
 
+#include <algorithm>
 #include <cerrno>
+#include <utility>
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <limits>
 #include <pipelang/native/SocketPlatform.hpp>
 #include <optional>
-#include <utility>
 #include <vector>
 #endif
 
 namespace pipelang::native_app_v19 {
+
+bool TcpRequest::validTransferRange() const
+{
+    if (amount < 1 || std::cmp_greater(amount, model::maximumByteBufferBytes) || offset < 0)
+        return false;
+
+    if (operation != TcpOperation::Write)
+        return true;
+
+    return std::cmp_less_equal(offset, bytes.size()) &&
+           std::cmp_less_equal(amount, bytes.size() - static_cast<std::size_t>(offset));
+}
+
+void TcpRequest::stageWrite(std::vector<std::uint8_t>& storage)
+{
+    if (!validTransferRange()) {
+        // The worker must reject the original range without retaining the caller's memory.
+        bytes = {};
+        return;
+    }
+
+    const auto count = std::min(amount, maximumTcpChunk);
+    const auto chunk = bytes.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(count));
+    storage.assign(chunk.begin(), chunk.end());
+    bytes = storage;
+    offset = 0;
+    amount = count;
+}
 
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
 namespace {
@@ -25,7 +53,6 @@ using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::milliseconds;
 constexpr std::int64_t maximumTimeout = 86'400'000;
 constexpr std::size_t maximumSockets = 128;
-constexpr std::int64_t maximumBuffer = model::maximumByteBufferBytes;
 
 // Identity must outlive the invocation. A copied ticket retained in an older
 // source result must never address a socket opened by a later invocation.
@@ -349,12 +376,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
     const auto deadline = request.deadline;
     if (operation != TcpOperation::Accept && operation != TcpOperation::Read && operation != TcpOperation::Write)
         return resultFor(TcpOutcome::InvalidRequest);
-    if (operation != TcpOperation::Accept &&
-        (request.amount < 1 || request.amount > maximumBuffer || request.offset < 0))
-        return resultFor(TcpOutcome::InvalidRequest);
-    if (operation == TcpOperation::Write &&
-        (std::cmp_greater(request.offset, request.bytes.size()) ||
-         std::cmp_greater(request.amount, request.bytes.size() - static_cast<std::size_t>(request.offset))))
+    if (operation != TcpOperation::Accept && !request.validTransferRange())
         return resultFor(TcpOutcome::InvalidRequest);
 
     if (operation == TcpOperation::Read && !request.prepareReadBuffer)

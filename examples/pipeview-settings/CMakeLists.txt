@@ -11,7 +11,7 @@ pipelang_add_native_form(settings-window
 
 if(BUILD_TESTING)
     find_program(XVFB_RUN xvfb-run REQUIRED)
-    foreach(theme IN ITEMS light dark)
+    foreach(theme IN ITEMS auto system light dark fallback)
         set(captures "${CMAKE_CURRENT_BINARY_DIR}/${theme}")
         file(MAKE_DIRECTORY "${captures}")
         add_test(NAME SettingsInput-${theme}

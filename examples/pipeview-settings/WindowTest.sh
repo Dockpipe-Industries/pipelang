@@ -7,7 +7,45 @@ case "${XAUTHORITY:-}" in
     *) echo "Run SettingsInput through CTest with xvfb-run" >&2; exit 1 ;;
 esac
 
-theme=$2
+# Never change the user's preferences or contact a running desktop.
+store=$(mktemp -d "$PWD/preference.XXXXXXXX")
+export GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME="$store" HOME="$store"
+export DBUS_SESSION_BUS_ADDRESS=unix:path="$store/no-session"
+export G_DEBUG=fatal-criticals
+unset GSETTINGS_SCHEMA_DIR
+set_scheme() {
+    gsettings set org.gnome.desktop.interface color-scheme "$1"
+    test "$(gsettings get org.gnome.desktop.interface color-scheme)" = "'$1'"
+}
+
+mode=$2
+arguments=()
+case "$mode" in
+    fallback)
+        theme=light
+        set_scheme prefer-dark
+        ;;
+    system)
+        theme=dark
+        arguments=(--theme=system)
+        set_scheme prefer-dark
+        ;;
+    auto)
+        theme=dark
+        set_scheme prefer-dark
+        ;;
+    light)
+        theme=light
+        arguments=(--theme=light)
+        set_scheme prefer-dark
+        ;;
+    dark)
+        theme=dark
+        arguments=(--theme=dark)
+        set_scheme prefer-light
+        ;;
+    *) exit 1 ;;
+esac
 case "$theme" in
     light)
         paper=ffffff
@@ -32,7 +70,12 @@ expect_pixel() {
     fi
 }
 
-"$1" "--theme=$theme" &
+if [[ $mode == fallback ]]; then
+    mkdir "$store/empty"
+    XDG_DATA_DIRS="$store/empty" XDG_DATA_HOME="$store/empty" "$1" &
+else
+    "$1" "${arguments[@]}" &
+fi
 process=$!
 trap 'kill "$process" 2>/dev/null || true' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
@@ -81,6 +124,31 @@ capture missing
 different empty.status missing.status
 click_row 1
 xdotool type --delay 35 'Lee Jones'
+# No input or expose request between the write and the new pixels.
+capture draft
+set_scheme prefer-light
+if [[ $mode == auto || $mode == system ]]; then
+    for attempt in {1..20}; do
+        capture switched
+        if expect_pixel switched 10 10 ffffff 2>/dev/null; then
+            break
+        fi
+    done
+    expect_pixel switched 10 10 ffffff
+    expect_pixel switched 27 115 174ea6
+    expect_pixel switched 470 400 174ea6
+else
+    capture switched
+    cmp draft.pixels switched.pixels
+fi
+set_scheme prefer-dark
+for attempt in {1..20}; do
+    capture returned
+    if cmp -s draft.pixels returned.pixels; then
+        break
+    fi
+done
+cmp draft.pixels returned.pixels
 xdotool key Tab
 xdotool type --delay 35 lee
 xdotool key Tab space

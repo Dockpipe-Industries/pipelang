@@ -97,8 +97,53 @@ inline std::string header(const View &view, Literal quote, bool native)
         return out.str();
 
     out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <cstring>\n#include <pthread.h>\n"
-        << "#include <pipelang/pipeview/palette.h>\nstruct PipeViewForm : " << view.nameSpace
-        << "::" << view.name << "Adapter { bool dark = false; };\n";
+        << "#include <gio/gio.h>\n#include <pipelang/pipeview/palette.h>\n"
+        << "struct PipeViewForm : " << view.nameSpace << "::" << view.name << R"cpp(Adapter {
+    bool dark = false;
+    bool automatic = false;
+    GSettings *settings = nullptr;
+    GPollFD display{};
+
+    ~PipeViewForm()
+    {
+        if (settings) {
+            g_main_context_remove_poll(nullptr, &display);
+            g_object_unref(settings);
+        }
+    }
+};
+
+// The default context retains the poll record until the form is destroyed.
+extern "C" int FormWatchDisplay(PipeViewForm *form, int fd, const char *schemaName, const char *key)
+{
+    if (!form->automatic)
+        return 0;
+    auto *source = g_settings_schema_source_get_default();
+    if (!source)
+        return 0;
+    auto *schema = g_settings_schema_source_lookup(source, schemaName, true);
+    if (!schema)
+        return 0;
+    if (g_settings_schema_has_key(schema, key))
+        form->settings = g_settings_new_full(schema, nullptr, nullptr);
+    g_settings_schema_unref(schema);
+    if (!form->settings)
+        return 0;
+    form->display = {fd, G_IO_IN, 0};
+    g_main_context_add_poll(nullptr, &form->display, G_PRIORITY_DEFAULT);
+    return 1;
+}
+
+extern "C" int FormPreference(PipeViewForm *form, const char *key)
+{
+    return g_settings_get_enum(form->settings, key);
+}
+
+extern "C" void FormSetDark(PipeViewForm *form, int dark)
+{
+    form->dark = dark != 0;
+}
+)cpp";
     if (view.theme) {
         out << "static constexpr auto lightPalette = " << nativePalette(view.theme->light) << ";\n"
             << "static constexpr auto darkPalette = " << nativePalette(view.theme->dark) << ";\n";
@@ -223,7 +268,9 @@ extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
 int main(int argc, char **argv)
 {
     PipeViewForm form;
-    if (argc == 2 && std::strcmp(argv[1], "--theme=dark") == 0)
+    if (argc == 1 || (argc == 2 && std::strcmp(argv[1], "--theme=system") == 0))
+        form.automatic = true;
+    else if (argc == 2 && std::strcmp(argv[1], "--theme=dark") == 0)
         form.dark = true;
     else if (argc > 1 && (argc != 2 || std::strcmp(argv[1], "--theme=light") != 0))
         return 2;

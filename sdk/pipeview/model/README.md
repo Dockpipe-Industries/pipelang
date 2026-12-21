@@ -233,7 +233,7 @@ compiles both sources into one listener.
 ## Native form executable on Linux x64
 
 The installed package exposes an opt-in X11 and Cairo form host. Only targets
-using this helper need the X11 and Cairo development files and pkg-config.
+using this helper need the X11, GIO and Cairo development files and pkg-config.
 The host is authored in PipeLang and compiled with the installed interop
 compiler. The compiler generates the adapter and its model dispatch.
 
@@ -273,9 +273,14 @@ Inheritance and token references use the existing PipeView style rules.
 | field | Editor surface |
 | border | Editor edge |
 
-Native compiles the styles into constant palettes. The executable starts
-in light mode. Select a startup mode with `--theme=light` or `--theme=dark`.
-X11 does not track desktop theme changes. The generated HTML adapter's
+Native compiles the styles into constant palettes. The Linux X11 host
+requires gio-2.0 and uses the GLib main context to wait for X input and
+GSettings notifications. With no argument or `--theme=system` it follows
+`org.gnome.desktop.interface color-scheme` at startup and on changes.
+Only `prefer-dark` selects dark. A missing schema or key falls back to
+light. Desktops with different settings providers are not covered.
+`--theme=light` and `--theme=dark` bypass preference monitoring.
+The generated HTML adapter's
 `Palette()` supplies a CSS root rule with variables such as
 `--light-background` and `--dark-background`. Include it before the
 component stylesheet so the browser can switch modes without a script.

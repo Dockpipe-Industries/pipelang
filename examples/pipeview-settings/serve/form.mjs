@@ -85,6 +85,15 @@ try {
     assert.equal(outline, colorScheme === "dark" ? "rgb(168, 206, 255)" : "rgb(23, 78, 166)");
     const displayName = 'Lee & "<A>"';
     await page.keyboard.type(displayName);
+    const otherScheme = colorScheme === 'light' ? 'dark' : 'light';
+    const draftReceipt = await page.locator('input[name=form]').inputValue();
+    for (const scheme of [otherScheme, colorScheme]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expectPalette(scheme);
+        assert.equal(await name.inputValue(), displayName);
+        assert.equal(await page.locator('input:focus').getAttribute('id'), 'name');
+        assert.equal(await page.locator('input[name=form]').inputValue(), draftReceipt);
+    }
     await press('Tab');
     await page.keyboard.type('lee');
     await press('Tab');

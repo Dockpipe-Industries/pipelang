@@ -2,12 +2,17 @@
 
 function(_pipelang_form_object output name entry symbol)
     set(source "${PipeLangModel_FORM_DIRECTORY}/${name}.pipe")
+    set(interop_includes)
+    foreach(directory IN LISTS PIPEVIEW_GIO_INCLUDE_DIRS)
+        list(APPEND interop_includes --c-interop-include "${directory}")
+    endforeach()
     add_custom_command(OUTPUT "${output}"
         COMMAND "${PipeLangModel_OBJECTC}" --source "${source}"
             --entry "PipeView.NativeForms.${entry}" --target linux-x64
             --c-interop-cxx "${CMAKE_CXX_COMPILER}" --c-interop-symbol "${symbol}"
             --c-interop-include "${PipeLangModel_FORM_DIRECTORY}"
             --c-interop-include "${PipeLangModel_NATIVE_RUNTIME_INCLUDE_DIRECTORY}"
+            ${interop_includes}
             --profile release --output "${output}"
         DEPENDS "${source}" "${PipeLangModel_FORM_DIRECTORY}/Window.h"
             "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
@@ -27,6 +32,7 @@ function(pipelang_add_native_form target)
     endif()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(PIPEVIEW_X11 REQUIRED IMPORTED_TARGET cairo-xlib x11)
+    pkg_check_modules(PIPEVIEW_GIO REQUIRED IMPORTED_TARGET gio-2.0)
 
     set(work "${CMAKE_CURRENT_BINARY_DIR}/${target}-pipeview")
     set(project "${work}/project")
@@ -57,5 +63,5 @@ function(pipelang_add_native_form target)
     add_dependencies("${target}" "${target}-bindings")
     target_compile_definitions("${target}" PRIVATE PIPELANG_NATIVE_FORM_MAIN)
     target_include_directories("${target}" PRIVATE "${generated}")
-    target_link_libraries("${target}" PRIVATE PipeLang::ModelRuntime PkgConfig::PIPEVIEW_X11)
+    target_link_libraries("${target}" PRIVATE PipeLang::ModelRuntime PkgConfig::PIPEVIEW_X11 PkgConfig::PIPEVIEW_GIO)
 endfunction()

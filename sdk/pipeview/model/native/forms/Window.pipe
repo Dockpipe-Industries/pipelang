@@ -1,10 +1,12 @@
 module PipeView.NativeForms;
 
 extern C {
+    include "gio/gio.h";
     include "Window.h";
     include "X11/XKBlib.h";
     include "X11/keysym.h";
 
+    opaque GMainContext;
     opaque Display;
     opaque PipeViewForm;
     layout InputState(1024, 4) {
@@ -65,6 +67,12 @@ extern C {
     cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
     cint XStoreName(Ptr<Display> display, culong window, CString name);
     cint XMapWindow(Ptr<Display> display, culong window);
+    cint XConnectionNumber(Ptr<Display> display);
+    cint XPending(Ptr<Display> display);
+    cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
+    cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
+    cint FormPreference(Ptr<PipeViewForm> form, CString key);
+    void FormSetDark(Ptr<PipeViewForm> form, cint dark);
     cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
     culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
     culong pthread_self();
@@ -119,13 +127,49 @@ public Class WindowHost {
             if (named == 0)
                 return 1;
             cint pressed = -1;
+            cint descriptor = XConnectionNumber(display);
+            cint automatic = FormWatchDisplay(form, descriptor, "org.gnome.desktop.interface", "color-scheme");
+            cint dark = 0;
+            if (automatic != 0) {
+                // GDesktopColorScheme prefers dark only for value 1.
+                cint initial = FormPreference(form, "color-scheme");
+                if (initial == 1)
+                    dark = 1;
+                FormSetDark(form, dark);
+            }
+
             bool repaint = true;
             while (true) {
-                if (repaint) {
-                    cint drawn = paint_form(owner, display, window, form, width, height, focus, rowHeight);
-                    if (drawn != 0)
-                        return 1;
-                    repaint = false;
+                cint ready = 0;
+                while (ready == 0) {
+                    if (repaint) {
+                        cint drawn = paint_form(owner, display, window, form, width, height, focus, rowHeight);
+                        if (drawn != 0)
+                            return 1;
+                        repaint = false;
+                    }
+                    if (automatic == 0) {
+                        ready = 1;
+                    } else {
+                        // Xlib can have queued events even when its socket is idle.
+                        // Dispatch at most one GLib iteration before handling X input.
+                        ready = XPending(display);
+                        cint block = 0;
+                        if (ready == 0)
+                            block = 1;
+                        cint dispatched = g_main_context_iteration(null, block);
+                        if (dispatched != 0) {
+                            cint preference = FormPreference(form, "color-scheme");
+                            cint nextDark = 0;
+                            if (preference == 1)
+                                nextDark = 1;
+                            if (nextDark != dark) {
+                                dark = nextDark;
+                                FormSetDark(form, dark);
+                                repaint = true;
+                            }
+                        }
+                    }
                 }
                 cint status = XNextEvent(display, addressOf(event));
                 if (status != 0)

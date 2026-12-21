@@ -9,8 +9,11 @@ lock and `finally` bodies, including through helper calls. Directly await
 `AcceptAsync(listener, deadline, token)` from an async method. These return
 the same `TcpResult` on the source owner thread after the SDK worker
 finishes the bounded wait. The SDK
-implements IPv4 TCP on Linux and returns `Unsupported` on other native hosts.
-The installed consumer qualification targets Linux x64.
+implements IPv4 TCP on Linux, macOS and Windows. Other native hosts
+return `Unsupported`. The full installed consumer workflow targets Linux x64.
+The portable tests cover loopback, cancellation, timeouts, cleanup and
+socket handoff on macOS ARM64 and Windows x64. A successful handoff alone
+does not establish TLS provider support.
 
 ## Endpoints, deadlines and I/O
 

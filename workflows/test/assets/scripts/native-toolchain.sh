@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
 set -eu
-platform_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+platform_directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$platform_directory/../../../build/assets/scripts/platform.sh"
 . "$platform_directory/../../../build/assets/scripts/cxx-resource-profile.sh"
 test_shard=${PIPELANG_NATIVE_TEST_SHARD-all}
 case "$test_shard" in
-    all|language|extended|projects|compiler|libraries-runtime) ;;
+    all|language|extended|projects|compiler|compiler-models|compiler-async|compiler-flow|libraries-runtime|libraries-core|libraries-json) ;;
     *) echo "Unknown native test shard: $test_shard" >&2; exit 1 ;;
 esac
 compat_suites=${PIPELANG_NATIVE_COMPAT_SUITES:-protocol fundamentals iteration async-composition failure-cleanup}
@@ -182,14 +182,6 @@ compile_fixture_with_linux_x64_deadlines() {
     compile_fixture_with_deadlines "$@"
 }
 compile_fixture_with_deadlines() {
-    if [ "$runtime_linkage" = linked ]; then
-        shift 2
-        compile_fixture_with_profile_deadlines 900 900 "$@"
-    else
-        compile_fixture_with_profile_deadlines "$@"
-    fi
-}
-compile_fixture_with_profile_deadlines() {
     normal_deadline=$1
     sanitizer_deadline=$2
     shift 2
@@ -222,7 +214,7 @@ compile_fixture_with_profile_deadlines() {
             -fsanitize=address,undefined -fno-omit-frame-pointer -I"$sdk/include" -I"$generated" \
             "$source" "$@" -o "$proof/$name-runtime/test-sanitized"
     fi
-    unit_with_deadline "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+    unit_with_deadline "$sanitizer_deadline" "$name-sanitizer-run" /usr/bin/env ASAN_OPTIONS=detect_leaks="$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0)":halt_on_error=1 \
         UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$proof/$name-runtime/test-sanitized"
 }
 case "$test_shard" in
@@ -244,13 +236,13 @@ case "$test_shard" in
         ;;
 esac
 case "$test_shard" in
-    all|compiler)
+    all|compiler|compiler-models|compiler-async|compiler-flow)
         # shellcheck source=./native-tests-compiler.sh
         . "$platform_directory/native-tests-compiler.sh"
         ;;
 esac
 case "$test_shard" in
-    all|libraries-runtime)
+    all|libraries-runtime|libraries-core|libraries-json)
         # shellcheck source=./native-tests-libraries-runtime.sh
         . "$platform_directory/native-tests-libraries-runtime.sh"
         ;;

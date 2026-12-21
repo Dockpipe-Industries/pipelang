@@ -2,6 +2,7 @@
 #include <pipelang/tls/TlsStream.hpp>
 
 #include "Credentials.hpp"
+#include "../../native-binding/DnsIdentity.hpp"
 
 #include <openssl/err.h>
 #include <openssl/sslerr.h>
@@ -216,7 +217,7 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
     const bool verifyPeer = role != Role::ServerOnly;
     if ((!transport && !prepareOnly) || (mode != KeyExchange::Compatible && mode != KeyExchange::RequireX25519MLKEM768))
         return {Status::InvalidArgument, nullptr};
-    if (!server && (serverIp.empty() || serverIp.size() > 45 ||
+    if (!server && (serverIp.empty() || serverIp.size() > 253 ||
                     serverIp.find('\0') != std::string_view::npos)) {
         return {Status::InvalidArgument, nullptr};
     }
@@ -255,8 +256,17 @@ OpenResult TlsStream::open(std::unique_ptr<OwnedDuplex> transport, const Credent
         return {Status::HandshakeFailed, nullptr};
     if (!server) {
         auto* parameters = SSL_get0_param(session->connection.get());
-        if (X509_VERIFY_PARAM_set1_ip_asc(parameters, std::string(serverIp).c_str()) != 1)
+        const std::string identity(serverIp);
+        if (validDnsIdentity(identity)) {
+            X509_VERIFY_PARAM_set_hostflags(parameters, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS |
+                                                        X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
+            if (SSL_set_tlsext_host_name(session->connection.get(), identity.c_str()) != 1 ||
+                SSL_set1_host(session->connection.get(), identity.c_str()) != 1) {
+                return {Status::InvalidArgument, nullptr};
+            }
+        } else if (X509_VERIFY_PARAM_set1_ip_asc(parameters, identity.c_str()) != 1) {
             return {Status::InvalidArgument, nullptr};
+        }
         SSL_set_connect_state(session->connection.get());
     } else {
         SSL_set_accept_state(session->connection.get());

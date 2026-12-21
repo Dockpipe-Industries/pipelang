@@ -17,11 +17,12 @@ on:
       archive-sha256:
         required: true
         type: string
-      shadow:
+      dev-evidence:
         required: true
         type: boolean
 permissions:
   contents: read
+  actions: read
 defaults:
   run:
     shell: bash
@@ -77,34 +78,43 @@ jobs:
         env:
           PIPELANG_CI_SDK_SHA256: ${{ inputs.archive-sha256 }}
         run: sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
-      - name: Fingerprint the JSON build inputs
-        if: inputs.shadow
-        id: fingerprint
+      - name: Identify exact inputs for json-${{ matrix.mode }}
+        id: evidence
+        if: runner.os == 'Linux' && inputs.dev-evidence
         continue-on-error: true
         env:
-          PIPELANG_JSON_TEST_MODE: ${{ matrix.mode }}
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
-        run: bash workflows/test/assets/scripts/json-build-shadow.sh fingerprint
-      - name: Look up an exact JSON build candidate
-        if: inputs.shadow && steps.fingerprint.outcome == 'success'
-        id: candidate
+        run: bash workflows/test/assets/scripts/native-evidence.sh fingerprint "json-${{ matrix.mode }}"
+      - name: Find verified evidence from the PR base
+        id: prior
+        if: github.event_name == 'pull_request' && steps.evidence.outcome == 'success' && steps.evidence.outputs.key != ''
         continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.evidence.outputs.key }}
+        run: bash workflows/test/assets/scripts/native-evidence.sh lookup "$KEY"
+      - name: Download the identified dev binaries
+        if: steps.prior.outcome == 'success' && steps.prior.outputs.artifact != ''
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          key: pipelang-json-build-v1-${{ steps.fingerprint.outputs.digest }}
-          path: ${{ runner.temp }}/json-build-candidate
-      - name: Report the shadow decision
-        if: inputs.shadow && steps.fingerprint.outcome == 'success'
-        continue-on-error: true
-        env:
-          JSON_FINGERPRINT: ${{ steps.fingerprint.outputs.digest }}
-          JSON_CACHE_HIT: ${{ steps.candidate.outputs.cache-hit }}
-        run: bash workflows/test/assets/scripts/json-build-shadow.sh report
-      - name: Build and run the complete JSON inventory through DockPipe
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.prior.outputs.run }}
+          artifact-ids: ${{ steps.prior.outputs.artifact }}
+          path: ${{ runner.temp }}/prior-json
+      - name: Build or verify binaries and run the complete JSON inventory through DockPipe
         env:
           PIPELANG_JSON_TEST_MODE: ${{ matrix.mode }}
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
+          EXPECTED: ${{ steps.prior.outputs.checksum }}
         run: |
+          archive="$RUNNER_TEMP/prior-json/json-contracts.tar.gz"
+          if [[ "${{ steps.download.outcome }}" == success && -f "$archive" ]] &&
+             [[ $(sha256sum < "$archive" | cut -d' ' -f1) == "$EXPECTED" ]]; then
+            export PIPELANG_JSON_ARCHIVE="$archive" PIPELANG_JSON_ARCHIVE_SHA256="$EXPECTED"
+          fi
           "$DOCKPIPE_BIN" --workflow-file workflows/test/json.config.yml
       - name: Select the matched ARM64 baseline
         if: inputs.architecture == 'aarch64' && matrix.mode == 'normal' && github.event_name == 'pull_request'
@@ -144,17 +154,18 @@ jobs:
           name: json-profile-arm64-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pipelang-json-profile/profile.txt
           retention-days: 7
-      - name: Seal the successful JSON build as a candidate
-        if: inputs.shadow && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.candidate.outputs.cache-hit != 'true' && steps.fingerprint.outcome == 'success'
+      - name: Seal the full dev JSON inventory
+        if: github.event_name == 'push' && steps.evidence.outcome == 'success' && steps.evidence.outputs.key != ''
         id: seal
-        continue-on-error: true
-        env:
-          JSON_FINGERPRINT: ${{ steps.fingerprint.outputs.digest }}
-        run: bash workflows/test/assets/scripts/json-build-shadow.sh seal
-      - name: Store the candidate for future dev shadow runs
-        if: steps.seal.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        run: |
+          digest=$(bash workflows/test/assets/scripts/json-binaries.sh seal \
+            "$PIPELANG_JSON_TEST_PROOF/build" "$RUNNER_TEMP/json-contracts.tar.gz")
+          echo "sha=$digest" >> "$GITHUB_OUTPUT"
+      - name: Retain verified evidence for direct PRs
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.ref_protected && steps.seal.outputs.sha != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          key: pipelang-json-build-v1-${{ steps.fingerprint.outputs.digest }}
-          path: ${{ runner.temp }}/json-build-candidate
+          name: proof-${{ github.run_attempt }}-${{ steps.evidence.outputs.key }}-${{ steps.seal.outputs.sha }}
+          path: ${{ runner.temp }}/json-contracts.tar.gz
+          retention-days: 7
+          if-no-files-found: error

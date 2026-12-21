@@ -1,5 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "SocketTransport.hpp"
+#ifdef __APPLE__
+#include <fcntl.h>
+#endif
 
 #include <pipelang/tls/TlsStream.hpp>
 #ifdef PIPELANG_TLS_TEST_BYTE_STREAMS
@@ -52,7 +55,13 @@ Operation deadline(std::chrono::milliseconds duration = 5s) {
 
 std::array<int, 2> makeSockets() {
     std::array<int, 2> sockets{};
+#ifdef __APPLE__
+    require(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0, "socketpair");
+    for (const int socket : sockets)
+        require(fcntl(socket, F_SETFD, FD_CLOEXEC) == 0, "socketpair close-on-exec");
+#else
     require(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) == 0, "socketpair");
+#endif
     return sockets;
 }
 
@@ -266,6 +275,15 @@ void verifyStream(const Fixture& fixture, KeyExchange mode, Completion completio
     require(SocketTransport::active == 0, "stream cleanup");
 }
 
+void verifyNumericDnsLabel(const Fixture& fixture) {
+    const auto sockets = makeSockets();
+    SocketTransport idlePeer(sockets[0]);
+    const auto invalidName = TlsStream::connect(std::make_unique<SocketTransport>(sockets[1]),
+                                                fixture.client(), "a.123", Compatible, deadline(1s));
+    requireStatus(invalidName.status, Status::InvalidArgument, "numeric final DNS label");
+    require(!invalidName.stream, "invalid DNS identity withheld");
+}
+
 void verifyIdentityFailures(const Fixture& fixture) {
     auto wrongIp = openPeers(fixture.client(), fixture.server(), "127.0.0.2", Compatible, deadline());
     requireStatus(wrongIp.client.status, Status::PeerVerificationFailed, "wrong IP");
@@ -449,6 +467,7 @@ int main(int argc, char** argv) {
     const auto expectedVersion = std::string("OpenSSL ") + argv[2] + " ";
     require(runtimeVersion.starts_with(expectedVersion), "exact linked OpenSSL version");
     const Fixture fixture(argv[1]);
+    verifyNumericDnsLabel(fixture);
     verifyIdentityFailures(fixture);
     verifyStall(fixture, false);
     verifyStall(fixture, true);

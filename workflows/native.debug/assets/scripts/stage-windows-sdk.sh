@@ -24,6 +24,7 @@ runtime_build=$(mktemp -d "${sdk}.runtime-build.XXXXXXXX")
 trap 'cmake -E rm -rf "$runtime_build"' EXIT
 cmake -S "$source_root/sdk/pipeview/model" -B "$runtime_build" \
     -DCMAKE_SYSTEM_NAME=Windows "-DCMAKE_SYSTEM_PROCESSOR=$architecture" \
+    "-DCMAKE_C_COMPILER=$toolchain/bin/$architecture-w64-mingw32-clang" \
     "-DCMAKE_CXX_COMPILER=$cxx" \
     "-DCMAKE_RC_COMPILER=$toolchain/bin/$architecture-w64-mingw32-windres" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O2 \
@@ -32,7 +33,7 @@ cmake --build "$runtime_build" --parallel 1 --target pipelang_native_app_runtime
 install -m 0644 "$runtime_build/libpipelang_native_app_runtime.a" "$sdk/link/libpipelang_native_app_runtime.a"
 
 inputs=(crt2.o crtbegin.o crtend.o libc++.a libmingw32.a libunwind.a libmoldname.a
-    libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a libuser32.a libkernel32.a)
+    libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a libuser32.a libkernel32.a libws2_32.a)
 for input in "${inputs[@]}"; do
     resolved=$("$cxx" "-print-file-name=$input")
     if [[ "$resolved" != /* || ! -f "$resolved" ]]; then

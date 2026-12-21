@@ -27,29 +27,35 @@ lanes run the portable numeric fixtures and their sanitizer counterparts.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
 Each hosted CI lane builds and checks once, then passes its installed SDK
-and workflow executables by SHA-256 to five independent test jobs and a
+and workflow executables by SHA-256 to independent test jobs and a
 package and relocation job. Each test job qualifies containment on its own
 runner. Windows also prepares its pinned compiler tools on each consumer
 runner. Each platform check requires its build, tests and package to succeed.
 The declared test workflow runs every group by default. To reproduce a
 single group, set `PIPELANG_NATIVE_TEST_SHARD` to `language`, `extended`,
 `projects`, `compiler`, or `libraries-runtime` before invoking the test workflow.
+Linux CI divides compiler tests into `compiler-models`, `compiler-flow` and
+`compiler-async`, and library tests into `libraries-core` and `libraries-json`.
+The async job selects the installed `gnu-conservative-gc` resource profile
+on both Linux architectures. The original selectors and the default
+still run the complete groups. Keep each generator with its consumers. Both
+normal and sanitizer builds, audits and calibrated execution deadlines remain
+in their owning group. The Linux linked runtime uses those same deadlines.
 
 The isolated Linux JSON workflow (`workflows/test/json.config.yml`) verifies
 the SDK directly from its Linux build job and executes every registered
 JSON CTest alongside the other platform jobs.
 Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
-`PIPELANG_NATIVE_TOOLCHAIN_PROOF`. The dev CI shadow step verifies exact
-checksum-matched build candidates and always builds and runs the suite fresh.
-Only successful dev push jobs save candidates. Staging and master run the
-full native suite and Linux JSON without cache lookup or reuse.
+`PIPELANG_NATIVE_TOOLCHAIN_PROOF`. Linux PRs can reuse verified JSON binaries. Configuration,
+generation, SDK checks and the full CTest inventory always run. See the
+[native CI measurements and trust rules](../../research/native-ci-qualification.md).
 
-For pull requests and pushes on `dev` and protected branches other than
-`staging` and `master`, Native PipeLang skips the native jobs only when the
-full diff is verified and confined to the prose and CodeQL paths listed in
-`ci.yml`. The isolated JSON jobs follow the Linux native scope decision.
-Fixture paths, SDK inputs, CI workflow changes outside CodeQL, and unverified
-diffs run the full native matrix. GitHub supplies the protection status for
+For pull requests and pushes on protected branches other than `staging` and
+`master`, the path filter allows only the prose and CodeQL paths listed in
+`ci.yml`. A PR into `dev` may also change just the pinned revision of the
+manual analyzer upload. Every other byte of the native workflow must match.
+The existing identical-tree rule still applies. Unverified comparisons require
+fresh validation. GitHub supplies the protection status for
 pushes. Pull requests into other branches check the target through the GitHub
 API and run the full matrix if the lookup fails. Pull request edits recompute
 scope, including when the base branch changes without a new commit. Manual
@@ -67,8 +73,8 @@ an interrupted job when the next job starts. Cleanup depends on the runner
 account being able to remove its files.
 
 SDK consumers verify and extract the local bundle before deleting the downloaded
-copy. Build and test artifacts already uploaded to GitHub, timings, and the
-explicit Linux JSON shadow cache keep their existing retention. Compare
+copy. Uploaded SDK and timing artifacts keep their existing retention.
+Dev proof artifacts expire after seven days. Compare
 filesystem free space before download and after archive removal with the
 archive and restored-proof storage logged at extraction. On a shared disk,
 account for other active jobs when comparing filesystem snapshots.

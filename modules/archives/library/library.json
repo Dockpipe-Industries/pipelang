@@ -6,19 +6,19 @@
   "sources": [
     {
       "path": "ArchiveIO.pipe",
-      "sha256": "9e2f46a70a2d5a87297579ab197f90fdb460521c78831d70d8874793e3f9dcf1"
+      "sha256": "be26b8c575de96b9173e65966effcaef0072f26bcab10c84a4d2454f076294e7"
     },
     {
       "path": "InflateReader.pipe",
-      "sha256": "b02f36464f4af14c0214da7b9e2ac9bd7a24dbc358575ff37f76fa805b35db44"
+      "sha256": "9b32e213d02cbc17f79690a8819645e39769234d38a24af1b267d63b1342fc05"
     },
     {
       "path": "SingleZip.pipe",
-      "sha256": "ef61ef7dff4fbaac6b7ffb1833b29a9acf29ed06d5e2ff70b4fd4e689445d730"
+      "sha256": "4d0e50ddc867742c86b261f0d3b9945eae530fa9934a635d696eef31c2c8fa3b"
     },
     {
       "path": "TarGzip.pipe",
-      "sha256": "1def44974fc35d5332a7c35b5efdd6335ed05598d47fc44f964950dfde7151bb"
+      "sha256": "6b2d44e11569f4f036360625315fa0ef284ba17ecb66ba2960d1bd29426c7514"
     }
   ]
 }

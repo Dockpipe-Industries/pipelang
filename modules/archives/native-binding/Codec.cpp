@@ -64,6 +64,7 @@ struct Codec {
 };
 }
 
+/// Allocate a streaming codec for the requested archive format.
 PIPELANG_DEFINE_DEPENDENCY_V1(codec_open)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -77,6 +78,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(codec_open)
     }
 }
 
+/// Process a bounded block and report progress to the archive reader or writer.
 PIPELANG_DEFINE_DEPENDENCY_V1(codec_step)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -93,6 +95,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(codec_step)
     codec->failed = !codec->step(*request, *reply);
 }
 
+/// Release codec state and return the final stream status.
 PIPELANG_DEFINE_DEPENDENCY_V1(codec_close)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

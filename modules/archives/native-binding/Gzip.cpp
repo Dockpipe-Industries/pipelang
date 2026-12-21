@@ -45,6 +45,7 @@ bool cancelled(const pipelang_dependency_request_v1& input, pipelang_dependency_
 }
 }
 
+/// Start a gzip stream with the selected compression or verification settings.
 PIPELANG_DEFINE_DEPENDENCY_V1(gzip_open)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -70,6 +71,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(gzip_open)
     }
 }
 
+/// Process the next bounded gzip block and report consumed input.
 PIPELANG_DEFINE_DEPENDENCY_V1(gzip_step)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -118,6 +120,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(gzip_step)
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, written};
 }
 
+/// Release the gzip stream and report incomplete processing.
 PIPELANG_DEFINE_DEPENDENCY_V1(gzip_close)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

@@ -6,14 +6,18 @@ import PipeLang.Native;
 
 public Class App {
     /// <summary>Run in a fresh directory supplied as an absolute path.</summary>
+    /// <param name="arguments">Argument vector passed without shell expansion.</param>
+    /// <returns>Zero on success or a code identifying the failed case.</returns>
     public static int Run(Array<string> arguments) {
         if (arguments.Count != 1)
             return 1;
+
         string root = arguments.At(0);
         var start = NativePacket(0, ByteBuffer.Empty());
         var opened = Native.Call("gzip_open", start, 0, CancellationToken.None);
         if (!opened.IsSuccess)
             return 2;
+
         var finish = NativePacket(opened.Value.scalar, ByteBuffer.Empty());
         var compressed = Native.Call("gzip_step", finish, 262144, CancellationToken.None);
         var closed = Native.Call("gzip_close", finish, 0, CancellationToken.None);

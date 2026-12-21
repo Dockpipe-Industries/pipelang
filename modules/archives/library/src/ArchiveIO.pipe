@@ -5,7 +5,12 @@ import PipeLang.Native;
 
 /// <summary>Bounded operations for physical inputs and exclusive archive output.</summary>
 public Class ArchiveIO {
-    public static Result<NativePacket,string> Require(Result<NativePacket,NativeError> result, string operation) {
+    /// <summary>Propagate cancellation separately from a failed native archive operation.</summary>
+    /// <param name="result">Outcome returned by the native provider.</param>
+    /// <param name="operation">Operation used to identify a failure.</param>
+    /// <returns>The provider packet or a diagnostic identifying the failed operation.</returns>
+    public static Result<NativePacket,string> Require(Result<NativePacket,NativeError> result,
+        string operation) {
         if (result.IsCancelled)
             return Result<NativePacket,string>.Cancelled("archive.cancelled");
         if (result.IsFailure)
@@ -13,12 +18,21 @@ public Class ArchiveIO {
         return Result<NativePacket,string>.Success(result.Value);
     }
 
+    /// <summary>Enumerate physical files within the provider's bounded output buffer.</summary>
+    /// <param name="root">Root directory for the selected inputs.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The UTF-8 file inventory.</returns>
     public static Result<string,string> Files(string root, CancellationToken token) {
         var path = NativePacket(0, ByteBuffer.FromUtf8(root));
         var result = try Require(Native.Call("physical_files", path, 1048576, token), "inventory " + root);
         return Result<string,string>.Success(result.bytes.DecodeUtf8());
     }
 
+    /// <summary>Check the physical file length before allocating or reading.</summary>
+    /// <param name="path">Filesystem path selected by the caller.</param>
+    /// <param name="maximum">Inclusive upper bound.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The byte length within the inclusive limit.</returns>
     public static Result<int,string> Size(string path, int maximum, CancellationToken token) {
         var input = NativePacket(0, ByteBuffer.FromUtf8(path));
         var result = try Require(Native.Call("physical_stat", input, 0, token), "stat " + path);
@@ -27,13 +41,25 @@ public Class ArchiveIO {
         return Result<int,string>.Success(result.scalar);
     }
 
-    public static Result<ByteBuffer,string> Read(string path, int offset, int capacity, CancellationToken token) {
+    /// <summary>Read a bounded range without loading the entire file.</summary>
+    /// <param name="path">Filesystem path selected by the caller.</param>
+    /// <param name="offset">Starting byte offset.</param>
+    /// <param name="capacity">Maximum bytes to read.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The bytes returned at the requested offset.</returns>
+    public static Result<ByteBuffer,string> Read(string path,
+        int offset,
+        int capacity,
+        CancellationToken token) {
         var input = NativePacket(offset, ByteBuffer.FromUtf8(path));
         var block = try Require(Native.Call("read_range", input, capacity, token), "read " + path);
         return Result<ByteBuffer,string>.Success(block.bytes);
     }
 
     /// <summary>Require exactly one complete gzip member including trailer and exact expanded length.</summary>
+    /// <param name="path">Filesystem path selected by the caller.</param>
+    /// <param name="expanded">Exact expected uncompressed byte count.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Check(string path, int expanded, CancellationToken token) {
         int size = try Size(path, expanded + 1048576, token);
         var start = NativePacket(expanded, ByteBuffer.FromUtf8("verify"));
@@ -43,16 +69,20 @@ public Class ArchiveIO {
         var closed = Native.Call("gzip_close", close, 0, CancellationToken.None);
         if (!result.IsSuccess)
             return result;
+
         var checked = try Require(closed, "truncated");
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Feed bounded input blocks to the codec and reject an incomplete member.</summary>
     private static Result<void,string> Scan(string path, int size, int ticket, CancellationToken token) {
         int offset = 0;
         while (offset < size) {
             var block = try Read(path, offset, 131072, token);
             if (block.Length == 0 || block.Length > size - offset)
                 return Result<void,string>.Failure("archive.changed");
+
             var verified = try Require(Native.Call("gzip_step", NativePacket(ticket, block), 0, token), "invalid_gzip");
             offset = offset + block.Length;
         }

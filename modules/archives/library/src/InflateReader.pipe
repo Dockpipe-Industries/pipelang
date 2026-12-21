@@ -11,9 +11,20 @@ public Class InflateReader {
     private int ticket = 0;
     private bool ended = false;
 
-    public Result<void,string> Open(string source, int offset, int count, bool gzip, CancellationToken token) {
+    /// <summary>Start decoding the selected byte range. Pair each successful open with Close.</summary>
+    /// <param name="source">Source file or directory.</param>
+    /// <param name="offset">Starting byte offset.</param>
+    /// <param name="count">Compressed length in bytes.</param>
+    /// <param name="gzip">Whether the selected range includes gzip framing.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Open(string source,
+        int offset,
+        int count,
+        bool gzip,
+        CancellationToken token) {
         if (ticket != 0 || offset < 0 || count <= 0)
             return Result<void,string>.Failure("archive.range");
+
         int format = -15;
         if (gzip)
             format = 31;
@@ -25,9 +36,11 @@ public Class InflateReader {
         position = offset;
         remaining = count;
         ended = false;
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Decode the next bounded block and track how much compressed input remains.</summary>
     private Result<ByteBuffer,string> Next(int limit, CancellationToken token) {
         if (ended)
             return Result<ByteBuffer,string>.Failure("archive.short_payload");
@@ -51,9 +64,13 @@ public Class InflateReader {
         }
         position = position + consumed;
         remaining = remaining - consumed;
+
         return Result<ByteBuffer,string>.Success(part.bytes);
     }
 
+    /// <summary>Consume exactly the expected bytes from the decoder and reject the first mismatch.</summary>
+    /// <param name="expected">Bytes to compare with the decoded stream.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Match(ByteBuffer expected, CancellationToken token) {
         int offset = 0;
         while (offset < expected.Length) {
@@ -65,9 +82,11 @@ public Class InflateReader {
                 return Result<void,string>.Failure("archive.content_mismatch");
             offset = offset + block.Length;
         }
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Reject extra output and compressed bytes beyond the end of the stream.</summary>
     private Result<void,string> End(CancellationToken token) {
         while (!ended) {
             var extra = try Next(1, token);
@@ -79,6 +98,10 @@ public Class InflateReader {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Release the decoder even if comparison failed or was cancelled.</summary>
+    /// <param name="comparison">Comparison outcome to preserve during cleanup.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The codec checksum after a complete match, otherwise the comparison or close error.</returns>
     public Result<int,string> Close(Result<void,string> comparison, CancellationToken token) {
         var outcome = comparison;
         if (comparison.IsSuccess)
@@ -88,7 +111,9 @@ public Class InflateReader {
         var closed = Native.Call("codec_close", packet, 0, CancellationToken.None);
         ticket = 0;
         try outcome;
+
         var result = try ArchiveIO.Require(closed, "inflate_close");
+
         return Result<int,string>.Success(result.scalar);
     }
 }

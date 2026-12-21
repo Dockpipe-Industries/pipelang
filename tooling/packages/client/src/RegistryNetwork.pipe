@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Packages;
+
+/// <summary>Keep public downloads independent of authenticated publication.</summary>
+public Class RegistryNetwork : IRegistryTransport {
+    /// <summary>Fetch one bounded HTTPS object without following redirects or using ambient proxies.</summary>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="certificates">Path to the trusted certificate bundle.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Response bytes after transport and size checks.</returns>
+    public Result<ByteBuffer,string> Download(string origin,
+        string path,
+        string certificates,
+        CancellationToken token) {
+        if (!string.StartsWith(origin, "https://") || string.Utf8IndexOf(origin, "@", 0) >= 0 ||
+            string.Utf8IndexOf(origin, "?", 0) >= 0 || string.Utf8IndexOf(origin, "#", 0) >= 0)
+            return Result<ByteBuffer,string>.Failure("package.invalid_public_origin");
+
+        if (string.StartsWith(origin, "https:///") || string.Utf8Length(origin) <= 8 ||
+            string.Utf8IndexOf(origin, "\\", 0) >= 0)
+            return Result<ByteBuffer,string>.Failure("package.invalid_public_origin");
+
+        var roots = try File.ReadBytes(certificates, 1048576, token);
+        if (roots.Length == 0)
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+
+        return Https.Fetch(origin + "/" + path, certificates, ["--max-redirs", "0"], token);
+    }
+
+    /// <summary>Delegate conditional writes to the publisher.</summary>
+    /// <param name="item">Local object and remote write conditions.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
+        return Publisher.Commit(item, token);
+    }
+}

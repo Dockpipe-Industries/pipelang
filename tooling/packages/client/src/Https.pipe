@@ -1,0 +1,51 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Processes;
+
+/// <summary>Run one bounded transfer with explicit roots and a clean environment.</summary>
+public Class Https {
+    /// <summary>Keep status separate from binary output. Only connection failures allow mirror selection.</summary>
+    /// <param name="url">Absolute HTTPS target.</param>
+    /// <param name="roots">Explicit certificate bundle.</param>
+    /// <param name="options">Transport options supplied by the caller.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The complete successful response or a classified failure.</returns>
+    public static Result<ByteBuffer,string> Fetch(string url,
+        string roots,
+        Array<string> options,
+        CancellationToken token) {
+        Array<string> prefix = ["-i", "/usr/bin/curl", "--disable", "--silent", "--globoff",
+            "--proto", "=https", "--http1.1", "--noproxy", "*", "--connect-timeout", "8",
+            "--max-time", "15", "--max-filesize", "1048576", "--cacert", roots,
+            "--capath", "/dev/null", "--write-out", "%{stderr}%{http_code} %{time_connect}", "--url", url];
+        var args = Array<string>.Create(prefix.Count + options.Count, "");
+        for (int index = 0; index < prefix.Count; index = index + 1)
+            args.Set(index, prefix.At(index));
+        for (int index = 0; index < options.Count; index = index + 1)
+            args.Set(prefix.Count + index, options.At(index));
+
+        var response = Process.Run("/usr/bin/env", args, "/", 16000, 1048576, 64, token);
+        if (response.outcome == ProcessOutcome.Cancelled)
+            return Result<ByteBuffer,string>.Cancelled("package.cancelled");
+        if (response.outcome != ProcessOutcome.Exited || response.cleanupError != 0 ||
+            response.stdoutTruncated || response.stderrTruncated)
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+        string report = response.stderr.DecodeUtf8();
+        if (response.exitCode == 6 || response.exitCode == 7 ||
+            (response.exitCode == 28 && report == "000 0.000000"))
+            return Result<ByteBuffer,string>.Failure("package.unavailable_origin");
+        if (response.exitCode != 0)
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+
+        if (string.Utf8Length(report) < 4)
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+        string status = string.Utf8Slice(report, 0, 3);
+        if (status == "502" || status == "503" || status == "504")
+            return Result<ByteBuffer,string>.Failure("package.unavailable_origin");
+        if (status != "200")
+            return Result<ByteBuffer,string>.Failure("package.download_denied");
+
+        return Result<ByteBuffer,string>.Success(response.stdout);
+    }
+}

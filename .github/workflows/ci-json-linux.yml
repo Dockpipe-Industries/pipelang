@@ -66,7 +66,9 @@ jobs:
             echo "PIPELANG_CI_SDK_ARCHIVE=$RUNNER_TEMP/native-sdk.tar.gz"
           } >> "$GITHUB_ENV"
       - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+        run: >-
+          cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
+          -P tooling/bootstrap-dockpipe.cmake
       - name: Measure disk space before SDK download
         run: df -Pk "$RUNNER_TEMP"
       - name: Download this platform's SDK from the native build

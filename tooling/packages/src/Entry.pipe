@@ -1,8 +1,41 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
 
+import PipeLang.Packages;
+import PipeLang.Processes;
+
 public Class App {
+    /// <summary>The fixture has no network bindings. Use the selected installed SDK for public operations.</summary>
+    private static Result<void,string> Public(string manifest,
+        string project,
+        string operation,
+        string cache,
+        CancellationToken token) {
+        string suffix = "/share/pipelang-model/sdk-manifest.json";
+        if (!string.StartsWith(manifest, "/") || !Publication.EndsWith(manifest, suffix))
+            return Result<void,string>.Failure("package.installed_sdk_required");
+
+        string sdk = string.Utf8Slice(manifest, 0, string.Utf8Length(manifest) - string.Utf8Length(suffix));
+        Array<string> command = ["package", "update"];
+        if (operation != "update")
+            command = ["package", "install", "--cache", cache];
+        var result = Process.Run(sdk + "/bin/pipelang", command, project, 150000, 65536, 65536, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 || result.cleanupError != 0)
+            return Result<void,string>.Failure("package.public_operation_failed " + result.stderr.DecodeUtf8());
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Dispatch the package rehearsal or run a project operation with the supplied SDK.</summary>
+    /// <param name="arguments">Argument vector passed without shell expansion.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Count > 0 && arguments.At(0) == "operator")
+            return PackageClient.Run(arguments, new FixtureTransport(), token);
+        if (arguments.Count == 7 && arguments.At(0) == "test-consumer")
+            return OfflineConsumerTests.Run(arguments, token);
+
         if (arguments.Count == 4 && arguments.At(0) == "rehearse")
             return RegistryTests.Run(arguments.At(1), arguments.At(2), arguments.At(3), token);
         if (arguments.Count == 8 && arguments.At(0) == "promote")
@@ -13,12 +46,16 @@ public Class App {
             return CacheTests.Run(token);
         if (arguments.Count == 1 && arguments.At(0) == "test-admission")
             return AdmissionTests.Run(token);
+        if (arguments.Count == 1 && arguments.At(0) == "test-lock")
+            return ResolutionTests.Lock(token);
         if (arguments.Count == 1 && arguments.At(0) == "test")
             return ResolutionTests.Run(token);
         if (arguments.Count == 6 && arguments.At(0) == "pack")
-            return Admission.Generate(arguments.At(1), arguments.At(2), arguments.At(3), arguments.At(4), arguments.At(5), token);
+            return Admission.Generate(arguments.At(1), arguments.At(2), arguments.At(3),
+                arguments.At(4), arguments.At(5), token);
         if (arguments.Count == 0)
             return Result<void,string>.Failure("expected package operation");
+
         string operation = arguments.At(0);
         if ((operation == "build" && arguments.Count != 12) ||
             (operation == "install" && arguments.Count != 6) ||
@@ -39,35 +76,43 @@ public Class App {
             string source = arguments.At(5);
             if (!string.StartsWith(source, "/") && source != "-" && source != "public-https" && source != "public-outage")
                 return Result<void,string>.Failure("package.invalid_origin");
-            if (arguments.At(5) == "public-outage") {
+            if (source == "public-outage") {
+                if (!RegistryOrigins.AllowsMirror(registry))
+                    return Result<void,string>.Failure("package.unapproved_mirror");
+
                 string mirror = try Host.Read(project + "/" + registry + ".public-mirror", token);
                 if (!string.StartsWith(mirror, "/"))
                     return Result<void,string>.Failure("package.unapproved_mirror");
                 arguments.Set(5, mirror);
             }
         }
-        string configuration = try Host.Read(project + "/packages", token);
-        string path = project + "/packages.lock";
-        if (operation == "update") {
-            string releases = try Catalog.Read(project, registry, location, token);
-            var resolver = new Resolver(configuration, releases);
-            string graph = try resolver.Resolve(registry, sdk, token);
-            return Host.Write(path, graph, token);
-        }
 
-        string pinned = try Host.Read(path, token);
-        var locked = new Resolver(configuration, pinned);
-        string expected = try locked.Resolve(registry, sdk, token);
-        if (expected != pinned)
-            return Result<void,string>.Failure("package.stale_lock");
+        var selection = try ProjectManifest.Read(project, sdk, token);
+        if (selection.Registry != registry)
+            return Result<void,string>.Failure("package.registry_or_sdk_mismatch");
+        if (operation == "update" && location == "public-https")
+            return Public(manifest, project, operation, location, token);
+        if (operation == "update")
+            return PackageClient.Update(project, selection, location, false, new OfflineTransport(), token);
+
+        string pinned = try PackageClient.Locked(project, selection, token);
+        if ((operation == "install" || operation == "build") && arguments.At(5) == "public-https") {
+            if (operation == "build")
+                try Host.Write(project + "/build.receipt", "", token);
+            try Public(manifest, project, operation, location, token);
+            if (operation == "build")
+                return Build.Run(arguments, token);
+            return Result<void,string>.Success();
+        }
         if (operation == "build" && arguments.Count == 12) {
             try Host.Write(project + "/build.receipt", "", token);
-            var installed = new Cache(location + "/" + registry, arguments.At(5));
+            var installed = new Cache(location + "/" + registry, arguments.At(5), new OfflineTransport());
             try installed.Install(pinned, project, token);
+
             return Build.Run(arguments, token);
         }
         if (operation == "install" && arguments.Count == 6) {
-            var cache = new Cache(location + "/" + registry, arguments.At(5));
+            var cache = new Cache(location + "/" + registry, arguments.At(5), new OfflineTransport());
             return cache.Install(pinned, project, token);
         }
         if (operation == "verify")

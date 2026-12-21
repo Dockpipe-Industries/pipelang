@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 set -eu
-platform_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+platform_directory=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 . "$platform_directory/../../../build/assets/scripts/platform.sh"
-script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+script_directory=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 PIPELANG_NATIVE_TOOLCHAIN_PROOF=${PIPELANG_NATIVE_TOOLCHAIN_PROOF:-$(readlink -f bin/native-current)}
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 PIPELANG_NATIVE_RUNNER=${PIPELANG_NATIVE_RUNNER:-$build/containedexec/pipelang-contained}
@@ -42,24 +42,30 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
 else
     : "${CONTAINED_JOB_SLICE:?Repository checks require verified aggregate containment}"
 fi
-if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
-    if "$PIPELANG_NATIVE_RUNNER" unit --output "$proof/check" --estate "$proof" --timeout 600 -- \
-        "$build/sdk-tools/pipelang-repository-check" --source-root "$PWD" --dockpipe "$DOCKPIPE_BIN" \
-        --output "$proof/contracts" > "$proof/check.launcher.log" 2>&1; then
-        exit 0
-    else
+run_check_unit() {
+    unit_name=$1
+    deadline=$2
+    shift 2
+    prefix="$proof/$unit_name"
+    "$PIPELANG_NATIVE_RUNNER" unit --output "$prefix" --estate "$proof" --timeout "$deadline" -- \
+        "$@" > "$prefix.launcher.log" 2>&1 || {
         check_result=$?
-        if [ -f "$proof/check.output" ]; then
-            tail -c 6000 "$proof/check.output" >&2
+        if [ -f "$prefix.output" ]; then
+            tail -c 6000 "$prefix.output" >&2 || true
         fi
-        tail -c 3000 "$proof/check.launcher.log" >&2
+        tail -c 3000 "$prefix.launcher.log" >&2 || true
         exit "$check_result"
-    fi
+    }
+}
+
+set -- "$build/sdk-tools/pipelang-repository-check" --source-root "$PWD" --dockpipe "$DOCKPIPE_BIN" \
+    --output "$proof/contracts"
+if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
+    run_check_unit check 600 "$@"
+    exit 0
 fi
-"$PIPELANG_NATIVE_RUNNER" unit --output "$proof/check" --estate "$proof" --timeout 600 -- \
-    /bin/sh "$script_directory/../../../build/assets/scripts/trace-executions.sh" "$proof/check.exec" \
-    "$build/sdk-tools/pipelang-repository-check" --source-root "$PWD" --dockpipe "$DOCKPIPE_BIN" \
-    --output "$proof/contracts" > "$proof/check.launcher.log" 2>&1
-"$PIPELANG_NATIVE_RUNNER" unit --output "$proof/exec-audit" --estate "$proof" --timeout 60 -- \
-    "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk/bin/pipelang-sdk-tool" audit-exec --trace "$proof/check.exec" --output "$proof/check.exec.audit.json" \
-    > "$proof/exec-audit.launcher.log" 2>&1
+run_check_unit check 600 \
+    /bin/sh "$script_directory/../../../build/assets/scripts/trace-executions.sh" "$proof/check.exec" "$@"
+run_check_unit exec-audit 60 \
+    "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk/bin/pipelang-sdk-tool" audit-exec \
+    --trace "$proof/check.exec" --output "$proof/check.exec.audit.json"

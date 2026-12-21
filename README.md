@@ -7,7 +7,9 @@ compiler toolchains are required. Vendored C++ dependencies build offline.
 The supported native entrypoints are:
 
 - `pipelang`: configuration checking, compilation, invocation and materialization;
-  configuration profile `v0.0.0.1`, also used by editor diagnostics.
+  configuration profile `v0.0.0.1`, also used by editor diagnostics. The Linux x64
+  native SDK ships [PipeLang.Packages](tooling/packages/README.md) with
+  `pipelang package` for locked restores, signing and registry publication.
 - `pipelang-modelc`: typed models, modules, generic values, owned objects,
   interfaces, transactions, tasks and cancellation under explicit v1/v2/v3 protocols.
 - `pipelang-model-viewc`: typed model/view bindings and resolved authored styles.
@@ -25,6 +27,11 @@ is [here](docs/agents/tasks/native-toolchain-20261030.md).
 
 The default qualified development path requires Linux, cgroup v2, a working
 systemd user manager, CMake 3.21.1+, a C++20 compiler, POSIX shell and `strace`.
+Linux x64 SDK builds also require LLVM `llc`, GNU binutils, static GNU runtime
+libraries and `jq` to bootstrap the bundled package client.
+The default install builds the full client from the new SDK and local sources.
+See the [disconnected build and network checks](tooling/packages/README.md#offline-sdk-bootstrap-and-distribution).
+
 The first build compiles and independently qualifies native containment from
 source inside a capped systemd unit; it needs no prebuilt PipeLang SDK.
 
@@ -35,6 +42,32 @@ If needed, install that checksum-locked binary into a fresh user-selected direct
 cmake -DOUTPUT_DIRECTORY=/absolute/tools/dockpipe -P tooling/bootstrap-dockpipe.cmake
 export DOCKPIPE_BIN=/absolute/tools/dockpipe/dockpipe
 ```
+
+For a `cli-candidate-` tag, local runs, CI and release jobs fetch the same
+executable from DockPipe staging by its locked SHA-256. Other tags use the
+locked GitHub release archive. Pass `-DARCHIVE=/absolute/path/to/archive`
+to supply the locked archive offline. Archive installs check its size and
+digest before extraction. All paths check the executable digest, size and
+version. A failed download stops the job without switching sources.
+
+The lock's source SHA, version, tag and per-platform identities come from
+the reviewed `cli-candidate.json`. To regenerate it, first verify the candidate
+and all five archives using DockPipe's CLI candidate workflow. Then run
+
+```sh
+jq '{
+  schema: 1,
+  dockpipe: {
+    version, release: .tag, source_sha,
+    artifacts: (.tag as $tag | .artifacts | map_values({
+      url: ("https://github.com/Dockpipe-Industries/dockpipe/releases/download/" + $tag + "/" + .name),
+      size_bytes, sha256, executable, executable_size_bytes, executable_sha256
+    }))
+  }
+}' "$MANIFEST" > dockpipe.lock.json
+```
+
+Set `dockpipe_version` in `dockpipe.config.json` to the same version.
 
 Then run the default workflows, with no native feature flags:
 

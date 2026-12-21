@@ -79,7 +79,7 @@ jobs:
           test -s "$sources"
           apt_sources=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_sources[@]}" update
-          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends cmake g++ strace
+          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends cmake g++ strace llvm lld jq
           test -x /usr/bin/cmake
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
@@ -101,7 +101,12 @@ jobs:
         run: bash workflows/check/assets/scripts/native-ci-contracts.sh
       - &dockpipe
         name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+        run: >-
+          cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
+          -P tooling/bootstrap-dockpipe.cmake
+      - name: Prove disconnected SDK installation and loopback package operations
+        if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
       - name: Build and check through DockPipe
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}

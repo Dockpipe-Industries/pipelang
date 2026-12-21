@@ -1,0 +1,103 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class Inventory {
+    /// <summary>Collect a stable source listing for release comparison.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The canonical source inventory row.</returns>
+    public static Result<string,string> Scan(string root, CancellationToken token) {
+        var collected = try Collect(root, token);
+        return Result<string,string>.Success(collected.Row);
+    }
+
+    /// <summary>Collect the canonical row and the matching typed descriptor inputs in one pass.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Ordered paths, lengths and digests with the matching catalog row.</returns>
+    public static Result<SourceInventory,string> Collect(string root, CancellationToken token) {
+        var files = List<LibrarySource>.Empty();
+        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
+        int length = string.Utf8Length(entries);
+        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
+            return Result<SourceInventory,string>.Failure("package.empty_inventory");
+
+        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
+        if (items.Count < 2 || items.Count > 129)
+            return Result<SourceInventory,string>.Failure("package.source_count");
+
+        var names = List<string>.Empty();
+        string seen = "\n";
+        for (int index = 0; index < items.Count - 1; index = index + 1) {
+            string item = items.At(index);
+            if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
+                return Result<SourceInventory,string>.Failure("package.unsafe_entry");
+
+            string folded = Format.Fold(string.Utf8Slice(item, 2, string.Utf8Length(item) - 7));
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<SourceInventory,string>.Failure("package.duplicate_source");
+            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
+            seen = seen + folded + "\n";
+        }
+
+        // Merge sorted runs. Repeated scans of the full inventory exhausted
+        // the source evaluation budget on the package library itself.
+        for (int width = 1; width < names.Count; width = width * 2)
+            names = Merge(names, width);
+
+        string inventory = "";
+        for (int position = 0; position < names.Count; position = position + 1) {
+            string selected = names.At(position);
+            string path = root + "/" + selected;
+            var bytes = try File.ReadBytes(path, 1048576, token);
+            string digest = try Host.Digest(path, token);
+            files.Add(LibrarySource(selected, digest));
+            if (position > 0)
+                inventory = inventory + ",";
+            inventory = inventory + selected + ":" + string.FromInt(bytes.Length) + ":" + digest;
+        }
+
+        return Result<SourceInventory,string>.Success(SourceInventory(inventory, files));
+    }
+
+    /// <summary>Merge adjacent sorted runs without changing the relative order of equal entries.</summary>
+    private static List<string> Merge(List<string> names, int width) {
+        var result = List<string>.Empty();
+        for (int start = 0; start < names.Count; start = start + width * 2) {
+            int left = start;
+            int right = start + width;
+            int middle = right;
+            if (middle > names.Count)
+                middle = names.Count;
+            int end = start + width * 2;
+            if (end > names.Count)
+                end = names.Count;
+            while (left < middle || right < end) {
+                if (right >= end || (left < middle && Before(names.At(left), names.At(right)))) {
+                    result.Add(names.At(left));
+                    left = left + 1;
+                } else {
+                    result.Add(names.At(right));
+                    right = right + 1;
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Compare names by their UTF-8 bytes to keep inventory order independent of locale.</summary>
+    /// <param name="left">First name in the comparison.</param>
+    /// <param name="right">Second name in the comparison.</param>
+    /// <returns>True when the first name sorts before the second.</returns>
+    public static bool Before(string left, string right) {
+        for (int index = 0; index < string.Utf8Length(left); index = index + 1) {
+            int first = string.ByteAtOr(left, index, -1);
+            int second = string.ByteAtOr(right, index, -1);
+            if (first != second)
+                return first < second;
+        }
+
+        return string.Utf8Length(left) < string.Utf8Length(right);
+    }
+}

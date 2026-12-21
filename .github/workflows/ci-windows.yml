@@ -27,15 +27,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - &locked_cli
+        name: Install checksum-locked DockPipe
+        run: cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
       - &dockpipe
-        name: Install checksum-locked DockPipe and set proof paths
+        name: Verify native architecture and set proof paths
         run: |
           $expected = if ('${{ inputs.runner }}' -eq 'windows-11-arm') { 'Arm64' } else { 'X64' }
           if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $expected) {
             throw "Expected a Windows $expected runner"
           }
-          cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $scratch = Join-Path $env:RUNNER_TEMP ("pipelang-scratch-" + [Guid]::NewGuid().ToString("N"))
           [void] [IO.Directory]::CreateDirectory($scratch)
           foreach ($name in @("TEMP", "TMP", "TMPDIR")) {
@@ -87,6 +88,7 @@ jobs:
         shard: [language, extended, projects, compiler, libraries-runtime]
     steps:
       - *checkout
+      - *locked_cli
       - *dockpipe
       - &before_download
         name: Measure disk space before SDK download
@@ -132,6 +134,7 @@ jobs:
     timeout-minutes: 150
     steps:
       - *checkout
+      - *locked_cli
       - *dockpipe
       - *before_download
       - *download

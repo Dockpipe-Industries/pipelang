@@ -1,0 +1,90 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class ReleaseMetadata {
+    private const string Protocol = "pipelang.release-metadata.v1";
+
+    /// <summary>Check the required package fields before encoding release metadata.</summary>
+    private static bool Valid(PackageMetadata metadata, string identity) {
+        if (metadata.Name + "@" + metadata.Version != identity ||
+            metadata.Description == "" || metadata.License == "" ||
+            metadata.Authors.Count == 0 || metadata.Authors.Count > 32 || metadata.Keywords.Count > 32 ||
+            !string.StartsWith(metadata.Repository, "https://") ||
+            !string.StartsWith(metadata.Homepage, "https://") ||
+            (metadata.Readme != "README.md" && metadata.Readme != "README.txt" && metadata.Readme != "README"))
+            return false;
+
+        foreach (string author in metadata.Authors) {
+            if (author == "")
+                return false;
+        }
+
+        foreach (string keyword in metadata.Keywords) {
+            if (keyword == "")
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The content digest covers the canonical metadata and the README text itself.</summary>
+    /// <param name="directory">Absolute directory containing the package inputs.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
+    /// <param name="edges">Encoded dependency identities or a dash for no dependencies.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The digest of the generated release metadata.</returns>
+    public static Result<string,string> Generate(string directory,
+        string identity,
+        string sdk,
+        string edges,
+        CancellationToken token) {
+        var manifest = try ProjectManifest.Read(directory, sdk, token);
+        if (!manifest.Package.HasValue || !Valid(manifest.Package.Value, identity))
+            return Result<string,string>.Failure("package.invalid_metadata");
+
+        string dependencies = try ProjectManifest.Identities(manifest.Dependencies);
+        if (dependencies == "")
+            dependencies = "-";
+        if (dependencies != edges)
+            return Result<string,string>.Failure("package.metadata_dependencies");
+
+        var metadata = manifest.Package.Value;
+        if (!(try Storage.Exists(directory, metadata.Readme, token)))
+            return Result<string,string>.Failure("package.missing_readme");
+
+        string readme = try Host.Read(directory + "/" + metadata.Readme, token);
+        if (readme == "")
+            return Result<string,string>.Failure("package.missing_readme");
+
+        var document = ReleaseDocument(Protocol, metadata, readme);
+        var bytes = try ReleaseDocumentJsonCodec.EncodeOwned(document, 65535, false, token);
+        string path = directory + "/release.json";
+        try Host.Write(path, bytes.DecodeUtf8() + "\n", token);
+
+        return Host.Digest(path, token);
+    }
+
+    /// <summary>Verify the exact signed bytes before publishing any metadata object.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Verified metadata bytes or an identity mismatch.</returns>
+    public static Result<ByteBuffer,string> Verify(string path,
+        string identity,
+        string digest,
+        CancellationToken token) {
+        if (!Format.Hash(digest) || try Host.Digest(path, token) != digest)
+            return Result<ByteBuffer,string>.Failure("registry.metadata_digest");
+
+        var bytes = try File.ReadBytes(path, 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (document.Protocol != Protocol || !Valid(document.Package, identity) || document.ReadmeText == "")
+            return Result<ByteBuffer,string>.Failure("registry.invalid_metadata");
+        return Result<ByteBuffer,string>.Success(bytes);
+    }
+}

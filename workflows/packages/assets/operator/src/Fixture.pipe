@@ -1,0 +1,82 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageWorkflow;
+
+import PipeLang.Packages;
+import PipeLang.Native;
+
+public Class Fixture {
+    /// <summary>Assemble the package tool and SDK sources in an isolated fixture directory.</summary>
+    /// <param name="repo">Absolute path of the PipeLang checkout.</param>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Merge(string repo, string root, CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-m", "700", root], token);
+        string source = root + "/src";
+        string copied = try Host.Execute("cp", ["-R", repo + "/tooling/packages/src", source], token);
+        string merged = try Host.Execute("cp", ["-R", repo + "/sdk/libraries/packages/src/.", source], token);
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Normalize a public key before hashing its PEM representation.</summary>
+    private static Result<string,string> Pin(string keys,
+        string name,
+        string scratch,
+        CancellationToken token) {
+        string pem = try Host.Execute("openssl", ["pkey", "-pubin", "-in", keys + "/" + name + ".pem", "-pubout"], token);
+        try Host.Write(scratch, pem, token);
+        return Host.Digest(scratch, token);
+    }
+
+    /// <summary>Generate distinct publisher and channel pins from reviewed public keys.</summary>
+    private static Result<string,string> Source(string keys, string scratch, CancellationToken token) {
+        string publisher = try Pin(keys, "pipelang", scratch, token);
+        string staging = try Pin(keys, "pipelang-staging", scratch, token);
+        string production = try Pin(keys, "pipelang-production", scratch, token);
+        if (publisher == staging || staging == production || publisher == production)
+            return Result<string,string>.Failure("fixture.duplicate_pins");
+        return Result<string,string>.Success("// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0\n" +
+            "// Generated from public PEMs by workflows/packages/assets/scripts/pin-keys.sh.\n" +
+            "module PipeLang.Packages;\n\npublic Class OfficialKeys {\n" +
+            "    public const string Publisher = \"" + publisher + "\";\n" +
+            "    public const string Staging = \"" + staging + "\";\n" +
+            "    public const string Production = \"" + production + "\";\n}\n");
+    }
+
+    /// <summary>Compare generated trust material with the checked-in source.</summary>
+    /// <param name="repo">Absolute path of the PipeLang checkout.</param>
+    /// <param name="scratch">Private path for temporary verification data.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Review(string repo, string scratch, CancellationToken token) {
+        string source = try Source(repo + "/tooling/packages/trust", scratch + "/canonical.pem", token);
+        var written = Native.Call("write_stdout", NativePacket(0, ByteBuffer.FromUtf8(source)), 0, token);
+        if (written.IsCancelled)
+            return Result<void,string>.Cancelled("fixture.cancelled");
+        if (!written.IsSuccess)
+            return Result<void,string>.Failure("fixture.output");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Assemble a disposable registry fixture with isolated key material.</summary>
+    /// <param name="repo">Absolute path of the PipeLang checkout.</param>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Create(string repo, string root, CancellationToken token) {
+        try Merge(repo, root, token);
+        Array<string> names = ["pipelang", "pipelang-staging", "pipelang-production"];
+        foreach (string name in names) {
+            string file = root + "/" + name;
+            string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt",
+                "ec_paramgen_curve:P-256", "-out", file + ".key"], token);
+            string key = try Host.Execute("openssl", ["pkey", "-in", file + ".key", "-pubout", "-out", file + ".pem"], token);
+        }
+
+        string scratch = root + "/canonical.pem";
+        string official = try Source(repo + "/tooling/packages/trust", scratch, token);
+        if (official != try Host.Read(repo + "/sdk/libraries/packages/src/OfficialKeys.pipe", token))
+            return Result<void,string>.Failure("fixture.unexpected_pins");
+
+        try Host.Write(root + "/src/OfficialKeys.pipe", try Source(root, scratch, token), token);
+        return Workflow.Compile(repo, root, repo + "/tooling/packages/libraries.json", root + "/operator", token);
+    }
+}

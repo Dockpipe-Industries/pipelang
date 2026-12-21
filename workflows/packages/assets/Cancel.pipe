@@ -1,0 +1,45 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Networking;
+import PipeLang.Packages;
+
+/// <summary>Hold a loopback connection open during an authenticated write until the launcher cancels it.</summary>
+public Class Cancel {
+    /// <summary>Require cancellation during the transfer and verify the client reached the listener.</summary>
+    /// <param name="token">Body token controlled by the native test launcher.</param>
+    /// <returns>Zero only after observing cancellation with a pending TCP connection.</returns>
+    public static Result<int,string> Run(CancellationToken token) {
+        string created = try Host.Execute("mktemp", ["-d", "/tmp/registry-cancel.XXXXXXXX"], token);
+        string root = Format.Fields(created, "\n").At(0);
+        string endpoint = "https://127.0.0.1:18443";
+        var profile = StorageProfile(endpoint, "example", "auto", "/etc/ssl/certs/ca-certificates.crt",
+            "EXAMPLE", "fixture");
+        var encoded = try StorageProfileJsonCodec.EncodeOwned(profile, 65536, false, token);
+        try File.WriteBytesAtomic(root + "/profile", encoded, 65536, token);
+        try Host.Write(root + "/source", "fixture", token);
+        string digest = try Host.Digest(root + "/source", token);
+        var item = RegistryObject(root + "/profile", endpoint, "example", "blobs/" + digest,
+            root + "/source", digest, "");
+
+        var listener = Tcp.Listen(2130706433, 18443, Tcp.DeadlineAfter(3000).deadline, token);
+        if (listener.outcome != TcpOutcome.Success)
+            return Result<int,string>.Failure("fixture.bind_failed");
+
+        try {
+            var result = Publisher.Commit(item, token);
+            if (!result.IsCancelled)
+                return Result<int,string>.Failure("fixture.expected_cancellation");
+
+            var connection = Tcp.Accept(listener.handle, Tcp.DeadlineAfter(500).deadline, CancellationToken.None);
+            if (connection.outcome != TcpOutcome.Success)
+                return Result<int,string>.Failure("fixture.no_connection");
+            var closed = Tcp.Close(connection.handle);
+        } finally {
+            var stopped = Tcp.Close(listener.handle);
+            var removed = Host.Execute("rm", ["-rf", "--", root], CancellationToken.None);
+        }
+
+        return Result<int,string>.Success(0);
+    }
+}

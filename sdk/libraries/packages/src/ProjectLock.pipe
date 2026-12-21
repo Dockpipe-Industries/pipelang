@@ -1,0 +1,112 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class ProjectLock {
+    private const string Protocol = "pipelang.packages.lock.v1";
+
+    /// <summary>Convert signed catalog rows to typed JSON, retaining order and exact checksums.</summary>
+    /// <param name="graph">Resolved package rows in dependency order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The typed lock document with exact source identities.</returns>
+    public static Result<PackageLock,string> FromGraph(string graph, CancellationToken token) {
+        var rows = Format.Fields(graph, "\n");
+        var header = Format.Fields(rows.At(0), " ");
+        var packages = List<LockedRelease>.Empty();
+
+        for (int index = 1; index < rows.Count - 1; index = index + 1) {
+            if (token.IsCancellationRequested)
+                return Result<PackageLock,string>.Cancelled("package.cancelled");
+
+            var fields = Format.Fields(rows.At(index), " ");
+            var identity = Format.Fields(fields.At(0), "@");
+            var dependencies = List<string>.Empty();
+            if (fields.At(4) != "-")
+                dependencies = Format.Fields(fields.At(4), ",");
+
+            var sources = List<LockedSource>.Empty();
+            foreach (string entry in Format.Fields(fields.At(5), ",")) {
+                var file = Format.Fields(entry, ":");
+                if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
+                    return Result<PackageLock,string>.Failure("package.unsafe_inventory");
+
+                int size = try Storage.Number(file.At(1));
+                sources.Add(LockedSource(file.At(0), size, file.At(2)));
+            }
+            string? metadata = null;
+            if (fields.Count == 7)
+                metadata = fields.At(6);
+            packages.Add(LockedRelease(identity.At(0), identity.At(1), fields.At(1),
+                fields.At(3), metadata, dependencies, sources));
+        }
+
+        var roots = List<string>.Empty();
+        if (header.At(3) != "")
+            roots = Format.Fields(header.At(3), ",");
+        var document = PackageLock(Protocol, header.At(1), header.At(2), roots, packages);
+        if (try Graph(document) != graph)
+            return Result<PackageLock,string>.Failure("package.noncanonical_release");
+        return Result<PackageLock,string>.Success(document);
+    }
+
+    /// <summary>Reconstruct the resolver graph from the typed dependency and package records.</summary>
+    private static Result<string,string> Graph(PackageLock document) {
+        if (document.Protocol != Protocol || !Format.Safe(document.Registry) || !Format.Hash(document.SdkSha256))
+            return Result<string,string>.Failure("package.invalid_lock");
+
+        string roots = try ProjectManifest.Identities(document.Dependencies);
+        string graph = "lock-v1 " + document.Registry + " " + document.SdkSha256 + " " + roots + "\n";
+        foreach (LockedRelease item in document.Packages) {
+            if (!Format.Safe(item.Name) || !Format.Safe(item.Version) || !Format.Safe(item.Publisher) ||
+                !Format.Hash(item.DescriptorSha256) || item.Sources.Count == 0 || item.Sources.Count > 128)
+                return Result<string,string>.Failure("package.invalid_lock");
+
+            string edges = try ProjectManifest.Identities(item.Dependencies);
+            if (edges == "")
+                edges = "-";
+            string inventory = "";
+
+            foreach (LockedSource source in item.Sources) {
+                if (!Format.Source(source.Path) || !Format.Hash(source.Sha256) ||
+                    source.Bytes < 0 || source.Bytes > 1048576)
+                    return Result<string,string>.Failure("package.unsafe_inventory");
+                if (inventory != "")
+                    inventory = inventory + ",";
+                inventory = inventory + source.Path + ":" + string.FromInt(source.Bytes) + ":" + source.Sha256;
+            }
+            graph = graph + item.Name + "@" + item.Version + " " + item.Publisher + " " +
+                document.SdkSha256 + " " + item.DescriptorSha256 + " " + edges + " " + inventory;
+            if (item.MetadataSha256.HasValue) {
+                if (!Format.Hash(item.MetadataSha256.Value))
+                    return Result<string,string>.Failure("package.invalid_metadata_digest");
+                graph = graph + " " + item.MetadataSha256.Value;
+            }
+            graph = graph + "\n";
+        }
+
+        return Result<string,string>.Success(graph);
+    }
+
+    /// <summary>Read without consulting the registry or changing the lock.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The graph represented by the project lock.</returns>
+    public static Result<string,string> Read(string project, CancellationToken token) {
+        var bytes = try File.ReadBytes(project + "/pipelang.lock.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var document = try PackageLockJsonCodec.DecodeOwned(bytes, limits, true, token);
+
+        return Graph(document);
+    }
+
+    /// <summary>Prepare all bytes before changing the selected project versions.</summary>
+    /// <param name="graph">Resolved package rows in dependency order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The serialized lock document.</returns>
+    public static Result<string,string> Encode(string graph, CancellationToken token) {
+        var document = try FromGraph(graph, token);
+        var bytes = try PackageLockJsonCodec.EncodeOwned(document, 65535, false, token);
+        return Result<string,string>.Success(bytes.DecodeUtf8() + "\n");
+    }
+}

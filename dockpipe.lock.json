@@ -1,43 +1,49 @@
 {
   "schema": 1,
   "dockpipe": {
-    "version": "0.6.33",
-    "release": "v0.6.33-staging.40247668385.1.b107ea64782c",
+    "version": "0.6.50-staging.cli.shaacbc318f822f",
+    "release": "cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65",
+    "source_sha": "acbc318f822f863294b1fbce362a44c18e995f65",
     "artifacts": {
       "darwin/amd64": {
-        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/v0.6.33-staging.40247668385.1.b107ea64782c/dockpipe_0.6.33_darwin_amd64.tar.gz",
-        "size_bytes": 5202292,
-        "sha256": "e013bee5a1a81ce1d2d93d65111dd7e0805a9f553d1b1836f8b4c256d76dd4d1",
+        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65/dockpipe_0.6.50-staging.cli.shaacbc318f822f_darwin_amd64.tar.gz",
+        "size_bytes": 9185098,
+        "sha256": "22837303f3b3da9022afb235208d59e6c5bd2879b80113af73829ad97e6e6320",
         "executable": "dockpipe",
-        "executable_size_bytes": 13504032
+        "executable_size_bytes": 24107568,
+        "executable_sha256": "8172d4d61c6cca9a498116e32d894ebc1923abbf8bf7168ff729d8137391052f"
       },
       "darwin/arm64": {
-        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/v0.6.33-staging.40247668385.1.b107ea64782c/dockpipe_0.6.33_darwin_arm64.tar.gz",
-        "size_bytes": 4758254,
-        "sha256": "e365747fc0d32fb45537d2c7e91dd1e845fd763dfd5a2a4d568d9fb29f62a18e",
+        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65/dockpipe_0.6.50-staging.cli.shaacbc318f822f_darwin_arm64.tar.gz",
+        "size_bytes": 8522344,
+        "sha256": "f9ec749f4abcd082952b026f89877e721406b50a7fe550e124882dc25acebc34",
         "executable": "dockpipe",
-        "executable_size_bytes": 12329474
+        "executable_size_bytes": 21937938,
+        "executable_sha256": "3c8bd98662db1e4ef143677ce4b4fc530af5f5222500d0e94d444bdf44770adc"
       },
       "linux/amd64": {
-        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/v0.6.33-staging.40247668385.1.b107ea64782c/dockpipe_0.6.33_linux_amd64.tar.gz",
-        "size_bytes": 5147466,
-        "sha256": "155388633f1f8ee31512a837555dfe8db445d4f8694adc38d9cc62820e40cafb",
+        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65/dockpipe_0.6.50-staging.cli.shaacbc318f822f_linux_amd64.tar.gz",
+        "size_bytes": 9268705,
+        "sha256": "d188c02ddde9898737141d89b7f36ea5dd3ed8a0bd74a1f6710ede248823bf5e",
         "executable": "dockpipe",
-        "executable_size_bytes": 13291682
+        "executable_size_bytes": 24219913,
+        "executable_sha256": "4d7f00ecf263f782e7c8b50d0063081d4a32a5c6e275d7a32450a89c4e365fa6"
       },
       "linux/arm64": {
-        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/v0.6.33-staging.40247668385.1.b107ea64782c/dockpipe_0.6.33_linux_arm64.tar.gz",
-        "size_bytes": 4605349,
-        "sha256": "3fc23822eaafdb5945ebeca08f70e20ea9ffb4e0d0011d57ae62a172c06b7c7a",
+        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65/dockpipe_0.6.50-staging.cli.shaacbc318f822f_linux_arm64.tar.gz",
+        "size_bytes": 8412792,
+        "sha256": "c9187791cb38701e096b34c83cf262331aadd52bf4104c8507c5cf519e962be3",
         "executable": "dockpipe",
-        "executable_size_bytes": 12058786
+        "executable_size_bytes": 21889289,
+        "executable_sha256": "e68e137b14e3b2ecba30da09496046610c32681cd13dc16f4453f4038af36ff4"
       },
       "windows/amd64": {
-        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/v0.6.33-staging.40247668385.1.b107ea64782c/dockpipe_0.6.33_windows_amd64.zip",
-        "size_bytes": 5090563,
-        "sha256": "075f39b60377a3840e69cab6a3cdeb792f2010047cfe87d3c0442cf899c7be32",
+        "url": "https://github.com/Dockpipe-Industries/dockpipe/releases/download/cli-candidate-0.6.50-staging.acbc318f822f863294b1fbce362a44c18e995f65/dockpipe_0.6.50-staging.cli.shaacbc318f822f_windows_amd64.zip",
+        "size_bytes": 9122696,
+        "sha256": "feb152ffa7a56c43e9abe1ec14271139ebed952e49ec7f193412e2a2c0d852a9",
         "executable": "dockpipe.exe",
-        "executable_size_bytes": 13160448
+        "executable_size_bytes": 23862272,
+        "executable_sha256": "84c1935f987e132f499a7f3ff86a9ab4bea72430e76be53b45c55f499a369223"
       }
     }
   }

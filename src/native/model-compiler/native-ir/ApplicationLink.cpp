@@ -468,7 +468,7 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
         details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
     if (target_.format == ObjectFormat::Coff) {
         // Old SDKs remain usable when a program does not need these imports.
-        for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a"}) {
+        for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a", "libbcrypt.a"}) {
             if (files.contains(std::string("link/") + library))
                 details.windowsSystemLibraries.emplace_back(library);
         }

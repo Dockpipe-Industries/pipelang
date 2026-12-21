@@ -1,0 +1,33 @@
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "linux-x64",
+  "nonblocking_operations": [],
+  "archives": [
+    {
+      "path": "libPlatform.a",
+      "sha256": "a5c9f4447a2da7481a0ee15e8d3a3e2d6aaeba6a7f0aa0668e15f71b69b2d168",
+      "operations": [
+        "resolve_ipv4",
+        "wait_milliseconds",
+        "current_executable",
+        "system_root",
+        "temporary_directory",
+        "release_directory",
+        "write_stdout",
+        "host_target",
+        "archive_program",
+        "physical_directory",
+        "physical_stat",
+        "copy_exclusive",
+        "rename_exclusive",
+        "same_tree",
+        "scratch_tree",
+        "release_tree",
+        "executable_target",
+        "unlink_regular",
+        "unique_directory",
+        "environment_value"
+      ]
+    }
+  ]
+}

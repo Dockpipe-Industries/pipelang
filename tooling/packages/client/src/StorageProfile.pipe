@@ -1,0 +1,14 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Json;
+
+/// <summary>Explicit R2 service profile. Never pass its secret in a process argument.</summary>
+public json(snake_case) Record StorageProfile {
+    public string Endpoint;
+    public string Bucket;
+    public string Region;
+    public string AuthorityFile;
+    public string AccessKey;
+    public string SecretKey;
+}

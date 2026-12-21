@@ -1,0 +1,194 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Processes;
+import PipeLang.Native;
+
+/// <summary>Bind a reviewed executable, its corresponding source, and its pinned dependencies.</summary>
+public Class PublicationDriver {
+    /// <summary>Hold the publication lease through planning, transfer and metadata commit.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="argumentCount">Required number of arguments for this publisher.</param>
+    /// <param name="planner">Product-specific plan builder.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Publish(Array<string> args,
+        int argumentCount,
+        IPublicationPlan planner,
+        CancellationToken token) {
+        if (args.Count != argumentCount || args.Count < 13)
+            return Result<void,string>.Failure("publication.invalid_arguments");
+        if (!Absolute(args.At(5)))
+            return Result<void,string>.Failure("publication.invalid_output");
+
+        var path = ByteBuffer.FromUtf8(args.At(5) + "/publication.lock");
+        var lease = Native.Call("exclusive_lock", NativePacket(0, path), 0, token);
+        if (lease.IsCancelled)
+            return Result<void,string>.Cancelled("publication.cancelled");
+        if (lease.IsFailure)
+            return Result<void,string>.Failure("s3.state_locked");
+
+        var result = PublishLocked(args, planner, token);
+        var handle = NativePacket(lease.Value.scalar, ByteBuffer.Empty());
+        var closed = Native.Call("release_lock", handle, 0, CancellationToken.None);
+        if (result.IsSuccess && !closed.IsSuccess) {
+            // A cleanup warning must never invite a retry of a committed plan.
+            var message = ByteBuffer.FromUtf8("warning: publication completed but lock release failed\n");
+            var warning = Native.Call("write_stdout", NativePacket(0, message), 0, CancellationToken.None);
+        }
+
+        return result;
+    }
+
+    /// <summary>Validate every executable and source before the product selects its plan.</summary>
+    private static Result<void,string> PublishLocked(Array<string> args,
+        IPublicationPlan planner,
+        CancellationToken token) {
+        try Verify(args.At(1), args.At(2), token);
+        try Verify(args.At(3), args.At(4), token);
+        try Verify(args.At(7), args.At(8), token);
+
+        string mode = "dry-run";
+        if (!(try Flag(args.At(9))))
+            mode = "publish";
+        string plan = args.At(5) + "/publication.json";
+        bool execute = try planner.Plan(args, Prefix(args.At(10)), plan, mode, token);
+        if (!execute)
+            return Result<void,string>.Success();
+        return Execute(args, token);
+    }
+
+    /// <summary>Accept rooted Unix and drive-qualified Windows paths in forward-slash form.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <returns>True for a rooted Unix or drive-qualified path.</returns>
+    public static bool Absolute(string path) {
+        if (string.StartsWith(path, "/"))
+            return true;
+
+        int drive = string.ByteAtOr(path, 0, -1);
+        bool letter = (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122);
+        return letter && string.ByteAtOr(path, 1, -1) == 58 && string.ByteAtOr(path, 2, -1) == 47;
+    }
+
+    /// <summary>Select the filesystem root without inheriting the caller's working directory.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <returns>The filesystem root used to launch the tool.</returns>
+    public static string Root(string path) {
+        if (string.StartsWith(path, "/"))
+            return "/";
+        return string.Utf8Slice(path, 0, 3);
+    }
+
+    /// <summary>Hash a pinned input independently of the tool about to be verified.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The SHA-256 digest or a provider error.</returns>
+    public static Result<string,string> Digest(string path, CancellationToken token) {
+        var opened = Native.Call("digest_begin", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (opened.IsCancelled)
+            return Result<string,string>.Cancelled("publication.cancelled");
+        if (opened.IsFailure)
+            return Result<string,string>.Failure("publication.digest_unavailable");
+
+        int ticket = opened.Value.scalar;
+        var source = ByteBuffer.FromUtf8(path);
+        int offset = 0;
+        bool more = true;
+
+        while (more) {
+            var block = Native.Call("read_range", NativePacket(offset, source), 1048576, token);
+            if (block.IsCancelled)
+                return Result<string,string>.Cancelled("publication.cancelled");
+            if (block.IsFailure)
+                return Result<string,string>.Failure("publication.read_failed");
+
+            int count = block.Value.bytes.Length;
+            if (count != 0) {
+                var updated = Native.Call("digest_update", NativePacket(ticket, block.Value.bytes), 0, token);
+                if (updated.IsCancelled)
+                    return Result<string,string>.Cancelled("publication.cancelled");
+                if (updated.IsFailure)
+                    return Result<string,string>.Failure("publication.digest_failed");
+                offset = offset + count;
+            }
+            more = count != 0;
+        }
+
+        var result = Native.Call("digest_finish", NativePacket(ticket, ByteBuffer.Empty()), 32, token);
+        if (result.IsCancelled)
+            return Result<string,string>.Cancelled("publication.cancelled");
+        if (result.IsFailure || result.Value.bytes.Length != 32)
+            return Result<string,string>.Failure("publication.digest_failed");
+
+        string alphabet = "0123456789abcdef";
+        string hex = "";
+        foreach (uint32 octet in result.Value.bytes) {
+            int value = int.FromUInt32(octet);
+            hex = hex + string.Utf8Slice(alphabet, value / 16, 1) +
+                string.Utf8Slice(alphabet, value % 16, 1);
+        }
+
+        return Result<string,string>.Success(hex);
+    }
+
+    /// <summary>Verify before executing a separately provisioned native tool.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="expected">Expected SHA-256 digest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Verify(string path, string expected, CancellationToken token) {
+        if (!Absolute(path) || !Format.Hash(expected))
+            return Result<void,string>.Failure("publication.missing_pin");
+
+        string actual = try Digest(path, token);
+        if (actual != expected)
+            return Result<void,string>.Failure("publication.input_digest_mismatch");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Resolve only exact booleans. A typo must never turn a dry run into a write.</summary>
+    /// <param name="value">Boolean option from the command line.</param>
+    /// <returns>The selected flag or an error for an unknown spelling.</returns>
+    public static Result<bool,string> Flag(string value) {
+        if (value == "true" || value == "1")
+            return Result<bool,string>.Success(true);
+        if (value == "false" || value == "0")
+            return Result<bool,string>.Success(false);
+        return Result<bool,string>.Failure("publication.invalid_flag");
+    }
+
+    /// <summary>Normalize the operator prefix before composing destination keys.</summary>
+    /// <param name="value">Prefix supplied by the operator.</param>
+    /// <returns>The prefix without leading or trailing slashes.</returns>
+    public static string Prefix(string value) {
+        int start = 0;
+        int end = string.Utf8Length(value);
+        while (start < end && string.ByteAtOr(value, start, -1) == 47)
+            start = start + 1;
+        while (end > start && string.ByteAtOr(value, end - 1, -1) == 47)
+            end = end - 1;
+        return string.Utf8Slice(value, start, end - start);
+    }
+
+    /// <summary>Each stage reopens the exact plan and verifies the same binary pins. No provider secrets are placed
+    /// on the command line.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Execute(Array<string> args, CancellationToken token) {
+        string plan = args.At(5) + "/publication.json";
+        string digest = try Digest(plan, token);
+        Array<string> stages = ["preflight", "transfer", "verify", "commit"];
+
+        for (int index = 0; index < stages.Count; index = index + 1) {
+            try Verify(args.At(1), args.At(2), token);
+            try Verify(args.At(3), args.At(4), token);
+            Array<string> command = [stages.At(index), args.At(1), plan, digest, "4", "1", "4", "16",
+                args.At(5) + "/state.json", args.At(6)];
+            var result = Process.Run(args.At(3), command, Root(args.At(3)), 3600000, 4096, 4096, token);
+            if (result.outcome == ProcessOutcome.Cancelled)
+                return Result<void,string>.Cancelled("publication.cancelled");
+            if (result.outcome != ProcessOutcome.Exited || result.cleanupError != 0 || result.exitCode != 0)
+                return Result<void,string>.Failure("publication." + stages.At(index) + "_failed");
+        }
+
+        return Result<void,string>.Success();
+    }
+}

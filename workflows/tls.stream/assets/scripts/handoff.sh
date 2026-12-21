@@ -74,6 +74,7 @@ unit() {
     "$runner" unit --output "$proof/units/$name" --estate "$proof" --timeout 90 -- "$@"
 }
 
+# Compute the SHA-256 digest using the available platform utility.
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 inventory_pin() {
     local prefix="$1" relative="$2"
@@ -125,6 +126,17 @@ if [[ "$provider" == openssl ]]; then
                 {path: "libcrypto.a", sha256: $crypto, operations: []}
             ]
         }' > "$proof/openssl-native.json"
+    if [[ "$target" == linux-x64 ]]; then
+        unit stage-transfer /usr/bin/env \
+            PIPELANG_TLS_SDK_PREFIX="$sdk" PIPELANG_TLS_STREAM_PROOF="$proof" \
+            PIPELANG_TLS_OPENSSL_ROOT="$PIPELANG_TLS_OPENSSL_ROOT" \
+            PIPELANG_TLS_OPENSSL_CRYPTO_SHA256="$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" \
+            /bin/bash "$assets/scripts/stage-transfer.sh"
+        unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
+            "$assets/handoff/ResolveIpv4.cpp" "$proof/provider/libPlatform.a" \
+            "$runtime/libpipelang_native_app_runtime.a" -pthread -o "$proof/resolve-ipv4"
+        unit check-ipv4-contract "$proof/resolve-ipv4"
+    fi
     provider_manifest="$proof/openssl-native.json"
 else
     rustls="$PIPELANG_TLS_RUSTLS_PREFIX"

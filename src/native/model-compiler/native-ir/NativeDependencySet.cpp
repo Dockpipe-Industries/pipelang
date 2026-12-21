@@ -22,8 +22,20 @@ std::uint64_t readIndexWord(std::string_view bytes)
     return value;
 }
 
+// Darwin ranlib entries are little-endian pairs of string and archive offsets.
+// LLVM-MinGW and ELF use the big-endian GNU index. Both must prove the same
+// operation/signature pairing and refer to actual target object members.
+std::size_t littleWord(std::string_view bytes, std::size_t width = 4)
+{
+    std::size_t result = 0;
+    for (std::size_t index = width; index > 0; --index)
+        result = (result << 8) | static_cast<unsigned char>(bytes[index - 1]);
+    return result;
+}
+
 std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
-    std::string_view index, std::size_t wordSize, const std::vector<std::string>& operations, const std::string& name)
+    std::string_view index, std::size_t wordSize, bool darwin,
+    const std::vector<std::string>& operations, const std::string& name)
 {
     std::map<std::string, std::size_t, std::less<>> exports;
     for (const auto& operation : operations) {
@@ -33,15 +45,32 @@ std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
 
     const auto invalidIndex = "invalid native dependency archive index: " + name;
     require(index.size() >= wordSize, invalidIndex);
-    const auto count = readIndexWord(index.substr(0, wordSize));
+    const auto size = darwin ? littleWord(index) : readIndexWord(index.substr(0, wordSize));
     index.remove_prefix(wordSize);
-    require(count <= index.size() / (wordSize + 1), invalidIndex);
-    auto names = index.substr(static_cast<std::size_t>(count) * wordSize);
+    const auto stride = darwin ? 8 : wordSize;
+    if (darwin)
+        require(size % stride == 0, invalidIndex);
+    const auto count = darwin ? size / stride : size;
+    require(count <= index.size() / stride, invalidIndex);
+    auto names = index.substr(count * stride);
+    if (darwin) {
+        require(names.size() >= 4, invalidIndex);
+        const auto length = littleWord(names);
+        names.remove_prefix(4);
+        require(length <= names.size(), invalidIndex);
+        names = names.substr(0, length);
+    }
     for (std::size_t position = 0; position < count; ++position) {
-        const auto end = names.find('\0');
-        require(end != std::string_view::npos && end != 0, invalidIndex);
-        const auto symbol = names.substr(0, end);
-        names.remove_prefix(end + 1);
+        const auto record = index.substr(position * stride, stride);
+        const auto start = darwin ? littleWord(record) : 0;
+        require(start < names.size(), invalidIndex);
+        const auto end = names.find('\0', start);
+        require(end != std::string_view::npos && end > start, invalidIndex);
+        auto symbol = names.substr(start, end - start);
+        if (!darwin)
+            names.remove_prefix(end + 1);
+        else if (symbol.starts_with('_'))
+            symbol.remove_prefix(1);
         if (!symbol.starts_with(nativeOperationPrefix) && !symbol.starts_with(nativeOperationSignaturePrefix))
             continue;
 
@@ -51,7 +80,7 @@ std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
         require(found->second == 0,
             "duplicate native dependency export in " + name + ": " + std::string(symbol));
 
-        const auto offset = readIndexWord(index.substr(position * wordSize, wordSize));
+        const auto offset = darwin ? littleWord(record.substr(4)) : readIndexWord(record);
         require(offset >= 8 && offset <= maximumArchiveBytes, invalidIndex);
         found->second = static_cast<std::size_t>(offset);
     }
@@ -67,6 +96,45 @@ std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
     return exports;
 }
 
+// A COFF library may also carry a sorted linker member. Its one-based
+// indices address a little-endian array of object offsets. Both indexes
+// must agree on every operation and ABI marker.
+void verifyCoffIndex(std::string_view index,
+    const std::map<std::string, std::size_t, std::less<>>& exports,
+    std::set<std::size_t>& members,
+    const std::string& name)
+{
+    const auto invalid = "invalid COFF linker member: " + name;
+    require(index.size() >= 8, invalid);
+    const auto objectCount = littleWord(index);
+    index.remove_prefix(4);
+    require(objectCount <= 65535 && objectCount <= (index.size() - 4) / 4, invalid);
+    const auto offsets = index.substr(0, objectCount * 4);
+    index.remove_prefix(offsets.size());
+    for (std::size_t position = 0; position < objectCount; ++position)
+        members.insert(littleWord(offsets.substr(position * 4)));
+
+    const auto count = littleWord(index);
+    index.remove_prefix(4);
+    require(count <= index.size() / 2, invalid);
+    auto names = index.substr(count * 2);
+    auto pending = exports;
+    for (std::size_t position = 0; position < count; ++position) {
+        const auto object = littleWord(index.substr(position * 2), 2);
+        require(object > 0 && object <= objectCount, invalid);
+        const auto end = names.find('\0');
+        require(end != std::string_view::npos && end != 0, invalid);
+        const auto symbol = names.substr(0, end);
+        names.remove_prefix(end + 1);
+        if (!symbol.starts_with(nativeOperationPrefix) && !symbol.starts_with(nativeOperationSignaturePrefix))
+            continue;
+        const auto found = pending.find(symbol);
+        require(found != pending.end() && found->second == littleWord(offsets.substr((object - 1) * 4)), invalid);
+        pending.erase(found);
+    }
+    require(pending.empty(), invalid);
+}
+
 void requireArchiveAdmission(std::string_view archive, const Target& target, const std::string& name,
                              const std::vector<std::string>& operations)
 {
@@ -79,11 +147,13 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
     auto offset = magic.size();
     bool hasObject = false;
     bool hasIndex = false;
+    bool hasCoffIndex = false;
+    std::map<std::string, std::size_t, std::less<>> exports;
     std::set<std::size_t> exportMembers;
     while (!archive.empty()) {
         require(archive.size() >= headerSize && archive.substr(58, 2) == "`\n", invalidArchive);
         const auto paddedName = archive.substr(0, 16);
-        const auto memberName = paddedName.substr(0, paddedName.find(' '));
+        auto memberName = paddedName.substr(0, paddedName.find(' '));
         const auto paddedSize = archive.substr(48, 10);
         const auto size = paddedSize.substr(0, paddedSize.find(' '));
         std::size_t memberSize = 0;
@@ -92,14 +162,32 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
                 memberSize <= archive.size() - headerSize, invalidArchive);
         archive.remove_prefix(headerSize);
 
-        const auto member = archive.substr(0, memberSize);
-        if (memberName == "/" || memberName == "/SYM64/") {
+        auto member = archive.substr(0, memberSize);
+        const bool darwin = target.format == ObjectFormat::MachO;
+        if (darwin && memberName.starts_with("#1/")) {
+            std::size_t length = 0;
+            const auto end = memberName.data() + memberName.size();
+            const auto parsedName = std::from_chars(memberName.data() + 3, end, length);
+            require(parsedName.ec == std::errc{} && parsedName.ptr == end &&
+                    length > 0 && length <= member.size(), invalidArchive);
+            memberName = member.substr(0, length);
+            memberName = memberName.substr(0, memberName.find('\0'));
+            member.remove_prefix(length);
+        }
+        const bool symbolTable = darwin
+            ? memberName == "__.SYMDEF" || memberName == "__.SYMDEF SORTED"
+            : memberName == "/" || memberName == "/SYM64/";
+        if (memberName == "/" && target.format == ObjectFormat::Coff && hasIndex) {
+            require(!hasObject && !hasCoffIndex, invalidArchive);
+            verifyCoffIndex(member, exports, exportMembers, name);
+            hasCoffIndex = true;
+        } else if (symbolTable) {
             require(!hasIndex && !hasObject, invalidArchive);
-            const auto exports = requireArchiveExports(member, memberName == "/" ? 4 : 8, operations, name);
+            exports = requireArchiveExports(member, memberName == "/SYM64/" ? 8 : 4, darwin, operations, name);
             for (const auto& entry : exports)
                 exportMembers.insert(entry.second);
             hasIndex = true;
-        } else if (memberName != "//") {
+        } else if (darwin || memberName != "//") {
             exportMembers.erase(offset);
             require(matchesObjectTarget(member, target), "native dependency archive " + name +
                     " contains an object that does not match " + std::string(target.name));
@@ -122,8 +210,6 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     : target_(target), digest_(std::move(digest))
 {
     using namespace tools;
-    require(target.name == "linux-x64" || target.name == "linux-arm64",
-        "installed native dependencies require a Linux x64 or ARM64 executable target");
     require(manifest.is_absolute(), "--native-dependencies must be an absolute manifest path");
     regularFile(manifest);
     manifest_ = fs::canonical(manifest);

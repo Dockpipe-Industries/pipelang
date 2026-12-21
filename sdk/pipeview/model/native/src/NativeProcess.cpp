@@ -4,8 +4,12 @@
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/detail/managed_process_limits.hpp>
 
-#if defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
-#define PIPELANG_LINUX_PROCESS_API
+#if defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__) && \
+                           (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34))
+#ifdef __APPLE__
+#include <crt_externs.h>
+#endif
+#define PIPELANG_POSIX_PROCESS_API
 #include "NativeProcessReaper.hpp"
 #include <algorithm>
 #include <array>
@@ -39,7 +43,7 @@ ProcessResult outcome(ProcessOutcome status, int error = 0)
     return result;
 }
 
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
 
 constexpr std::size_t maximumArgumentBytes = 1024 * 1024;
 constexpr auto maximumTimeout = model::detail::maximumProcessTimeout;
@@ -83,10 +87,18 @@ public:
     int open()
     {
         int descriptors[2];
+#ifdef __APPLE__
+        if (::pipe(descriptors) < 0)
+#else
         if (::pipe2(descriptors, O_CLOEXEC) < 0)
+#endif
             return errno;
         reader.reset(descriptors[0]);
         writer.reset(descriptors[1]);
+#ifdef __APPLE__
+        if (::fcntl(reader.get(), F_SETFD, FD_CLOEXEC) < 0 || ::fcntl(writer.get(), F_SETFD, FD_CLOEXEC) < 0)
+            return errno;
+#endif
 
         if (const int error = reader.moveAboveStandardStreams())
             return error;
@@ -99,7 +111,7 @@ public:
 
     int receive(ProcessCapture& capture, std::size_t maximum)
     {
-        std::array<char, 8192> bytes;
+        std::array<char, 8192> bytes{};
         const auto count = ::read(reader.get(), bytes.data(), bytes.size());
         if (count < 0)
             return errno == EAGAIN || errno == EINTR ? 0 : errno;
@@ -179,7 +191,11 @@ public:
             return error;
         hasAttributes_ = true;
 
+#if defined(__APPLE__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+        if (const int failure = ::posix_spawn_file_actions_addchdir(&files, directory.c_str()))
+#else
         if (const int failure = ::posix_spawn_file_actions_addchdir_np(&files, directory.c_str()))
+#endif
             return failure;
         if (const int failure = ::posix_spawn_file_actions_addopen(&files, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
             return failure;
@@ -187,11 +203,16 @@ public:
             return failure;
         if (const int failure = ::posix_spawn_file_actions_adddup2(&files, diagnostic, STDERR_FILENO))
             return failure;
+#ifdef __APPLE__
+        constexpr short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT;
+#else
+        constexpr short flags = POSIX_SPAWN_SETPGROUP;
         if (const int failure = ::posix_spawn_file_actions_addclosefrom_np(&files, STDERR_FILENO + 1))
             return failure;
+#endif
         if (const int failure = ::posix_spawnattr_setpgroup(&attributes, 0))
             return failure;
-        return ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        return ::posix_spawnattr_setflags(&attributes, flags);
     }
 
     posix_spawn_file_actions_t files{};
@@ -245,6 +266,10 @@ public:
     {
         const int groupResult = ::kill(-pid_, SIGTERM);
         const int groupError = groupResult < 0 && errno != ESRCH ? errno : 0;
+#ifdef __APPLE__
+        if (groupError == EPERM && onlyExitedLeader(pid_))
+            return 0;
+#endif
         if (groupResult == 0 && ::getpgid(pid_) == pid_)
             return 0;
 
@@ -402,7 +427,7 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
                          std::int64_t stdoutLimit, std::int64_t stderrLimit,
                          const model::CancellationToken& cancellation)
 {
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
     const auto validLimit = [](std::int64_t limit) {
         return limit >= 0 && static_cast<std::uint64_t>(limit) <= model::maximumByteBufferBytes;
     };
@@ -446,7 +471,12 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
 
     const auto deadline = Clock::now() + timeout;
     pid_t pid = -1;
-    error = ::posix_spawn(&pid, values.front().c_str(), &setup.files, &setup.attributes, argv.data(), environ);
+#ifdef __APPLE__
+    auto* inherited = *_NSGetEnviron();
+#else
+    auto* inherited = environ;
+#endif
+    error = ::posix_spawn(&pid, values.front().c_str(), &setup.files, &setup.attributes, argv.data(), inherited);
     if (error != 0)
         return outcome(ProcessOutcome::LaunchFailed, error);
 
@@ -479,7 +509,7 @@ ManagedProcessResult managedOutcome(ManagedOutcome outcome, int error = 0)
     return result;
 }
 
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
 
 struct ManagedChild {
     explicit ManagedChild(NativeProcessReaper& reaper, std::size_t limit)
@@ -581,7 +611,7 @@ std::int64_t nextManagedHandle()
 }
 
 struct ManagedProcesses::Children {
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
     std::map<std::int64_t, std::unique_ptr<ManagedChild>> live;
 #endif
 };
@@ -594,7 +624,7 @@ ManagedProcessResult ManagedProcesses::start([[maybe_unused]] std::string_view e
     [[maybe_unused]] std::span<const std::string_view> environment, [[maybe_unused]] std::int64_t stderrLimit,
     [[maybe_unused]] const model::CancellationToken& cancellation)
 {
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
     if (!validPath(executable) || !validPath(directory) || executable.size() > maximumArgumentBytes ||
         directory.size() > maximumArgumentBytes || arguments.size() > maximumProcessArguments ||
         environment.size() > maximumProcessArguments || stderrLimit < 0 ||
@@ -659,7 +689,7 @@ ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t h
     [[maybe_unused]] std::int64_t maximumBytes, [[maybe_unused]] std::int64_t timeoutMilliseconds,
     [[maybe_unused]] const model::CancellationToken& cancellation)
 {
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
     if (!children_ || !validDuration(timeoutMilliseconds) || maximumBytes <= 0 ||
         static_cast<std::uint64_t>(maximumBytes) > model::maximumByteBufferBytes)
         return managedOutcome(ManagedOutcome::InvalidRequest);
@@ -750,7 +780,7 @@ ManagedProcessResult ManagedProcesses::readReady([[maybe_unused]] std::int64_t h
 ManagedProcessResult ManagedProcesses::stop([[maybe_unused]] std::int64_t handle,
     [[maybe_unused]] std::int64_t graceMilliseconds, [[maybe_unused]] std::int64_t reapMilliseconds)
 {
-#ifdef PIPELANG_LINUX_PROCESS_API
+#ifdef PIPELANG_POSIX_PROCESS_API
     if (!children_ || !model::detail::validStopTimeouts(graceMilliseconds, reapMilliseconds))
         return managedOutcome(ManagedOutcome::InvalidRequest);
     const auto found = children_->live.find(handle);

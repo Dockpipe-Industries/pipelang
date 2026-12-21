@@ -23,8 +23,10 @@ public Class AdmissionTests {
 
         string nested = try Host.Execute("mkdir", ["-p", sources + "/Http/Types"], token);
         try Host.Write(sources + "/Http/Types/Api.pipe", "module Example.Types;\n", token);
+        try Host.Write(sources + "/Http/Types/Header.pview", "component Title : Label(value: text);", token);
         string valid = try Inventory.Scan(sources, token);
-        if (string.Utf8IndexOf(valid, ",Http/Types/Api.pipe:", 0) < 0)
+        if (string.Utf8IndexOf(valid, ",Http/Types/Api.pipe:", 0) < 0 ||
+            string.Utf8IndexOf(valid, ",Http/Types/Header.pview:", 0) < 0)
             return Result<void,string>.Failure("nested source path or inventory order changed");
 
         Array<string> invalid = ["/Api.pipe", "A//Api.pipe", "../Api.pipe", "A/../Api.pipe",

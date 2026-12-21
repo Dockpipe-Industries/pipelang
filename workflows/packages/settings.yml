@@ -1,5 +1,5 @@
 name: pipeview-settings-packages
-description: Verify a disposable signed PipeServe registry and build the locked settings example offline.
+description: Verify disposable signed PipeKit and PipeServe releases and build the locked settings example offline.
 docker_preflight: false
 vault: none
 steps:

@@ -6,25 +6,59 @@ address, email updates and compact layout. Save requires a nonempty name with
 no leading space and a single @ between two nonempty parts without spaces.
 This is a basic shape check. Cancel restores all four committed values.
 
-The standalone resolvers accept an unstyled, flat Column with up to 16
-children. Place a static Label immediately before each TextField. TextField
-and Toggle use typed fields and synchronous void setters. A bound string
-Label displays the result. Keep setters limited to draft edits because the
+The view imports [PipeKit.Controls](https://github.com/Dockpipe-Industries/pipekit/pull/24)
+by its locked library name. The standalone resolvers accept a flat Column
+with up to 16 children. PipeKit supplies the labelled editors, actions,
+feedback and local jump. PipeView checks the model types and compiles
+the declarations. Keep setters limited to draft edits because the
 browser submits the whole draft and Native invokes setters as edits happen.
 Both paths accept up to 40 printable ASCII characters per editor. The HTML
 binding rejects unsupported encodings, duplicate or unknown fields and
 unknown actions.
 
+## Prepare both consumers
+
+Use the [button server prerequisites](../pipeview-button/serve/README.md#build)
+for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
+TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
+TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
+path outside the repository. Export PIPEKIT as a fresh writable copy of
+packages/PipeKit.Controls from PipeKit commit f17b01f, including tests.
+Use the SDK identified by the project manifests. In the consumer workflow
+stage the descriptor, then run the rehearsal from the PipeLang root.
+
+```sh
+"$SDK/bin/pipelang" package pack --project-root "$PIPEKIT" --publisher pipekit
+"$DOCKPIPE_BIN" --workflow-file workflows/packages/settings.yml
+```
+
+The workflow packs the installed host tree unchanged and compares every
+path and digest with its installed descriptor. It signs a disposable local
+release for each library and a registry index with separate test identities.
+It checks the [controls lock](pipelang.lock.json) independently of the
+[server lock](serve/pipelang.lock.json). It rejects a changed cached view
+and an invalid index signature and runs the installed PipeKit theme tests. A cold install fills
+a private cache. The app then builds offline using [the manifest](serve/pipelang.json)
+and the lock. The SDK imports are in the manifest. The compiler restores the
+locked sources automatically. No registry upload or public key distribution occurs.
+
+When qualifying a new SDK, update the package's candidate manifest first.
+Review the generated manifests and locks under $OUT/desktop and $OUT/project
+before changing pins. The workflow stops at the first mismatch. Rerun with
+a fresh OUT after each reviewed change.
+
 ## Native on Linux x64
 
 Use the installed model SDK, X11, Cairo Xlib, Xvfb, xauth, xdotool and xwd.
 In a consumer workflow, run the following with absolute paths to the example,
-a fresh build directory and the SDK.
+the restored controls cache and the SDK. The desktop build runs offline
+and has no PipeServe dependency.
 
 ```sh
-cmake -S "$SOURCE" -B "$OUT" -DCMAKE_PREFIX_PATH="$SDK" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$OUT" -j1
-ctest --test-dir "$OUT" --output-on-failure
+cmake -S "$SOURCE" -B "$OUT/window" -DCMAKE_PREFIX_PATH="$SDK" -DCMAKE_BUILD_TYPE=Release \
+    -DPIPEKIT_CACHE="$OUT/native-cache"
+cmake --build "$OUT/window" -j1
+ctest --test-dir "$OUT/window" --output-on-failure
 ```
 
 The test starts a private X server. It uses actual key and mouse events and
@@ -36,30 +70,6 @@ IME, scrolling, screen reader integration and persistent desktop storage are
 outside this example. Use the initial window size for the fixed layout.
 
 ## HTML with PipeServe
-
-Use the [button server prerequisites](../pipeview-button/serve/README.md#build)
-for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
-TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
-TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
-path outside the repository. From the repository root run
-
-```sh
-"$DOCKPIPE_BIN" --workflow-file workflows/packages/settings.yml
-```
-
-The workflow packs the installed host tree unchanged and compares every
-path and digest with its installed descriptor. It signs a disposable local
-release and registry index with separate test identities. It rejects a changed
-signature, resolves against the trusted local index and compares the generated
-lock with [the reviewed lock](serve/pipelang.lock.json). A cold install fills
-a private cache. The app then builds offline using [the manifest](serve/pipelang.json)
-and the lock. The SDK imports are in the manifest. The compiler restores the
-locked sources automatically. No registry upload or public key distribution occurs.
-
-For a new SDK, the workflow stages a candidate manifest and lock under
-`$OUT/project` and stops on drift. Review the SDK pin and the full release
-identity, metadata, paths and digests before copying both files into `serve/`.
-Rerun with a new OUT. The local rehearsal publisher is for this test only.
 
 PipeServe handles HTTPS. The generated PipeView adapter projects escaped markup and dispatches
 typed form fields. The application owns the session, draft, committed values

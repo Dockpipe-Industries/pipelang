@@ -70,6 +70,7 @@ extern C {
     culong pthread_self();
     cint FormCount();
     cint FormKind(cint index);
+    cint FormTarget(cint index);
     cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
     cint paint_form(culong owner, Ptr<Display> display, culong window, Ptr<PipeViewForm> form,
         cint width, cint height, cint focus, cint rowHeight);
@@ -181,7 +182,7 @@ public Class WindowHost {
                                     return 1;
                                 repaint = true;
                             } else {
-                                activate = key == XK_Return || key == XK_space;
+                                activate = key == XK_Return || (kind != 4 && key == XK_space);
                             }
                         }
                     }
@@ -213,9 +214,14 @@ public Class WindowHost {
                     }
                 }
                 if (activate) {
-                    cint result = FormChange(form, focus, None);
-                    if (result != 0)
-                        return 1;
+                    cint destination = FormTarget(focus);
+                    if (destination >= 0) {
+                        focus = destination;
+                    } else {
+                        cint result = FormChange(form, focus, None);
+                        if (result != 0)
+                            return 1;
+                    }
                     repaint = true;
                 }
             }

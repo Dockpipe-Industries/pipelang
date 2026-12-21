@@ -1,14 +1,15 @@
+use Kit from "PipeKit.Controls/Forms/Controls.pview";
+
 view SettingsView(model: Settings) {
     Column(id: "profile") {
         Label(id: "title", text: "Profile settings");
-        Label(id: "name-label", text: "Display name");
-        TextField(id: "name", value: bind model.Name, changed: model.SetName);
-        Label(id: "email-label", text: "Email");
-        TextField(id: "email", value: bind model.Email, changed: model.SetEmail);
-        Toggle(id: "updates", label: "Email updates", value: bind model.Updates, changed: model.SetUpdates);
-        Toggle(id: "compact", label: "Compact layout", value: bind model.Compact, changed: model.SetCompact);
-        Button(id: "save", label: "Save", clicked: model.Save);
-        Button(id: "cancel", label: "Cancel", clicked: model.Cancel);
-        Label(id: "status", value: bind model.Message);
+        Kit.Field(id: "name", caption: "Display name", text: bind model.Name, edit: model.SetName, feedback: "status");
+        Kit.Field(id: "email", caption: "Email", text: bind model.Email, edit: model.SetEmail, feedback: "status");
+        Kit.Checkbox(id: "updates", caption: "Email updates", checked: bind model.Updates, toggle: model.SetUpdates);
+        Kit.Checkbox(id: "compact", caption: "Compact layout", checked: bind model.Compact, toggle: model.SetCompact);
+        Kit.Action(id: "save", caption: "Save", invoke: model.Save);
+        Kit.AlternateAction(id: "cancel", caption: "Cancel", invoke: model.Cancel);
+        Kit.Feedback(id: "status", message: bind model.Message);
+        Kit.JumpLink(id: "edit", caption: "Back to display name", destination: "name");
     }
 }

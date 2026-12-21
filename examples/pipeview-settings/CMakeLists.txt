@@ -3,14 +3,29 @@ project(PipeViewSettings LANGUAGES CXX)
 
 find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
 include(CTest)
-function(resolve_form backend)
-    pipelang_add_model_bindings(settings-${backend}
-        MODEL "${CMAKE_CURRENT_SOURCE_DIR}/Settings.pipe"
-        VIEW "${CMAKE_CURRENT_SOURCE_DIR}/Settings.pview"
-        VIEW_BACKEND "${backend}"
-        NAMESPACE button_example
-        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${backend}-generated")
-endfunction()
+
+set(PIPEKIT_CACHE "" CACHE PATH "Cache containing the locked controls package")
+if(NOT IS_ABSOLUTE "${PIPEKIT_CACHE}")
+    message(FATAL_ERROR "Pass the absolute path to the restored PipeKit cache")
+endif()
+
+set(project_root "${CMAKE_CURRENT_BINARY_DIR}/project")
+set(generated "${CMAKE_CURRENT_BINARY_DIR}/native-generated")
+set(adapter "${generated}/ModelView.hpp")
+configure_file(Settings.pipe "${project_root}/src/Settings.pipe" COPYONLY)
+configure_file(pipelang.json "${project_root}/pipelang.json" COPYONLY)
+configure_file(pipelang.lock.json "${project_root}/pipelang.lock.json" COPYONLY)
+# Reverify the locked package even on a warm incremental build.
+add_custom_target(settings-bindings
+    COMMAND "${PipeLangModel_SDK_PREFIX}/bin/pipelang" bindings
+        --project-root "${project_root}" --entry Settings.pipe --offline --cache "${PIPEKIT_CACHE}"
+        --sdk-prefix "${PipeLangModel_SDK_PREFIX}" --sdk-manifest "${PipeLangModel_MANIFEST}"
+        --sdk-manifest-sha256 "${PipeLangModel_MANIFEST_SHA256}"
+        --model-compiler "${PipeLangModel_MODELC}" --view-compiler "${PipeLangModel_VIEWC}"
+        --view "${CMAKE_CURRENT_SOURCE_DIR}/Settings.pview" --view-backend native
+        --namespace button_example --output-directory "${generated}"
+    BYPRODUCTS "${adapter}" "${generated}/Model.hpp"
+    VERBATIM)
 
 function(compile_entry name entry symbol)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.o"
@@ -26,14 +41,14 @@ endfunction()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(X11_SURFACE REQUIRED IMPORTED_TARGET cairo-xlib x11)
-resolve_form(native)
 compile_entry(Window WindowHost.Run pipelang_form_run Window.h)
 compile_entry(Draw Draw.Paint paint_form Window.h)
-set(adapter "${CMAKE_CURRENT_BINARY_DIR}/native-generated/ModelView.hpp")
 set_source_files_properties("${adapter}" PROPERTIES LANGUAGE CXX HEADER_FILE_ONLY FALSE)
 add_executable(settings-window "${adapter}" Window.o Draw.o)
 target_compile_definitions(settings-window PRIVATE PIPELANG_NATIVE_FORM_MAIN)
-target_link_libraries(settings-window PRIVATE settings-native PkgConfig::X11_SURFACE)
+add_dependencies(settings-window settings-bindings)
+target_include_directories(settings-window PRIVATE "${generated}")
+target_link_libraries(settings-window PRIVATE PipeLang::ModelRuntime PkgConfig::X11_SURFACE)
 
 if(BUILD_TESTING)
     find_program(XVFB_RUN xvfb-run REQUIRED)

@@ -17,6 +17,7 @@ extern "C" {
 typedef struct PipeViewForm PipeViewForm;
 int FormCount(void);
 int FormKind(int index);
+int FormTarget(int index);
 int FormText(PipeViewForm *form, int index, int value, char *buffer, int capacity);
 int FormChange(PipeViewForm *form, int index, unsigned long key);
 #ifdef __cplusplus

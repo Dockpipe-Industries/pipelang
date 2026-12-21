@@ -32,6 +32,10 @@ struct Node {
     Binding value;
     Action action;
     bool sensitive = false;
+    bool secondary = false;
+    int maxLength = 40;
+    std::string target;
+    std::string description;
     int width = 0;
     int height = 0;
     std::vector<Node> children;

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "compiler.hpp"
+#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 
@@ -26,7 +27,7 @@ inline std::vector<Node> rows(const View &view)
             node.label.size() >= 4096 || node.label.find('\0') != std::string::npos ||
             (!node.value.expression.empty() && !node.value.expression.starts_with("snapshot.")))
             unsupported();
-        if (node.kind == "TextField") {
+        if (node.kind == "TextField" && node.label.empty()) {
             if (result.empty() || result.back().kind != "Label" || result.back().label.empty())
                 unsupported();
             node.label = result.back().label;
@@ -34,7 +35,7 @@ inline std::vector<Node> rows(const View &view)
         } else if (node.kind == "Label") {
             if (node.label.empty() ? node.value.type != "string" : !node.value.expression.empty())
                 unsupported();
-        } else if (node.kind == "Button" || node.kind == "Toggle") {
+        } else if (node.kind == "Button" || node.kind == "Toggle" || node.kind == "TextField" || node.kind == "Link") {
             if (node.label.empty())
                 unsupported();
             if (node.kind == "Button")
@@ -46,6 +47,16 @@ inline std::vector<Node> rows(const View &view)
     }
     if (!submit)
         unsupported();
+    for (const auto &node : result) {
+        if (node.kind == "Link" && std::none_of(result.begin(), result.end(), [&](const Node &target) {
+                return target.identity == node.target && (target.kind == "TextField" || target.kind == "Toggle");
+            }))
+            throw std::runtime_error("link must target a visible editor in this form");
+        if (!node.description.empty() && std::none_of(result.begin(), result.end(), [&](const Node &target) {
+                return target.identity == node.description && target.kind == "Label" && !target.value.expression.empty();
+            }))
+            throw std::runtime_error("field description must reference a bound status label");
+    }
     return result;
 }
 
@@ -82,7 +93,27 @@ extern "C" int FormKind(int index)
             tag = 2;
         else if (kind == "Button")
             tag = 3;
+        else if (kind == "Link")
+            tag = 4;
+        if (controls[i].secondary)
+            tag = 5;
         out << "    case " << i << ": return " << tag << ";\n";
+    }
+    out << R"cpp(    default: return -1;
+    }
+}
+
+extern "C" int FormTarget(int index)
+{
+    switch (index) {
+)cpp";
+    for (size_t i = 0; i < controls.size(); ++i) {
+        if (controls[i].kind != "Link")
+            continue;
+        const auto target = std::find_if(controls.begin(), controls.end(), [&](const Node &node) {
+            return node.identity == controls[i].target;
+        });
+        out << "    case " << i << ": return " << (target - controls.begin()) << ";\n";
     }
     out << R"cpp(    default: return -1;
     }
@@ -118,7 +149,7 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
 )cpp";
     for (size_t i = 0; i < controls.size(); ++i) {
         const auto &node = controls[i];
-        if (node.kind == "Label")
+        if (node.kind == "Label" || node.kind == "Link")
             continue;
         out << "    case " << i << ": {\n";
         std::string argument;
@@ -126,7 +157,7 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
             out << "        auto text = " << node.value.expression << ";\n"
                 << R"cpp(        if (key == 8 && !text.empty())
             text.pop_back();
-        else if (key >= 32 && key <= 126 && text.size() < 40)
+        else if (key >= 32 && key <= 126 && text.size() < )cpp" << node.maxLength << R"cpp()
             text.push_back(static_cast<char>(key));
         else
             return 0;
@@ -254,7 +285,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         const auto id = literal(node.identity);
         if (node.kind == "TextField")
             out << "        if (!fields.ContainsKey(" << id << ") || string.Utf8Length(fields.At("
-                << id << ")) > 40)\n            return false;\n        expected = expected + 1;\n";
+                << id << ")) > " << node.maxLength << ")\n            return false;\n        expected = expected + 1;\n";
         if (node.kind == "Toggle")
             out << "        if (fields.ContainsKey(" << id << ")) {\n            if (fields.At(" << id
                 << ") != \"1\")\n                return false;\n            expected = expected + 1;\n        }\n";
@@ -288,10 +319,14 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         const auto attributes = " id=\"" + id + "\" name=\"" + id + "\"";
         out << "        markup = markup + ";
         if (node.kind == "Button") {
-            out << literal("<button type=\"submit\" name=\"action\" value=\"" + id + "\">" + label + "</button>");
+            const std::string appearance = node.secondary ? " class=\"secondary\"" : "";
+            out << literal("<button type=\"submit\" name=\"action\" value=\"" + id + "\"" + appearance + ">" + label + "</button>");
+        } else if (node.kind == "Link") {
+            out << literal("<a id=\"" + id + "\" href=\"#" + node.target + "\">" + label + "</a>");
         } else if (node.kind == "TextField") {
+            const auto description = node.description.empty() ? "" : " aria-describedby=\"" + node.description + "\"";
             out << literal("<label for=\"" + id + "\">" + label + "</label><input type=\"text\"" +
-                attributes + " maxlength=\"40\" value=\"") << " + Escape(" << value << ") + \"\\\">\"";
+                attributes + description + " maxlength=\"" + std::to_string(node.maxLength) + "\" value=\"") << " + Escape(" << value << ") + \"\\\">\"";
         } else if (node.kind == "Toggle") {
             out << literal("<label><input type=\"checkbox\"" + attributes + " value=\"1\"") << ";\n"
                 << "        if (" << value << ")\n            markup = markup + \" checked\";\n"
@@ -299,7 +334,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         } else if (value.empty()) {
             out << literal("<h1>" + label + "</h1>");
         } else {
-            out << "\"<output role=\\\"status\\\">\" + Escape(" << value << ") + \"</output>\"";
+            out << literal("<output id=\"" + id + "\" role=\"status\">") << " + Escape(" << value << ") + \"</output>\"";
         }
         out << ";\n";
     }

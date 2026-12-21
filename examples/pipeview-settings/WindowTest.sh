@@ -21,9 +21,9 @@ capture() {
     sleep 0.15
     xwd -silent -id "$window" -out "$1.xwd"
     # The private Xvfb screen stores each 540-pixel row as 32-bit pixels.
-    tail -c $((540 * 4 * 648)) "$1.xwd" > "$1.pixels"
+    tail -c $((540 * 4 * 720)) "$1.xwd" > "$1.pixels"
     dd if="$1.pixels" of="$1.fields" bs=2160 skip=72 count=288 status=none
-    tail -c $((540 * 4 * 72)) "$1.pixels" > "$1.status"
+    dd if="$1.pixels" of="$1.status" bs=2160 skip=504 count=72 status=none
 }
 
 different() {
@@ -34,6 +34,15 @@ different() {
 }
 
 capture empty
+click_row 1
+capture direct
+click_row 8
+capture linked
+cmp direct.fields linked.fields
+xdotool key shift+Tab Return
+capture jumped
+cmp direct.fields jumped.fields
+different empty.fields jumped.fields
 click_row 5
 capture missing
 different empty.status missing.status

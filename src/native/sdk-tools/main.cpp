@@ -129,13 +129,13 @@ static int runCommand(int argc, char** argv) {
             const fs::path sourceRoot = projectRoot.empty() ? fs::path{} : fs::path(arguments.optional("--source-root", "src"));
             const fs::path entry = projectRoot.empty() ? fs::path{} : fs::path(arguments.take("--entry"));
             const fs::path sourceLibraries = arguments.optional("--source-libraries");
-            require(sourceLibraries.empty() || (!withView && !projectRoot.empty()),
-                    "source libraries require a headless project");
+            require(sourceLibraries.empty() || !projectRoot.empty(), "source libraries require a project");
             const auto inputCount = static_cast<int>(!model.empty()) + static_cast<int>(!descriptor.empty()) +
                                     static_cast<int>(!projectRoot.empty());
             require(inputCount == 1, "select exactly one --model, --source-set or --project-root");
-            require(!withView || (descriptor.empty() && projectRoot.empty()),
-                    "view bindings do not support source sets or projects");
+            require(!withView || descriptor.empty(), "view bindings do not support source sets");
+            require(!withView || projectRoot.empty() || !sourceLibraries.empty(),
+                    "project view bindings require restored libraries");
             const fs::path view = withView ? arguments.take("--view") : std::string{};
             const auto nameSpace = arguments.take("--namespace");
             const fs::path output = arguments.take("--output-directory");
@@ -157,7 +157,8 @@ static int runCommand(int argc, char** argv) {
                     "composition factories require a headless project");
             arguments.finish();
             if (withView)
-                generateBindings(prefix, manifest, expected, modelTool, viewTool, model, view, nameSpace, output, inspection, backend);
+                generateBindings(prefix, manifest, expected, modelTool, viewTool, model, view, nameSpace, output, inspection, backend,
+                    projectRoot, sourceRoot, entry, sourceLibraries);
             else if (compiled)
                 generateCompiledProjectBindings(prefix, manifest, expected, modelTool, projectRoot, sourceRoot,
                     entry, nameSpace, output, expectedPlan, numericEnvironment,

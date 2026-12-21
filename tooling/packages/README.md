@@ -413,3 +413,20 @@ PACKAGE_TEST_CLI="$relocated/bin/pipelang" PACKAGE_TEST_PEER="$peer" \
 The peer accepts disposable requests for one fixture bucket. The test exercises
 conditional object creation, generation checks, full readback, identical retry recovery, stale write rejection,
 signed HTTPS installation, mirror restrictions and warm offline recovery.
+
+## Locked PipeView components
+
+Package inventories can contain nested .pview declarations alongside .pipe
+sources. Both use the same path, digest, signature and offline cache checks.
+A view import uses the exact library name and a descriptor-relative source
+path, for example `use Kit from "PipeKit.Controls/Forms/Controls.pview";`.
+The compiler looks up that key in the verified inventory. It never follows
+an import as a filesystem path.
+
+Use `pipelang bindings --project-root DIR --entry Settings.pipe` with the
+SDK, view, output and cache arguments shown in the
+[installed settings example](../../examples/pipeview-settings). The typed
+model must be self-contained in that entry under src. This mode restores
+package assets for the view. It does not link other model modules into the
+entry. The HTML server separately imports the installed PipeLang modules
+when building the application.

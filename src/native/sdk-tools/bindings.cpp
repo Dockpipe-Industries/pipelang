@@ -156,8 +156,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
     require(withView || !styleInspection, "headless model generation cannot inspect view styles");
     const auto viewFormat = withView ? viewSourceFormat(view) : std::string{};
     require(descriptor.empty() || (!withView && model.empty()), "source sets are headless inputs, exclusive with MODEL");
-    require(projectRoot.empty() || (!withView && model.empty() && descriptor.empty()),
-            "projects are headless inputs, exclusive with MODEL and SOURCE_SET");
+    require(projectRoot.empty() || (model.empty() && descriptor.empty()),
+            "projects are exclusive with MODEL and SOURCE_SET");
     text(nameSpace, "namespace", 1024);
     require(!compiled || !projectRoot.empty(), "compiled artifacts require PROJECT_ROOT");
     require(!planning || compiled, "implementation planning requires compiled mode");
@@ -220,14 +220,17 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
                     "project outputs must be outside the discovered source root");
         }
     }
-    const auto modelBytes = sourceSet || project ? std::string{} : source(model);
+    // View bindings retain the checked single-model profile. A package project
+    // supplies verified components, never an implicit model or extra imports.
+    const auto modelInput = project && withView ? projectRoot / sourceRoot / entry : model;
+    const auto modelBytes = modelInput.empty() ? std::string{} : source(modelInput);
     const auto viewBytes = withView ? source(view) : std::string{};
     std::string selectedProtocol = modelProtocol;
     Json request{{"protocol", modelProtocol}, {"source", modelBytes}, {"namespace", nameSpace}};
     if (sourceSet) {
         selectedProtocol = sourceSet->compilerProtocol();
         request = sourceSet->request(nameSpace);
-    } else if (project) {
+    } else if (project && !withView) {
         selectedProtocol = "pipelang.native-model-project.v1";
         request = project->request(nameSpace);
         if (compiled) {
@@ -263,7 +266,7 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
             "compiler changed the selected native numeric environment");
     require(modelResponse.contains("constants_header") == modelManifest.contains("constants"),
         "constant exports and standalone header must be published together");
-    if (sourceSet || project) {
+    if (sourceSet || (project && !withView)) {
         const auto expectedManifest = project || selectedProtocol == "pipelang.native-model.v3"
             ? "pipelang.native-model-manifest.v2" : "pipelang.native-model-manifest.v1";
         require(modelManifest.at("protocol") == expectedManifest,
@@ -275,6 +278,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         Json request{{"protocol", viewProtocol}, {"source", viewBytes}, {"model_manifest", modelManifest},
                      {"namespace", nameSpace}, {"model_header", "Model.hpp"}};
         request["source_format"] = viewFormat;
+        if (project && !project->packagedViews().empty())
+            request["components"] = project->packagedViews();
         if (backend != "forgepipe")
             request["backend"] = backend;
         if (styleInspection)
@@ -292,6 +297,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         if (styleInspection)
             admitStyle(viewResponse.at("style_descriptor"), viewManifest);
     }
+    if (project && withView)
+        require(source(view) == viewBytes && source(modelInput) == modelBytes, "view input changed during compilation");
     if (sourceSet)
         sourceSet->verifyUnchanged();
     else if (project)
@@ -358,7 +365,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         receipt["tools"]["model"]["protocol"] = selectedProtocol;
     }
     if (project) {
-        receipt["protocol"] = compiled ? "pipelang.native-model-artifacts.v4" : "pipelang.native-model-artifacts.v3";
+        if (!withView)
+            receipt["protocol"] = compiled ? "pipelang.native-model-artifacts.v4" : "pipelang.native-model-artifacts.v3";
         if (compiled)
             receipt["implementation_plan_sha256"] = planIdentity;
         receipt.erase("model_source_sha256");
@@ -390,10 +398,13 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
 Json generateBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection, const std::string& backend) {
+                      const fs::path& output, bool styleInspection, const std::string& backend,
+                      const fs::path& projectRoot, const fs::path& sourceRoot,
+                      const fs::path& entry, const fs::path& sourceLibraries) {
     require(backend == "forgepipe" || backend == "native" || backend == "html", "unknown view backend");
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, viewTool,
-        model, view, nameSpace, output, styleInspection, backend);
+        model, view, nameSpace, output, styleInspection, backend, {}, projectRoot, sourceRoot, entry,
+        false, false, {}, {}, false, false, sourceLibraries);
 }
 
 Json generateSourceSetBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,

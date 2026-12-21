@@ -699,21 +699,58 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
             "native_tooling", destination, false, backend);
         return readFile(destination / "ModelView.hpp", 1U << 20);
     };
-    const auto settings = source / "examples/pipeview-settings";
+    const auto settings = output / "form-consumer";
+    const auto components = output / "form-components";
+    fs::create_directories(settings / "src");
+    fs::create_directories(components / "src/forms");
+    fs::copy_file(source / "examples/pipeview-settings/Settings.pipe", settings / "src/Settings.pipe");
+    const auto controls = components / "src/forms/Fields.pview";
+    atomicWrite(controls, R"(component Field : TextField(label: caption, value: text, changed: edit, maxLength: 33);
+component Jump : Link(label: caption, target: destination);
+)");
+    const Json descriptor{
+        {"protocol", "pipelang.source-library.v1"}, {"name", "Fixture.Controls"}, {"version", "1.0.0"},
+        {"source_root", "src"}, {"sources", Json::array({{{"path", "forms/Fields.pview"}, {"sha256", fileHash(controls)}}})}};
+    atomicWrite(components / "library.json", canonical(descriptor));
+    const auto references = settings / "references.json";
+    const Json library{{"root", components.generic_string()}, {"descriptor", "library.json"},
+                       {"sha256", fileHash(components / "library.json")}};
+    atomicWrite(references, canonical(Json{{"protocol", "pipelang.source-library-references.v1"},
+                                           {"libraries", Json::array({library})}}));
+    const auto form = settings / "Settings.pview";
+    atomicWrite(form, R"(use Kit from "Fixture.Controls/forms/Fields.pview";
+view SettingsView(model: Settings) {
+    Column(id: "profile") {
+        Kit.Field(id: "name", caption: "Name", text: bind model.Name, edit: model.SetName);
+        Label(id: "prompt", text: "Email");
+        TextField(id: "email", value: bind model.Email, changed: model.SetEmail);
+        Toggle(id: "updates", label: "News", value: bind model.Updates, changed: model.SetUpdates);
+        Toggle(id: "compact", label: "Dense", value: bind model.Compact, changed: model.SetCompact);
+        Button(id: "save", label: "Save", clicked: model.Save);
+        Button(id: "cancel", label: "Cancel", clicked: model.Cancel);
+        Kit.Jump(id: "jump", caption: "A & B", destination: "name");
+    }
+})");
+    const auto resolveForm = [&](const std::string& backend, const fs::path& destination) {
+        generateBindings(prefix, manifest, hash, model, view, {}, form, "native_tooling", destination, false,
+                         backend, settings, "src", "Settings.pipe", references);
+    };
     for (const std::string backend : {"native", "html"}) {
         const auto destination = output / ("settings-" + backend);
-        generateBindings(prefix, manifest, hash, model, view, settings / "Settings.pipe",
-            settings / "Settings.pview", "native_tooling", destination, false, backend);
+        resolveForm(backend, destination);
         if (backend == "native") {
             const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
-            require(header.find("form->model.SetName(text)") != std::string::npos &&
+            require(header.find("text.size() < 33") != std::string::npos &&
+                    header.find("form->model.SetName(text)") != std::string::npos &&
                     header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
                     header.find("form->model.Save()") != std::string::npos &&
                     header.find("form->model.Cancel()") != std::string::npos,
                     "native form lost its checked model operations");
         } else {
             const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
-            require(projection.find("Escape(instance.Email)") != std::string::npos &&
+            require(projection.find("A &amp; B") != std::string::npos &&
+                    projection.find("#name") != std::string::npos &&
+                    projection.find("Escape(instance.Email)") != std::string::npos &&
                     projection.find("instance.SetCompact(fields.ContainsKey") != std::string::npos &&
                     projection.find("instance.Save();") != std::string::npos &&
                     projection.find("instance.Cancel();") != std::string::npos &&
@@ -721,6 +758,24 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
                     "HTML form lost its escaped projection or checked model operations");
         }
     }
+
+    const auto originalForm = readFile(form, 1U << 20);
+    const auto rejectEdit = [&](const std::string& before, const std::string& after, const std::string& contract) {
+        auto invalid = originalForm;
+        invalid.replace(invalid.find(before), before.size(), after);
+        atomicWrite(form, invalid);
+        for (const std::string backend : {"native", "html"})
+            refuse([&] { resolveForm(backend, output / ("invalid-" + backend)); }, contract);
+    };
+    rejectEdit("destination: \"name\"", "destination: \"save\"", "jump to non-editor");
+    rejectEdit("id: \"jump\"", "id: \"save\"", "duplicate instance ID");
+    rejectEdit("edit: model.SetName", "edit: model.SetUpdates", "wrong component event type");
+    rejectEdit("forms/Fields.pview", "../forms/Fields.pview", "unlisted component import");
+    atomicWrite(form, originalForm);
+
+    atomicWrite(controls, "component Changed : Label(value: message);");
+    refuse([&] { resolveForm("html", output / "tampered-view"); },
+           "changed packaged view", "source library source SHA256 mismatch");
 
     const auto nativeButton = resolve("native");
     const auto htmlButton = resolve("html");

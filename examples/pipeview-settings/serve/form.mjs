@@ -22,6 +22,7 @@ try {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
         javaScriptEnabled: false,
+        hasTouch: true,
         clientCertificates: [{ origin, certPath, keyPath }]
     });
     const page = await context.newPage();
@@ -100,6 +101,22 @@ try {
     await expectState('Settings saved.', 2);
     assert.equal(await updates.isChecked(), false);
     assert.ok(await compact.isChecked());
+    const link = page.getByRole("link", { name: "Back to display name" });
+    assert.equal(await link.getAttribute("href"), "#name");
+    assert.equal(await name.getAttribute("aria-describedby"), "status");
+    await cancel.focus();
+    await press("Tab");
+    assert.equal(await page.locator("a:focus").count(), 1);
+    await press("Enter");
+    assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await link.tap();
+    assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(22, 35, 56)");
+    await page.screenshot({ path: join(directory, "dark.png"), fullPage: true });
+    await expectState("Settings saved.", 2);
 } finally {
     listener.kill();
     await browser?.close();

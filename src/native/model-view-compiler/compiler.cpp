@@ -89,8 +89,9 @@ void boundedArray(const Json &array)
 class Parser {
 public:
     Parser(std::vector<Token> tokens, const Json &manifest) : tokens_(std::move(tokens)), manifest_(manifest) {}
-    View parse(std::string nameSpace, std::string modelHeader)
+    View parse(std::string nameSpace, std::string modelHeader, const Json &request)
     {
+        imports(request);
         const auto styleDeclarations = styles::parse(tokens_, index_);
         word("view");
         View view;
@@ -258,21 +259,125 @@ private:
         }
         return result;
     }
+    // A component exposes named arguments for a single typed primitive.
+    // Values and actions are resolved against the consumer model at the call site.
+    struct Component {
+        Node defaults;
+        std::map<std::string, std::string> arguments;
+    };
+    std::map<std::string, Component> components_;
+    std::set<std::string> aliases_;
+
+    void definitions(const std::string &alias)
+    {
+        static const std::map<std::string, std::set<std::string>> required{
+            {"Button", {"label", "clicked"}},
+            {"Link", {"label", "target"}},
+            {"TextField", {"label", "value", "changed"}},
+            {"Toggle", {"label", "value", "changed"}},
+            {"Label", {"value"}}
+        };
+        if (peek().kind == "eof")
+            fail("empty component library");
+        while (peek().kind != "eof") {
+            word("component");
+            const auto name = alias + "." + identifier();
+            take("colon");
+            Component component;
+            auto &kind = component.defaults.kind;
+            kind = identifier();
+            if (!required.contains(kind))
+                fail("unsupported component primitive");
+            auto missing = required.at(kind);
+            std::set<std::string> properties;
+            take("lparen");
+            while (true) {
+                const auto property = identifier();
+                if (!properties.insert(property).second)
+                    fail("duplicate component property");
+                take("colon");
+                if (kind == "Button" && property == "secondary") {
+                    component.defaults.secondary = take("boolean").literal == "true";
+                } else if (kind == "TextField" && property == "maxLength") {
+                    const auto value = take("integer").literal;
+                    int length = 0;
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), length);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || length < 1 || length > 128)
+                        fail("component maxLength must be between 1 and 128");
+                    component.defaults.maxLength = length;
+                } else {
+                    if (!missing.erase(property) && !(kind == "TextField" && property == "describedBy"))
+                        fail("unknown component property");
+                    const auto parameter = identifier();
+                    if (parameter == "id" || !component.arguments.emplace(parameter, property).second)
+                        fail("duplicate or reserved component parameter");
+                }
+                if (peek().kind != "comma")
+                    break;
+                take("comma");
+            }
+            take("rparen");
+            take("semicolon");
+            if (!missing.empty())
+                fail("missing primitive property: " + *missing.begin());
+            if (components_.size() >= 128 || !components_.emplace(name, std::move(component)).second)
+                fail("duplicate component or component limit exceeded");
+        }
+    }
+
+    void imports(const Json &request)
+    {
+        while (peek().literal == "use") {
+            word("use");
+            const auto alias = identifier();
+            word("from");
+            const auto path = take("text").literal;
+            take("semicolon");
+            if (!aliases_.insert(alias).second || aliases_.size() > 32)
+                fail("duplicate component alias or import limit exceeded");
+            if (!request.contains("components") || !request.at("components").is_object() ||
+                !request.at("components").contains(path))
+                fail("missing verified component library: " + path);
+            auto library = pipelang::native::lex(text(request.at("components"), path.c_str()));
+            if (library.failure)
+                fail("invalid component source: " + path);
+            Parser declarations(std::move(library.tokens), manifest_);
+            declarations.definitions(alias);
+            components_.merge(declarations.components_);
+            if (components_.size() > 128)
+                fail("component limit exceeded");
+        }
+    }
+
     Node element(std::size_t depth)
     {
         if (depth > 8 || ++nodes_ > 128)
             fail("view node or depth capacity exceeded");
         Node node;
         node.kind = identifier();
+        const Component *component = nullptr;
+        if (peek().kind == "dot") {
+            take("dot");
+            const auto name = node.kind + "." + identifier();
+            if (!components_.contains(name) || depth != 2)
+                fail("expected an imported component in a form");
+            component = &components_.at(name);
+            node = component->defaults;
+        }
         static const std::set<std::string> kinds = {"Column", "Row", "Label", "Button", "Toggle", "TextField", "PercentStepper"};
-        if (!kinds.count(node.kind))
+        if (!component && !kinds.count(node.kind))
             fail("unsupported control kind");
         const bool container = node.kind == "Column" || node.kind == "Row";
         take("lparen");
         std::set<std::string> properties;
         std::string eventProperty;
         while (peek().kind != "rparen") {
-            const auto property = identifier();
+            auto property = identifier();
+            if (component && property != "id") {
+                if (!component->arguments.contains(property))
+                    fail("unknown component argument: " + property);
+                property = component->arguments.at(property);
+            }
             if (!properties.insert(property).second)
                 fail("duplicate control property");
             take("colon");
@@ -285,8 +390,14 @@ private:
                         || (character >= '0' && character <= '9') || character == '_' || character == '-' || character == '.'))
                         fail("invalid control identity");
                 }
+            } else if (component && property == "target") {
+                node.target = take("text").literal;
+            } else if (component && property == "describedBy") {
+                node.description = take("text").literal;
+                if (node.description.empty())
+                    fail("description requires a status ID");
             } else if (property == "label" || property == "text") {
-                if (container || node.kind == "TextField")
+                if (container || (!component && node.kind == "TextField"))
                     fail("text property is inactive for this control");
                 if (properties.count(property == "label" ? "text" : "label"))
                     fail("duplicate label/text property");
@@ -340,6 +451,8 @@ private:
                 fail("trailing property comma is unsupported");
         }
         take("rparen");
+        if (component && properties.size() != component->arguments.size() + 1)
+            fail("missing component argument");
         if (node.identity.empty() || !identities_.insert(node.identity).second)
             fail("control identities must be explicit and unique");
         const bool editable = node.kind == "Toggle" || node.kind == "TextField" || node.kind == "PercentStepper";
@@ -523,7 +636,7 @@ Json decode(const std::string &input)
 Json compile(const Json &request)
 {
     try {
-        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend"});
+        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components"});
         const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
         if (backend != "forgepipe" && backend != "native" && backend != "html")
             throw std::runtime_error("unknown view backend");
@@ -558,7 +671,9 @@ Json compile(const Json &request)
             throw Failure{lexed.failure->message, lexed.failure->start, lexed.failure->end};
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
-        const auto view = parser.parse(nameSpace, header);
+        if (request.contains("components") && (backend == "forgepipe" || sourceFormat != "pview"))
+            throw std::runtime_error("packaged components require a native or HTML pview");
+        const auto view = parser.parse(nameSpace, header, request);
         const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
             {"manifest", {{"protocol", "pipelang.native-model-view-manifest.v1"}, {"name", view.name},

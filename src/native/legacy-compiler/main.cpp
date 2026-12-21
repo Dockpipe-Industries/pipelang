@@ -10,7 +10,7 @@
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
 namespace {
 
-int buildNativeExecutable(int argc, char** argv)
+int runInstalledTool(int argc, char** argv, bool bindings)
 {
     using namespace pipelang::tools;
     Arguments arguments(argc, argv, 2);
@@ -20,9 +20,10 @@ int buildNativeExecutable(int argc, char** argv)
     const fs::path installPath(PIPELANG_NATIVE_OBJECT_COMPILER_RELATIVE_PATH);
     require(!installPath.empty(), "this PipeLang SDK does not include the native executable compiler");
 
-    const auto compiler = (executablePath().parent_path() / installPath).lexically_normal();
+    const auto compiler = (executablePath().parent_path() /
+        (bindings ? fs::path("pipelang-sdk-tool") : installPath)).lexically_normal();
     regularFile(compiler);
-    std::vector<std::string> invocation{compiler.string(), "--executable"};
+    std::vector<std::string> invocation{compiler.string(), bindings ? "bindings" : "--executable"};
     pipelang::cli::PackageSession packages;
     const int restored = packages.restore(arguments, invocation);
     if (restored != 0)
@@ -48,7 +49,9 @@ static int runCommand(int argc, char** argv) {
         if (argc >= 2 && std::string_view(argv[1]) == "package")
             return pipelang::cli::PackageSession{}.command(argc, argv);
         if (argc >= 2 && std::string_view(argv[1]) == "build")
-            return buildNativeExecutable(argc, argv);
+            return runInstalledTool(argc, argv, false);
+        if (argc >= 2 && std::string_view(argv[1]) == "bindings")
+            return runInstalledTool(argc, argv, true);
 #endif
         if (argc == 2 && std::string(argv[1]) == "--version") {
             std::cout << "development unknown\n";
@@ -61,6 +64,7 @@ static int runCommand(int argc, char** argv) {
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
+                         "pipelang bindings --project-root DIR --entry MODEL --view FILE [options]\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif
         return status;

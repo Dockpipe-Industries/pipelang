@@ -54,6 +54,7 @@ public Class PackageClient {
         if (args.Count == 9) {
             if (!string.StartsWith(args.At(8), "/proc/"))
                 return Result<void,string>.Failure("package.invalid_location");
+            try Storage.EnsureDirectory(args.At(8), selection.Registry, token);
             return store.InstallLeased(args.At(8) + "/" + selection.Registry, pinned, project, references, token);
         }
 

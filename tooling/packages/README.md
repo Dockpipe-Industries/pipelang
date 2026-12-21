@@ -185,8 +185,11 @@ with the following arguments.
 
 * `pack DIRECTORY NAME@VERSION OWNER SDK_SHA256 EDGES` scans DIRECTORY/src, writes
   library.json and release. EDGES is a comma-separated exact list or a dash.
-  Only flat ASCII .pipe filenames are supported. The ceiling is 128 files,
-  1 MiB per file and 64 KiB per metadata file. The runtime evaluation limit
+  Relative ASCII .pipe paths preserve nested directories. Each component must
+  pass the identifier check. Empty directories, links, case aliases and file
+  and directory collisions are rejected. The limits are 128 bytes per relative
+  path, 128 files, 128 directories, 1 MiB per file and 64 KiB per metadata file.
+  The runtime evaluation limit
   can reject a smaller inventory. Graph depth is bounded to eight edges.
 * `update PROJECT REGISTRY SDK_MANIFEST ORIGIN` explicitly writes pipelang.lock.json.
   Changing an existing locked release requires a new version. A failed update

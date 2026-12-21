@@ -23,22 +23,35 @@ public Class Inventory {
             return Result<SourceInventory,string>.Failure("package.empty_inventory");
 
         var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
-        if (items.Count < 2 || items.Count > 129)
+        if (items.Count < 2 || items.Count > 257)
             return Result<SourceInventory,string>.Failure("package.source_count");
 
         var names = List<string>.Empty();
-        string seen = "\n";
+        var tree = new SourceTree();
+        int directories = 0;
         for (int index = 0; index < items.Count - 1; index = index + 1) {
             string item = items.At(index);
-            if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
+            if (string.StartsWith(item, "d:")) {
+                directories = directories + 1;
+                continue;
+            }
+            if (!string.StartsWith(item, "f:"))
                 return Result<SourceInventory,string>.Failure("package.unsafe_entry");
+            if (names.Count >= 128)
+                return Result<SourceInventory,string>.Failure("package.source_count");
 
-            string folded = Format.Fold(string.Utf8Slice(item, 2, string.Utf8Length(item) - 7));
-            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
-                return Result<SourceInventory,string>.Failure("package.duplicate_source");
-            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
-            seen = seen + folded + "\n";
+            string name = string.Utf8Slice(item, 2, string.Utf8Length(item) - 2);
+            var added = tree.Add(name);
+            if (added.IsFailure) {
+                if (added.Error == "package.unsafe_inventory")
+                    return Result<SourceInventory,string>.Failure("package.unsafe_entry");
+                return Result<SourceInventory,string>.Failure(added.Error);
+            }
+            names.Add(name);
         }
+        // find lists each real parent once. Extra empty directories cannot round-trip.
+        if (directories != tree.Directories.Count)
+            return Result<SourceInventory,string>.Failure("package.unsafe_entry");
 
         // Merge sorted runs. Repeated scans of the full inventory exhausted
         // the source evaluation budget on the package library itself.

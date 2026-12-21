@@ -37,20 +37,31 @@ outside this example. Use the initial window size for the fixed layout.
 
 ## HTML with PipeServe
 
-Use the [button server build and test prerequisites](../pipeview-button/serve/README.md#build).
-Set SOURCE to this directory and BUTTON to the pipeview-button directory.
-Use a separate private test directory and session file for this model.
-After copying this example's serve/src and Settings.pipe into the project,
-add the shared application sources before generating bindings.
+Use the [button server prerequisites](../pipeview-button/serve/README.md#build)
+for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
+TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
+TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
+path outside the repository. From the repository root run
 
 ```sh
-for unit in ButtonApplication ButtonServer ButtonSessions SessionClock SaveForms SessionSnapshot; do
-    cp "$BUTTON/serve/src/$unit.pipe" "$OUT/project/src/"
-done
+"$DOCKPIPE_BIN" --workflow-file workflows/packages/settings.yml
 ```
 
-Continue with the same SDK bindings and build commands. PipeServe handles
-HTTPS. The generated PipeView adapter projects escaped markup and dispatches
+The workflow packs the installed host tree unchanged and compares every
+path and digest with its installed descriptor. It signs a disposable local
+release and registry index with separate test identities. It rejects a changed
+signature, resolves against the trusted local index and compares the generated
+lock with [the reviewed lock](serve/pipelang.lock.json). A cold install fills
+a private cache. The app then builds offline using [the manifest](serve/pipelang.json)
+and the lock. The SDK imports are in the manifest. The compiler restores the
+locked sources automatically. No registry upload or public key distribution occurs.
+
+For a new SDK, the workflow stages a candidate manifest and lock under
+`$OUT/project` and stops on drift. Review the SDK pin and the full release
+identity, metadata, paths and digests before copying both files into `serve/`.
+Rerun with a new OUT. The local rehearsal publisher is for this test only.
+
+PipeServe handles HTTPS. The generated PipeView adapter projects escaped markup and dispatches
 typed form fields. The application owns the session, draft, committed values
 and form receipts. The 64 KiB snapshot limit can bind before the session cap.
 The two targets run independent instances of the model.

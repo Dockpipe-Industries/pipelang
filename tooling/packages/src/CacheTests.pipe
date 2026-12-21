@@ -46,12 +46,46 @@ public Class CacheTests {
             try cache.Install(graph, root, token);
         }
 
+        try Nested(root, scope, digest, token);
         string limit = try Host.Execute("truncate", ["-s", "65537", scope + "/limit"], token);
         var reservation = Storage.Reserve(scope, 1, token);
         if (!reservation.IsFailure || reservation.Error != "file.input_limit")
             return Result<void,string>.Failure("unreadable budget was ignored");
 
         string cleanup = try Host.Execute("find", [root, "-delete"], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Recreate parents from a cached blob and detect changed entries on warm restore.</summary>
+    private static Result<void,string> Nested(string root,
+        string scope,
+        string digest,
+        CancellationToken token) {
+        string files = "Http/Api.pipe:3:" + digest + ",Tls/Types/Api.pipe:3:" + digest;
+        string descriptor = try LibraryMetadata.Descriptor("Demo@1", files, token);
+        try Host.Write(root + "/library.json", descriptor, token);
+        string pin = try Host.Digest(root + "/library.json", token);
+        string graph = "lock-v1 local " + digest + " Demo@1\nDemo@1 owner " + digest + " " + pin + " - " + files + "\n";
+        var offline = new Cache(scope, "-", new OfflineTransport());
+        try offline.Install(graph, root, token);
+        try offline.Install(graph, root, token);
+
+        string sources = scope + "/sources-v1/" + pin + "/src";
+        string nested = sources + "/Tls/Types/Api.pipe";
+        if (try Host.Read(nested, token) != "abc" || try Host.Read(sources + "/Http/Api.pipe", token) != "abc")
+            return Result<void,string>.Failure("nested restore lost a source");
+
+        try Host.Write(nested, "xyz", token);
+        var changed = offline.Install(graph, root, token);
+        if (!changed.IsFailure || changed.Error != "package.corrupt_source")
+            return Result<void,string>.Failure("nested source corruption was ignored");
+
+        string removed = try Host.Execute("unlink", [nested], token);
+        string empty = try Host.Execute("rmdir", [sources + "/Tls/Types"], token);
+        string linked = try Host.Execute("ln", ["-s", root, sources + "/Tls/Types"], token);
+        var unsafe = offline.Install(graph, root, token);
+        if (!unsafe.IsFailure || unsafe.Error != "package.invalid_cache_entry" || try Storage.Exists(root, "Api.pipe", token))
+            return Result<void,string>.Failure("nested restore followed a directory link");
         return Result<void,string>.Success();
     }
 }

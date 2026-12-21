@@ -57,7 +57,9 @@ public Class Cache {
         string destination,
         List<LibraryReference> references,
         CancellationToken token) {
-        string created = try Host.Execute("mkdir", ["-p", "-m", "700", scope + "/blobs", scope + "/sources-v1"], token);
+        string created = try Host.Execute("mkdir", ["-p", "-m", "700", scope], token);
+        try Storage.EnsureDirectory(scope, "blobs", token);
+        try Storage.EnsureDirectory(scope, "sources-v1", token);
         var rows = Format.Fields(graph, "\n");
         string registry = Format.Fields(rows.At(0), " ").At(1);
         string trust = project + "/" + registry;
@@ -78,26 +80,30 @@ public Class Cache {
         string registry,
         string trust,
         CancellationToken token) {
+        if (!Format.Hash(row.At(3)))
+            return Result<string,string>.Failure("package.unsafe_inventory");
         string root = scope + "/sources-v1/" + row.At(3);
         var files = Format.Fields(row.At(5), ",");
         if (files.Count > 128)
             return Result<string,string>.Failure("package.source_count");
 
-        string directory = try Host.Execute("mkdir", ["-p", root + "/src"], token);
-        string seen = "\n";
+        var tree = new SourceTree();
         string previousName = "";
 
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
-            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
+            if (file.Count != 3 || !Format.Hash(file.At(2)))
                 return Result<string,string>.Failure("package.unsafe_inventory");
             if (!Inventory.Before(previousName, file.At(0)))
                 return Result<string,string>.Failure("package.unsorted_inventory");
             previousName = file.At(0);
-            string folded = Format.Fold(file.At(0));
-            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
-                return Result<string,string>.Failure("package.duplicate_source");
-            seen = seen + folded + "\n";
+            try tree.Add(file.At(0));
+        }
+
+        try Storage.EnsureDirectory(scope + "/sources-v1", row.At(3), token);
+        try Storage.EnsureDirectory(root, "src", token);
+        foreach (string parent in tree.Directories) {
+            try Storage.EnsureDirectory(root + "/src", parent, token);
         }
 
         for (int index = 0; index < files.Count; index = index + 1) {
@@ -130,7 +136,10 @@ public Class Cache {
                 return Result<string,string>.Failure("package.corrupt_blob " + file.At(2));
 
             string path = root + "/src/" + file.At(0);
-            if (!(try Storage.Exists(root + "/src", file.At(0), token))) {
+            var components = Format.Fields(file.At(0), "/");
+            string leaf = components.At(components.Count - 1);
+            string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf));
+            if (!(try Storage.Exists(parent, leaf, token))) {
                 try Storage.Reserve(scope, content.Length + 4096, token);
                 try File.WriteBytesAtomic(path, content, 1048576, token);
             }
@@ -152,7 +161,7 @@ public Class Cache {
             return Result<string,string>.Failure("package.corrupt_descriptor");
 
         string members = try Host.Execute("find", [root + "/src", "-mindepth", "1", "-printf", "%y"], token);
-        if (string.Utf8Length(members) != files.Count || string.Utf8IndexOf(members, "l", 0) >= 0)
+        if (string.Utf8Length(members) != files.Count + tree.Directories.Count || string.Utf8IndexOf(members, "l", 0) >= 0)
             return Result<string,string>.Failure("package.unexpected_entry");
         return Result<string,string>.Success(referenceRoot + "/sources-v1/" + row.At(3));
     }

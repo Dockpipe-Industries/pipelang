@@ -1,0 +1,22 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "registry": "local",
+  "sdk_sha256": "b1e93f30eb60717b63eb626b79f46727c2dc700988b1bec9828ff048ddfd5969",
+  "dependencies": [
+    "PipeServe.Host@0.1.0"
+  ],
+  "publishers": [
+    {
+      "name": "PipeServe.Host",
+      "publisher": "rehearsal"
+    }
+  ],
+  "sdk_imports": {
+    "libraries": [
+      "PipeLang.Native",
+      "PipeLang.Networking",
+      "PipeLang.Tls",
+      "PipeLang.Json"
+    ]
+  }
+}

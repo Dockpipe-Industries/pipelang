@@ -18,6 +18,7 @@ typedef struct PipeViewForm PipeViewForm;
 int FormCount(void);
 int FormKind(int index);
 int FormTarget(int index);
+// Index -1 returns the static heading or a generic window title.
 int FormText(PipeViewForm *form, int index, int value, char *buffer, int capacity);
 int FormChange(PipeViewForm *form, int index, unsigned long key);
 #ifdef __cplusplus

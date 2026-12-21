@@ -1,0 +1,61 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+
+function(_pipelang_form_object output name entry symbol)
+    set(source "${PipeLangModel_FORM_DIRECTORY}/${name}.pipe")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${PipeLangModel_OBJECTC}" --source "${source}"
+            --entry "PipeView.NativeForms.${entry}" --target linux-x64
+            --c-interop-cxx "${CMAKE_CXX_COMPILER}" --c-interop-symbol "${symbol}"
+            --c-interop-include "${PipeLangModel_FORM_DIRECTORY}"
+            --c-interop-include "${PipeLangModel_NATIVE_RUNTIME_INCLUDE_DIRECTORY}"
+            --profile release --output "${output}"
+        DEPENDS "${source}" "${PipeLangModel_FORM_DIRECTORY}/Window.h"
+            "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
+        VERBATIM COMMENT "Compile PipeView ${name} interop")
+endfunction()
+
+# Opt in to the Linux x64 X11/Cairo backend only for the requested executable.
+function(pipelang_add_native_form target)
+    cmake_parse_arguments(PARSE_ARGV 1 form "" "MODEL;VIEW;CACHE;NAMESPACE" "")
+    if(form_UNPARSED_ARGUMENTS OR NOT form_MODEL OR NOT form_VIEW OR NOT form_NAMESPACE
+            OR NOT IS_ABSOLUTE "${form_CACHE}")
+        message(FATAL_ERROR "Expected MODEL, VIEW, NAMESPACE and an absolute CACHE path")
+    endif()
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$"
+            OR CMAKE_CROSSCOMPILING OR NOT PipeLangModel_OBJECTC)
+        message(FATAL_ERROR "PipeView native forms require the Linux x64 native SDK")
+    endif()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PIPEVIEW_X11 REQUIRED IMPORTED_TARGET cairo-xlib x11)
+
+    set(work "${CMAKE_CURRENT_BINARY_DIR}/${target}-pipeview")
+    set(project "${work}/project")
+    set(generated "${work}/bindings")
+    set(adapter "${generated}/ModelView.hpp")
+    get_filename_component(model "${form_MODEL}" NAME)
+    get_filename_component(view "${form_VIEW}" ABSOLUTE)
+    configure_file("${form_MODEL}" "${project}/src/${model}" COPYONLY)
+    configure_file(pipelang.json "${project}/pipelang.json" COPYONLY)
+    configure_file(pipelang.lock.json "${project}/pipelang.lock.json" COPYONLY)
+
+    # A warm build must still verify the lock and every cached declaration.
+    add_custom_target("${target}-bindings"
+        COMMAND "${PipeLangModel_SDK_PREFIX}/bin/pipelang" bindings
+            --project-root "${project}" --entry "${model}" --offline --cache "${form_CACHE}"
+            --sdk-prefix "${PipeLangModel_SDK_PREFIX}" --sdk-manifest "${PipeLangModel_MANIFEST}"
+            --sdk-manifest-sha256 "${PipeLangModel_MANIFEST_SHA256}"
+            --model-compiler "${PipeLangModel_MODELC}" --view-compiler "${PipeLangModel_VIEWC}"
+            --view "${view}" --view-backend native --namespace "${form_NAMESPACE}"
+            --output-directory "${generated}"
+        BYPRODUCTS "${adapter}" "${generated}/Model.hpp"
+        VERBATIM)
+
+    _pipelang_form_object("${work}/Window.o" Window WindowHost.Run pipelang_form_run)
+    _pipelang_form_object("${work}/Draw.o" Draw Draw.Paint paint_form)
+    set_source_files_properties("${adapter}" PROPERTIES LANGUAGE CXX HEADER_FILE_ONLY FALSE)
+    add_executable("${target}" "${adapter}" "${work}/Window.o" "${work}/Draw.o")
+    add_dependencies("${target}" "${target}-bindings")
+    target_compile_definitions("${target}" PRIVATE PIPELANG_NATIVE_FORM_MAIN)
+    target_include_directories("${target}" PRIVATE "${generated}")
+    target_link_libraries("${target}" PRIVATE PipeLang::ModelRuntime PkgConfig::PIPEVIEW_X11)
+endfunction()

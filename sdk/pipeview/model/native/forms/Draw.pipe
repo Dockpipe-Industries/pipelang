@@ -1,4 +1,4 @@
-module PipeView.Example;
+module PipeView.NativeForms;
 
 extern C {
     include "cairo/cairo-xlib.h";
@@ -49,7 +49,7 @@ extern C {
 }
 
 public Class Draw {
-    /// Paint one frame. Both Cairo resources are released before the display can close.
+    /// <summary>Paint one form frame and release Cairo resources before closing the display.</summary>
     public static cint Paint(Ptr<Display> display,
         culong window,
         Ptr<PipeViewForm> form,

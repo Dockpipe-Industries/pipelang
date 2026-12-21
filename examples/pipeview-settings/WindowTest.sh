@@ -11,6 +11,9 @@ esac
 process=$!
 trap 'kill "$process" 2>/dev/null || true' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
+xdotool getwindowgeometry --shell "$window" > geometry.txt
+grep -qx WIDTH=540 geometry.txt
+grep -qx HEIGHT=648 geometry.txt
 xdotool windowfocus --sync "$window"
 
 click_row() {
@@ -21,7 +24,7 @@ capture() {
     sleep 0.15
     xwd -silent -id "$window" -out "$1.xwd"
     # The private Xvfb screen stores each 540-pixel row as 32-bit pixels.
-    tail -c $((540 * 4 * 720)) "$1.xwd" > "$1.pixels"
+    tail -c $((540 * 4 * 648)) "$1.xwd" > "$1.pixels"
     dd if="$1.pixels" of="$1.fields" bs=2160 skip=72 count=288 status=none
     dd if="$1.pixels" of="$1.status" bs=2160 skip=504 count=72 status=none
 }

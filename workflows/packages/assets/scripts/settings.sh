@@ -135,7 +135,7 @@ done
 "$cli" bindings --project-root "$project" --entry Settings.pipe --offline --cache "$out/cache" --view-backend html \
     --sdk-prefix "$SDK" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$SDK_SHA" \
     --model-compiler "$SDK/bin/pipelang-modelc" --view-compiler "$SDK/bin/pipelang-model-viewc" \
-    --namespace button_example --view "$source_root/Settings.pview" \
+    --namespace settings_app --view "$source_root/Settings.pview" \
     --output-directory "$out/bindings"
 cp "$out/bindings/ModelView.pipe" "$project/src/"
 "$cli" build --project-root "$project" --project-entry ButtonServer.pipe \

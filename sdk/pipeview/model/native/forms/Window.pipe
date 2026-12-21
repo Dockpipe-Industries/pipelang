@@ -1,4 +1,4 @@
-module PipeView.Example;
+module PipeView.NativeForms;
 
 extern C {
     include "Window.h";
@@ -69,6 +69,7 @@ extern C {
     culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
     culong pthread_self();
     cint FormCount();
+    cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint FormKind(cint index);
     cint FormTarget(cint index);
     cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
@@ -110,7 +111,11 @@ public Class WindowHost {
 
             InputState input = zeroed();
             XEvent event = zeroed();
-            cint named = XStoreName(display, window, "Profile settings");
+            FixedArray<cchar, 4096> title = zeroed();
+            cint copied = FormText(form, -1, 0, addressOf(title), title.Length);
+            if (copied != 0)
+                return 1;
+            cint named = XStoreName(display, window, asCString(title));
             if (named == 0)
                 return 1;
             cint pressed = -1;

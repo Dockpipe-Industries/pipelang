@@ -229,3 +229,29 @@ before dispatch. Unknown or disabled actions return success with false.
 Action cancellation and failure propagate through the result. The
 [PipeServe example](../../../examples/pipeview-button/serve/README.md)
 compiles both sources into one listener.
+
+## Native form executable on Linux x64
+
+The installed package exposes an opt-in X11 and Cairo form host. Only targets
+using this helper need the X11 and Cairo development files and pkg-config.
+The host is authored in PipeLang and compiled with the installed interop
+compiler. The compiler generates the adapter and its model dispatch.
+
+```cmake
+find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
+pipelang_add_native_form(profile
+    MODEL Settings.pipe VIEW Settings.pview
+    NAMESPACE settings_app CACHE "${PIPEKIT_CACHE}")
+```
+
+Supply the project manifest and lock in the current source directory and
+an absolute path to the restored cache. Each target gets its own build
+directory. Binding generation verifies cached sources offline on every
+build. The first static label supplies the window title when it is the
+first row. Otherwise the title is PipeView.
+
+PipeView owns the fixed row geometry, Cairo drawing, keyboard and pointer
+handling, focus and activation. PipeKit supplies component declarations and
+selects control variants. The application supplies the view and typed model.
+See the [installed consumer](../../../examples/pipeview-settings) for input
+tests, package setup and the separate HTML backend.

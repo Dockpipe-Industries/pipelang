@@ -125,6 +125,9 @@ extern "C" int FormText(PipeViewForm *form, int index, int value, char *buffer, 
     std::string text;
     switch (index) {
 )cpp";
+    const auto &heading = controls.front();
+    const auto title = heading.kind == "Label" && !heading.label.empty() ? heading.label : "PipeView";
+    out << "    case -1: text = " << quote(title) << "; break;\n";
     for (size_t i = 0; i < controls.size(); ++i) {
         const auto &node = controls[i];
         out << "    case " << i << ":\n        text = ";

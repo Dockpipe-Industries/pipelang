@@ -1,7 +1,7 @@
 {
   "protocol": "pipelang.packages.v1",
   "registry": "local",
-  "sdk_sha256": "47ab20776a495c1bb424d747bdc6b462274aa2c1b1c1b2cce3af4684ad1e7d93",
+  "sdk_sha256": "7fa2c0511338413a5400b7cf16cb3f673310cfd01e5d4f8d12a11ec931d7ac9a",
   "dependencies": [
     "PipeKit.Controls@0.1.0",
     "PipeServe.Host@0.1.0"

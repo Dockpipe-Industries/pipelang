@@ -23,7 +23,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit f17b01f, including tests.
+packages/PipeKit.Controls from PipeKit commit 81ca64f, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -63,8 +63,8 @@ ctest --test-dir "$OUT/window" --output-on-failure
 
 The test starts a private X server. It uses actual key and mouse events and
 compares captured regions for validation, edits, rollback and resubmission.
-Window.pipe handles Tab, Shift+Tab, printable keys, Backspace, Enter and
-Space. Escape closes the window. Draw.pipe paints the controls with Cairo.
+The installed [PipeView window host](../../sdk/pipeview/model/native/forms/Window.pipe) handles Tab, Shift+Tab, printable keys, Backspace, Enter and
+Space. Escape closes the window. [PipeView drawing](../../sdk/pipeview/model/native/forms/Draw.pipe) uses Cairo.
 Native edits append or remove the last character. Selection, clipboard,
 IME, scrolling, screen reader integration and persistent desktop storage are
 outside this example. Use the initial window size for the fixed layout.

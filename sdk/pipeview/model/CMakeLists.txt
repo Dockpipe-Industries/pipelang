@@ -148,6 +148,8 @@ install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 install(FILES native/include/pipelang/native/dependency_v1.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native"
     COMPONENT PipeLangNativeExecutable)
+install(FILES native/forms/Draw.pipe native/forms/Window.pipe native/forms/Window.h
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-forms")
 install(FILES native/src/task_scope.cpp native/src/object_domain.cpp
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-runtime"
     COMPONENT PipeLangNativeRuntimeSources)
@@ -193,7 +195,8 @@ configure_file(cmake/PipeLangModelRuntime.cmake
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelRuntime.cmake" COPYONLY)
 configure_file(cmake/PipeLangModelCompileResources.cmake
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelCompileResources.cmake" COPYONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelConfig.cmake"
+install(FILES cmake/PipeLangNativeForm.cmake
+    "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelConfigVersion.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelBindings.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelRuntime.cmake" DESTINATION "${model_cmake_directory}")

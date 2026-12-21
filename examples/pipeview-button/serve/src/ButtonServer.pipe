@@ -17,7 +17,8 @@ public Class ButtonServer {
         var key = try File.ReadBytes("server.key", MaximumPemBytes, cancellation);
         var fingerprint = try File.ReadBytes("allowed-fingerprint", 64, cancellation);
         var credentials = TlsCredentials(trust, certificate, key);
-        var application = new ButtonApplication();
+        var sessions = try ButtonSessions.Load(cancellation);
+        var application = new ButtonApplication(sessions);
 
         var host = try TlsHost.Open(Loopback, 0, credentials, TlsKeyExchange.Compatible,
             application, [fingerprint.DecodeUtf8()], cancellation);

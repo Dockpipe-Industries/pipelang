@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { connect } from 'node:tls';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,9 @@ const [server, directory, certPath, keyPath, playwright] = process.argv.slice(2)
 const { chromium } = await import(pathToFileURL(playwright));
 const portFile = join(directory, 'listener.port');
 assert.ok(!existsSync(portFile), 'Use a fresh test directory');
-const listener = spawn(server, [], { cwd: directory, stdio: 'inherit', timeout: 60000 });
+const store = join(directory, 'sessions.json');
+
+let listener;
 let browser;
 
 async function verifyRoutes(origin, context) {
@@ -96,20 +98,72 @@ async function activate(page, action, colorScheme, saves) {
     assert.equal(redirect.headers().location, '/');
 }
 
-try {
+function launch() {
+    return spawn(server, [], { cwd: directory, stdio: 'inherit', timeout: 60000 });
+}
+
+async function verifyInvalidStore() {
+    const malformed = '{"models":';
+    writeFileSync(store, malformed, { flag: 'wx', mode: 0o600 });
+    const [code, signal] = await once(launch(), 'exit');
+    assert.equal(signal, null);
+    assert.notEqual(code, 0);
+    assert.ok(!existsSync(portFile));
+    assert.ok(readFileSync(store, 'utf8') === malformed);
+    unlinkSync(store);
+    console.log('Rejected malformed state before opening the listener');
+}
+
+async function verifyFailedWrite(origin, context) {
+    // A directory at the target path makes atomic replacement fail even as root.
+    const backup = join(directory, 'saved.json');
+    renameSync(store, backup);
+    try {
+        mkdirSync(store);
+        const response = await context.request.post(origin, {
+            headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+            data: 'action=save',
+            maxRedirects: 0,
+            timeout: 5000
+        });
+        assert.equal(response.status(), 500);
+        await response.dispose();
+    } finally {
+        rmdirSync(store);
+        renameSync(backup, store);
+    }
+    console.log('Failed snapshot write returned 500');
+}
+
+async function startServer() {
+    listener = launch();
     for (let attempt = 0; attempt < 100 && !existsSync(portFile); attempt++) {
         assert.equal(listener.exitCode, null, 'PipeServe exited before readiness');
         await delay(50);
     }
     const port = Number(readFileSync(portFile, 'utf8'));
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
-    const origin = 'https://127.0.0.1:' + port;
+    return 'https://127.0.0.1:' + port;
+}
+
+async function stopServer() {
+    const stopped = once(listener, 'exit');
+    listener.kill();
+    await stopped;
+    unlinkSync(portFile);
+}
+
+try {
+    await verifyInvalidStore();
+    writeFileSync(store, '{"models":{}}', { flag: 'wx', mode: 0o600 });
+    let origin = await startServer();
     browser = await chromium.launch({ headless: true });
     console.log(browser.version(), origin);
 
-    async function openSession(colorScheme) {
+    async function openSession(colorScheme, saves = 0, storageState = undefined) {
         const context = await browser.newContext({
             javaScriptEnabled: false,
+            storageState,
             viewport: { width: 320, height: 160 },
             colorScheme,
             clientCertificates: [{ origin, certPath, keyPath }]
@@ -121,14 +175,14 @@ try {
             if (request.method() === 'POST')
                 posts.push(request.postData());
         });
-        await verifyPage(page, await page.goto(origin), 0);
+        await verifyPage(page, await page.goto(origin), saves);
         const cookie = (await context.cookies(origin)).find(item => item.name === '__Host-PipeView');
         assert.ok(cookie?.value && cookie.secure && cookie.httpOnly);
         assert.equal(cookie.sameSite, 'Strict');
         assert.equal(cookie.path, '/');
         assert.equal(cookie.expires, -1);
-        console.log(colorScheme, 'new session at zero');
-        return { context, page, posts, colorScheme, cookie, saves: 0 };
+        console.log(colorScheme, 'opened at', saves);
+        return { context, page, posts, colorScheme, cookie, saves };
     }
 
     async function save(user, action) {
@@ -147,10 +201,10 @@ try {
         console.log(colorScheme, 'refresh preserved', saves, 'without another POST');
     }
 
-    const light = await openSession('light');
+    let light = await openSession('light');
     await save(light, 'Enter');
     await save(light, 'Space');
-    const dark = await openSession('dark');
+    let dark = await openSession('dark');
     assert.ok(light.cookie.value !== dark.cookie.value);
     await save(dark, 'Enter');
     await save(light, 'pointer');
@@ -161,13 +215,40 @@ try {
     await save(light, 'pointer');
 
     await verifyRoutes(origin, light.context);
+    assert.equal(statSync(store).mode & 0o777, 0o600);
+    await verifyFailedWrite(origin, light.context);
     await refresh(light);
     await refresh(dark);
+
+    // A fresh listener can have a different port. Rebind the test certificate
+    // to that origin while carrying only the two independent browser cookie jars.
+    const firstPid = listener.pid;
+    await stopServer();
+    origin = await startServer();
+    assert.notEqual(listener.pid, firstPid);
+    console.log('Restarted server', firstPid, '->', listener.pid, origin);
+
+    async function resume(user) {
+        const cookies = await user.context.cookies();
+        await user.context.close();
+        const restored = await openSession(user.colorScheme, user.saves, { cookies, origins: [] });
+        await restored.page.screenshot({ path: join(directory, user.colorScheme + '-restored.png') });
+        assert.ok(restored.cookie.value === user.cookie.value, 'session cookie changed on restart');
+        return restored;
+    }
+
+    light = await resume(light);
+    dark = await resume(dark);
+    await save(dark, 'pointer');
+    await save(light, 'Enter');
+    await refresh(light);
+    await refresh(dark);
+
     await light.context.clearCookies();
     await verifyPage(light.page, await light.page.reload(), 0);
     console.log('light restarted at zero after clearing cookies');
     await refresh(dark);
 } finally {
     await browser?.close();
-    listener.kill();
+    listener?.kill();
 }

@@ -11,8 +11,8 @@ public Class ButtonApplication : IHttpApplication {
     public string authority = "";
 
     /// <summary>Keeps session state in the application across requests.</summary>
-    public ButtonApplication() {
-        sessions = new ButtonSessions();
+    public ButtonApplication(ButtonSessions sessions) {
+        this.sessions = sessions;
     }
 
     private static Result<HttpResponse,string> Reject(int status) {
@@ -43,9 +43,15 @@ public Class ButtonApplication : IHttpApplication {
 
             if (!sessions.Contains(peer, id))
                 return Reject(403);
-            bool accepted = try SettingsViewAdapter.Submit(sessions.Lookup(peer, id), request.body);
+            var current = sessions.Lookup(peer, id);
+            var candidate = new Settings();
+            candidate.Saves = current.Saves;
+            candidate.Locked = current.Locked;
+            bool accepted = try SettingsViewAdapter.Submit(candidate, request.body);
             if (!accepted)
                 return Reject(400);
+
+            try sessions.Commit(peer, id, candidate, cancellation);
 
             // Refresh the projection without replaying the submitted action.
             var redirect = new HttpResponse { status = 303 };

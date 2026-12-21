@@ -15,8 +15,31 @@ Tabs sharing the same cookie and client identity share a model.
 
 A same-origin POST requires an existing session and increments the count
 once on success. The 303 redirect to `/` and subsequent refreshes use GET.
-Clearing cookies starts a fresh session on the next GET. The bounded serial
-listener retains all models until it stops. Restarting discards them.
+Clearing cookies starts a fresh session on the next GET. Restarting the server
+restores each model when the browser still has its cookie and uses the same
+client certificate.
+
+## Application storage
+
+ButtonSessions uses the installed PipeLang.Json codec to save both Saves
+and Locked in `sessions.json`. Initialize this file once in the private server
+directory for a manual run. The test driver creates its own file.
+
+```sh
+(umask 077 && set -C && printf '%s\n' '{"models":{}}' > sessions.json)
+```
+
+Keep the file private because it contains session IDs and certificate
+fingerprints. Reuse that directory across restarts with just one server at
+a time. Startup requires a readable, valid snapshot. A new session or save
+replaces the file atomically before publishing the model in memory and
+returning success. A failed write leaves the previous model active.
+
+This serial demo rewrites the whole file and allows 256 sessions and 64 KiB.
+Clearing a cookie leaves its old record on disk. There is no automatic
+expiry or eviction. At capacity the app refuses new sessions. Atomic
+replacement supports process restarts without guaranteeing durability
+through power loss.
 
 ## Build
 
@@ -42,7 +65,7 @@ cp "$OUT/bindings/ModelView.pipe" "$OUT/project/src/"
 
 jq -n --arg sdk "$SDK_SHA" --arg host "$PIPESERVE/share/pipeserve/host" '{
     protocol: "pipelang.source-library-references.v1",
-    libraries: ((["Native", "Networking", "Tls"] | map({
+    libraries: ((["Native", "Networking", "Tls", "Json"] | map({
         sdk_library: ("PipeLang." + .), sdk_manifest_sha256: $sdk
     })) + [{
         root: $host,
@@ -87,8 +110,15 @@ The driver opens two isolated Chromium contexts with the same client
 certificate and separate cookies. It checks focus and accessible name, then
 interleaves Enter, Space and pointer saves in both themes. After an early
 TLS disconnect and rejected requests, the light and dark pages must refresh
-at five and four saves respectively without another POST. Clearing the light
-cookies must reset only that page to zero.
-The test writes focused and refreshed screenshots for each theme.
+at five and four saves respectively without another POST. A forced write
+failure must return 500 without changing either count. Malformed JSON must
+prevent startup.
+
+The driver stops the server, waits for exit and starts a new process in
+the same directory. It carries only each context's cookies into a fresh
+context so Playwright can bind the client certificate to the new port.
+GET must restore five and four saves. Further saves and refreshes must
+show six and five. Clearing the light session's cookies resets only that
+page to zero. The driver captures focus, restored and refreshed pages.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.

@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+/// <summary>Stores the model fields independently of the compiled view.</summary>
+public Record StoredSettings {
+    public int Saves;
+    public bool Locked;
+}

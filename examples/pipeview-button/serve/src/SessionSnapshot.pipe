@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeLang.Json;
+
+/// <summary>One bounded file for all sessions owned by the serial listener.</summary>
+public json(snake_case) Record SessionSnapshot {
+    public Dictionary<string,StoredSettings> Models;
+}

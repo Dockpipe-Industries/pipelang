@@ -141,9 +141,12 @@ std::string emitHtmlSource(const View &view)
         << "            return " << pipeLiteral(buttonMarkup(button, true)) << ";\n"
         << "        return " << pipeLiteral(buttonMarkup(button, false)) << ";\n"
         << "    }\n\n"
+        << "    /// <summary>Checks the exact form action without invoking the model.</summary>\n"
+        << "    public static pure bool MatchesAction(ByteBuffer body) => "
+        << "body == ByteBuffer.FromUtf8(" << pipeLiteral("action=" + button.identity) << ");\n\n"
         << "    /// <summary>Returns false for an unknown or disabled form action.</summary>\n"
         << "    public static Result<bool,string> Submit(" << view.model << " instance, ByteBuffer body) {\n"
-        << "        if (body != ByteBuffer.FromUtf8(" << pipeLiteral("action=" + button.identity) << ") || !Enabled(instance))\n"
+        << "        if (!MatchesAction(body) || !Enabled(instance))\n"
         << "            return Result<bool,string>.Success(false);\n\n";
     const auto &action = button.action;
     output << "        ";

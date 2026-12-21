@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 // Test driver only. The PipeServe process owns the HTTPS listener.
 import assert from 'node:assert/strict';
+import { loseResponse, retryForm } from './retry.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -36,6 +37,9 @@ async function verifyRoutes(origin, context) {
         ['PUT', '/', {}, '', 405],
         ['POST', '/', { origin }, 'action=save', 415],
         ['POST', '/', { ...form, origin: 'https://example.invalid' }, 'action=save', 403],
+        ['POST', '/', form, 'action=save', 400],
+        ['POST', '/', form, 'form=1&action=save', 409],
+        ['POST', '/', form, 'form=1&form=1&action=save', 400],
         ['POST', '/', form, 'action=other', 400],
         ['POST', '/', form, Buffer.from([0xff, 0x00]), 400],
         ['POST', '/', form, 'action=save&action=save', 400],
@@ -66,7 +70,30 @@ async function verifyPage(page, response, saves) {
     assert.equal(await page.locator('output').innerText(), 'Saves: ' + saves);
 }
 
+async function saveBody(page) {
+    const field = page.locator('input[type=hidden][name=form]');
+    const id = await field.getAttribute('value');
+    assert.match(id, /^[1-9][0-9]{0,18}$/);
+    return 'form=' + id + '&action=save';
+}
+
+async function verifyRetry(origin, context, body, status = 303) {
+    const before = readFileSync(store);
+    const response = await context.request.post(origin, {
+        headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+        data: body,
+        maxRedirects: 0,
+        timeout: 5000
+    });
+    assert.equal(response.status(), status);
+    if (status === 303)
+        assert.equal(response.headers().location, '/');
+    await response.dispose();
+    assert.ok(readFileSync(store).equals(before), 'retry changed stored sessions');
+}
+
 async function activate(page, action, colorScheme, saves) {
+    const body = await saveBody(page);
     await page.keyboard.press('Tab');
     const session = await page.context().newCDPSession(page);
     const tree = await session.send('Accessibility.getFullAXTree');
@@ -93,10 +120,11 @@ async function activate(page, action, colorScheme, saves) {
     await verifyPage(page, response, saves);
     const submitted = response.request().redirectedFrom();
     assert.equal(submitted.method(), 'POST');
-    assert.equal(submitted.postData(), 'action=save');
+    assert.equal(submitted.postData(), body);
     const redirect = await submitted.response();
     assert.equal(redirect.status(), 303);
     assert.equal(redirect.headers().location, '/');
+    return body;
 }
 
 function launch() {
@@ -120,7 +148,7 @@ async function verifyInvalidStore() {
     console.log('Rejected malformed state before opening the listener');
 }
 
-async function verifyFailedWrite(origin, context) {
+async function verifyFailedWrite(origin, context, body) {
     // A directory at the target path makes atomic replacement fail even as root.
     const backup = join(directory, 'saved.json');
     renameSync(store, backup);
@@ -128,7 +156,7 @@ async function verifyFailedWrite(origin, context) {
         mkdirSync(store);
         const response = await context.request.post(origin, {
             headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
-            data: 'action=save',
+            data: body,
             maxRedirects: 0,
             timeout: 5000
         });
@@ -166,7 +194,9 @@ function prepareFullStore() {
         document.models[prefix + randomUUID()] = {
             saves: 0,
             locked: false,
-            expires_at: now + 1795
+            expires_at: now + 1795,
+            latest_form: 1234567890123456,
+            used: Array(6).fill(false)
         };
     }
     writeFileSync(store, JSON.stringify(document));
@@ -254,8 +284,8 @@ try {
     async function save(user, action) {
         const before = user.posts.length;
         user.saves += 1;
-        await activate(user.page, action, user.colorScheme, user.saves);
-        assert.deepEqual(user.posts.slice(before), ['action=save']);
+        const body = await activate(user.page, action, user.colorScheme, user.saves);
+        assert.deepEqual(user.posts.slice(before), [body]);
         console.log(user.colorScheme, action, 'POST -> 303 -> GET, saves', user.saves);
     }
 
@@ -280,9 +310,13 @@ try {
     await save(dark, 'pointer');
     await save(light, 'pointer');
 
+    const original = light.posts.at(-1);
+    await verifyRetry(origin, light.context, original);
+    await verifyRetry(origin, dark.context, original, 409);
+    await verifyRetry(origin, light.context, original + '&action=save', 400);
     await verifyRoutes(origin, light.context);
     assert.equal(statSync(store).mode & 0o777, 0o600);
-    await verifyFailedWrite(origin, light.context);
+    await verifyFailedWrite(origin, light.context, await saveBody(light.page));
     await refresh(light);
     await refresh(dark);
 
@@ -305,16 +339,22 @@ try {
 
     light = await resume(light);
     dark = await resume(dark);
+    await verifyRetry(origin, light.context, original);
     await save(dark, 'pointer');
     await save(light, 'Enter');
+    await verifyRetry(origin, light.context, original);
+    console.log('Same submission ignored before restart, after restart and after a fresh save');
     await refresh(light);
     await refresh(dark);
 
     await stopServer();
     // The previous app version persisted the same counts without clock fields.
     const legacy = readModels();
-    for (const model of Object.values(legacy))
+    for (const model of Object.values(legacy)) {
         delete model.expires_at;
+        delete model.latest_form;
+        delete model.used;
+    }
     writeFileSync(store, JSON.stringify({ models: legacy }));
     origin = await startServer();
     const migrated = Object.values(readModels());
@@ -402,6 +442,32 @@ try {
     await verifyPage(light.page, await light.page.reload(), 0);
     console.log('light restarted at zero after clearing cookies');
     await refresh(dark);
+
+    const lost = await loseResponse(dark.page, origin, stopServer);
+    const savedCookies = await dark.context.cookies();
+    origin = await startServer();
+    const recovery = await createContext('dark', { cookies: savedCookies, origins: [] });
+    const recovered = await recovery.newPage();
+    recovered.setDefaultTimeout(5000);
+    await verifyPage(recovered, await recovered.goto(origin), dark.saves + 1);
+    await retryForm(recovered, origin, lost, dark.saves + 1);
+    await retryForm(recovered, origin, lost, dark.saves + 1);
+    await activate(recovered, 'pointer', 'dark', dark.saves + 2);
+    await verifyPage(recovered, await recovered.reload(), dark.saves + 2);
+    await verifyRetry(origin, recovery, lost.body);
+    await verifyPage(recovered, await recovered.reload(), dark.saves + 2);
+    await verifyRetry(origin, recovery, lost.body, 409);
+    console.log('Lost response, two exact browser retries, new save and receipt eviction verified');
+
+    const otherTab = await recovery.newPage();
+    await verifyPage(otherTab, await otherTab.goto(origin), dark.saves + 2);
+    const pending = await saveBody(recovered);
+    assert.notEqual(await saveBody(otherTab), pending);
+    await activate(otherTab, 'pointer', 'dark', dark.saves + 3);
+    await verifyFailedWrite(origin, recovery, pending);
+    await activate(recovered, 'pointer', 'dark', dark.saves + 4);
+    await verifyRetry(origin, recovery, pending);
+    console.log('Independent tabs committed out of order, failed write left the form usable');
 
     await browser.close();
     browser = undefined;

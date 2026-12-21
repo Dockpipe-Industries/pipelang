@@ -43,7 +43,8 @@ public Class ButtonSessions {
         }
         foreach (KeyValuePair<string,StoredSettings> item in document.Models) {
             var model = item.Value;
-            if (model.Saves < 0 || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
+            if (!SaveForms.Valid(model) || model.Saves < 0
+                || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
                 || string.Utf8IndexOf(item.Key, ":", 0) != FingerprintBytes
                 || (absolute || relative) != model.ExpiresAt.HasValue)
                 return Result<ButtonSessions,string>.Failure("invalid stored session");
@@ -84,18 +85,15 @@ public Class ButtonSessions {
     }
 
     /// <summary>Reclaims idle slots before checking capacity and committing renewed activity.</summary>
-    public Result<void,string> Commit(string peer, string id, Settings candidate, int now,
+    public Result<void,string> Commit(string peer, string id, StoredSettings candidate, int now,
         CancellationToken cancellation) {
         var next = Dictionary<string,StoredSettings>.Empty();
         foreach (KeyValuePair<string,StoredSettings> item in models) {
             if (item.Value.ExpiresAt.Value > now)
                 next.Add(item.Key, item.Value);
         }
-        next.Set(peer + ":" + id, new StoredSettings {
-            Saves = candidate.Saves,
-            Locked = candidate.Locked,
-            ExpiresAt = now + IdleSeconds
-        });
+        candidate.ExpiresAt = now + IdleSeconds;
+        next.Set(peer + ":" + id, candidate);
         if (next.Count > MaximumSessions)
             return Result<void,string>.Failure("session capacity reached");
         return Publish(next, cancellation);
@@ -136,12 +134,23 @@ public Class ButtonSessions {
     }
 
     /// <summary>Returns the model for an admitted session.</summary>
-    public Settings Lookup(string peer, string id) {
-        var stored = models.At(peer + ":" + id);
+    public StoredSettings Lookup(string peer, string id) {
+        return models.At(peer + ":" + id);
+    }
+
+    /// <summary>Creates a detached candidate for the typed binding.</summary>
+    public static Settings Model(StoredSettings stored) {
         var settings = new Settings();
         settings.Saves = stored.Saves;
         settings.Locked = stored.Locked;
         return settings;
+    }
+
+    /// <summary>Capture typed model fields while preserving the application’s form receipts.</summary>
+    public static pure StoredSettings Capture(StoredSettings stored, Settings settings) {
+        stored.Saves = settings.Saves;
+        stored.Locked = settings.Locked;
+        return stored;
     }
 
     /// <summary>Formats a host-only session cookie.</summary>
@@ -159,7 +168,9 @@ public Class ButtonSessions {
         if (models.ContainsKey(peer + ":" + id))
             return Result<string,string>.Failure("session identifier collision");
 
-        try Commit(peer, id, new Settings(), now, cancellation);
+        var initial = Capture(new StoredSettings {}, new Settings());
+        var stored = try SaveForms.Issue(initial, cancellation);
+        try Commit(peer, id, stored, now, cancellation);
         return Result<string,string>.Success(id);
     }
 }

@@ -13,8 +13,20 @@ host-only `__Host-PipeView` cookie with Secure, HttpOnly, SameSite=Strict
 and a rolling Max-Age of 1,800 seconds. It pairs the ID with the verified client fingerprint.
 Tabs sharing the same cookie and client identity share a model.
 
-A same-origin POST requires an existing session and increments the count
-once on success. The 303 redirect to `/` and subsequent refreshes use GET.
+Each page load issues a separate hidden form ID. A valid same-origin POST
+commits the Save result and a receipt for that ID in one durable snapshot.
+PipeView checks the exact action bytes. Only a fresh submission invokes the
+typed binding. Retrying a committed form returns the same 303 redirect to
+`/` without dispatching the action or writing another snapshot. The redirected
+GET projects the latest count and issues the next form.
+
+The app tracks the six most recent forms per session, including forms
+issued by refreshes. This keeps the receipt list bounded even with 256
+sessions. Tabs can submit in any order within that window. A form outside
+the window or from an unknown sequence returns 409. Reload to get a new
+form. A missing or malformed form field returns 400. A failed write before
+rename leaves the same form available for retry. Older snapshots acquire
+their first form sequence on the next GET.
 Clearing cookies starts a fresh session on the next GET. After a reboot, a returning browser
 profile needs its saved cookie and the same client certificate. The server
 needs the original private directory and a synchronized system clock.
@@ -153,6 +165,14 @@ active dark session at five saves. A further click must advance it to six.
 The driver checks cookie clearing and captures focused, restored, expired
 and refreshed pages.
 
+The lost-response test in `retry.mjs` forwards one Chromium POST and
+withholds its 303. The driver stops the server before the browser receives
+a response. After restart it checks the committed count, restores the
+original HTML in Chromium and clicks Save twice using the identical POST
+body. Both retries must preserve the count. The test also covers a new save,
+receipt eviction, independent tabs submitting out of order, retry after a
+failed write, and rejection of another session's form.
+
 The driver also checks conversion of uptime deadlines and closes two
 persistent Chromium profiles before restarting the server. It expires one
 record in the stopped test fixture. Reopening both profiles must recover the
@@ -170,8 +190,14 @@ Use a disposable Linux VM with a private persistent ext4 disk and a
 flush-aware virtual drive. Keep Chromium outside the guest with page
 JavaScript disabled and two separate persistent profiles. For each profile,
 save once and verify a count of one. In the second profile, save again.
-On receipt of the POST's 303 response, kill the VM process from the host
-without a guest shutdown, sync or unmount. Boot a fresh VM from the same
-disk before the idle deadline. Keep the certificate and browser profiles.
-The second profile must show two saves, then three after another click.
-The first profile must still show one. Reopening the second must show three.
+Use the `loseResponse` helper from `retry.mjs` for this second submission.
+Pass a callback that kills the disposable VM process from the host and
+waits for its exit. The helper intercepts the 303 and aborts the browser
+request. Do not sync or unmount the guest disk before killing the VM.
+
+Boot another VM from the same disk before the idle deadline. Keep the
+certificate and browser profiles. Check that the second profile already
+shows two saves before retry. Use `retryForm` to replay the original form
+twice. Both results must show two. A fresh click must advance to three,
+and replaying the old form again must leave it at three. The first profile
+must still show one.

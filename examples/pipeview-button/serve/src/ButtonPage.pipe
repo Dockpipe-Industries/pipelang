@@ -4,7 +4,7 @@ module ButtonDemo;
 /// <summary>Wraps the generated control and current save count in a script-free form.</summary>
 public Class ButtonPage {
     /// <summary>Accepts escaped button markup from PipeView.</summary>
-    public static pure string Render(string markup, int saves) {
+    public static pure string Render(string markup, int saves, int formId) {
         return "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             + "<title>Settings</title>\n<style>\n"
@@ -15,6 +15,7 @@ public Class ButtonPage {
             + "    body { color: white; background: #162338; }\n"
             + "    button { background: #a8ceff; color: #162338; }\n"
             + "}\n</style>\n<form method=\"post\">\n"
+            + "<input type=\"hidden\" name=\"form\" value=\"" + string.FromInt(formId) + "\">\n"
             + markup + "\n<output>Saves: " + string.FromInt(saves) + "</output>\n</form>\n</html>\n";
     }
 }

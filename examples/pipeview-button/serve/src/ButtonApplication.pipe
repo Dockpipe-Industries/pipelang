@@ -44,12 +44,29 @@ public Class ButtonApplication : IHttpApplication {
 
             if (!sessions.Active(peer, id, now))
                 return Reject(403);
-            var candidate = sessions.Lookup(peer, id);
-            bool accepted = try SettingsViewAdapter.Submit(candidate, request.body);
-            if (!accepted)
+            var body = request.body;
+            int separator = SaveForms.Separator(body);
+            if (separator < 0)
+                return Reject(400);
+            var action = body.Slice(separator + 1, body.Length - separator - 1);
+            if (!SettingsViewAdapter.MatchesAction(action))
                 return Reject(400);
 
-            try sessions.Commit(peer, id, candidate, now, cancellation);
+            var stored = sessions.Lookup(peer, id);
+            int index = SaveForms.Find(stored, body.Slice(0, separator));
+            if (index < 0)
+                return Reject(409);
+            var used = stored.Used.Value;
+            if (!used.At(index)) {
+                var candidate = ButtonSessions.Model(stored);
+                bool accepted = try SettingsViewAdapter.Submit(candidate, action);
+                if (!accepted)
+                    return Reject(400);
+
+                stored.Used = SaveForms.MarkUsed(used, index);
+                stored = ButtonSessions.Capture(stored, candidate);
+                try sessions.Commit(peer, id, stored, now, cancellation);
+            }
 
             // Refresh the projection without replaying the submitted action.
             var redirect = new HttpResponse { status = 303 };
@@ -68,12 +85,14 @@ public Class ButtonApplication : IHttpApplication {
         if (!sessions.Active(peer, id, now)) {
             id = try sessions.Create(peer, now, cancellation);
         } else {
-            try sessions.Commit(peer, id, sessions.Lookup(peer, id), now, cancellation);
+            var issued = try SaveForms.Issue(sessions.Lookup(peer, id), cancellation);
+            try sessions.Commit(peer, id, issued, now, cancellation);
         }
         page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
-        var settings = sessions.Lookup(peer, id);
+        var current = sessions.Lookup(peer, id);
+        var settings = ButtonSessions.Model(current);
         string markup = SettingsViewAdapter.Html(settings);
-        page.body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves));
+        page.body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves, current.LatestForm.Value));
         page.headers.Add("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
         return Result<HttpResponse,string>.Success(page);
     }

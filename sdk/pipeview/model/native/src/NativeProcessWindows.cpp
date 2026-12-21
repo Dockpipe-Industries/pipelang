@@ -47,8 +47,11 @@ struct Launch {
     std::wstring command;
     std::wstring environment;
 
-    bool prepare(std::string_view path, std::span<const std::string_view> arguments,
-                 std::string_view workingDirectory, std::span<const std::string_view> variables)
+    /// Validate and encode the command, working directory and environment before launch.
+    bool prepare(std::string_view path,
+        std::span<const std::string_view> arguments,
+        std::string_view workingDirectory,
+        std::span<const std::string_view> variables)
     {
         if (!validPath(path) || !validPath(workingDirectory) || arguments.size() > maximumProcessArguments ||
             variables.size() > maximumProcessArguments)
@@ -183,8 +186,13 @@ public:
         return diagnostic.drain();
     }
 
-    DWORD wait(DWORD duration) const { return WaitForSingleObject(process.get(), duration); }
+    /// Wait for the child process to exit within the timeout.
+    DWORD wait(DWORD duration) const
+    {
+        return WaitForSingleObject(process.get(), duration);
+    }
 
+    /// Terminate the process job and drain buffered output within the shutdown timeout.
     DWORD finish(DWORD timeout)
     {
         if (!TerminateJobObject(job.get(), 1))
@@ -197,6 +205,7 @@ public:
         return drain();
     }
 
+    /// Drain the managed child output until the owning process requests shutdown.
     void background()
     {
         output.data.bytes.clear();
@@ -238,10 +247,14 @@ struct ManagedProcesses::Children {
 ManagedProcesses::ManagedProcesses() = default;
 ManagedProcesses::~ManagedProcesses() = default;
 
-ProcessResult runProcess(std::string_view executable, std::span<const std::string_view> arguments,
-                         std::string_view directory, std::int64_t timeoutMilliseconds,
-                         std::int64_t stdoutLimit, std::int64_t stderrLimit,
-                         const model::CancellationToken& cancellation)
+/// Run the child under a deadline and drain both bounded output streams.
+ProcessResult runProcess(std::string_view executable,
+    std::span<const std::string_view> arguments,
+    std::string_view directory,
+    std::int64_t timeoutMilliseconds,
+    std::int64_t stdoutLimit,
+    std::int64_t stderrLimit,
+    const model::CancellationToken& cancellation)
 {
     ProcessResult result;
     Launch launch;
@@ -292,9 +305,12 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
     return result;
 }
 
+/// Start a managed child and retain its process and pipe handles.
 ManagedProcessResult ManagedProcesses::start(std::string_view executable,
-    std::span<const std::string_view> arguments, std::string_view directory,
-    std::span<const std::string_view> environment, std::int64_t stderrLimit,
+    std::span<const std::string_view> arguments,
+    std::string_view directory,
+    std::span<const std::string_view> environment,
+    std::int64_t stderrLimit,
     const model::CancellationToken& cancellation)
 {
     Launch launch;
@@ -320,8 +336,11 @@ ManagedProcessResult ManagedProcesses::start(std::string_view executable,
     return result;
 }
 
-ManagedProcessResult ManagedProcesses::readReady(std::int64_t handle, std::int64_t maximumBytes,
-    std::int64_t timeoutMilliseconds, const model::CancellationToken& cancellation)
+/// Consume available output within the requested byte limit.
+ManagedProcessResult ManagedProcesses::readReady(std::int64_t handle,
+    std::int64_t maximumBytes,
+    std::int64_t timeoutMilliseconds,
+    const model::CancellationToken& cancellation)
 {
     if (!children_ || !validLimit(maximumBytes) || !maximumBytes || !validDuration(timeoutMilliseconds))
         return managed(Outcome::InvalidRequest);
@@ -419,6 +438,7 @@ ManagedProcessResult ManagedProcesses::stop(std::int64_t handle, std::int64_t gr
         result.outcome = Outcome::Failed;
         return result;
     }
+
     DWORD code = 0;
     if (!GetExitCodeProcess(child.process.get(), &code))
         result.cleanupError = GetLastError();

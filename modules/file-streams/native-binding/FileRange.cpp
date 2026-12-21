@@ -74,6 +74,7 @@ char lockType;
 char outputType;
 }
 
+/// Read a bounded range from a physical file without following the final symlink.
 PIPELANG_DEFINE_DEPENDENCY_V1(read_range)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -91,6 +92,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(read_range)
 #endif
 }
 
+/// Acquire a writer lease and return its handle to the caller.
 PIPELANG_DEFINE_DEPENDENCY_V1(exclusive_lock)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -107,6 +109,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(exclusive_lock)
     }
 }
 
+/// Retire the writer handle and report any release error.
 PIPELANG_DEFINE_DEPENDENCY_V1(release_lock)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -116,6 +119,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(release_lock)
     }
 }
 
+/// Format the current UTC time for a signed storage request.
 PIPELANG_DEFINE_DEPENDENCY_V1(utc_basic)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -136,6 +140,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(utc_basic)
     }
 }
 
+/// Distinguish a missing file from an invalid or inaccessible path.
 PIPELANG_DEFINE_DEPENDENCY_V1(file_present)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -157,6 +162,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(file_present)
 #endif
 }
 
+/// Request durable storage for a replacement before reporting success.
 PIPELANG_DEFINE_DEPENDENCY_V1(sync_replacement)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -223,6 +229,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(create_output)
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, ticket, 0};
 }
 
+/// Append a block to the selected output while preserving partial-write errors.
 PIPELANG_DEFINE_DEPENDENCY_V1(write_output)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -252,6 +259,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(write_output)
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
 }
 
+/// Finish the output and retire the provider handle.
 PIPELANG_DEFINE_DEPENDENCY_V1(finish_output)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

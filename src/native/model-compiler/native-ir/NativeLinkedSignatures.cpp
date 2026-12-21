@@ -35,8 +35,10 @@ std::string_view sectionData(std::string_view image, std::string_view section)
     return range(image, littleEndian(section, 24, 8), littleEndian(section, 32, 8));
 }
 
-void verifySignature(std::string_view image, std::string_view sections, std::string_view symbol,
-                     std::string_view name)
+void verifySignature(std::string_view image,
+    std::string_view sections,
+    std::string_view symbol,
+    std::string_view name)
 {
     const auto message = "invalid linked native dependency ABI marker: " + std::string(name);
     constexpr unsigned objectSymbol = 1;
@@ -126,8 +128,11 @@ bool machMarker(std::string_view image, std::uint64_t address)
     return false;
 }
 
-void verifyMappedSignatures(const tools::fs::path& executable, const tools::fs::path& mapPath,
-                            const std::set<std::string>& operations, bool windows)
+/// Match the linked signatures to the expected native imports before publishing.
+void verifyMappedSignatures(const tools::fs::path& executable,
+    const tools::fs::path& mapPath,
+    const std::set<std::string>& operations,
+    bool windows)
 {
     const auto image = tools::readFile(executable, 64U << 20);
     std::istringstream map(tools::readFile(mapPath, 64U << 20));

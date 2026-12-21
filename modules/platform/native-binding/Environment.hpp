@@ -2,6 +2,7 @@
 // Included by Platform.cpp. Scalar 1 requests generic path separators.
 #include <cstdlib>
 
+/// Read one named environment value into the bounded reply.
 PIPELANG_DEFINE_DEPENDENCY_V1(environment_value)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

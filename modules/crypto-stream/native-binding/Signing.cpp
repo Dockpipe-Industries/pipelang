@@ -70,6 +70,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(p256_open_env)
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, ticket, static_cast<size_t>(count)};
 }
 
+/// Consume the signing ticket and verify the SHA-256 signature before returning it.
 PIPELANG_DEFINE_DEPENDENCY_V1(p256_sign_sha256)
 {
     if (!start(*request, *reply))

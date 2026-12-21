@@ -23,6 +23,7 @@ EVP_MD_CTX* context(const Request* request)
 }
 }
 
+/// Compute the authentication tag over the supplied message using the selected key.
 PIPELANG_DEFINE_DEPENDENCY_V1(mac_sha256)
 {
     if (!begin(*request, *reply) || request->output_capacity != 32 || request->scalar <= 0 ||
@@ -53,6 +54,7 @@ void beginDigest(const Request* request, Reply* reply, const EVP_MD* algorithm)
 
 }
 
+/// Allocate an incremental SHA-256 state owned by the calling application.
 PIPELANG_DEFINE_DEPENDENCY_V1(digest_begin)
 {
     beginDigest(request, reply, EVP_sha256());
@@ -65,6 +67,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(checksum_md5_begin)
     beginDigest(request, reply, EVP_md5());
 }
 
+/// Feed one payload block to an active digest ticket.
 PIPELANG_DEFINE_DEPENDENCY_V1(digest_update)
 {
     if (!begin(*request, *reply))
@@ -74,6 +77,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(digest_update)
         *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, 0};
 }
 
+/// Finalize the selected digest and retire its ticket.
 PIPELANG_DEFINE_DEPENDENCY_V1(digest_finish)
 {
     if (!begin(*request, *reply))

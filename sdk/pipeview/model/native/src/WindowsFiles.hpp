@@ -31,8 +31,15 @@ public:
             CloseHandle(handle_);
     }
 
-    bool valid() const { return handle_ != INVALID_HANDLE_VALUE; }
-    HANDLE get() const { return handle_; }
+    bool valid() const
+    {
+        return handle_ != INVALID_HANDLE_VALUE;
+    }
+
+    HANDLE get() const
+    {
+        return handle_;
+    }
 
 private:
     HANDLE handle_;
@@ -72,8 +79,10 @@ inline bool publish(HANDLE file, const std::wstring& destination)
     return SetFileInformationByHandle(file, FileRenameInfo, rename, size) != 0;
 }
 
-inline model::Result<void> replace(const std::wstring& destination, std::span<const std::uint8_t> bytes,
-                                   const model::CancellationToken& token)
+/// Write the replacement to a temporary file before publishing the new contents.
+inline model::Result<void> replace(const std::wstring& destination,
+    std::span<const std::uint8_t> bytes,
+    const model::CancellationToken& token)
 {
     using Result = model::Result<void>;
     if (destination.empty())

@@ -191,6 +191,7 @@ void resolve(const std::shared_ptr<Lookup>& lookup) noexcept
 }
 }
 
+/// Resolve the supplied host under the request deadline and cancellation policy.
 PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -231,6 +232,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
         *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, address, 0};
 }
 
+/// Wait for the requested interval while observing cancellation.
 PIPELANG_DEFINE_DEPENDENCY_V1(wait_milliseconds)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -270,6 +272,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(system_root)
 #endif
 }
 
+/// Return the path of the running application.
 PIPELANG_DEFINE_DEPENDENCY_V1(current_executable)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -295,6 +298,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(current_executable)
     }
 }
 
+/// Allocate a temporary directory and retain its cleanup handle.
 PIPELANG_DEFINE_DEPENDENCY_V1(temporary_directory)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -313,6 +317,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(temporary_directory)
     }
 }
 
+/// Release the directory associated with a temporary resource handle.
 PIPELANG_DEFINE_DEPENDENCY_V1(release_directory)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

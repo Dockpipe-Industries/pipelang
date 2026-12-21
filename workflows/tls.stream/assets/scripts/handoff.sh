@@ -74,6 +74,7 @@ unit() {
     "$runner" unit --output "$proof/units/$name" --estate "$proof" --timeout 90 -- "$@"
 }
 
+# Compute the SHA-256 digest using the available platform utility.
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 inventory_pin() {
     local prefix="$1" relative="$2"

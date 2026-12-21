@@ -25,16 +25,35 @@ inline void check(bool condition, const char* message)
 class Handle {
 public:
     explicit Handle(HANDLE value = nullptr) : value_(value) {}
-    ~Handle() { close(); }
+    ~Handle()
+    {
+        close();
+    }
+
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
-    HANDLE get() const { return value_; }
-    HANDLE* address() { return &value_; }
-    HANDLE release() { return std::exchange(value_, nullptr); }
-    void close() {
+    HANDLE get() const
+    {
+        return value_;
+    }
+
+    HANDLE* address()
+    {
+        return &value_;
+    }
+
+    /// Transfer ownership of the native handle to the caller.
+    HANDLE release()
+    {
+        return std::exchange(value_, nullptr);
+    }
+
+    void close()
+    {
         if (value_ && value_ != INVALID_HANDLE_VALUE)
             CloseHandle(std::exchange(value_, nullptr));
     }
+
 private:
     HANDLE value_;
 };
@@ -88,7 +107,12 @@ public:
         if (value_)
             DeleteProcThreadAttributeList(value_);
     }
-    LPPROC_THREAD_ATTRIBUTE_LIST get() const { return value_; }
+
+    LPPROC_THREAD_ATTRIBUTE_LIST get() const
+    {
+        return value_;
+    }
+
 private:
     std::vector<unsigned char> storage_;
     LPPROC_THREAD_ATTRIBUTE_LIST value_ = nullptr;

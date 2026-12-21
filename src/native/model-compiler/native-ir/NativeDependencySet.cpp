@@ -99,8 +99,10 @@ std::map<std::string, std::size_t, std::less<>> requireArchiveExports(
 // A COFF library may also carry a sorted linker member. Its one-based
 // indices address a little-endian array of object offsets. Both indexes
 // must agree on every operation and ABI marker.
-void verifyCoffIndex(std::string_view index, const std::map<std::string, std::size_t, std::less<>>& exports,
-                     std::set<std::size_t>& members, const std::string& name)
+void verifyCoffIndex(std::string_view index,
+    const std::map<std::string, std::size_t, std::less<>>& exports,
+    std::set<std::size_t>& members,
+    const std::string& name)
 {
     const auto invalid = "invalid COFF linker member: " + name;
     require(index.size() >= 8, invalid);

@@ -22,6 +22,7 @@ case "$("$cxx" -dumpmachine)" in
     *) echo 'Unsupported transfer provider compiler target' >&2; exit 2 ;;
 esac
 
+# Compute the SHA-256 digest using the available platform utility.
 digest() {
     if command -v sha256sum >/dev/null; then
         sha256sum < "$1" | cut -d' ' -f1
@@ -37,6 +38,7 @@ jq -e --arg target "$target" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" 
     any(.archives[]; .path == "libcrypto.a" and .sha256 == $crypto)
 ' "$manifest" >/dev/null
 
+# Compile the selected binding and package its object into a static library.
 build_archive() {
     local source=$1
     local name=$2

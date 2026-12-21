@@ -116,6 +116,7 @@ bool writeOutput(const Request& request, Reply& reply)
 #endif
 }
 
+/// Write the supplied bytes to standard output and report a closed stream.
 PIPELANG_DEFINE_DEPENDENCY_V1(write_stdout)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

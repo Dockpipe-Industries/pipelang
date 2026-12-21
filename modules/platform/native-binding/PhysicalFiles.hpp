@@ -194,6 +194,7 @@ bool matchesHost(const fs::path& path)
 }
 }
 
+/// Report the operating system and architecture used to select package tools.
 PIPELANG_DEFINE_DEPENDENCY_V1(host_target)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -204,6 +205,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(host_target)
     *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, name.size()};
 }
 
+/// Locate the system archive program without invoking a shell.
 PIPELANG_DEFINE_DEPENDENCY_V1(archive_program)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -221,6 +223,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(archive_program)
     }
 }
 
+/// Create or validate a directory without accepting a symbolic path.
 PIPELANG_DEFINE_DEPENDENCY_V1(physical_directory)
 {
     withPaths(*request, *reply, false, [&](const auto& path, const auto&) -> int64_t {
@@ -234,6 +237,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_directory)
     });
 }
 
+/// Inspect a physical file and return its size without opening a data stream.
 PIPELANG_DEFINE_DEPENDENCY_V1(physical_stat)
 {
     withPaths(*request, *reply, false, [](const auto& path, const auto&) -> int64_t {
@@ -247,6 +251,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_stat)
     });
 }
 
+/// Copy a regular file to a new destination and refuse to overwrite existing data.
 PIPELANG_DEFINE_DEPENDENCY_V1(copy_exclusive)
 {
     withPaths(*request, *reply, true, [&](const auto& source, const auto& target) -> int64_t {
@@ -258,6 +263,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(copy_exclusive)
     });
 }
 
+/// Promote a staged file only when the destination is absent.
 PIPELANG_DEFINE_DEPENDENCY_V1(rename_exclusive)
 {
     withPaths(*request, *reply, true, [](const auto& source, const auto& target) -> int64_t {
@@ -267,6 +273,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(rename_exclusive)
     });
 }
 
+/// Remove only the selected regular file.
 PIPELANG_DEFINE_DEPENDENCY_V1(unlink_regular)
 {
     withPaths(*request, *reply, false, [](const auto& path, const auto&) -> int64_t {
@@ -276,6 +283,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(unlink_regular)
     });
 }
 
+/// Compare two physical trees without treating symlinks as regular members.
 PIPELANG_DEFINE_DEPENDENCY_V1(same_tree)
 {
     withPaths(*request, *reply, true, [&](const auto& source, const auto& target) -> int64_t {
@@ -289,6 +297,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(same_tree)
     });
 }
 
+/// Require a regular executable whose header matches the running host.
 PIPELANG_DEFINE_DEPENDENCY_V1(executable_target)
 {
     withPaths(*request, *reply, false, [](const auto& path, const auto&) -> int64_t {
@@ -298,6 +307,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(executable_target)
     });
 }
 
+/// Allocate an owned working tree and a handle for deterministic cleanup.
 PIPELANG_DEFINE_DEPENDENCY_V1(scratch_tree)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
@@ -320,6 +330,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(scratch_tree)
     }
 }
 
+/// Remove the scratch tree associated with the issued handle.
 PIPELANG_DEFINE_DEPENDENCY_V1(release_tree)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};

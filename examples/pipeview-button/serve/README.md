@@ -9,15 +9,15 @@ directly. The executable has no renderer path or PipeLang.Processes dependency.
 ButtonSessions.pipe keeps a Settings instance per browser session in the
 application. On GET, a missing or unknown session starts at zero. The app
 reads a fresh UUID from Linux `/proc/sys/kernel/random/uuid` and issues a
-host-only `__Host-PipeView` session cookie with Secure, HttpOnly and
-SameSite=Strict. It pairs the ID with the verified client fingerprint.
+host-only `__Host-PipeView` cookie with Secure, HttpOnly, SameSite=Strict
+and a rolling Max-Age of 1,800 seconds. It pairs the ID with the verified client fingerprint.
 Tabs sharing the same cookie and client identity share a model.
 
 A same-origin POST requires an existing session and increments the count
 once on success. The 303 redirect to `/` and subsequent refreshes use GET.
-Clearing cookies starts a fresh session on the next GET. Restarting the server
-restores each unexpired model when the browser keeps its cookie and the same
-client certificate.
+Clearing cookies starts a fresh session on the next GET. After a reboot, a returning browser
+profile needs its saved cookie and the same client certificate. The server
+needs the original private directory and a synchronized system clock.
 
 ## Application storage
 
@@ -43,11 +43,19 @@ writes remove expired records before enforcing capacity. If all 256 sessions
 are active the app refuses new ones. Clearing a cookie leaves the previous
 record until its idle deadline. There is no background cleanup thread.
 
-The snapshot pairs deadlines in Linux uptime seconds with the kernel boot
-ID. Time spent stopped or suspended counts toward inactivity. A machine
-reboot invalidates all sessions. Older snapshots without clock fields get
-one 30-minute grace period when first loaded. Atomic replacement supports
-process restarts without guaranteeing durability through power loss.
+The snapshot stores absolute Unix deadlines with a `unix-seconds` clock
+marker. SessionClock adds the Linux boot timestamp from `/proc/stat` to
+elapsed seconds from `/proc/uptime`. These whole-second fields can differ
+from wall time by a second. Suspended and powered-off time count toward
+inactivity. A clock correction can affect expiry. Startup discards deadlines
+more than 30 minutes ahead of the current time.
+
+For upgrades, start this version once before rebooting. It converts previous
+uptime deadlines on the original boot without renewing them. A previous
+boot's uptime alone cannot establish how long a session has been idle, so
+the app drops those records. Snapshots predating the expiry feature receive
+one 30-minute grace period. Atomic replacement supports orderly restarts
+without guaranteeing durability through power loss.
 
 ## Build
 
@@ -139,5 +147,14 @@ then marks 255 records expired while stopped. Startup must retain just the
 active dark session at five saves. A further click must advance it to six.
 The driver checks cookie clearing and captures focused, restored, expired
 and refreshed pages.
+
+The driver also checks conversion of uptime deadlines and closes two
+persistent Chromium profiles before restarting the server. It expires one
+record in the stopped test fixture. Reopening both profiles must recover the
+active cookie and count, issue a fresh cookie for the expired session and
+allow the active count to advance. This automated check restarts processes.
+To verify a full machine reboot, retain the private directory on disk, save in
+two profiles and renew only one before reboot. Reopen the profiles at the
+new listener port after the idle deadline and before the renewed deadline.
 JavaScript runs only in the test driver. Page scripting is disabled and
 the server's content security policy blocks scripts.

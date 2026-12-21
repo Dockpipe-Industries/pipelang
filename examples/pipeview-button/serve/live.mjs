@@ -141,8 +141,8 @@ async function verifyFailedWrite(origin, context) {
     console.log('Failed snapshot write returned 500');
 }
 
-function uptimeSeconds() {
-    return Math.floor(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0]));
+function unixSeconds() {
+    return Math.floor(Date.now() / 1000);
 }
 
 function readModels() {
@@ -155,10 +155,10 @@ function prepareFullStore() {
     const document = JSON.parse(readFileSync(store, 'utf8'));
     const models = Object.values(document.models);
     assert.equal(models.length, 2);
-    const now = uptimeSeconds();
+    const now = unixSeconds();
     const deadline = now + 8;
     for (const model of models) {
-        assert.ok(model.expires_at > now && model.expires_at <= now + 1800);
+        assert.ok(model.expires_at > now && model.expires_at <= now + 1801);
         model.expires_at = deadline;
     }
     const prefix = '0'.repeat(64) + ':';
@@ -166,11 +166,35 @@ function prepareFullStore() {
         document.models[prefix + randomUUID()] = {
             saves: 0,
             locked: false,
-            expires_at: now + 1800
+            expires_at: now + 1795
         };
     }
     writeFileSync(store, JSON.stringify(document));
     return deadline;
+}
+
+// Close each browser completely. Chromium must recover cookies from its own
+// private profile when the listener returns on another port.
+async function visitProfile(origin, name, saves, click) {
+    const context = await chromium.launchPersistentContext(join(directory, name), {
+        headless: true,
+        javaScriptEnabled: false,
+        clientCertificates: [{ origin, certPath, keyPath }]
+    });
+    try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(5000);
+        await verifyPage(page, await page.goto(origin), saves);
+        if (click) {
+            const navigation = page.waitForNavigation();
+            await page.getByRole('button', { name: 'Save' }).click();
+            await verifyPage(page, await navigation, saves + 1);
+        }
+        const cookies = await context.cookies(origin);
+        return cookies.find(cookie => cookie.name === '__Host-PipeView').value;
+    } finally {
+        await context.close();
+    }
 }
 
 async function startServer() {
@@ -222,7 +246,7 @@ try {
         assert.ok(cookie?.value && cookie.secure && cookie.httpOnly);
         assert.equal(cookie.sameSite, 'Strict');
         assert.equal(cookie.path, '/');
-        assert.equal(cookie.expires, -1);
+        assert.ok(Math.abs(cookie.expires - unixSeconds() - 1800) < 5);
         console.log(colorScheme, 'opened at', saves);
         return { context, page, posts, colorScheme, cookie, saves };
     }
@@ -295,9 +319,26 @@ try {
     origin = await startServer();
     const migrated = Object.values(readModels());
     assert.deepEqual(migrated.map(model => model.saves).sort(), [5, 6]);
-    assert.ok(migrated.every(model => model.expires_at > uptimeSeconds()));
+    assert.ok(migrated.every(model => model.expires_at > unixSeconds()));
     console.log('Legacy session counts migrated with deadlines');
     await stopServer();
+
+    // Migrate the preceding uptime format without resetting its remaining lifetime.
+    const boot = Number(readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)$/m)[1]);
+    const previous = readModels();
+    const expected = unixSeconds() + 600;
+    for (const model of Object.values(previous))
+        model.expires_at = expected - boot;
+    const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    writeFileSync(store, JSON.stringify({ boot_id: bootId, models: previous }));
+    origin = await startServer();
+    const converted = JSON.parse(readFileSync(store, 'utf8'));
+    assert.equal(converted.clock, 'unix-seconds');
+    assert.ok(!Object.hasOwn(converted, 'boot_id'));
+    assert.equal(Object.keys(converted.models).length, 2);
+    assert.ok(Object.values(converted.models).every(model => model.expires_at === expected));
+    await stopServer();
+    console.log('Uptime deadlines converted to Unix seconds without renewal');
 
     const deadline = prepareFullStore();
     origin = await startServer();
@@ -316,7 +357,8 @@ try {
     const before = Object.values(readModels());
     assert.equal(before.find(model => model.saves === light.saves).expires_at, deadline);
     assert.ok(before.find(model => model.saves === dark.saves).expires_at > deadline);
-    while (uptimeSeconds() < deadline)
+    // The kernel reports boot time and elapsed uptime rounded down separately.
+    while (unixSeconds() < deadline + 1)
         await delay(100);
 
     const stale = await idle.request.post(origin, {
@@ -343,7 +385,7 @@ try {
     const document = JSON.parse(readFileSync(store, 'utf8'));
     for (const model of Object.values(document.models)) {
         if (model.saves === 0)
-            model.expires_at = uptimeSeconds();
+            model.expires_at = unixSeconds() - 2;
     }
     writeFileSync(store, JSON.stringify(document));
     origin = await startServer();
@@ -360,6 +402,23 @@ try {
     await verifyPage(light.page, await light.page.reload(), 0);
     console.log('light restarted at zero after clearing cookies');
     await refresh(dark);
+
+    await browser.close();
+    browser = undefined;
+    const activeId = await visitProfile(origin, 'active-profile', 0, true);
+    const idleId = await visitProfile(origin, 'idle-profile', 0, true);
+    await stopServer();
+    const saved = JSON.parse(readFileSync(store, 'utf8'));
+    const idleKey = Object.keys(saved.models).find(key => key.endsWith(':' + idleId));
+    saved.models[idleKey].expires_at = unixSeconds() - 2;
+    writeFileSync(store, JSON.stringify(saved));
+    origin = await startServer();
+    const restoredId = await visitProfile(origin, 'active-profile', 1, true);
+    const replacementId = await visitProfile(origin, 'idle-profile', 0, false);
+    assert.ok(restoredId === activeId);
+    assert.ok(replacementId !== idleId);
+    await visitProfile(origin, 'active-profile', 2, false);
+    console.log('Reopened Chromium profiles retained active saves and replaced the expired cookie');
 } finally {
     await browser?.close();
     listener?.kill();

@@ -6,5 +6,6 @@ import PipeLang.Json;
 /// <summary>One bounded file for all sessions owned by the serial listener.</summary>
 public json(snake_case) Record SessionSnapshot {
     public string? BootId;
+    public string? Clock;
     public Dictionary<string,StoredSettings> Models;
 }

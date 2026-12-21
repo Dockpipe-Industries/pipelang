@@ -14,7 +14,7 @@ public Class ButtonSessions {
     private const int SessionIdBytes = 36;
     private const string CookiePrefix = "__Host-PipeView=";
     private const int IdleSeconds = 1800;
-    private string bootId = "";
+    private const string Clock = "unix-seconds";
     private Dictionary<string,StoredSettings> models = Dictionary<string,StoredSettings>.Empty();
 
     /// <summary>Loads the private document before opening the listener.</summary>
@@ -26,33 +26,49 @@ public Class ButtonSessions {
             return Result<ButtonSessions,string>.Failure("too many stored sessions");
 
         var sessions = new ButtonSessions();
-        sessions.bootId = try SessionClock.BootId(cancellation);
         int now = try SessionClock.Now(cancellation);
-        bool legacy = !document.BootId.HasValue;
+        bool absolute = document.Clock.HasValue;
+        bool relative = document.BootId.HasValue;
+        if (absolute && (document.Clock.Value != Clock || relative))
+            return Result<ButtonSessions,string>.Failure("invalid session clock");
+
+        int offset = 0;
+        if (relative) {
+            string bootId = try SessionClock.BootId(cancellation);
+            if (document.BootId.Value == bootId)
+                offset = try SessionClock.BootSeconds(cancellation);
+        }
         foreach (KeyValuePair<string,StoredSettings> item in document.Models) {
             var model = item.Value;
             if (model.Saves < 0 || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
                 || string.Utf8IndexOf(item.Key, ":", 0) != FingerprintBytes
-                || document.BootId.HasValue != model.ExpiresAt.HasValue)
+                || (absolute || relative) != model.ExpiresAt.HasValue)
                 return Result<ButtonSessions,string>.Failure("invalid stored session");
 
-            // Give pre-expiry snapshots one grace interval, persisted before listening.
-            if (legacy) {
+            if (relative) {
+                // Old uptime values are meaningful only on the boot that wrote them.
+                if (offset == 0 || model.ExpiresAt.Value <= now - offset)
+                    continue;
+                if (model.ExpiresAt.Value > now - offset + IdleSeconds)
+                    return Result<ButtonSessions,string>.Failure("invalid uptime deadline");
+                model.ExpiresAt = offset + model.ExpiresAt.Value;
+            } else if (!absolute) {
+                // Snapshots from before expiry receive one grace interval.
                 model.ExpiresAt = now + IdleSeconds;
-            } else if (document.BootId.Value != sessions.bootId || model.ExpiresAt.Value <= now) {
-                continue;
-            } else if (model.ExpiresAt.Value > now + IdleSeconds) {
-                return Result<ButtonSessions,string>.Failure("invalid session deadline");
             }
+
+            // Discard impossible future deadlines after a backward clock jump.
+            if (model.ExpiresAt.Value <= now || model.ExpiresAt.Value > now + IdleSeconds)
+                continue;
             sessions.models.Add(item.Key, model);
         }
-        if (legacy || sessions.models.Count != document.Models.Count)
+        if (!absolute || sessions.models.Count != document.Models.Count)
             try sessions.Publish(sessions.models, cancellation);
         return Result<ButtonSessions,string>.Success(sessions);
     }
 
     private Result<void,string> Publish(Dictionary<string,StoredSettings> next, CancellationToken cancellation) {
-        var document = new SessionSnapshot { BootId = bootId, Models = next };
+        var document = new SessionSnapshot { Clock = Clock, Models = next };
         var bytes = try SessionSnapshotJsonCodec.EncodeOwned(document, MaximumBytes, false, cancellation);
         try File.WriteBytesAtomic(SnapshotPath, bytes, MaximumBytes, cancellation);
         models = next;
@@ -122,7 +138,7 @@ public Class ButtonSessions {
 
     /// <summary>Formats a host-only session cookie.</summary>
     public static string Cookie(string id) {
-        return CookiePrefix + id + "; Path=/; Secure; HttpOnly; SameSite=Strict";
+        return CookiePrefix + id + "; Max-Age=" + string.FromInt(IdleSeconds) + "; Path=/; Secure; HttpOnly; SameSite=Strict";
     }
 
     /// <summary>Issues a new session on GET. Never adopts a client-supplied identifier.</summary>

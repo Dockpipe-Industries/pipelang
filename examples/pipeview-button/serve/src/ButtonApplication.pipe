@@ -54,6 +54,7 @@ public Class ButtonApplication : IHttpApplication {
             // Refresh the projection without replaying the submitted action.
             var redirect = new HttpResponse { status = 303 };
             redirect.headers.Add("Location", "/");
+            redirect.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
             return Result<HttpResponse,string>.Success(redirect);
         } else if (request.method != "GET") {
             var response = new HttpResponse { status = 405 };
@@ -66,10 +67,10 @@ public Class ButtonApplication : IHttpApplication {
         var page = new HttpResponse { contentType = "text/html; charset=utf-8" };
         if (!sessions.Active(peer, id, now)) {
             id = try sessions.Create(peer, now, cancellation);
-            page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
         } else {
             try sessions.Commit(peer, id, sessions.Lookup(peer, id), now, cancellation);
         }
+        page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
         var settings = sessions.Lookup(peer, id);
         string markup = SettingsViewAdapter.Html(settings);
         page.body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves));

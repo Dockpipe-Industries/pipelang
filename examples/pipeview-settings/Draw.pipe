@@ -1,0 +1,154 @@
+module PipeView.Example;
+
+extern C {
+    include "cairo/cairo-xlib.h";
+    include "Window.h";
+    include "string.h";
+
+    opaque Display;
+    opaque Visual;
+    opaque PipeViewForm;
+    opaque cairo_surface_t;
+    opaque cairo_t;
+    enum cairo_font_slant_t;
+    enum cairo_font_weight_t;
+    enum cairo_status_t;
+
+
+    constant cairo_status_t CAIRO_STATUS_SUCCESS;
+    constant cairo_font_slant_t CAIRO_FONT_SLANT_NORMAL;
+    constant cairo_font_weight_t CAIRO_FONT_WEIGHT_BOLD;
+
+    cint FormCount();
+    cint FormKind(cint index);
+    cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
+    cint strcmp(CString left, CString right);
+    constant cairo_font_weight_t CAIRO_FONT_WEIGHT_NORMAL;
+    cint XDefaultScreen(Ptr<Display> display);
+    Ptr<Visual> XDefaultVisual(Ptr<Display> display, cint screen);
+
+    acquire cairo_surface_destroy Ptr<cairo_surface_t> cairo_xlib_surface_create(Ptr<Display> display,
+        culong window, Ptr<Visual> visual, cint width, cint height) succeeds != null;
+    release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
+    acquire cairo_destroy Ptr<cairo_t> cairo_create(Ptr<cairo_surface_t> surface) succeeds != null;
+    release void cairo_destroy(Ptr<cairo_t> context);
+    cairo_status_t cairo_status(Ptr<cairo_t> context);
+    cairo_status_t cairo_surface_status(Ptr<cairo_surface_t> surface);
+    void cairo_surface_flush(Ptr<cairo_surface_t> surface);
+    void cairo_set_source_rgb(Ptr<cairo_t> context, float red, float green, float blue);
+    void cairo_paint(Ptr<cairo_t> context);
+    void cairo_rectangle(Ptr<cairo_t> context, float x, float y, float width, float height);
+    void cairo_fill_preserve(Ptr<cairo_t> context);
+    void cairo_set_line_width(Ptr<cairo_t> context, float width);
+    void cairo_stroke(Ptr<cairo_t> context);
+    void cairo_select_font_face(Ptr<cairo_t> context, CString family,
+        cairo_font_slant_t slant, cairo_font_weight_t weight);
+    void cairo_set_font_size(Ptr<cairo_t> context, float size);
+    void cairo_move_to(Ptr<cairo_t> context, float x, float y);
+    void cairo_show_text(Ptr<cairo_t> context, CString label);
+}
+
+public Class Draw {
+    /// Paint one frame. Both Cairo resources are released before the display can close.
+    public static cint Paint(Ptr<Display> display,
+        culong window,
+        Ptr<PipeViewForm> form,
+        cint width,
+        cint height,
+        cint focus,
+        cint rowHeight) {
+        cint count = FormCount();
+        FixedArray<cchar, 4096> label = zeroed();
+        FixedArray<cchar, 4096> value = zeroed();
+        cint screen = XDefaultScreen(display);
+        using (Ptr<cairo_surface_t> surface = cairo_xlib_surface_create(display, window,
+            XDefaultVisual(display, screen), width, height)) {
+            using (Ptr<cairo_t> context = cairo_create(surface)) {
+                cairo_set_source_rgb(context, 0.97, 0.98, 1.0);
+                cairo_paint(context);
+                float span = toFloat(width) - 64.0;
+                cint row = 0;
+                while (row < count) {
+                    cint kind = FormKind(row);
+                    cint copied = FormText(form, row, 0, addressOf(label), label.Length);
+                    if (copied != 0)
+                        return 1;
+                    float top = toFloat(row * rowHeight);
+                    float y = top + 14.0;
+                    float h = 48.0;
+                    if (kind == 1) {
+                        y = top + 27.0;
+                        h = 35.0;
+                    }
+                    if (focus == row) {
+                        cairo_set_source_rgb(context, 0.04, 0.37, 0.82);
+                        cairo_set_line_width(context, 3.0);
+                        cairo_rectangle(context, 27.0, y - 5.0, span + 10.0, h + 10.0);
+                        cairo_stroke(context);
+                    }
+                    cairo_select_font_face(context, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+                    cairo_set_font_size(context, 17.0);
+                    cairo_set_source_rgb(context, 0.08, 0.14, 0.23);
+                    if (kind == 0) {
+                        if (row == 0)
+                            cairo_set_font_size(context, 26.0);
+                        cairo_move_to(context, 32.0, top + 44.0);
+                    } else if (kind == 3) {
+                        cairo_set_source_rgb(context, 0.09, 0.30, 0.65);
+                        cairo_rectangle(context, 32.0, y, span, h);
+                        cairo_fill_preserve(context);
+                        cairo_stroke(context);
+                        cairo_set_source_rgb(context, 1.0, 1.0, 1.0);
+                        cairo_move_to(context, 50.0, top + 44.0);
+                    } else {
+                        cint read = FormText(form, row, 1, addressOf(value), value.Length);
+                        if (read != 0)
+                            return 1;
+                        if (kind == 1) {
+                            cairo_move_to(context, 32.0, top + 19.0);
+                            cairo_show_text(context, asCString(label));
+                            cairo_set_source_rgb(context, 1.0, 1.0, 1.0);
+                            cairo_rectangle(context, 32.0, y, span, h);
+                            cairo_fill_preserve(context);
+                            cairo_set_source_rgb(context, 0.23, 0.32, 0.45);
+                            cairo_set_line_width(context, 1.0);
+                            cairo_stroke(context);
+                            cairo_select_font_face(context, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+                            cairo_move_to(context, 42.0, top + 50.0);
+                        } else {
+                            cairo_set_line_width(context, 2.0);
+                            cairo_rectangle(context, 33.0, top + 27.0, 20.0, 20.0);
+                            cairo_stroke(context);
+                            cint checked = strcmp(asCString(value), "1");
+                            if (checked == 0) {
+                                cairo_set_source_rgb(context, 0.09, 0.30, 0.65);
+                                cairo_rectangle(context, 38.0, top + 32.0, 10.0, 10.0);
+                                cairo_fill_preserve(context);
+                                cairo_stroke(context);
+                            }
+                            cairo_move_to(context, 68.0, top + 44.0);
+                        }
+                    }
+                    if (kind == 1) {
+                        cairo_show_text(context, asCString(value));
+                        if (focus == row)
+                            cairo_show_text(context, "|");
+                    } else {
+                        cairo_show_text(context, asCString(label));
+                    }
+                    row = row + 1;
+                }
+                cairo_surface_flush(surface);
+                cairo_status_t drawn = cairo_status(context);
+                cairo_status_t flushed = cairo_surface_status(surface);
+                if (drawn == CAIRO_STATUS_SUCCESS && flushed == CAIRO_STATUS_SUCCESS)
+                    return 0;
+            } finally {
+                cairo_destroy(context);
+            }
+        } finally {
+            cairo_surface_destroy(surface);
+        }
+        return 1;
+    }
+}

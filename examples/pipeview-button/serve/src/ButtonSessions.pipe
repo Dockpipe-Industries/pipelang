@@ -138,21 +138,6 @@ public Class ButtonSessions {
         return models.At(peer + ":" + id);
     }
 
-    /// <summary>Creates a detached candidate for the typed binding.</summary>
-    public static Settings Model(StoredSettings stored) {
-        var settings = new Settings();
-        settings.Saves = stored.Saves;
-        settings.Locked = stored.Locked;
-        return settings;
-    }
-
-    /// <summary>Capture typed model fields while preserving the application’s form receipts.</summary>
-    public static pure StoredSettings Capture(StoredSettings stored, Settings settings) {
-        stored.Saves = settings.Saves;
-        stored.Locked = settings.Locked;
-        return stored;
-    }
-
     /// <summary>Formats a host-only session cookie.</summary>
     public static string Cookie(string id) {
         return CookiePrefix + id + "; Max-Age=" + string.FromInt(IdleSeconds) + "; Path=/; Secure; HttpOnly; SameSite=Strict";
@@ -168,7 +153,7 @@ public Class ButtonSessions {
         if (models.ContainsKey(peer + ":" + id))
             return Result<string,string>.Failure("session identifier collision");
 
-        var initial = Capture(new StoredSettings {}, new Settings());
+        var initial = SettingsState.Capture(new StoredSettings {}, new Settings());
         var stored = try SaveForms.Issue(initial, cancellation);
         try Commit(peer, id, stored, now, cancellation);
         return Result<string,string>.Success(id);

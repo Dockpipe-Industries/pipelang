@@ -699,6 +699,29 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
             "native_tooling", destination, false, backend);
         return readFile(destination / "ModelView.hpp", 1U << 20);
     };
+    const auto settings = source / "examples/pipeview-settings";
+    for (const std::string backend : {"native", "html"}) {
+        const auto destination = output / ("settings-" + backend);
+        generateBindings(prefix, manifest, hash, model, view, settings / "Settings.pipe",
+            settings / "Settings.pview", "native_tooling", destination, false, backend);
+        if (backend == "native") {
+            const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
+            require(header.find("form->model.SetName(text)") != std::string::npos &&
+                    header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
+                    header.find("form->model.Save()") != std::string::npos &&
+                    header.find("form->model.Cancel()") != std::string::npos,
+                    "native form lost its checked model operations");
+        } else {
+            const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
+            require(projection.find("Escape(instance.Email)") != std::string::npos &&
+                    projection.find("instance.SetCompact(fields.ContainsKey") != std::string::npos &&
+                    projection.find("instance.Save();") != std::string::npos &&
+                    projection.find("instance.Cancel();") != std::string::npos &&
+                    projection.find("<script") == std::string::npos,
+                    "HTML form lost its escaped projection or checked model operations");
+        }
+    }
+
     const auto nativeButton = resolve("native");
     const auto htmlButton = resolve("html");
     const auto pipeSource = readFile(output / "action-html/ModelView.pipe", 1U << 20);

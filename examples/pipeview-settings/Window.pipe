@@ -1,0 +1,227 @@
+module PipeView.Example;
+
+extern C {
+    include "Window.h";
+    include "X11/XKBlib.h";
+    include "X11/keysym.h";
+
+    opaque Display;
+    opaque PipeViewForm;
+    layout InputState(1024, 4) {
+        cint held[256] = 0;
+    }
+    layout XEvent(192, 8) {
+        cint type = 0;
+        XKeyEvent xkey = 0;
+        XButtonEvent xbutton = 0;
+        XClientMessageEvent xclient = 0;
+        XConfigureEvent xconfigure = 0;
+    }
+    layout XKeyEvent(96, 8) {
+        cuint state = 80;
+        cuint keycode = 84;
+    }
+    layout XButtonEvent(96, 8) {
+        cint x = 64;
+        cint y = 68;
+        cuint button = 84;
+    }
+    layout XClientMessageEvent(96, 8) {
+        culong message_type = 40;
+        cint format = 48;
+        clong words[5] from data.l = 56;
+    }
+    layout XConfigureEvent(88, 8) {
+        cint width = 56;
+        cint height = 60;
+    }
+
+    constant culong None;
+    constant clong ButtonEvents;
+    constant cint KeyPress;
+    constant cint KeyRelease;
+    constant cint ButtonPress;
+    constant cint ButtonRelease;
+    constant cuint Button1;
+    constant cint FocusOut;
+    constant cint ConfigureNotify;
+    constant cint DestroyNotify;
+    constant cint ClientMessage;
+    constant cint Expose;
+    constant culong XK_Escape;
+    constant culong XK_Tab;
+    constant culong XK_Return;
+    constant culong XK_space;
+    constant culong XK_BackSpace;
+
+    acquire XCloseDisplay Ptr<Display> XOpenDisplay(CString name) succeeds != null;
+    release cint XCloseDisplay(Ptr<Display> display);
+    cint XkbSetDetectableAutoRepeat(Ptr<Display> display, cint enabled, Ref<cint> supported);
+    culong XDefaultRootWindow(Ptr<Display> display);
+    culong XCreateSimpleWindow(Ptr<Display> display, culong parent, cint x, cint y,
+        cuint width, cuint height, cuint borderWidth, culong border, culong background);
+    cint XSelectInput(Ptr<Display> display, culong window, clong mask);
+    culong XInternAtom(Ptr<Display> display, CString name, cint existing);
+    cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
+    cint XStoreName(Ptr<Display> display, culong window, CString name);
+    cint XMapWindow(Ptr<Display> display, culong window);
+    cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
+    culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
+    culong pthread_self();
+    cint FormCount();
+    cint FormKind(cint index);
+    cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
+    cint paint_form(culong owner, Ptr<Display> display, culong window, Ptr<PipeViewForm> form,
+        cint width, cint height, cint focus, cint rowHeight);
+}
+
+public Class WindowHost {
+    /// <summary>Own focus and input on the model thread.</summary>
+    public static cint Run(Ptr<PipeViewForm> form) {
+        culong owner = pthread_self();
+        cint count = FormCount();
+        cint rowHeight = 72;
+        cint width = 540;
+        cint height = count * rowHeight;
+        cint focus = -1;
+        cint closed = 0;
+
+        // Closing this private connection also destroys its window.
+        using (Ptr<Display> display = XOpenDisplay(null)) {
+            cint supported = 0;
+            cint repeat = XkbSetDetectableAutoRepeat(display, 1, addressOf(supported));
+            if (repeat == 0 || supported == 0)
+                return 1;
+
+            culong root = XDefaultRootWindow(display);
+            culong window = XCreateSimpleWindow(display, root, 0, 0, toCUInt(width), toCUInt(height),
+                toCUInt(0), None, None);
+            if (window == None)
+                return 1;
+
+            culong close = XInternAtom(display, "WM_DELETE_WINDOW", 0);
+            culong protocols = XInternAtom(display, "WM_PROTOCOLS", 0);
+            cint registered = XSetWMProtocols(display, window, addressOf(close), 1);
+            cint selected = XSelectInput(display, window, ButtonEvents);
+            cint mapped = XMapWindow(display, window);
+            if (registered == 0 || selected == 0 || mapped == 0)
+                return 1;
+
+            InputState input = zeroed();
+            XEvent event = zeroed();
+            cint named = XStoreName(display, window, "Profile settings");
+            if (named == 0)
+                return 1;
+            cint pressed = -1;
+            bool repaint = true;
+            while (true) {
+                if (repaint) {
+                    cint drawn = paint_form(owner, display, window, form, width, height, focus, rowHeight);
+                    if (drawn != 0)
+                        return 1;
+                    repaint = false;
+                }
+                cint status = XNextEvent(display, addressOf(event));
+                if (status != 0)
+                    return 1;
+                if (event.type == DestroyNotify)
+                    return 0;
+                if (event.type == ClientMessage && event.xclient.message_type == protocols &&
+                    event.xclient.format == 32 && event.xclient.words.At(0) == toCLong(close))
+                    return 0;
+
+                bool activate = false;
+                if (event.type == ConfigureNotify) {
+                    width = event.xconfigure.width;
+                    height = event.xconfigure.height;
+                    repaint = true;
+                } else if (event.type == Expose) {
+                    repaint = true;
+                } else if (event.type == FocusOut) {
+                    pressed = -1;
+                    cint index = 0;
+                    while (index < input.held.Length) {
+                        input.held.Set(index, 0);
+                        index = index + 1;
+                    }
+                    focus = -1;
+                    repaint = true;
+                } else if (event.type == KeyRelease) {
+                    input.held.Set(toInt(event.xkey.keycode), 0);
+                } else if (event.type == KeyPress) {
+                    cint code = toInt(event.xkey.keycode);
+                    if (input.held.At(code) == 0) {
+                        input.held.Set(code, 1);
+                        culong key = XLookupKeysym(addressOf(event.xkey), 0);
+                        cint shift = toInt(event.xkey.state & toCUInt(1));
+                        if (key == XK_Escape)
+                            return 0;
+                        if (key == XK_Tab) {
+                            cint step = 1;
+                            if (shift != 0)
+                                step = -1;
+                            cint next = 0;
+                            while (next == 0) {
+                                focus = focus + step;
+                                if (focus >= count)
+                                    focus = 0;
+                                if (focus < 0)
+                                    focus = count + (-1);
+                                next = FormKind(focus);
+                            }
+                            repaint = true;
+                        } else if (focus >= 0) {
+                            cint kind = FormKind(focus);
+                            if (kind == 1) {
+                                culong symbol = XLookupKeysym(addressOf(event.xkey), shift);
+                                if (key == XK_BackSpace)
+                                    symbol = toCULong(toCUInt(8));
+                                cint edited = FormChange(form, focus, symbol);
+                                if (edited != 0)
+                                    return 1;
+                                repaint = true;
+                            } else {
+                                activate = key == XK_Return || key == XK_space;
+                            }
+                        }
+                    }
+                } else if ((event.type == ButtonPress || event.type == ButtonRelease) &&
+                    event.xbutton.button == Button1) {
+                    cint hit = -1;
+                    cint row = 0;
+                    while (row < count) {
+                        cint top = row * rowHeight;
+                        cint kind = FormKind(row);
+                        cint inset = 14;
+                        if (kind == 1)
+                            inset = 27;
+                        if (kind != 0 && event.xbutton.x >= 32 && event.xbutton.x < width + (-32) &&
+                            event.xbutton.y >= top + inset && event.xbutton.y < top + 62)
+                            hit = row;
+                        row = row + 1;
+                    }
+                    if (event.type == ButtonPress) {
+                        pressed = hit;
+                        focus = hit;
+                        repaint = true;
+                    } else {
+                        if (hit >= 0 && pressed == hit && focus == hit) {
+                            cint kind = FormKind(hit);
+                            activate = kind != 1;
+                        }
+                        pressed = -1;
+                    }
+                }
+                if (activate) {
+                    cint result = FormChange(form, focus, None);
+                    if (result != 0)
+                        return 1;
+                    repaint = true;
+                }
+            }
+        } finally {
+            closed = XCloseDisplay(display);
+        }
+        return 1;
+    }
+}

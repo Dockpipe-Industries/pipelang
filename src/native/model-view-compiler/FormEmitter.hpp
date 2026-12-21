@@ -1,0 +1,309 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include "compiler.hpp"
+#include <sstream>
+#include <stdexcept>
+
+namespace pipelang::model_view::forms {
+using Literal = std::string (*)(const std::string &);
+
+// A static label immediately before a text editor supplies its accessible name.
+inline std::vector<Node> rows(const View &view)
+{
+    std::vector<Node> result;
+    bool submit = false;
+    const auto unsupported = [] {
+        throw std::runtime_error("Expected a root Button or an unstyled flat Column of labelled synchronous form controls");
+    };
+    if (view.style || view.root.width || view.root.height || view.root.children.size() > 16)
+        unsupported();
+    for (auto node : view.root.children) {
+        if (node.width || node.height || node.sensitive || node.enabledExpression != "true" ||
+            node.action.asynchronous || node.action.cancellation ||
+            (!node.action.method.empty() && node.action.returnType != "void") ||
+            node.identity == "action" || node.identity == "form" ||
+            node.label.size() >= 4096 || node.label.find('\0') != std::string::npos ||
+            (!node.value.expression.empty() && !node.value.expression.starts_with("snapshot.")))
+            unsupported();
+        if (node.kind == "TextField") {
+            if (result.empty() || result.back().kind != "Label" || result.back().label.empty())
+                unsupported();
+            node.label = result.back().label;
+            result.pop_back();
+        } else if (node.kind == "Label") {
+            if (node.label.empty() ? node.value.type != "string" : !node.value.expression.empty())
+                unsupported();
+        } else if (node.kind == "Button" || node.kind == "Toggle") {
+            if (node.label.empty())
+                unsupported();
+            if (node.kind == "Button")
+                submit = true;
+        } else {
+            unsupported();
+        }
+        result.push_back(node);
+    }
+    if (!submit)
+        unsupported();
+    return result;
+}
+
+inline std::string header(const View &view, Literal quote, bool native)
+{
+    const auto controls = rows(view);
+    std::ostringstream out;
+    out << "#ifndef PIPELANG_NATIVE_FORM_MAIN\n#pragma once\n#endif\n"
+        << "#include " << quote(view.modelHeader) << "\n"
+        << "namespace " << view.nameSpace << " {\nstruct " << view.name << "Adapter {\n"
+        << "    " << view.model << " model;\n"
+        << "    static constexpr int count = " << controls.size() << ";\n};\n}\n";
+    if (!native)
+        return out.str();
+
+    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <cstring>\n#include <pthread.h>\nstruct PipeViewForm : " << view.nameSpace
+        << "::" << view.name << "Adapter {};\n"
+        << R"cpp(
+extern "C" int FormCount()
+{
+    return PipeViewForm::count;
+}
+
+extern "C" int FormKind(int index)
+{
+    switch (index) {
+)cpp";
+    for (size_t i = 0; i < controls.size(); ++i) {
+        const auto &kind = controls[i].kind;
+        int tag = 0;
+        if (kind == "TextField")
+            tag = 1;
+        else if (kind == "Toggle")
+            tag = 2;
+        else if (kind == "Button")
+            tag = 3;
+        out << "    case " << i << ": return " << tag << ";\n";
+    }
+    out << R"cpp(    default: return -1;
+    }
+}
+
+extern "C" int FormText(PipeViewForm *form, int index, int value, char *buffer, int capacity)
+{
+    const auto snapshot = form->model.snapshot();
+    std::string text;
+    switch (index) {
+)cpp";
+    for (size_t i = 0; i < controls.size(); ++i) {
+        const auto &node = controls[i];
+        out << "    case " << i << ":\n        text = ";
+        if (node.kind == "TextField")
+            out << "value ? " << node.value.expression << " : ";
+        if (node.kind == "Toggle")
+            out << "value ? std::to_string(" << node.value.expression << ") : ";
+        out << (node.label.empty() ? node.value.expression : quote(node.label)) << ";\n        break;\n";
+    }
+    out << R"cpp(    default: return 1;
+    }
+    if (capacity <= 0 || text.size() >= static_cast<size_t>(capacity))
+        return 1;
+    std::memcpy(buffer, text.c_str(), text.size() + 1);
+    return 0;
+}
+
+extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
+{
+    const auto snapshot = form->model.snapshot();
+    switch (index) {
+)cpp";
+    for (size_t i = 0; i < controls.size(); ++i) {
+        const auto &node = controls[i];
+        if (node.kind == "Label")
+            continue;
+        out << "    case " << i << ": {\n";
+        std::string argument;
+        if (node.kind == "TextField") {
+            out << "        auto text = " << node.value.expression << ";\n"
+                << R"cpp(        if (key == 8 && !text.empty())
+            text.pop_back();
+        else if (key >= 32 && key <= 126 && text.size() < 40)
+            text.push_back(static_cast<char>(key));
+        else
+            return 0;
+)cpp";
+            argument = "text";
+        } else if (node.kind == "Toggle") {
+            argument = "!" + node.value.expression;
+        }
+        out << "        return form->model." << node.action.method << "(" << argument
+            << ").is_success() ? 0 : 1;\n    }\n";
+    }
+    out << R"cpp(    default: return 1;
+    }
+}
+
+extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
+
+int main()
+{
+    PipeViewForm form;
+    return pipelang_form_run(pthread_self(), &form);
+}
+#endif
+)cpp";
+    return out.str();
+}
+
+inline std::string html(const View &view, Literal literal, Literal escape)
+{
+    const auto controls = rows(view);
+    std::ostringstream out;
+    out << "module PipeView.Generated." << view.name << ";\n\nimport " << view.model
+        << ";\n\npublic Class " << view.name << "Adapter {\n";
+    std::string alphabet;
+    for (char c = 32; c < 127; ++c)
+        alphabet.push_back(c);
+    out << "    private const string Printable = " << literal(alphabet) << ";\n"
+        << R"pipe(
+    private static pure string Escape(string text) {
+        string result = "";
+        var bytes = ByteBuffer.FromUtf8(text);
+        int start = 0;
+        for (int index = 0; index < bytes.Length; index = index + 1) {
+            var code = bytes.At(index);
+            if (code != 38u && code != 60u && code != 62u && code != 34u)
+                continue;
+            result = result + string.Utf8Slice(text, start, index - start);
+            start = index + 1;
+            string character = string.Utf8Slice(text, index, 1);
+            if (character == "&")
+                result = result + "&amp;";
+            else if (character == "<")
+                result = result + "&lt;";
+            else if (character == ">")
+                result = result + "&gt;";
+            else if (character == "\"")
+                result = result + "&quot;";
+        }
+        return result + string.Utf8Slice(text, start, bytes.Length - start);
+    }
+
+    private static pure int Hex(string digit) {
+        int upper = string.Utf8IndexOf("0123456789ABCDEF", digit, 0);
+        if (upper >= 0)
+            return upper;
+        return string.Utf8IndexOf("0123456789abcdef", digit, 0);
+    }
+
+    private static Dictionary<string,string> Fields(ByteBuffer body) {
+        var fields = Dictionary<string,string>.Empty();
+        var invalid = Dictionary<string,string>.Empty();
+        if (body.Length > 4096)
+            return invalid;
+        for (int offset = 0; offset < body.Length; offset = offset + 1) {
+            if (body.At(offset) < 32u || body.At(offset) > 126u)
+                return invalid;
+        }
+        string text = body.DecodeUtf8();
+        int start = 0;
+        while (start < body.Length) {
+            int equals = string.Utf8IndexOf(text, "=", start);
+            if (equals <= start)
+                return invalid;
+            if (equals - start > 128)
+                return invalid;
+            string name = string.Utf8Slice(text, start, equals - start);
+            if (fields.ContainsKey(name))
+                return invalid;
+            string value = "";
+            int index = equals + 1;
+            while (index < body.Length && body.At(index) != 38u) {
+                string character = string.Utf8Slice(text, index, 1);
+                if (character == "%") {
+                    if (index + 2 >= body.Length)
+                        return invalid;
+                    int high = Hex(string.Utf8Slice(text, index + 1, 1));
+                    int low = Hex(string.Utf8Slice(text, index + 2, 1));
+                    int code = high * 16 + low;
+                    if (high < 0 || low < 0 || code < 32 || code > 126)
+                        return invalid;
+                    character = string.Utf8Slice(Printable, code - 32, 1);
+                    index = index + 2;
+                } else if (character == "+") {
+                    character = " ";
+                }
+                if (string.Utf8Length(value) >= 128)
+                    return invalid;
+                value = value + character;
+                index = index + 1;
+            }
+            if (index == body.Length - 1)
+                return invalid;
+            fields.Add(name, value);
+            start = index + 1;
+        }
+        return fields;
+    }
+
+    private static pure bool Valid(Dictionary<string,string> fields) {
+        if (!fields.ContainsKey("action"))
+            return false;
+        int expected = 1;
+)pipe";
+    for (const auto &node : controls) {
+        const auto id = literal(node.identity);
+        if (node.kind == "TextField")
+            out << "        if (!fields.ContainsKey(" << id << ") || string.Utf8Length(fields.At("
+                << id << ")) > 40)\n            return false;\n        expected = expected + 1;\n";
+        if (node.kind == "Toggle")
+            out << "        if (fields.ContainsKey(" << id << ")) {\n            if (fields.At(" << id
+                << ") != \"1\")\n                return false;\n            expected = expected + 1;\n        }\n";
+    }
+    out << "        if (fields.Count != expected)\n            return false;\n";
+    for (const auto &node : controls) {
+        if (node.kind == "Button")
+            out << "        if (fields.At(\"action\") == " << literal(node.identity) << ")\n            return true;\n";
+    }
+    out << "        return false;\n    }\n\n"
+        << "    public static bool MatchesAction(ByteBuffer body) => Valid(Fields(body));\n\n"
+        << "    public static Result<bool,string> Submit(" << view.model << " instance, ByteBuffer body) {\n"
+        << "        var fields = Fields(body);\n        if (!Valid(fields))\n"
+        << "            return Result<bool,string>.Success(false);\n";
+    for (const auto &node : controls) {
+        if (node.kind == "TextField" || node.kind == "Toggle")
+            out << "        instance." << node.action.method << "(fields."
+                << (node.kind == "Toggle" ? "ContainsKey" : "At") << "(" << literal(node.identity) << "));\n";
+    }
+    for (const auto &node : controls) {
+        if (node.kind == "Button")
+            out << "        if (fields.At(\"action\") == " << literal(node.identity) << ")\n"
+                << "            instance." << node.action.method << "();\n";
+    }
+    out << "        return Result<bool,string>.Success(true);\n    }\n\n"
+        << "    public static pure string Html(" << view.model << " instance) {\n        string markup = \"\";\n";
+    for (const auto &node : controls) {
+        const auto &id = node.identity;
+        const auto label = escape(node.label);
+        const auto &value = node.value.sourceExpression;
+        const auto attributes = " id=\"" + id + "\" name=\"" + id + "\"";
+        out << "        markup = markup + ";
+        if (node.kind == "Button") {
+            out << literal("<button type=\"submit\" name=\"action\" value=\"" + id + "\">" + label + "</button>");
+        } else if (node.kind == "TextField") {
+            out << literal("<label for=\"" + id + "\">" + label + "</label><input type=\"text\"" +
+                attributes + " maxlength=\"40\" value=\"") << " + Escape(" << value << ") + \"\\\">\"";
+        } else if (node.kind == "Toggle") {
+            out << literal("<label><input type=\"checkbox\"" + attributes + " value=\"1\"") << ";\n"
+                << "        if (" << value << ")\n            markup = markup + \" checked\";\n"
+                << "        markup = markup + " << literal("> " + label + "</label>");
+        } else if (value.empty()) {
+            out << literal("<h1>" + label + "</h1>");
+        } else {
+            out << "\"<output role=\\\"status\\\">\" + Escape(" << value << ") + \"</output>\"";
+        }
+        out << ";\n";
+    }
+    out << "        return markup;\n    }\n}\n";
+    return out.str();
+}
+} // namespace pipelang::model_view::forms

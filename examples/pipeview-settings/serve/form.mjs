@@ -1,0 +1,106 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+const [server, directory, certPath, keyPath, playwright] = process.argv.slice(2);
+const { chromium } = await import(pathToFileURL(playwright));
+const portFile = join(directory, 'listener.port');
+assert.ok(!existsSync(portFile));
+writeFileSync(join(directory, 'sessions.json'), '{"models":{}}', { flag: 'wx', mode: 0o600 });
+const listener = spawn(server, ['--evaluation-steps-per-segment=524288'], {
+    cwd: directory, stdio: 'inherit', timeout: 60000
+});
+let browser;
+try {
+    for (let attempt = 0; attempt < 100 && !existsSync(portFile); attempt++)
+        await delay(50);
+    const origin = 'https://127.0.0.1:' + readFileSync(portFile, 'utf8').trim();
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({
+        javaScriptEnabled: false,
+        clientCertificates: [{ origin, certPath, keyPath }]
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('response', response => console.log(response.request().method(), response.status()));
+    await page.goto(origin);
+    assert.equal(await page.locator('script').count(), 0);
+    const name = page.getByRole('textbox', { name: 'Display name' });
+    const email = page.getByRole('textbox', { name: 'Email' });
+    const updates = page.getByRole('checkbox', { name: 'Email updates' });
+    const compact = page.getByRole('checkbox', { name: 'Compact layout' });
+    const save = page.getByRole('button', { name: 'Save' });
+    const cancel = page.getByRole('button', { name: 'Cancel' });
+    const press = key => page.keyboard.press(key);
+    async function expectState(message, count) {
+        await page.getByText(message, { exact: true }).waitFor();
+        assert.equal(await page.locator('output').last().innerText(), 'Saves: ' + count);
+        console.log(message, count);
+    }
+    const receipt = await page.locator('input[name=form]').inputValue();
+    for (const invalid of [
+        'name=Lee&action=save',
+        'name=Lee&email=a%40b&updates=0&action=save',
+        'name=Lee&email=a%40b&action=save&action=cancel',
+        'name=Lee&email=a%40b&extra=1&action=save',
+        'name=Lee%ZZ&email=a%40b&action=save'
+    ]) {
+        const response = await context.request.post(origin, {
+            headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
+            data: 'form=' + receipt + '&' + invalid,
+            maxRedirects: 0
+        });
+        assert.equal(response.status(), 400);
+    }
+    await save.click();
+    await expectState('Enter a display name without leading spaces.', 0);
+    await press('Tab');
+    assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
+    const displayName = 'Lee & "<A>"';
+    await page.keyboard.type(displayName);
+    await press('Tab');
+    await page.keyboard.type('lee');
+    await press('Tab');
+    await press('Space');
+    await compact.click();
+    await save.click();
+    await expectState('Enter a valid email address.', 0);
+    assert.equal(await name.inputValue(), displayName);
+    assert.ok(await updates.isChecked());
+    await email.click();
+    await press('End');
+    await page.keyboard.type('+test@example.org');
+    await press('Tab');
+    await press('Tab');
+    await press('Tab');
+    await Promise.all([page.waitForNavigation(), press('Enter')]);
+    await expectState('Settings saved.', 1);
+    await page.reload();
+    await page.screenshot({ path: join(directory, 'saved.png') });
+    await name.click();
+    await press('Control+a');
+    await page.keyboard.type('discard');
+    await email.click();
+    await press('Control+a');
+    await press('Backspace');
+    await updates.click();
+    await compact.click();
+    await cancel.click();
+    await expectState('Changes discarded.', 1);
+    assert.equal(await name.inputValue(), displayName);
+    assert.equal(await email.inputValue(), 'lee+test@example.org');
+    assert.ok(await updates.isChecked());
+    assert.ok(await compact.isChecked());
+    await updates.click();
+    await save.click();
+    await expectState('Settings saved.', 2);
+    assert.equal(await updates.isChecked(), false);
+    assert.ok(await compact.isChecked());
+} finally {
+    listener.kill();
+    await browser?.close();
+}

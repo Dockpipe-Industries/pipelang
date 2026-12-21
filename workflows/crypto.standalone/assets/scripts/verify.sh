@@ -100,6 +100,10 @@ build() {
 
 build CryptoProof.Entry.Run "$proof/contracts"
 test "$("$proof/contracts")" = 0
+build CryptoProof.AsyncHash.Run "$proof/async-hash"
+test "$("$proof/async-hash")" = 0
+build CryptoProof.AsyncHash.Cancel "$proof/async-cancel"
+test "$("$proof/async-cancel" --cancel-body-after-ms=100)" = 0
 build CryptoProof.Entry.Cancel "$proof/cancel"
 test "$("$proof/cancel" --cancel-body-after-ms=100)" = 0
 build CryptoProof.McpInventory.Run "$proof/mcp-inventory"
@@ -110,5 +114,5 @@ test "$("$proof/mcp-inventory" "$PIPELANG_CRYPTO_MCP_DIRECTORY" "$PIPELANG_CRYPT
 
 sha256sum "$sdk_manifest" "$manifest" "$package_manifest" "$library/library.json" \
     "$PIPELANG_CRYPTO_LINK_SDK/link-sdk.json" "$provider_receipt" "$PIPELANG_CRYPTO_MCP_PINS" \
-    "$proof/contracts" "$proof/cancel" "$proof/mcp-inventory" > "$proof/inputs-and-consumers.sha256"
+    "$proof/contracts" "$proof/async-hash" "$proof/async-cancel" "$proof/cancel" "$proof/mcp-inventory" > "$proof/inputs-and-consumers.sha256"
 printf '%s\n' 'Standalone SHA-256 contracts, cancellation cleanup and all 129 MCP descriptor pins passed'

@@ -48,6 +48,12 @@ public Class App {
     public pure bool Prefix(string value, string prefix) => string.StartsWith(value, prefix);
     public pure int ByteLength(string value) => string.Utf8Length(value);
     public pure string ByteSlice(string value, int start, int count) => string.Utf8Slice(value, start, count);
+    /// <summary>Exposes ordinal byte ordering to the generated-model tests.</summary>
+    /// <param name="left">First validated string.</param>
+    /// <param name="right">Second validated string.</param>
+    /// <returns>Negative one, zero or one in unsigned UTF-8 order.</returns>
+    public pure int CompareText(string left, string right) => string.Utf8Compare(left, right);
+
     public pure int ByteIndexOf(string value, string pattern, int start) => string.Utf8IndexOf(value, pattern, start);
     public pure string IntegerText(int value) => string.FromInt(value);
 

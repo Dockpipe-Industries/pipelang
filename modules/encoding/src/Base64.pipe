@@ -1,0 +1,72 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Encoding;
+
+/// <summary>Decodes standard Base64 without interpreting the result as text.</summary>
+public Class Base64 {
+    /// <summary>Reads complete RFC 4648 quartets with required trailing padding and no whitespace.</summary>
+    /// <param name="encoded">Standard alphabet text without protocol-specific delimiters.</param>
+    /// <param name="maximumBytes">Inclusive decoded byte ceiling, checked before allocating output.</param>
+    /// <param name="token">Cancels before or between quartets without returning partial bytes.</param>
+    /// <returns>The complete byte buffer, cancellation or a format or size failure.</returns>
+    public static Result<ByteBuffer,string> Decode(string encoded,
+        int maximumBytes,
+        CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<ByteBuffer,string>.Cancelled("encoding.cancelled");
+
+        int length = string.Utf8Length(encoded);
+        if (length % 4 != 0)
+            return Result<ByteBuffer,string>.Failure("encoding.invalid_base64");
+
+        int padding = 0;
+        if (length > 0 && string.ByteAtOr(encoded, length - 1, -1) == 61) {
+            padding = 1;
+            if (string.ByteAtOr(encoded, length - 2, -1) == 61)
+                padding = 2;
+        }
+
+        if (length / 4 * 3 - padding > maximumBytes)
+            return Result<ByteBuffer,string>.Failure("encoding.byte_limit");
+
+        var output = ByteBuffer.Empty();
+        for (int index = 0; index < length; index = index + 4) {
+            if (token.IsCancellationRequested)
+                return Result<ByteBuffer,string>.Cancelled("encoding.cancelled");
+
+            int first = Digit(string.ByteAtOr(encoded, index, -1));
+            int second = Digit(string.ByteAtOr(encoded, index + 1, -1));
+            int third = 0;
+            int fourth = 0;
+            if (index + 2 < length - padding)
+                third = Digit(string.ByteAtOr(encoded, index + 2, -1));
+            if (index + 3 < length - padding)
+                fourth = Digit(string.ByteAtOr(encoded, index + 3, -1));
+
+            if (first < 0 || second < 0 || third < 0 || fourth < 0)
+                return Result<ByteBuffer,string>.Failure("encoding.invalid_base64");
+
+            output.Add(uint32.FromInt(first * 4 + second / 16));
+            if (index + 2 < length - padding)
+                output.Add(uint32.FromInt(second % 16 * 16 + third / 4));
+            if (index + 3 < length - padding)
+                output.Add(uint32.FromInt(third % 4 * 64 + fourth));
+        }
+
+        return Result<ByteBuffer,string>.Success(output);
+    }
+
+    private static int Digit(int symbol) {
+        if (symbol >= 65 && symbol <= 90)
+            return symbol - 65;
+        if (symbol >= 97 && symbol <= 122)
+            return symbol - 97 + 26;
+        if (symbol >= 48 && symbol <= 57)
+            return symbol - 48 + 52;
+        if (symbol == 43)
+            return 62;
+        if (symbol == 47)
+            return 63;
+
+        return -1;
+    }
+}

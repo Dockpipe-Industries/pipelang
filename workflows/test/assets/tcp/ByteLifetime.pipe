@@ -3,18 +3,24 @@ module NativeProof.ByteLifetime;
 
 import PipeLang.Networking;
 
+/// <summary>Retains a view in an object field while the caller suspends.</summary>
 public Class SavedBuffer {
     private ByteBuffer bytes = ByteBuffer.Empty();
 
+    /// <summary>Replaces the retained view without copying its contents.</summary>
+    /// <param name="value">A nonempty view whose backing storage must remain live.</param>
     public void Save(ByteBuffer value) {
         bytes = value;
     }
 
+    /// <summary>Reads the view after the caller resumes.</summary>
+    /// <returns>The first byte of the last saved view.</returns>
     public uint32 Read() {
         return bytes.At(0);
     }
 }
 
+/// <summary>Exercises byte lifetimes across suspensions and loopback TCP operations.</summary>
 public Class Entry {
     private static ByteBuffer Slice(uint32 value) {
         var bytes = ByteBuffer.Empty();
@@ -43,6 +49,9 @@ public Class Entry {
         return Slice(255u).Length;
     }
 
+    /// <summary>Checks that socket waits and byte reclamation preserve live values.</summary>
+    /// <param name="scenario">The installed test runner supplies zero.</param>
+    /// <returns>Zero after all loopback handles have been closed.</returns>
     public static async Task<Result<int,string>> Run(int scenario) {
         var baseline = Tcp.OpenCount();
         var deadline = Tcp.DeadlineAfter(1000);
@@ -76,6 +85,58 @@ public Class Entry {
             var next = await Tcp.AcceptAsync(listener.handle, shortDeadline.deadline, CancellationToken.None);
             if (next.outcome != TcpOutcome.TimedOut)
                 throw Error("the same listener could no longer accept");
+
+            var exchange = Tcp.DeadlineAfter(3000);
+            var client = await Tcp.ConnectAsync(2130706433, listener.port, exchange.deadline, CancellationToken.None);
+            if (client.outcome != TcpOutcome.Success)
+                throw Error("loopback connect failed");
+
+            try {
+                var peer = await Tcp.AcceptAsync(listener.handle, exchange.deadline, CancellationToken.None);
+                if (peer.outcome != TcpOutcome.Success)
+                    throw Error("loopback accept failed");
+
+                try {
+                    var idle = Tcp.DeadlineAfter(20);
+                    var timeout = await Tcp.ReadAsync(peer.handle, 65536, idle.deadline, CancellationToken.None);
+                    if (timeout.outcome != TcpOutcome.TimedOut || timeout.count != 0 || timeout.bytes.Length != 0)
+                        throw Error("timed out read published bytes");
+
+                    var invalid = await Tcp.WriteAsync(client.handle, frame, 1, 1, exchange.deadline, CancellationToken.None);
+                    if (invalid.outcome != TcpOutcome.InvalidRequest || invalid.count != 0)
+                        throw Error("out of range write was accepted");
+
+                    var payload = ByteBuffer.FromUtf8("abc");
+                    var sent = await Tcp.WriteAsync(client.handle, payload, 1, 1, exchange.deadline, CancellationToken.None);
+                    if (sent.outcome != TcpOutcome.Success || sent.count != 1)
+                        throw Error("offset write failed");
+
+                    var read = await Tcp.ReadAsync(peer.handle, 1048576, exchange.deadline, CancellationToken.None);
+                    if (read.outcome != TcpOutcome.Success || read.count != 1 || read.bytes.Length != 1 ||
+                        read.bytes.At(0) != 98u)
+                        throw Error("partial read returned the wrong bytes");
+
+                    var echo = await Tcp.WriteAsync(peer.handle, read.bytes, 0, 1, exchange.deadline, CancellationToken.None);
+                    if (echo.outcome != TcpOutcome.Success || echo.count != 1)
+                        throw Error("read buffer could not be written after suspension");
+
+                    var reply = await Tcp.ReadAsync(client.handle, 1, exchange.deadline, CancellationToken.None);
+                    if (reply.outcome != TcpOutcome.Success || reply.bytes.At(0) != 98u || read.bytes.At(0) != 98u)
+                        throw Error("echo or retained read buffer changed");
+                } finally {
+                    var peerClosed = Tcp.Close(peer.handle);
+                    if (peerClosed.outcome != TcpOutcome.Success)
+                        throw Error("peer cleanup failed");
+                }
+
+                var end = await Tcp.ReadAsync(client.handle, 1, exchange.deadline, CancellationToken.None);
+                if (end.outcome != TcpOutcome.EndOfStream || end.count != 0)
+                    throw Error("peer shutdown did not produce end of stream");
+            } finally {
+                var clientClosed = Tcp.Close(client.handle);
+                if (clientClosed.outcome != TcpOutcome.Success)
+                    throw Error("client cleanup failed");
+            }
         } finally {
             var closed = Tcp.Close(listener.handle);
             if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0 ||

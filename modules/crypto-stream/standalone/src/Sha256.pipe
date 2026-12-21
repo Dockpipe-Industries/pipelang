@@ -3,6 +3,7 @@ module PipeLang.Crypto;
 
 import PipeLang.Native;
 
+/// <summary>Computes one-shot or incremental SHA-256 digests with the installed provider.</summary>
 public Class Sha256 {
     private int ticket;
 
@@ -10,11 +11,26 @@ public Class Sha256 {
         this.ticket = ticket;
     }
 
+    /// <summary>Computes a SHA-256 digest without blocking the application thread.</summary>
+    /// <param name="bytes">One bounded message passed to the installed provider.</param>
+    /// <param name="token">Cancels the provider invocation.</param>
+    /// <returns>A 32-byte digest, cancellation or a provider failure.</returns>
+    public static async Task<Result<ByteBuffer,Sha256Error>> HashAsync(ByteBuffer bytes,
+        CancellationToken token) {
+        var response = await Native.CallAsync("sha256_hash", NativePacket(0, bytes), 32, token);
+        return Digest(response);
+    }
+
+    /// <summary>Computes the binary SHA-256 digest of one bounded message.</summary>
+    /// <param name="bytes">Message passed to the installed provider.</param>
+    /// <param name="token">Cancels the provider invocation.</param>
+    /// <returns>A 32-byte digest, cancellation or a provider failure.</returns>
     public static Result<ByteBuffer,Sha256Error> Hash(ByteBuffer bytes, CancellationToken token) {
         var response = Native.Call("sha256_hash", NativePacket(0, bytes), 32, token);
         return Digest(response);
     }
 
+    /// <summary>Opens an incremental digest with a maximum cumulative byte count. Finish or abort it once.</summary>
     public static Result<Sha256,Sha256Error> Begin(int maximumBytes, CancellationToken token) {
         var response = Native.Call("sha256_begin", NativePacket(maximumBytes, ByteBuffer.Empty()), 0, token);
         if (response.IsCancelled)
@@ -25,18 +41,21 @@ public Class Sha256 {
         return Result<Sha256,Sha256Error>.Success(new Sha256(response.Value.scalar));
     }
 
+    /// <summary>Consumes a message block and retires the stream on failure or cancellation.</summary>
     public Result<void,Sha256Error> Update(ByteBuffer bytes, CancellationToken token) {
         var response = Native.Call("sha256_update", NativePacket(this.ticket, bytes), 0, token);
         ReleaseAfterSkippedCall(response);
         return Step(response);
     }
 
+    /// <summary>Finalizes and retires this stream, returning its 32-byte digest on success.</summary>
     public Result<ByteBuffer,Sha256Error> Finish(CancellationToken token) {
         var response = Native.Call("sha256_finish", NativePacket(this.ticket, ByteBuffer.Empty()), 32, token);
         ReleaseAfterSkippedCall(response);
         return Digest(response);
     }
 
+    /// <summary>Releases this stream without producing a digest.</summary>
     public Result<void,Sha256Error> Abort() {
         return Step(Native.Call("sha256_abort", NativePacket(this.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
     }

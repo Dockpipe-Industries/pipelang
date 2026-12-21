@@ -1,0 +1,40 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CryptoProof;
+
+import PipeLang.Crypto;
+
+/// <summary>Checks the installed asynchronous one-shot provider independently of the synchronous API.</summary>
+public Class AsyncHash {
+    /// <summary>Waits for explicit launcher cancellation before invoking the provider.</summary>
+    /// <param name="token">Body token configured by the launcher.</param>
+    /// <returns>Zero only when the hash reports cancellation.</returns>
+    public static async Task<Result<int,string>> Cancel(CancellationToken token) {
+        var timer = SemaphoreSlim.Create(0, 1);
+        int attempts = 0;
+        while (!token.IsCancellationRequested && attempts < 500) {
+            var signalled = await timer.WaitAsync(10, CancellationToken.None);
+            attempts = attempts + 1;
+        }
+
+        var cancelled = await Sha256.HashAsync(ByteBuffer.FromUtf8("abc"), token);
+        if (!cancelled.IsCancelled)
+            return Result<int,string>.Failure("cancelled async hash returned a result");
+
+        return Result<int,string>.Success(0);
+    }
+
+    /// <summary>Verifies the known SHA-256 digest of a three-byte message.</summary>
+    /// <param name="token">Cancels the provider invocation.</param>
+    /// <returns>Zero only on a matching digest.</returns>
+    public static async Task<Result<int,string>> Run(CancellationToken token) {
+        var result = await Sha256.HashAsync(ByteBuffer.FromUtf8("abc"), token);
+        if (!result.IsSuccess)
+            return Result<int,string>.Failure("async hash failed");
+
+        var expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        if (Entry.Hex(result.Value) != expected)
+            return Result<int,string>.Failure("async SHA-256 known answer differs");
+
+        return Result<int,string>.Success(0);
+    }
+}

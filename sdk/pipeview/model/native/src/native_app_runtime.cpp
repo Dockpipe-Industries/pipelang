@@ -3253,6 +3253,54 @@ void storeTcpResult(const TcpResult& result, ByteView bytes, void* output)
     std::memcpy(output, &fields, sizeof(fields));
 }
 
+struct TcpTransfer {
+    std::vector<std::uint8_t> bytes;
+    TcpResult result{TcpOutcome::Failed};
+};
+
+void prepareTcpTransfer(RuntimeFrame& frame, TcpRequest request, CancellationToken cancellation)
+{
+    auto transfer = std::make_shared<TcpTransfer>();
+    auto reservation = std::make_shared<NativeBytes::Input>(frame.lists.bytes());
+    std::span<std::uint8_t> destination;
+
+    // Only the owner touches the byte arena. A worker owns its bounded copy
+    // even if the source frame is cancelled before publication.
+    if (request.operation == TcpOperation::Write) {
+        request.stageWrite(transfer->bytes);
+    } else if (request.amount > 0 && std::cmp_less_equal(request.amount, maximumByteBufferBytes) &&
+               !cancellation.is_cancelled()) {
+        const auto capacity = static_cast<std::size_t>(std::min(request.amount, maximumTcpChunk));
+        destination = reservation->prepare(capacity);
+        transfer->bytes.resize(capacity);
+        request.prepareReadBuffer = [transfer](std::size_t count) {
+            return std::span(transfer->bytes).first(count);
+        };
+    }
+
+    frame.pendingNativeIo.emplace(PendingNativeIo{
+        std::move(cancellation),
+        sizeof(TcpFields) / sizeof(std::uint64_t),
+        [tcp = &frame.textStorage.tcp(), transfer, request](const CancellationToken& token) {
+            transfer->result = tcp->invoke(request, token);
+        },
+        [transfer, reservation, destination](RuntimeFrame&, const InvocationResult& status, void* output) {
+            auto result = transfer->result;
+            // A completed transfer cannot be retried as a zero-progress cancellation.
+            if (status.is_cancelled() && result.count == 0)
+                result = TcpResult{TcpOutcome::Cancelled};
+
+            ByteView received{};
+            if (!destination.empty() && result.count > 0) {
+                const auto count = static_cast<std::size_t>(result.count);
+                std::copy_n(transfer->bytes.begin(), count, destination.begin());
+                received = reservation->commit(count);
+            }
+            storeTcpResult(result, received, output);
+        },
+    });
+}
+
 struct TcpOpenCompletion {
     NativeTcp& tcp;
     TcpResult result{TcpOutcome::Failed};
@@ -3274,6 +3322,14 @@ extern "C" std::int32_t pipelang_native_v19_prepare_tcp(void* opaque, TcpOperati
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
         if (frame.pendingNativeIo)
             throw ExecutionFailure("native I/O is already pending");
+        if (operation == TcpOperation::Read || operation == TcpOperation::Write) {
+            if ((operation == TcpOperation::Write) != (input != nullptr))
+                throw ExecutionFailure("invalid async TCP buffer");
+            const auto bytes = input ? frame.lists.bytes().view(*input) : std::span<const std::uint8_t>{};
+            prepareTcpTransfer(frame, {operation, subject, amount, offset, deadline, bytes},
+                               nativeIoCancellation(frame, token));
+            return;
+        }
         if (input || (operation != TcpOperation::Accept && operation != TcpOperation::Connect))
             throw ExecutionFailure("invalid async TCP operation");
 
@@ -3889,6 +3945,9 @@ void applyTextOperation(TextOperation operation, const TextView* first, const Te
         store(TextView{slice.data(), slice.size()});
         return;
     }
+    case TextOperation::Utf8Compare:
+        store(utf8Compare(borrowText(first), borrowText(second)));
+        return;
     case TextOperation::Utf8IndexOf:
         store(utf8IndexOf(borrowText(first), borrowText(second), index));
         return;

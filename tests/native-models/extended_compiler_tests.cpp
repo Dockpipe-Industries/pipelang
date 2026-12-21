@@ -506,6 +506,10 @@ public Class App {
         "public Class App { public pure string Read() => string.Utf8Slice(\"x\", 0u, 1); }", "utf8_slice_type"));
     oracle.refused("utf8-slice-wrong-arity", sourceRequest(
         "public Class App { public pure string Read() => string.Utf8Slice(\"x\", 0); }", "utf8_slice_arity"));
+    oracle.refused("utf8-compare-wrong-type", sourceRequest(
+        "public Class App { public pure int Read() => string.Utf8Compare(1, \"a\"); }", "utf8_compare_type"));
+    oracle.refused("utf8-compare-wrong-arity", sourceRequest(
+        "public Class App { public pure int Read() => string.Utf8Compare(\"a\"); }", "utf8_compare_arity"));
     oracle.refused("utf8-search-wrong-pattern", sourceRequest(
         "public Class App { public pure int Read() => string.Utf8IndexOf(\"x\", 1, 0); }", "utf8_search_type"));
     oracle.refused("utf8-search-wrong-start", sourceRequest(

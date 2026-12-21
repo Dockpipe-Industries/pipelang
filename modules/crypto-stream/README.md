@@ -159,3 +159,40 @@ written by the [PipeServe #18 MCP descriptor verifier](https://github.com/Dockpi
 stored as `<tool-name>.json` without modifying their bytes. The digest pins
 come from [the fixed MCP acceptance inventory](https://github.com/Dockpipe-Industries/dockpipe-mcp/blob/658fc0bb46310b4a6f9ab809d8ae5a9e80a29227/workflows/acceptance/assets/scripts/legacy-tool-descriptors.sha256.json).
 The consumer reads the files and compares each digest in PipeLang.
+
+## Optional fixed-width comparison
+
+The standalone SHA-256 library exposes `Sha256.HashAsync` for a bounded
+one-shot message. It dispatches the same `sha256_hash` operation as `Hash`.
+The incremental ticket operations remain synchronous.
+
+For callers that compare binary digests, install the separate
+`PipeLang.Crypto.Comparison` source library and its matching native descriptor.
+`DigestComparison.Equal256Async` accepts exactly two 32-byte buffers. The
+method checks both lengths before copying either input. A successful false
+result means different digests. Cancellation, a malformed input and a provider
+failure are distinct outcomes. The caller owns credential syntax, storage and
+authorization. The fixed-size comparison uses OpenSSL CRYPTO_memcmp. This
+guarantee applies only to that comparison, not parsing or hashing.
+
+Use DockPipe with `--workflow-file workflows/crypto.comparison/config.yml`
+on Linux x64. Select the installed SDK, containment runner, LLVM compiler and
+link SDK with the same `PIPELANG_CRYPTO_*` inputs as the standalone workflow.
+Set `PIPELANG_CRYPTO_LINKER` to the absolute linker path. Supply a fresh
+absolute `PIPELANG_COMPARISON_PROOF` outside the source tree, a static
+libcrypto archive in `PIPELANG_COMPARISON_ARCHIVE` and an OpenSSL include
+tree in `PIPELANG_COMPARISON_INCLUDE`. Pin both inputs using their respective
+`_SHA256` variables. The include pin covers the SHA-256 listing produced in
+the include directory with bytewise path ordering, as follows.
+
+```sh
+export LC_ALL=C
+find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum
+```
+
+The workflow relocates the two descriptors before compiling the consumer.
+Verify the linked symbol and test equal and unequal pairs, invalid individual
+lengths, an incomplete native packet, cancellation and subsequent recovery.
+A transport that already supplies the same pinned libcrypto archive must
+declare it only once. A package with Rustls can select this comparison
+provider independently of its TLS provider.

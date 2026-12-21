@@ -26,6 +26,6 @@ install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Versioned native effect sources permit full consumer instrumentation without
 # consulting a source checkout. Existing manifest roots bind this entire closure.
 set(json_sources "${CMAKE_INSTALL_DATADIR}/pipelang-model/native/json")
-install(FILES src/Reader.cpp src/ValueRenderer.hpp src/DocumentWriter.cpp src/UtfInput.hpp DESTINATION "${json_sources}" COMPONENT PipeLangJsonReaderSources)
+install(FILES src/Reader.cpp src/ValueInput.hpp src/ValueRenderer.hpp src/DocumentWriter.cpp src/UtfInput.hpp DESTINATION "${json_sources}" COMPONENT PipeLangJsonReaderSources)
 install(FILES "${json_header}" DESTINATION "${json_sources}/third_party/nlohmann"
     COMPONENT PipeLangJsonReaderSources)

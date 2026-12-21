@@ -458,3 +458,12 @@ UTF-8 without a BOM. Decoding rejects invalid or incomplete code units, checks
 cancellation and charges temporary storage to the reader's aggregate ledger.
 `InputLength` and `InputSlice` still expose the exact original input bytes.
 Decoded string and number access retain their existing JSON validation rules.
+
+Use `ValueInput(node, token)` when the original UTF-8 spelling of one
+validated value is required. It includes string quotes and container
+delimiters, excludes the member name and surrounding whitespace, and keeps
+interior whitespace, escapes and number lexemes. The completed document must
+fit within the 1 MiB fragment limit. The reader scans in wire order without
+retaining a second index. Use it for occasional extraction. A full traversal
+should use the node API. A wide document returns `json.encoding`, a larger
+document returns `json.slice`, and cancellation returns no partial result.

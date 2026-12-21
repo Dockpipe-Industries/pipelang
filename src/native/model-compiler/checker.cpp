@@ -1898,7 +1898,8 @@ private:
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             if (!program_.projectEnabled || !program_.objectEnabled)
                 fail("Tcp requires an ordinary native project", node->offset);
-            const bool asynchronous = target->text == "AcceptAsync" || target->text == "ConnectAsync";
+            const bool asynchronous = target->text == "AcceptAsync" || target->text == "ConnectAsync" ||
+                target->text == "ReadAsync" || target->text == "WriteAsync";
             std::string_view operation = target->text;
             if (asynchronous)
                 operation.remove_suffix(std::string_view("Async").size());
@@ -2114,6 +2115,10 @@ private:
                                  {integerType, "count", true, node->offset}});
                 node->resolution = "string_utf8_slice";
                 return stringType;
+            } else if (target->text == "Utf8Compare") {
+                arguments(node, {{stringType, "left", true, node->offset},
+                                 {stringType, "right", true, node->offset}});
+                node->resolution = "string_utf8_compare";
             } else if (target->text == "Utf8IndexOf") {
                 arguments(node, {{stringType, "value", true, node->offset},
                                  {stringType, "pattern", true, node->offset},

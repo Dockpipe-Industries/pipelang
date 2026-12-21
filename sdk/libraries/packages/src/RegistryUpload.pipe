@@ -1,0 +1,150 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class RegistryUpload {
+    /// <summary>Publish only the objects referenced by the signed local head under the writer lease.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args,
+        IRegistryTransport network,
+        CancellationToken token) {
+        if (args.Count != 7 && args.Count != 8)
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string admin = args.At(1);
+        string registry = args.At(2);
+        string origin = args.At(3);
+        string account = args.At(4);
+        string previous = args.At(5);
+        string profile = args.At(6);
+        if (!Format.Safe(registry) || !string.StartsWith(admin, "/") || !string.StartsWith(origin, "/") ||
+            !string.StartsWith(profile, "/") ||
+            !Format.LowerHex(account, 32) || (previous != "-" && !Format.Hash(previous)))
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string bucket = "";
+        if (registry == "pipelang-staging")
+            bucket = "pipelang-packages-staging";
+        else if (registry == "pipelang-production")
+            bucket = "pipelang-packages-production";
+        else {
+            if (args.Count != 8)
+                return Result<void,string>.Failure("registry.wrong_channel");
+            bucket = args.At(7);
+            if (!Format.Safe(bucket) || string.StartsWith(Format.Fold(bucket), "pipelang-packages-"))
+                return Result<void,string>.Failure("registry.invalid_bucket");
+        }
+        if (RegistryOrigins.IsOfficial(registry) && args.Count != 7)
+            return Result<void,string>.Failure("registry.fixed_bucket");
+
+        try OfficialTrust.Operator(admin, registry, token);
+        if (RegistryOrigins.IsOfficial(registry))
+            try OfficialTrust.Publisher(admin, OfficialTrust.PublisherId, token);
+        string pointer = try Host.Read(admin + "/head", token);
+        if (!Format.Hash(pointer) || try Host.Read(origin + "/current", token) != pointer)
+            return Result<void,string>.Failure("registry.head_changed");
+
+        string index = try SignedIndex(admin, origin, registry, pointer, token);
+        var rows = Format.Fields(index, "\n");
+        var header = Format.Fields(rows.At(0), " ");
+        int sequence = try Storage.Number(header.At(2));
+        int expires = try Storage.Number(header.At(3));
+        if (expires <= try Catalog.Clock(token))
+            return Result<void,string>.Failure("registry.expired");
+        if (previous != "-" && previous != pointer) {
+            string old = try SignedIndex(admin, origin, registry, previous, token);
+            var prior = Format.Fields(Format.Fields(old, "\n").At(0), " ");
+            if (sequence <= try Storage.Number(prior.At(2)))
+                return Result<void,string>.Failure("registry.rollback");
+        }
+
+        // Authorize the entire signed set before opening a connection to R2.
+        for (int position = 1; position < rows.Count - 1; position = position + 1) {
+            string release = rows.At(position);
+            var row = Format.Fields(release, " ");
+            if (row.Count != 7 || !Format.Identity(row.At(0)) || !Format.Safe(row.At(1)) || !Format.Hash(row.At(6)))
+                return Result<void,string>.Failure("registry.unauthorized");
+
+            string name = Format.Fields(row.At(0), "@").At(0);
+            if (RegistryOrigins.IsOfficial(registry)) {
+                if (row.At(1) != OfficialTrust.PublisherId)
+                    return Result<void,string>.Failure("registry.unauthorized");
+            } else if (row.At(1) != try Host.Read(admin + "/" + name + ".owner", token)) {
+                return Result<void,string>.Failure("registry.unauthorized");
+            }
+
+            string path = origin + "/manifests/" + row.At(0);
+            string signedRelease = try Host.Verified(path, admin + "/" + row.At(1) + ".pem", admin, token);
+            if (signedRelease != release + "\n")
+                return Result<void,string>.Failure("registry.manifest_copy");
+
+            var metadata = try ReleaseMetadata.Verify(origin + "/blobs/" + row.At(6), row.At(0), row.At(6), token);
+        }
+
+        var store = new R2Store(network, profile, account, bucket, admin);
+        for (int indexRow = 1; indexRow < rows.Count - 1; indexRow = indexRow + 1)
+            try UploadRelease(store, origin, rows.At(indexRow), token);
+
+        string key = "indexes/" + pointer;
+        string path = origin + "/" + key;
+        try store.Create(key, path, pointer, token);
+
+        string signature = try Host.Digest(path + ".sig", token);
+        try store.Create(key + ".sig", path + ".sig", signature, token);
+        if (expires <= try Catalog.Clock(token))
+            return Result<void,string>.Failure("registry.expired");
+        return store.Advance(previous, pointer, token);
+    }
+
+    /// <summary>Authenticate the selected generation and compare its snapshot digest with the pointer.</summary>
+    private static Result<string,string> SignedIndex(string admin,
+        string origin,
+        string registry,
+        string pointer,
+        CancellationToken token) {
+        string path = origin + "/indexes/" + pointer;
+        // Verified replaces catalog.snapshot with the exact bytes it authenticated.
+        string index = try Host.Verified(path, admin + "/" + registry + ".pem", admin, token);
+        var rows = Format.Fields(index, "\n");
+        var header = Format.Fields(rows.At(0), " ");
+        if (try Host.Digest(admin + "/catalog.snapshot", token) != pointer ||
+            header.Count != 4 || header.At(0) != "index-v1" || header.At(1) != registry ||
+            rows.At(rows.Count - 1) != "")
+            return Result<string,string>.Failure("registry.invalid_index");
+        return Result<string,string>.Success(index);
+    }
+
+    /// <summary>Transfer the immutable objects for one release before updating the remote index.</summary>
+    private static Result<void,string> UploadRelease(R2Store store,
+        string origin,
+        string release,
+        CancellationToken token) {
+        var row = Format.Fields(release, " ");
+        if (row.Count != 7 || !Format.Identity(row.At(0)))
+            return Result<void,string>.Failure("registry.invalid_release");
+
+        string key = "manifests/" + row.At(0);
+        string path = origin + "/" + key;
+        if (try Host.Read(path, token) != release + "\n")
+            return Result<void,string>.Failure("registry.manifest_copy");
+
+        var files = Format.Fields(row.At(5), ",");
+        for (int index = 0; index < files.Count; index = index + 1) {
+            var file = Format.Fields(files.At(index), ":");
+            if (file.Count != 3 || !Format.Hash(file.At(2)))
+                return Result<void,string>.Failure("registry.invalid_blob");
+
+            string blob = "blobs/" + file.At(2);
+            try store.Create(blob, origin + "/" + blob, file.At(2), token);
+        }
+
+        string metadataKey = "blobs/" + row.At(6);
+        try store.Create(metadataKey, origin + "/" + metadataKey, row.At(6), token);
+        string signature = try Host.Digest(path + ".sig", token);
+        try store.Create(key + ".sig", path + ".sig", signature, token);
+
+        string digest = try Host.Digest(path, token);
+        return store.Create(key, path, digest, token);
+    }
+}

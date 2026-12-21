@@ -74,6 +74,7 @@ unit() {
     "$runner" unit --output "$proof/units/$name" --estate "$proof" --timeout 90 -- "$@"
 }
 
+# Compute the SHA-256 digest using the available platform utility.
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 inventory_pin() {
     local prefix="$1" relative="$2"
@@ -92,39 +93,14 @@ unit witness-completed /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
     "-I$sdk/include" -c "$assets/handoff/CompletedResourceReply.cpp" -o "$proof/completed-witness.o"
 mkdir -p "$proof/provider" "$proof/project/src"
 if [[ "$provider" == openssl ]]; then
-    unit configure /usr/bin/cmake -S "$PWD/modules/tls/openssl" -B "$proof/tls-build" \
-        "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_INSTALL_PREFIX=$proof/tls-sdk" \
-        "-DOPENSSL_ROOT_DIR=$PIPELANG_TLS_OPENSSL_ROOT" -DPIPELANG_TLS_WITH_NATIVE_BINDING=ON -DPIPELANG_TLS_WITH_BYTE_STREAMS=ON \
-        "-DPIPELANG_TLS_OPENSSL_SSL_SHA256=$PIPELANG_TLS_OPENSSL_SSL_SHA256" \
-        "-DPIPELANG_TLS_OPENSSL_CRYPTO_SHA256=$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
-    unit build /usr/bin/cmake --build "$proof/tls-build" --parallel 1
-    unit install /usr/bin/cmake --install "$proof/tls-build"
-    unit stage-tls /usr/bin/cp "$proof/tls-sdk/lib/libpipelang_tls.a" "$proof/tls-sdk/lib/libpipelang_tls_native.a" \
-        "$proof/tls-sdk/lib/libpipelang_tls_byte_streams.a" "$proof/provider/"
-    unit stage-shared-stream /usr/bin/cp "$sdk/share/pipelang-model/native/byte-streams/libpipelang_byte_streams.a" "$proof/provider/"
-    unit stage-openssl /usr/bin/cp "$PIPELANG_TLS_OPENSSL_ROOT/lib/libssl.a" "$PIPELANG_TLS_OPENSSL_ROOT/lib/libcrypto.a" "$proof/provider/"
-    test "$(digest "$proof/provider/libssl.a")" == "$PIPELANG_TLS_OPENSSL_SSL_SHA256"
-    test "$(digest "$proof/provider/libcrypto.a")" == "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
-
-    jq -n \
-        --arg target "$target" --arg native "$(digest "$proof/provider/libpipelang_tls_native.a")" \
-        --arg tls "$(digest "$proof/provider/libpipelang_tls.a")" \
-        --arg streams "$(digest "$proof/provider/libpipelang_tls_byte_streams.a")" \
-        --arg shared "$(digest "$proof/provider/libpipelang_byte_streams.a")" \
-        --arg ssl "$PIPELANG_TLS_OPENSSL_SSL_SHA256" --arg crypto "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" '{
-            abi: "pipelang.native-dependency.v1",
-            target: $target,
-            nonblocking_operations: ["tls_abort"],
-            archives: [
-                {path: "libpipelang_tls_native.a", sha256: $native,
-                    operations: ["tls_prepare_server", "tls_connect", "tls_accept", "tls_read", "tls_write", "tls_close", "tls_abort", "tls_digest"]},
-                {path: "libpipelang_tls.a", sha256: $tls, operations: []},
-                {path: "libpipelang_tls_byte_streams.a", sha256: $streams, operations: []},
-                {path: "libpipelang_byte_streams.a", sha256: $shared, operations: []},
-                {path: "libssl.a", sha256: $ssl, operations: []},
-                {path: "libcrypto.a", sha256: $crypto, operations: []}
-            ]
-        }' > "$proof/openssl-native.json"
+    source "$assets/scripts/openssl-transfer.sh"
+    stage_openssl_transfer
+    if [[ "$target" == linux-x64 ]]; then
+        unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
+            "$assets/handoff/ResolveIpv4.cpp" "$proof/provider/libPlatform.a" \
+            "$runtime/libpipelang_native_app_runtime.a" -pthread -o "$proof/resolve-ipv4"
+        unit check-ipv4-contract "$proof/resolve-ipv4"
+    fi
     provider_manifest="$proof/openssl-native.json"
 else
     rustls="$PIPELANG_TLS_RUSTLS_PREFIX"

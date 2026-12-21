@@ -1,0 +1,5 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+execute_process(
+    COMMAND /bin/bash "@PIPELANG_MODEL_SOURCE_ROOT@/workflows/build/assets/scripts/install-package-client.sh"
+        "@PIPELANG_MODEL_SOURCE_ROOT@" "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}" "@CMAKE_CXX_COMPILER@"
+    COMMAND_ERROR_IS_FATAL ANY)

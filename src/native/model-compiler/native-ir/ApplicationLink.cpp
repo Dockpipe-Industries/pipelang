@@ -3,6 +3,7 @@
 #include "ApplicationLink.hpp"
 #include "NativeDependencySet.hpp"
 #include "NativeLinkedSignatures.hpp"
+#include "../NativeDependencySignature.hpp"
 #include "../../sdk-tools/manifest.hpp"
 
 #include <algorithm>
@@ -465,6 +466,13 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
         }
     } else
         details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
+    if (target_.format == ObjectFormat::Coff) {
+        // Old SDKs remain usable when a program does not need these imports.
+        for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a", "libbcrypt.a"}) {
+            if (files.contains(std::string("link/") + library))
+                details.windowsSystemLibraries.emplace_back(library);
+        }
+    }
     return details;
 }
 
@@ -511,6 +519,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                     fs::copy_file(from, to);
             }
         }
+        for (const auto& library : sdkDetails_.windowsSystemLibraries)
+            fs::copy_file(sdkInputs / library, stage.path / "sdk" / library);
         sdkInputs = "sdk";
     } else if (mac) {
         fs::create_directory(executable.parent_path());
@@ -540,6 +550,19 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         }
     }
 
+    const bool mappedSignatures = (windows || mac) && !operations.empty();
+    if (mappedSignatures) {
+        if (windows)
+            command.push_back("--Xlink=/map:dependencies.map");
+        else
+            command.insert(command.end(), {"-map", "dependencies.map"});
+        for (const auto& operation : operations) {
+            auto marker = nativeOperationSignatureSymbol(operation);
+            if (mac)
+                marker.insert(0, "_");
+            command.insert(command.end(), {"-u", marker});
+        }
+    }
     command.insert(command.end(), {"-o", executableName});
     const auto appendInputs = [&](auto group) {
         for (const auto* name : group)
@@ -548,6 +571,12 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     appendInputs(inputs.startup);
     if (mac) {
         command.push_back(objectPath.string());
+        if (dependencies) {
+            for (const auto& archive : dependencies->stage(stage.path / "dependencies")) {
+                normalizeObjectTime(archive);
+                command.push_back(archive.generic_string());
+            }
+        }
         appendInputs(inputs.libraries);
         command.insert(command.end(), {"-lc++", "-lSystem"});
     } else {
@@ -569,6 +598,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             command.push_back((sdkInputs / linuxNonsharedLibc).generic_string());
         if (sdkDetails_.hasLinuxMath)
             command.push_back((sdkInputs / "libm.a").generic_string());
+        for (const auto& library : sdkDetails_.windowsSystemLibraries)
+            command.push_back((sdkInputs / library).generic_string());
         command.push_back("--end-group");
     }
     appendInputs(inputs.termination);
@@ -591,7 +622,9 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     checkExecutable(executable, target_);
     if (linuxSharedRuntime_)
         verifySharedRuntimeReference(executable, linuxSharedRuntimeName);
-    if (!operations.empty())
+    if (mappedSignatures)
+        verifyMappedSignatures(executable, stage.path / "dependencies.map", operations, windows);
+    else if (!operations.empty())
         verifyNativeLinkedSignatures(executable, operations);
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {

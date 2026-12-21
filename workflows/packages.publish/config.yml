@@ -6,10 +6,11 @@ docker_preflight: false
 steps:
   - id: promote
     kind: host
-    cmd: >-
-      /bin/bash -eu -c '
-      root="${PACKAGE_REHEARSAL:?}";
-      /usr/bin/flock -w 30 "$root/admin/lease"
-      "${PACKAGE_OUTPUT:?}" promote "$root/admin" "${PACKAGE_REGISTRY:?}"
-      "$root/source" "$root/primary" "$root/mirror"
-      "${PACKAGE_IDENTITY:?}" "${PACKAGE_MODE:-stage}"'
+    cwd: repo
+    host_builtin: trusted_executable
+    executable:
+      path_env: PACKAGE_WORKFLOW_BIN
+      sha256_env: PACKAGE_WORKFLOW_SHA256
+      args: [promote]
+    vars:
+      PIPELANG_APPLICATION_STEPS: "33554432"

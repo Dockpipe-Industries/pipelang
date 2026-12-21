@@ -1,0 +1,17 @@
+{
+  "protocol": "pipelang.source-library-references.v1",
+  "libraries": [
+    {
+      "sdk_library": "PipeLang.Native",
+      "sdk_manifest_sha256": "373f29a624684afba9ed4c1adb3c59ce90ad88f565498527866995615bb8a75e"
+    },
+    {
+      "sdk_library": "PipeLang.Processes",
+      "sdk_manifest_sha256": "373f29a624684afba9ed4c1adb3c59ce90ad88f565498527866995615bb8a75e"
+    },
+    {
+      "sdk_library": "PipeLang.Json",
+      "sdk_manifest_sha256": "373f29a624684afba9ed4c1adb3c59ce90ad88f565498527866995615bb8a75e"
+    }
+  ]
+}

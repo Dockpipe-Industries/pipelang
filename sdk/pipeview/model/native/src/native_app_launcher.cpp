@@ -8,6 +8,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -255,6 +256,22 @@ int main(int argc, char** argv)
     std::optional<int> bodyCancellationFd;
     std::chrono::milliseconds cancellationDelay{};
     TaskOptions taskOptions;
+    const auto setSteps = [&](std::string_view argument) {
+        constexpr std::size_t maximumLauncherSteps = 33554432;
+        auto& steps = taskOptions.evaluationStepsPerSegment;
+        const auto end = argument.data() + argument.size();
+        const auto parsed = std::from_chars(argument.data(), end, steps);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || steps == 0 || steps > maximumLauncherSteps) {
+            std::cerr << "expected between 1 and 33554432 evaluation steps per segment\n";
+            return false;
+        }
+        return true;
+    };
+    // Argument-taking programs own every argv entry, including option-like values.
+    if (takesArguments) {
+        if (const auto* requested = std::getenv("PIPELANG_APPLICATION_STEPS"); requested && !setSteps(requested))
+            return 64;
+    }
     bool explicitBudget = false;
     std::vector<char*> forwardedArguments;
     if (!takesArguments) {
@@ -326,15 +343,8 @@ int main(int argc, char** argv)
 #endif
         else if (option.starts_with("--evaluation-steps-per-segment=")) {
             constexpr std::string_view prefix = "--evaluation-steps-per-segment=";
-            constexpr std::size_t maximumLauncherSteps = 33554432;
-            const auto argument = option.substr(prefix.size());
-            auto& steps = taskOptions.evaluationStepsPerSegment;
-            const auto end = argument.data() + argument.size();
-            const auto parsed = std::from_chars(argument.data(), end, steps);
-            if (parsed.ec != std::errc{} || parsed.ptr != end || steps == 0 || steps > maximumLauncherSteps) {
-                std::cerr << "expected between 1 and 33554432 evaluation steps per segment\n";
+            if (!setSteps(option.substr(prefix.size())))
                 return 64;
-            }
             explicitBudget = true;
         }
         else if (option == "--source-trace")

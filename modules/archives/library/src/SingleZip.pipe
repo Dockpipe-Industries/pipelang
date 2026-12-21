@@ -1,0 +1,221 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Archives;
+
+import PipeLang.Native;
+
+public Record ZipFile {
+    public string Name;
+    public string Path;
+    public int Size;
+    public int Mode;
+}
+
+public Record ZipStats {
+    public int Compressed;
+    public int Crc;
+}
+
+/// <summary>Single flat regular file, classic ZIP, fixed DOS epoch and explicit Unix mode.</summary>
+public Class SingleZip {
+    private static ByteBuffer Zeros(int count) {
+        var bytes = ByteBuffer.Empty();
+        for (int i = 0; i < count; i = i + 1)
+            bytes.Add(0u);
+        return bytes;
+    }
+
+    private static ByteBuffer LittleEndian(int value, int width) {
+        var bytes = ByteBuffer.Empty();
+        for (int i = 0; i < width; i = i + 1) {
+            bytes.Add(uint32.FromInt(value % 256));
+            value = value / 256;
+        }
+
+        return bytes;
+    }
+
+    /// <summary>Reject unsupported names, modes and source sizes before opening the archive.</summary>
+    private static Result<void,string> Validate(ZipFile file, CancellationToken token) {
+        if (file.Size <= 0 || file.Size > 536870912 || (file.Mode != 420 && file.Mode != 493) ||
+            file.Name == "" || file.Name == "." || file.Name == ".." || string.Utf8Length(file.Name) > 255)
+            return Result<void,string>.Failure("zip.invalid_file");
+
+        for (int i = 0; i < string.Utf8Length(file.Name); i = i + 1) {
+            int code = string.ByteAtOr(file.Name, i, 0);
+            if (code < 32 || code > 126 || code == 47 || code == 92 || code == 58)
+                return Result<void,string>.Failure("zip.invalid_name");
+        }
+        if (try ArchiveIO.Size(file.Path, file.Size, token) != file.Size)
+            return Result<void,string>.Failure("zip.source_changed");
+        return Result<void,string>.Success();
+    }
+
+    private static ByteBuffer Fields(ZipFile file, ZipStats stats) {
+        var name = ByteBuffer.FromUtf8(file.Name);
+        var fields = LittleEndian(20, 2);
+        fields.Append(Zeros(2));
+        fields.Append(LittleEndian(8, 2));
+        fields.Append(Zeros(2));
+        fields.Append(LittleEndian(33, 2));
+        fields.Append(LittleEndian(stats.Crc, 4));
+        fields.Append(LittleEndian(stats.Compressed, 4));
+        fields.Append(LittleEndian(file.Size, 4));
+        fields.Append(LittleEndian(name.Length, 2));
+        fields.Append(Zeros(2));
+
+        return fields;
+    }
+
+    private static ByteBuffer Local(ZipFile file, ZipStats stats) {
+        var local = LittleEndian(int.FromUInt32(0x04034b50u), 4);
+        local.Append(Fields(file, stats));
+        local.Append(ByteBuffer.FromUtf8(file.Name));
+
+        return local;
+    }
+
+    private static ByteBuffer Directory(ZipFile file, ZipStats stats) {
+        var name = ByteBuffer.FromUtf8(file.Name);
+        var directory = LittleEndian(int.FromUInt32(0x02014b50u), 4);
+        directory.Append(LittleEndian(int.FromUInt32(0x0314u), 2));
+        directory.Append(Fields(file, stats));
+        directory.Append(Zeros(8));
+        directory.Append(LittleEndian(32768 + file.Mode, 2));
+        directory.Append(Zeros(4));
+        directory.Append(name);
+        int offset = 30 + name.Length + stats.Compressed;
+        int directorySize = directory.Length;
+        directory.Append(LittleEndian(int.FromUInt32(0x06054b50u), 4));
+        directory.Append(Zeros(4));
+        directory.Append(LittleEndian(1, 2));
+        directory.Append(LittleEndian(1, 2));
+        directory.Append(LittleEndian(directorySize, 4));
+        directory.Append(LittleEndian(offset, 4));
+        directory.Append(Zeros(2));
+
+        return directory;
+    }
+
+    /// <summary>Append a bounded block to the archive sink.</summary>
+    private static Result<void,string> Append(int sink, ByteBuffer bytes, CancellationToken token) {
+        var packet = NativePacket(sink, bytes);
+        var written = try ArchiveIO.Require(Native.Call("write_output", packet, 0, token), "zip_write");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Feed the codec in bounded ranges, checking cancellation between reads.</summary>
+    private static Result<int,string> Compress(ZipFile file,
+        int ticket,
+        int sink,
+        CancellationToken token) {
+        int compressed = 0;
+        int position = 0;
+        bool finished = false;
+
+        while (!finished) {
+            var bytes = ByteBuffer.Empty();
+            if (position < file.Size) {
+                bytes = try ArchiveIO.Read(file.Path, position, 131072, token);
+                if (bytes.Length == 0 || bytes.Length > file.Size - position)
+                    return Result<int,string>.Failure("zip.changed");
+                position = position + bytes.Length;
+            }
+
+            var packet = NativePacket(ticket, bytes);
+            var block = try ArchiveIO.Require(Native.Call("codec_step", packet, 262144, token), "deflate");
+            finished = block.scalar == -1;
+            if (sink != 0 && block.bytes.Length > 0)
+                try Append(sink, block.bytes, token);
+            compressed = compressed + block.bytes.Length;
+        }
+
+        return Result<int,string>.Success(compressed);
+    }
+
+    /// <summary>Stream the source through the compressor to measure or write its compressed
+    /// representation.</summary>
+    private static Result<ZipStats,string> Pass(ZipFile file, int sink, CancellationToken token) {
+        var start = NativePacket(6, ByteBuffer.Empty());
+        var opened = try ArchiveIO.Require(Native.Call("codec_open", start, 0, token), "zip_open");
+        var result = Compress(file, opened.scalar, sink, token);
+        var packet = NativePacket(opened.scalar, ByteBuffer.Empty());
+        var closed = Native.Call("codec_close", packet, 0, CancellationToken.None);
+        int count = try result;
+        var checksum = try ArchiveIO.Require(closed, "zip_close");
+
+        return Result<ZipStats,string>.Success(ZipStats(count, checksum.scalar));
+    }
+
+    /// <summary>Write the local header, compressed payload and directory to the open sink.</summary>
+    private static Result<void,string> Emit(ZipFile file,
+        ZipStats stats,
+        int sink,
+        CancellationToken token) {
+        try Append(sink, Local(file, stats), token);
+        var actual = try Pass(file, sink, token);
+        if (actual.Compressed != stats.Compressed || actual.Crc != stats.Crc)
+            return Result<void,string>.Failure("zip.changed");
+        return Append(sink, Directory(file, stats), token);
+    }
+
+    /// <summary>Measure first so both headers carry exact sizes and CRC without seeking or a data
+    /// descriptor.</summary>
+    /// <param name="file">Expected archive member and its physical source.</param>
+    /// <param name="path">Path of the single-member ZIP archive.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Write(ZipFile file, string path, CancellationToken token) {
+        try Validate(file, token);
+        var stats = try Pass(file, 0, token);
+        var destination = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var opened = try ArchiveIO.Require(Native.Call("create_output", destination, 0, token), "zip_create");
+        var result = Emit(file, stats, opened.scalar, token);
+        var packet = NativePacket(opened.scalar, ByteBuffer.Empty());
+        var closed = Native.Call("finish_output", packet, 0, CancellationToken.None);
+        try result;
+
+        var flushed = try ArchiveIO.Require(closed, "zip_flush");
+
+        return Verify(file, path, token);
+    }
+
+    /// <summary>Compare the decompressed member with the original file in bounded blocks.</summary>
+    private static Result<void,string> Compare(ZipFile file,
+        InflateReader reader,
+        CancellationToken token) {
+        int position = 0;
+        while (position < file.Size) {
+            var bytes = try ArchiveIO.Read(file.Path, position, 131072, token);
+            if (bytes.Length == 0 || bytes.Length > file.Size - position)
+                return Result<void,string>.Failure("zip.changed");
+
+            try reader.Match(bytes, token);
+            position = position + bytes.Length;
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Compare the headers, compressed member and central directory with the requested file.</summary>
+    /// <param name="file">Expected archive member and its physical source.</param>
+    /// <param name="path">Path of the single-member ZIP archive.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Verify(ZipFile file, string path, CancellationToken token) {
+        try Validate(file, token);
+        int size = try ArchiveIO.Size(path, file.Size + 1048576, token);
+        int length = string.Utf8Length(file.Name);
+        int start = 30 + length;
+        int compressed = size - start - 46 - length - 22;
+        var reader = new InflateReader();
+        try reader.Open(path, start, compressed, false, token);
+
+        var comparison = Compare(file, reader, token);
+        int checksum = try reader.Close(comparison, token);
+
+        var stats = ZipStats(compressed, checksum);
+        var directory = Directory(file, stats);
+        if (try ArchiveIO.Read(path, 0, start, token) != Local(file, stats) ||
+            try ArchiveIO.Read(path, start + compressed, directory.Length + 1, token) != directory)
+            return Result<void,string>.Failure("zip.metadata");
+        return Result<void,string>.Success();
+    }
+}

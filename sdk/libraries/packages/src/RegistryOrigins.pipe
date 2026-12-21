@@ -1,0 +1,37 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+public Class RegistryOrigins {
+    private const string Staging = "pipelang-staging";
+    private const string Production = "pipelang-production";
+
+    /// <summary>Only these channels use the built-in publisher and channel keys.</summary>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <returns>True for the built-in staging and production channels.</returns>
+    public static bool IsOfficial(string registry) {
+        return registry == Staging || registry == Production;
+    }
+
+    /// <summary>Allow mirror fallback only for independently operated registries.</summary>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <returns>False for both official channels.</returns>
+    public static bool AllowsMirror(string registry) {
+        return !IsOfficial(registry);
+    }
+
+    /// <summary>Select the official URL or read the custom registry origin from the project.</summary>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="trust">Base path for the registry trust files.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The configured registry URL or a missing-origin error.</returns>
+    public static Result<string,string> Primary(string registry,
+        string trust,
+        CancellationToken token) {
+        if (registry == Staging)
+            return Result<string,string>.Success("https://packages-staging.pipelang.dev");
+        if (registry == Production)
+            return Result<string,string>.Success("https://packages.pipelang.dev");
+
+        return Host.Read(trust + ".public-origin", token);
+    }
+}

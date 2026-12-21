@@ -1,0 +1,59 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class LibraryMetadata {
+    // Reserve one byte for the canonical trailing newline of both v1 files.
+    private const int MaximumJsonBytes = 65535;
+
+    /// <summary>Encode a validated package identity and its ordered file inventory.</summary>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="inventory">Encoded source names, lengths and digests.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The canonical descriptor text.</returns>
+    public static Result<string,string> Descriptor(string identity,
+        string inventory,
+        CancellationToken token) {
+        var sources = List<LibrarySource>.Empty();
+
+        foreach (string entry in Format.Fields(inventory, ",")) {
+            var fields = Format.Fields(entry, ":");
+            if (fields.Count != 3 || !Format.Source(fields.At(0)) || !Format.Hash(fields.At(2)))
+                return Result<string,string>.Failure("package.unsafe_inventory");
+
+            sources.Add(LibrarySource(fields.At(0), fields.At(2)));
+        }
+
+        return Encode(identity, sources, token);
+    }
+
+    /// <summary>Encode the sources admitted during the filesystem scan.</summary>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="sources">Verified source entries in descriptor order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The encoded library descriptor.</returns>
+    public static Result<string,string> Encode(string identity,
+        List<LibrarySource> sources,
+        CancellationToken token) {
+        var parts = Format.Fields(identity, "@");
+        var descriptor = LibraryDescriptor("pipelang.source-library.v1",
+            parts.At(0), parts.At(1), "src", sources);
+        var bytes = try LibraryDescriptorJsonCodec.EncodeOwned(descriptor, MaximumJsonBytes, false, token);
+
+        return Result<string,string>.Success(bytes.DecodeUtf8() + "\n");
+    }
+
+    /// <summary>Publish compiler input only after all packages have passed admission.</summary>
+    /// <param name="destination">Output location for verified compiler inputs.</param>
+    /// <param name="libraries">SDK and package references to expose to the compiler.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Publish(string destination,
+        List<LibraryReference> libraries,
+        CancellationToken token) {
+        var references = LibraryReferences("pipelang.source-library-references.v1", libraries);
+        var bytes = try LibraryReferencesJsonCodec.EncodeOwned(references, MaximumJsonBytes, false, token);
+
+        return Host.Write(destination, bytes.DecodeUtf8() + "\n", token);
+    }
+}

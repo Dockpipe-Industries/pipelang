@@ -106,7 +106,7 @@ void open(const pipelang_dependency_request_v1& request, pipelang_dependency_rep
     std::size_t key = 0;
     if (!sizeFromHeader(input, ip) || !sizeFromHeader(input, trust) ||
         !sizeFromHeader(input, chain) || !sizeFromHeader(input, key) ||
-        ip > 45 || (server ? ip != 0 : ip == 0) || (serverOnly && trust != 0) ||
+        ip > 253 || (server ? ip != 0 : ip == 0) || (serverOnly && trust != 0) ||
         ip + trust + chain + key != input.size()) {
         fail(reply, Status::InvalidArgument);
         return;

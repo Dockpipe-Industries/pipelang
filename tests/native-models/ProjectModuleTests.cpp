@@ -228,12 +228,21 @@ void boundedProtocols(const fs::path& prefix) {
 }
 
 void largeSdkTransport(const fs::path& prefix, const fs::path& root) {
+#ifdef _WIN32
+    // Keep paths below MAX_PATH even when Windows long paths are disabled.
+    // 240 tabs per source encode as 480 JSON bytes, replacing the path
+    // padding while keeping the 2048 physical files and transport bounds.
+    const fs::path relative = "domain";
+    const std::string source = "module Shared;" + std::string(240, '\t');
+#else
     // Short paths fit macOS PATH_MAX while enough physical inputs keep the
     // request above 1 MiB and its repeated-path receipts below 4 MiB. The
     // separate protocol test retains the general 4096-part boundary.
     fs::path relative = "domain";
     for (int component = 0; component < 3; ++component)
         relative /= std::string(160, static_cast<char>('a' + component));
+    const std::string source = "module Shared;";
+#endif
     constexpr int fragments = 2048;
     const auto directory = root / "src" / relative;
     fs::create_directories(directory);
@@ -246,7 +255,7 @@ void largeSdkTransport(const fs::path& prefix, const fs::path& root) {
         // temporary names from hundreds of unnecessary publication renames.
         std::ofstream output(input, std::ios::binary);
         require(output.is_open(), "failed to open large SDK fixture input: " + input.generic_string());
-        output << "module Shared;";
+        output << source;
         require(output.good(), "failed to write large SDK fixture input: " + input.generic_string());
         output.close();
         require(output.good(), "failed to close large SDK fixture input: " + input.generic_string());

@@ -20,7 +20,7 @@ on:
       json:
         type: boolean
         default: false
-      json-shadow:
+      dev-evidence:
         type: boolean
         default: false
     outputs:
@@ -30,6 +30,7 @@ on:
         value: ${{ jobs.build.outputs.archive-sha256 }}
 permissions:
   contents: read
+  actions: read
 defaults:
   run:
     shell: bash
@@ -78,7 +79,7 @@ jobs:
           test -s "$sources"
           apt_sources=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_sources[@]}" update
-          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends cmake g++ strace
+          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends cmake g++ strace llvm lld jq
           test -x /usr/bin/cmake
           sudo loginctl enable-linger "$(id -un)"
           sudo systemctl start "user@$(id -u).service"
@@ -95,9 +96,17 @@ jobs:
           xcrun --find clang++
           xcrun --sdk macosx --show-sdk-version
           cmake --version
+      - name: Exercise native CI contracts without credentials
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: bash workflows/check/assets/scripts/native-ci-contracts.sh
       - &dockpipe
         name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+        run: >-
+          cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
+          -P tooling/bootstrap-dockpipe.cmake
+      - name: Prove disconnected SDK installation and loopback package operations
+        if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
       - name: Build and check through DockPipe
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}
@@ -151,6 +160,10 @@ jobs:
           echo 'Native build timings BEGIN'
           cat "$PIPELANG_NATIVE_TIMINGS_REPORT"
           echo 'Native build timings END'
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            awk -v arch="$(uname -m)" -v shard=toolchain-build \
+              -f workflows/test/assets/scripts/native-budget.awk "$PIPELANG_NATIVE_TIMINGS_REPORT"
+          fi
       - name: Archive the installed SDK and workflow executables
         id: bundle
         run: |
@@ -173,7 +186,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [language, extended, projects, compiler, libraries-runtime]
+        shard: >-
+          ${{ fromJSON(startsWith(inputs.runner, 'ubuntu-') &&
+          '["language","extended","projects","compiler-models","compiler-async","compiler-flow","libraries-core","libraries-json"]' ||
+          '["language","extended","projects","compiler","libraries-runtime"]') }}
     steps:
       - *checkout
       - *verify
@@ -194,40 +210,76 @@ jobs:
         env:
           PIPELANG_CI_SDK_SHA256: ${{ needs.build.outputs.archive-sha256 }}
         run: sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+      - name: Identify exact inputs for ${{ matrix.shard }}
+        id: evidence
+        if: runner.os == 'Linux' && inputs.dev-evidence
+        continue-on-error: true
+        env:
+          PIPELANG_CXX_RESOURCE_PROFILE: ${{ matrix.shard == 'compiler-async' && 'gnu-conservative-gc' || inputs.resource-profile }}
+        run: bash workflows/test/assets/scripts/native-evidence.sh fingerprint "${{ matrix.shard }}"
+      - name: Find verified evidence from the PR base
+        id: prior
+        if: github.event_name == 'pull_request' && steps.evidence.outcome == 'success' && steps.evidence.outputs.key != ''
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.evidence.outputs.key }}
+        run: bash workflows/test/assets/scripts/native-evidence.sh lookup "$KEY"
       - name: Test through DockPipe
+        if: (steps.prior.outcome != 'success' || steps.prior.outputs.artifact == '')
         env:
           PIPELANG_NATIVE_TEST_SHARD: ${{ matrix.shard }}
           PIPELANG_NATIVE_COMPAT_PROOF: ${{ runner.temp }}/pipelang-native-tests
-          PIPELANG_CXX_RESOURCE_PROFILE: ${{ inputs.resource-profile }}
+          PIPELANG_CXX_RESOURCE_PROFILE: ${{ matrix.shard == 'compiler-async' && 'gnu-conservative-gc' || inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
       - name: Exercise installed native dependencies and TLS on Linux
-        if: runner.os == 'Linux' && matrix.shard == 'libraries-runtime'
+        if: runner.os == 'Linux' && matrix.shard == 'libraries-core'
         timeout-minutes: 23
         run: |
           sudo apt-get install --yes --no-install-recommends llvm jq
           "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
       - name: Verify editor requests against the installed SDK
-        if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler'
+        if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler-models'
         env:
           PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
         run: |
-          export PIPELANG_EDITOR_NODE="$(command -v node)"
+          PIPELANG_EDITOR_NODE="$(command -v node)"
+          export PIPELANG_EDITOR_NODE
           npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
           "$DOCKPIPE_BIN" --workflow-file workflows/editor/config.yml
       - name: Report native test timings
-        if: always()
+        if: always() && (steps.prior.outcome != 'success' || steps.prior.outputs.artifact == '')
         run: |
           cmake "-DPROOF=$RUNNER_TEMP/pipelang-native-tests" "-DREPORT=$RUNNER_TEMP/native-test-timings.csv" \
             "-DPLATFORM=${{ runner.os }}-${{ inputs.architecture }}" "-DSHARD=${{ matrix.shard }}" \
             -P workflows/test/assets/scripts/native-test-timings.cmake
+      - name: Enforce Linux fixture budgets
+        if: runner.os == 'Linux' && (steps.prior.outcome != 'success' || steps.prior.outputs.artifact == '') && (startsWith(matrix.shard, 'compiler-') || startsWith(matrix.shard, 'libraries-'))
+        run: |
+          awk -v arch="$(uname -m)" -v shard="${{ matrix.shard }}" \
+            -f workflows/test/assets/scripts/native-budget.awk "$RUNNER_TEMP/native-test-timings.csv"
       - name: Upload native test timings
-        if: always()
+        if: always() && (steps.prior.outcome != 'success' || steps.prior.outputs.artifact == '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-timings-${{ inputs.runner }}${{ inputs.hosted-only && '-performance' || '' }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-test-timings.csv
           retention-days: 7
+      - name: Seal fresh shard timings
+        if: github.event_name == 'push' && steps.evidence.outcome == 'success' && steps.evidence.outputs.key != ''
+        id: seal
+        run: |
+          sha256sum "$RUNNER_TEMP/native-test-timings.csv" | awk '{print "sha=" $1}' >> "$GITHUB_OUTPUT"
+      - name: Retain verified evidence for direct PRs
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.ref_protected && steps.seal.outputs.sha != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proof-${{ github.run_attempt }}-${{ steps.evidence.outputs.key }}-${{ steps.seal.outputs.sha }}
+          path: ${{ runner.temp }}/native-test-timings.csv
+          retention-days: 7
+          if-no-files-found: error
   json:
     if: inputs.json
     needs: build
@@ -238,7 +290,7 @@ jobs:
       resource-profile: ${{ inputs.resource-profile }}
       archive-id: ${{ needs.build.outputs.archive-id }}
       archive-sha256: ${{ needs.build.outputs.archive-sha256 }}
-      shadow: ${{ inputs.json-shadow }}
+      dev-evidence: ${{ inputs.dev-evidence }}
   package:
     needs: build
     runs-on: *native-runner

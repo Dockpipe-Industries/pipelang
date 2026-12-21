@@ -44,6 +44,7 @@ public Class Tls {
         var input = ByteBuffer.FromUtf8("P" + string.FromInt(handshakeMs) + "\n" + string.FromInt(requestMs) + "\n");
         input.Append(identity);
         var response = await Native.CallAsync("tls_accept", NativePacket(tcpTicket, input), 256, token);
+
         return OpenResult(response, true);
     }
 
@@ -63,8 +64,18 @@ public Class Tls {
         return DecodeClose(response);
     }
 
-    public static Result<TlsSession,TlsUpgradeError> Connect(int tcpTicket, string serverIp, TlsCredentials credentials,
-                                                     TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Upgrade a connected TCP ticket and verify the server identity against the supplied roots.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="serverIp">DNS name or IP address to verify against the server certificate.</param>
+    /// <param name="credentials">TLS identity and trust material.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A TLS session or an upgrade error recording ticket ownership.</returns>
+    public static Result<TlsSession,TlsUpgradeError> Connect(int tcpTicket,
+        string serverIp,
+        TlsCredentials credentials,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var input = EncodeCredentials(serverIp, credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
@@ -73,8 +84,18 @@ public Class Tls {
         return OpenResult(response, true);
     }
 
-    public static async Task<Result<TlsSession,TlsUpgradeError>> ConnectAsync(int tcpTicket, string serverIp, TlsCredentials credentials,
-                                                     TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Upgrade a connected TCP ticket and verify the server identity against the supplied roots.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="serverIp">DNS name or IP address to verify against the server certificate.</param>
+    /// <param name="credentials">TLS identity and trust material.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A TLS session or an upgrade error recording ticket ownership.</returns>
+    public static async Task<Result<TlsSession,TlsUpgradeError>> ConnectAsync(int tcpTicket,
+        string serverIp,
+        TlsCredentials credentials,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var input = EncodeCredentials(serverIp, credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
@@ -83,8 +104,16 @@ public Class Tls {
         return OpenResult(response, true);
     }
 
-    public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket, TlsCredentials credentials,
-                                                    TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Accept a TLS connection requiring a verified client certificate.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="credentials">TLS identity and trust material.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The authenticated session or an error recording whether the TCP ticket was consumed.</returns>
+    public static Result<TlsSession,TlsUpgradeError> Accept(int tcpTicket,
+        TlsCredentials credentials,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var input = EncodeCredentials("", credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
@@ -93,8 +122,16 @@ public Class Tls {
         return OpenResult(response, true);
     }
 
-    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptAsync(int tcpTicket, TlsCredentials credentials,
-                                                    TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Accept a TLS connection requiring a verified client certificate.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="credentials">TLS identity and trust material.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The authenticated session or an error recording whether the TCP ticket was consumed.</returns>
+    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptAsync(int tcpTicket,
+        TlsCredentials credentials,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var input = EncodeCredentials("", credentials, policy, false);
         if (input.Length == 0)
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_argument", false));
@@ -103,8 +140,18 @@ public Class Tls {
         return OpenResult(response, true);
     }
 
-    public static Result<TlsSession,TlsUpgradeError> AcceptServerOnly(int tcpTicket, ByteBuffer certificateChainPem,
-            ByteBuffer privateKeyPem, TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Authenticate the server without requesting a client certificate.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="certificateChainPem">Server certificate chain in PEM format.</param>
+    /// <param name="privateKeyPem">Server private key in PEM format.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The session or an error recording whether the TCP ticket was consumed.</returns>
+    public static Result<TlsSession,TlsUpgradeError> AcceptServerOnly(int tcpTicket,
+        ByteBuffer certificateChainPem,
+        ByteBuffer privateKeyPem,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var credentials = TlsCredentials(ByteBuffer.Empty(), certificateChainPem, privateKeyPem);
         var input = EncodeCredentials("", credentials, policy, true);
         if (input.Length == 0)
@@ -114,8 +161,18 @@ public Class Tls {
         return OpenResult(response, false);
     }
 
-    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptServerOnlyAsync(int tcpTicket, ByteBuffer certificateChainPem,
-            ByteBuffer privateKeyPem, TlsKeyExchange policy, CancellationToken token) {
+    /// <summary>Authenticate the server without requesting a client certificate.</summary>
+    /// <param name="tcpTicket">Connected TCP ticket handed to the provider.</param>
+    /// <param name="certificateChainPem">Server certificate chain in PEM format.</param>
+    /// <param name="privateKeyPem">Server private key in PEM format.</param>
+    /// <param name="policy">Allowed key exchange policy.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The session or an error recording whether the TCP ticket was consumed.</returns>
+    public static async Task<Result<TlsSession,TlsUpgradeError>> AcceptServerOnlyAsync(int tcpTicket,
+        ByteBuffer certificateChainPem,
+        ByteBuffer privateKeyPem,
+        TlsKeyExchange policy,
+        CancellationToken token) {
         var credentials = TlsCredentials(ByteBuffer.Empty(), certificateChainPem, privateKeyPem);
         var input = EncodeCredentials("", credentials, policy, true);
         if (input.Length == 0)
@@ -125,7 +182,14 @@ public Class Tls {
         return OpenResult(response, false);
     }
 
-    public static Result<ByteBuffer,TlsError> Read(TlsSession session, int maximumBytes, CancellationToken token) {
+    /// <summary>Read one bounded block of plaintext.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="maximumBytes">Maximum plaintext block length from 1 to 65536 bytes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The received bytes, including an empty block at end of stream.</returns>
+    public static Result<ByteBuffer,TlsError> Read(TlsSession session,
+        int maximumBytes,
+        CancellationToken token) {
         if (maximumBytes < 1 || maximumBytes > 65536)
             return Result<ByteBuffer,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
@@ -133,7 +197,14 @@ public Class Tls {
         return ReadResult(response);
     }
 
-    public static async Task<Result<ByteBuffer,TlsError>> ReadAsync(TlsSession session, int maximumBytes, CancellationToken token) {
+    /// <summary>Read one bounded block of plaintext.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="maximumBytes">Maximum plaintext block length from 1 to 65536 bytes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The received bytes, including an empty block at end of stream.</returns>
+    public static async Task<Result<ByteBuffer,TlsError>> ReadAsync(TlsSession session,
+        int maximumBytes,
+        CancellationToken token) {
         if (maximumBytes < 1 || maximumBytes > 65536)
             return Result<ByteBuffer,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
@@ -141,6 +212,7 @@ public Class Tls {
         return ReadResult(response);
     }
 
+    /// <summary>Translate provider status and enforce read progress.</summary>
     private static Result<ByteBuffer,TlsError> ReadResult(Result<NativePacket,NativeError> response) {
         if (response.IsCancelled)
             return Result<ByteBuffer,TlsError>.Cancelled(TlsError("tls.cancelled"));
@@ -149,7 +221,14 @@ public Class Tls {
         return Result<ByteBuffer,TlsError>.Success(response.Value.bytes);
     }
 
-    public static Result<int,TlsError> Write(TlsSession session, ByteBuffer bytes, CancellationToken token) {
+    /// <summary>Submit one plaintext block to the session.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="bytes">Plaintext block of 1 to 65536 bytes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The number of bytes accepted. The caller retains any unwritten suffix.</returns>
+    public static Result<int,TlsError> Write(TlsSession session,
+        ByteBuffer bytes,
+        CancellationToken token) {
         if (bytes.Length < 1 || bytes.Length > 65536)
             return Result<int,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
@@ -157,7 +236,14 @@ public Class Tls {
         return WriteResult(response);
     }
 
-    public static async Task<Result<int,TlsError>> WriteAsync(TlsSession session, ByteBuffer bytes, CancellationToken token) {
+    /// <summary>Submit one plaintext block to the session.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="bytes">Plaintext block of 1 to 65536 bytes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The number of bytes accepted. The caller retains any unwritten suffix.</returns>
+    public static async Task<Result<int,TlsError>> WriteAsync(TlsSession session,
+        ByteBuffer bytes,
+        CancellationToken token) {
         if (bytes.Length < 1 || bytes.Length > 65536)
             return Result<int,TlsError>.Failure(TlsError("tls.invalid_argument"));
 
@@ -165,6 +251,7 @@ public Class Tls {
         return WriteResult(response);
     }
 
+    /// <summary>Propagate the partial write count or the provider failure.</summary>
     private static Result<int,TlsError> WriteResult(Result<NativePacket,NativeError> response) {
         if (response.IsCancelled)
             return Result<int,TlsError>.Cancelled(TlsError("tls.cancelled"));
@@ -173,7 +260,14 @@ public Class Tls {
         return Result<int,TlsError>.Success(response.Value.scalar);
     }
 
-    public static Result<TlsDigest,TlsDigestError> DigestToLimit(TlsSession session, int limit, CancellationToken token) {
+    /// <summary>Hash incoming plaintext while enforcing the byte limit.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="limit">Inclusive byte limit.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The digest and consumed length or the read failure.</returns>
+    public static Result<TlsDigest,TlsDigestError> DigestToLimit(TlsSession session,
+        int limit,
+        CancellationToken token) {
         if (limit < 0 || limit > 1099511627776)
             return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError("tls.invalid_argument", 0));
 
@@ -193,16 +287,26 @@ public Class Tls {
         return Result<TlsDigest,TlsDigestError>.Failure(TlsDigestError(error.code, bytesWritten));
     }
 
+    /// <summary>Close the TLS session and retire its ticket.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The shutdown outcome, including any failure after retirement.</returns>
     public static Result<void,TlsCloseError> Close(TlsSession session, CancellationToken token) {
         var response = Native.Call("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
         return DecodeClose(response);
     }
 
-    public static async Task<Result<void,TlsCloseError>> CloseAsync(TlsSession session, CancellationToken token) {
+    /// <summary>Close the TLS session and retire its ticket.</summary>
+    /// <param name="session">Open TLS session.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The shutdown outcome, including any failure after retirement.</returns>
+    public static async Task<Result<void,TlsCloseError>> CloseAsync(TlsSession session,
+        CancellationToken token) {
         var response = await Native.CallAsync("tls_close", NativePacket(session.ticket, ByteBuffer.Empty()), 0, token);
         return DecodeClose(response);
     }
 
+    /// <summary>Preserve the provider's retirement status when reporting shutdown failures.</summary>
     private static Result<void,TlsCloseError> DecodeClose(Result<NativePacket,NativeError> response) {
         if (response.IsSuccess)
             return Result<void,TlsCloseError>.Success();
@@ -211,17 +315,26 @@ public Class Tls {
         bool retired = encoded >= 1024;
         if (response.IsCancelled)
             return Result<void,TlsCloseError>.Cancelled(TlsCloseError("tls.cancelled", retired));
+
         var reason = DecodeError(encoded % 1024);
+
         return Result<void,TlsCloseError>.Failure(TlsCloseError(reason.code, retired));
     }
 
+    /// <summary>Retire the session without waiting for a peer shutdown notification.</summary>
+    /// <param name="session">Open TLS session.</param>
     public static Result<void,TlsError> Abort(TlsSession session) {
         return StatusResult(Native.CallNonblocking("tls_abort", NativePacket(session.ticket, ByteBuffer.Empty()), 0, CancellationToken.None));
     }
 
-    private static ByteBuffer EncodeCredentials(string serverIp, TlsCredentials credentials, TlsKeyExchange policy, bool serverOnly) {
+    /// <summary>Frame the peer name and PEM blocks. Reject oversized inputs before transferring TCP
+    /// ownership.</summary>
+    private static ByteBuffer EncodeCredentials(string serverIp,
+        TlsCredentials credentials,
+        TlsKeyExchange policy,
+        bool serverOnly) {
         var address = ByteBuffer.FromUtf8(serverIp);
-        if (address.Length > 45 || credentials.trustRootsPem.Length > 262144 ||
+        if (address.Length > 253 || credentials.trustRootsPem.Length > 262144 ||
             credentials.certificateChainPem.Length > 262144 || credentials.privateKeyPem.Length > 262144)
             return ByteBuffer.Empty();
 
@@ -240,10 +353,13 @@ public Class Tls {
         packet.Append(credentials.trustRootsPem);
         packet.Append(credentials.certificateChainPem);
         packet.Append(credentials.privateKeyPem);
+
         return packet;
     }
 
-    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response, bool expectVerifiedPeer) {
+    /// <summary>Decode peer metadata and preserve ticket ownership on a failed upgrade.</summary>
+    private static Result<TlsSession,TlsUpgradeError> OpenResult(Result<NativePacket,NativeError> response,
+        bool expectVerifiedPeer) {
         if (!response.IsSuccess) {
             int encoded = response.Error.code;
             // Positive provider codes carry the ownership bit above the reason.
@@ -251,7 +367,9 @@ public Class Tls {
             bool consumed = encoded >= 1024 || encoded == -3 || encoded == -4;
             if (response.IsCancelled)
                 return Result<TlsSession,TlsUpgradeError>.Cancelled(TlsUpgradeError("tls.cancelled", consumed));
+
             var reason = DecodeError(encoded % 1024);
+
             return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError(reason.code, consumed));
         }
 
@@ -276,17 +394,21 @@ public Class Tls {
                 return InvalidPeerMetadata(response.Value.scalar);
             deadline = (deadline * 10) + digit;
         }
+
         string protocol = metadata.Slice(deadlineEnd + 1, protocolEnd - deadlineEnd - 1).DecodeUtf8();
         string group = metadata.Slice(protocolEnd + 1, groupEnd - protocolEnd - 1).DecodeUtf8();
         string fingerprint = metadata.Slice(groupEnd + 1, metadata.Length - groupEnd - 1).DecodeUtf8();
+
         return Result<TlsSession,TlsUpgradeError>.Success(TlsSession(response.Value.scalar, deadline, protocol, group, fingerprint));
     }
 
+    /// <summary>Retire a newly opened session whose peer metadata cannot be decoded.</summary>
     private static Result<TlsSession,TlsUpgradeError> InvalidPeerMetadata(int ticket) {
         var released = Native.CallNonblocking("tls_abort", NativePacket(ticket, ByteBuffer.Empty()), 0, CancellationToken.None);
         return Result<TlsSession,TlsUpgradeError>.Failure(TlsUpgradeError("tls.invalid_peer_metadata", true));
     }
 
+    /// <summary>Preserve cancellation when mapping a native TLS operation.</summary>
     private static Result<void,TlsError> StatusResult(Result<NativePacket,NativeError> response) {
         if (response.IsCancelled)
             return Result<void,TlsError>.Cancelled(TlsError("tls.cancelled"));
@@ -295,6 +417,7 @@ public Class Tls {
         return Result<void,TlsError>.Success();
     }
 
+    /// <summary>Translate provider codes to the public TLS error vocabulary.</summary>
     private static TlsError DecodeError(int code) {
         if (code == 103)
             return TlsError("tls.timed_out");

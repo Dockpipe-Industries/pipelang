@@ -69,6 +69,11 @@ unit independent-archive-reader "$PIPELANG_CMAKE" -E tar tf "$proof/package/pipe
 package_manifest="$proof/package/sdk-package.json"
 package_hash=$(sha256sum "$package_manifest" | cut -d' ' -f1)
 unit extract "$tool" sdk-extract --manifest "$package_manifest" --sha256 "$package_hash" --output "$proof/relocated-sdk"
+if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ] &&
+    [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    unit relocated-packages /bin/bash "$platform_directory/test-installed-packages.sh" \
+        "$PWD" "$proof/relocated-sdk" "$proof/package-consumer" "$PIPELANG_CXX" "$expected"
+fi
 unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-materializer "$build/legacy-compiler/pipelang-materialize-tests" "$proof/materializer" "$proof/relocated-sdk/bin/pipelang-native"

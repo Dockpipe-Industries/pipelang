@@ -1,0 +1,9 @@
+name: pipelang-independent-sdk
+description: Build a disconnected Linux x64 SDK and qualify its relocated package client on loopback.
+docker_preflight: false
+vault: none
+steps:
+  - id: independent-sdk
+    kind: host
+    cwd: repo
+    cmd: bash workflows/packages/assets/scripts/qualify-sdk.sh

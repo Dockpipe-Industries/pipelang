@@ -1,0 +1,24 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Archives",
+  "version": "0.2.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "ArchiveIO.pipe",
+      "sha256": "be26b8c575de96b9173e65966effcaef0072f26bcab10c84a4d2454f076294e7"
+    },
+    {
+      "path": "InflateReader.pipe",
+      "sha256": "9b32e213d02cbc17f79690a8819645e39769234d38a24af1b267d63b1342fc05"
+    },
+    {
+      "path": "SingleZip.pipe",
+      "sha256": "4d0e50ddc867742c86b261f0d3b9945eae530fa9934a635d696eef31c2c8fa3b"
+    },
+    {
+      "path": "TarGzip.pipe",
+      "sha256": "6b2d44e11569f4f036360625315fa0ef284ba17ecb66ba2960d1bd29426c7514"
+    }
+  ]
+}

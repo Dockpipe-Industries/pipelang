@@ -34,6 +34,7 @@ private:
     struct SdkDetails {
         bool hasLinuxMath = false;
         bool hasSharedProviderLibraries = false;
+        std::vector<std::string> windowsSystemLibraries;
         std::string sharedRuntimeDigest;
     };
 

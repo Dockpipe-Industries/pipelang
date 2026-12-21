@@ -1,5 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeFileOutput.hpp"
+#ifdef _WIN32
+#include "WindowsFiles.hpp"
+#endif
 
 #ifndef _WIN32
 #include <atomic>
@@ -145,15 +148,21 @@ model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const 
     if (bytes.size() > static_cast<std::uint64_t>(maximumBytes))
         return WriteResult::Failure("file.output_limit");
 
+#ifdef _WIN32
+    const auto separator = path.find_last_of("/\\");
+#else
     const auto separator = path.find_last_of('/');
+#endif
     const auto name = separator == std::string_view::npos ? path : path.substr(separator + 1);
     if (name.empty() || name == "." || name == ".." || name.starts_with(stagingPrefix) ||
         path.find('\0') != std::string_view::npos)
         return WriteResult::Failure("file.invalid_path");
 
 #ifdef _WIN32
-    (void)publication;
-    return WriteResult::Failure("file.unsupported");
+    // Windows replacement flushes the staged file but does not sync the directory entry.
+    if (publication == FilePublication::Durable)
+        return WriteResult::Failure("file.unsupported");
+    return windows_files::replace(windows_files::absolutePath(path), bytes, cancellation);
 #else
     const std::string parent(separator == std::string_view::npos ? "." : path.substr(0, separator + 1));
     const std::string destination(name);

@@ -1,0 +1,239 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Archives;
+
+import PipeLang.Native;
+
+public Record TarFile {
+    public string Name;
+    public string Path;
+    public int Size;
+    public int Mode;
+}
+
+/// <summary>Write regular files in caller order with deterministic POSIX headers and bounded buffers.</summary>
+public Class TarGzip {
+    private int offset = 0;
+    private int stream = 0;
+    private int output = 0;
+    private bool checking = false;
+    private InflateReader reader;
+
+    /// <summary>Create a reusable archive writer and comparison reader.</summary>
+    public TarGzip() {
+        reader = new InflateReader();
+    }
+
+    /// <summary>Read back every header, padded body and end record against the requested members.</summary>
+    /// <param name="files">Regular files in their required archive order.</param>
+    /// <param name="path">Path to the gzip-compressed tar archive.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Verify(List<TarFile> files, string path, CancellationToken token) {
+        if (files.Count == 0 || files.Count > 4096)
+            return Result<void,string>.Failure("archive.count");
+
+        int size = try ArchiveIO.Size(path, 574619648, token);
+        reader = new InflateReader();
+        try reader.Open(path, 0, size, true, token);
+        checking = true;
+        offset = 0;
+        var comparison = Pack(files, token);
+        checking = false;
+        int checksum = try reader.Close(comparison, token);
+
+        return Result<void,string>.Success();
+    }
+
+    private static ByteBuffer Zeros(int count) {
+        var bytes = ByteBuffer.Empty();
+        for (int i = 0; i < count; i = i + 1)
+            bytes.Add(0u);
+        return bytes;
+    }
+
+    private static ByteBuffer Octal(int value, int width) {
+        string digits = "";
+        for (int i = 0; i < width; i = i + 1) {
+            digits = string.FromInt(value % 8) + digits;
+            value = value / 8;
+        }
+
+        var bytes = ByteBuffer.FromUtf8(digits);
+        bytes.Add(0u);
+
+        return bytes;
+    }
+
+    private static ByteBuffer Member(string name, int mode, int size, string kind) {
+        var prefix = ByteBuffer.FromUtf8(name);
+        prefix.Append(Zeros(100 - prefix.Length));
+        prefix.Append(Octal(mode, 7));
+        prefix.Append(Octal(0, 7));
+        prefix.Append(Octal(0, 7));
+        prefix.Append(Octal(size, 11));
+        prefix.Append(Octal(0, 11));
+
+        var tail = ByteBuffer.FromUtf8(kind);
+        tail.Append(Zeros(100));
+        tail.Append(ByteBuffer.FromUtf8("ustar"));
+        tail.Add(0u);
+        tail.Append(ByteBuffer.FromUtf8("00"));
+        tail.Append(Zeros(247));
+
+        // POSIX counts the eight checksum bytes as spaces.
+        int sum = 8 * 32;
+        for (int i = 0; i < prefix.Length; i = i + 1)
+            sum = sum + int.FromUInt32(prefix.At(i));
+        for (int i = 0; i < tail.Length; i = i + 1)
+            sum = sum + int.FromUInt32(tail.At(i));
+        prefix.Append(Octal(sum, 6));
+        prefix.Add(32u);
+        prefix.Append(tail);
+
+        return prefix;
+    }
+
+    /// <summary>Submit bytes to the compressor or compare them with the open archive.</summary>
+    private Result<void,string> Push(ByteBuffer data, CancellationToken token) {
+        if (checking) {
+            try reader.Match(data, token);
+            offset = offset + data.Length;
+            return Result<void,string>.Success();
+        }
+
+        var input = NativePacket(stream, data);
+        var part = try ArchiveIO.Require(Native.Call("gzip_step", input, 262144, token), "deflate");
+        if (part.bytes.Length > 0) {
+            var packet = NativePacket(output, part.bytes);
+            var written = try ArchiveIO.Require(Native.Call("write_output", packet, 0, token), "write");
+        }
+        offset = offset + data.Length;
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Align the next archive record with zero bytes.</summary>
+    private Result<void,string> Pad(int count, CancellationToken token) {
+        if (count > 0)
+            try Push(Zeros(count), token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Add the next block while tracking the uncompressed position.</summary>
+    private Result<void,string> Append(ByteBuffer data, CancellationToken token) {
+        try Push(data, token);
+        return Pad((512 - offset % 512) % 512, token);
+    }
+
+    /// <summary>Encode a regular file header with the requested mode and length.</summary>
+    private Result<void,string> Header(string path, int mode, int size, CancellationToken token) {
+        string name = path;
+        int length = string.Utf8Length(path);
+        var ascii = ByteBuffer.Empty();
+        bool extended = length > 100;
+
+        for (int i = 0; i < length; i = i + 1) {
+            int code = string.ByteAtOr(path, i, 0);
+            if (code > 127)
+                extended = true;
+            if (ascii.Length < 100 && code < 128)
+                ascii.Add(uint32.FromInt(code));
+            if (ascii.Length < 100 && code >= 192)
+                ascii.Add(63u);
+        }
+        if (extended) {
+            string field = " path=" + path + "\n";
+            int count = string.Utf8Length(field);
+            int total = count + 1;
+
+            while (total != count + string.Utf8Length(string.FromInt(total)))
+                total = count + string.Utf8Length(string.FromInt(total));
+            try Append(Member("././@PaxHeader", 0, total, "x"), token);
+            try Append(ByteBuffer.FromUtf8(string.FromInt(total) + field), token);
+            name = ascii.DecodeUtf8();
+        }
+
+        return Append(Member(name, mode, size, "0"), token);
+    }
+
+    private static bool ValidName(string name) {
+        int length = string.Utf8Length(name);
+        if (length == 0 || length > 4094)
+            return false;
+
+        for (int i = 0; i < length; i = i + 1) {
+            int code = string.ByteAtOr(name, i, 0);
+            if (code < 32 || code == 127)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Stream the ordered members, alignment padding and terminal blocks.</summary>
+    private Result<void,string> Pack(List<TarFile> files, CancellationToken token) {
+        string seen = "\n";
+        int available = 536870912;
+        foreach (TarFile file in files) {
+            string path = "/" + file.Name + "/";
+            if (!ValidName(file.Name) || string.Utf8IndexOf(path, "//", 0) >= 0 ||
+                string.Utf8IndexOf(path, "/../", 0) >= 0 || string.Utf8IndexOf(path, "/./", 0) >= 0 ||
+                string.Utf8IndexOf(path, "\\", 0) >= 0 || string.Utf8IndexOf(path, ":", 0) >= 0 ||
+                string.Utf8IndexOf(seen, "\n" + file.Name + "\n", 0) >= 0 ||
+                (file.Mode != 420 && file.Mode != 493) || file.Size < 0 || file.Size > available)
+                return Result<void,string>.Failure("archive.invalid_member");
+            seen = seen + file.Name + "\n";
+            available = available - file.Size;
+            if (try ArchiveIO.Size(file.Path, file.Size, token) != file.Size)
+                return Result<void,string>.Failure("archive.size_changed");
+            try Header(file.Name, file.Mode, file.Size, token);
+
+            int position = 0;
+
+            while (position < file.Size) {
+                var block = try ArchiveIO.Read(file.Path, position, 131072, token);
+                if (block.Length == 0 || block.Length > file.Size - position)
+                    return Result<void,string>.Failure("archive.changed");
+                try Push(block, token);
+                position = position + block.Length;
+            }
+            try Pad((512 - offset % 512) % 512, token);
+        }
+        try Pad(((offset + 1024 + 10239) / 10240) * 10240 - offset, token);
+
+        return Push(ByteBuffer.Empty(), token);
+    }
+
+    /// <summary>Stream a deterministic gzip archive to an exclusively opened destination.</summary>
+    /// <param name="files">Regular files in their required archive order.</param>
+    /// <param name="path">Path to the gzip-compressed tar archive.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> Write(List<TarFile> files, string path, CancellationToken token) {
+        if (files.Count == 0 || files.Count > 4096)
+            return Result<void,string>.Failure("archive.count");
+        offset = 0;
+        var start = NativePacket(0, ByteBuffer.Empty());
+        var opened = try ArchiveIO.Require(Native.Call("gzip_open", start, 0, token), "open");
+        stream = opened.scalar;
+        var destination = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var created = ArchiveIO.Require(Native.Call("create_output", destination, 0, token), "create");
+        var end = NativePacket(stream, ByteBuffer.Empty());
+        if (!created.IsSuccess) {
+            var discarded = Native.Call("gzip_close", end, 0, CancellationToken.None);
+            if (created.IsCancelled)
+                return Result<void,string>.Cancelled("archive.cancelled");
+            return Result<void,string>.Failure("archive.create");
+        }
+        output = created.Value.scalar;
+        var result = Pack(files, token);
+        var closed = Native.Call("gzip_close", end, 0, CancellationToken.None);
+        var sink = NativePacket(output, ByteBuffer.Empty());
+        var finished = Native.Call("finish_output", sink, 0, CancellationToken.None);
+        if (!result.IsSuccess)
+            return result;
+
+        var ended = try ArchiveIO.Require(closed, "close");
+        var flushed = try ArchiveIO.Require(finished, "flush");
+
+        return Verify(files, path, token);
+    }
+}

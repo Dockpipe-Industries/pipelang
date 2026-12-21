@@ -12,12 +12,15 @@ public Class Entry {
         bytes.Add(255u);
         bytes.Add(128u);
         bytes.Add(1u);
+
         while (bytes.Length < 16384) {
             bytes.Append(bytes);
         }
+
         return bytes;
     }
 
+    /// <summary>Check the negotiated session against the expected peer and transport state.</summary>
     private static void Verify(TlsSession session, TcpResult transport, int deadline, string peer) {
         if (session.deadline != deadline || session.protocol != "TLSv1.3" || session.group != "X25519MLKEM768" ||
             session.verifiedPeerSha256 + "\n" != peer)
@@ -28,14 +31,19 @@ public Class Entry {
             throw Error("TCP retained the transferred stream");
     }
 
+    /// <summary>Check that the previous TLS session no longer accepts operations.</summary>
     private static void ExpectRetired(TlsSession session) {
         var stale = Tls.Abort(session);
         if (!stale.IsFailure || stale.Error.code != "tls.closed")
             throw Error("TLS session survived retirement");
     }
 
-    private static void VerifyClassical(TlsSession session, TcpResult transport, int deadline,
-                                            string peer, CancellationToken token) {
+    /// <summary>Exercise the negotiated classical key exchange on the accepted session.</summary>
+    private static void VerifyClassical(TlsSession session,
+        TcpResult transport,
+        int deadline,
+        string peer,
+        CancellationToken token) {
         if (session.deadline != deadline || session.protocol != "TLSv1.3" ||
             session.group != "X25519" || session.verifiedPeerSha256 + "\n" != peer)
             throw Error("Compatible policy reported incorrect classical session details");
@@ -46,6 +54,7 @@ public Class Entry {
         ExpectRetired(session);
     }
 
+    /// <summary>Read and check the handoff probe.</summary>
     private static void ReceiveProbe(TlsSession session, CancellationToken token) {
         var expected = Pattern().Slice(0, 4);
         var received = ByteBuffer.Empty();
@@ -60,6 +69,7 @@ public Class Entry {
             throw Error("TLS altered binary read bytes");
     }
 
+    /// <summary>Write the initial payload in bounded chunks.</summary>
     private static void SendPrefix(TlsSession session, int total, CancellationToken token) {
         var pattern = Pattern();
         int sent = 0;
@@ -75,7 +85,12 @@ public Class Entry {
         }
     }
 
-    private static void Send(TlsSession session, int total, bool excess, bool cancel, CancellationToken token) {
+    /// <summary>Send bounded test blocks and exercise cancellation and overflow paths.</summary>
+    private static void Send(TlsSession session,
+        int total,
+        bool excess,
+        bool cancel,
+        CancellationToken token) {
         SendPrefix(session, total, token);
         if (cancel) {
             var closure = Tls.Read(session, 1, token);
@@ -87,15 +102,18 @@ public Class Entry {
         var closed = Tls.Close(session, token);
         if (!closed.IsSuccess && (!excess || !closed.IsFailure || closed.Error.code != "tls.transport_failed"))
             throw Error("TLS close failed");
+
         var stale = Tls.Write(session, ByteBuffer.FromUtf8("x"), token);
         if (!stale.IsFailure || stale.Error.code != "tls.closed")
             throw Error("TLS session survived its close");
     }
 
+    /// <summary>Check the provider limit before consuming the test payload.</summary>
     private static void VerifyDigestAdmission(TlsSession session, int limit, CancellationToken token) {
         var owners = Native.Call("tls_witness_digest_owners", NativePacket(0, ByteBuffer.Empty()), 0, token);
         if (!owners.IsSuccess)
             throw Error("failed to exhaust the Rustls digest owner pool");
+
         var refused = Tls.DigestToLimit(session, limit, token);
         var released = Native.Call("tls_witness_digest_owners",
             NativePacket(owners.Value.scalar, ByteBuffer.Empty()), 0, token);
@@ -106,7 +124,12 @@ public Class Entry {
             throw Error("expected Rustls digest admission to refuse without consuming bytes");
     }
 
-    private static Result<void,string> Receive(TlsSession session, int limit, bool excess, bool cancel, CancellationToken token) {
+    /// <summary>Read the test stream under the selected byte limit.</summary>
+    private static Result<void,string> Receive(TlsSession session,
+        int limit,
+        bool excess,
+        bool cancel,
+        CancellationToken token) {
         var expectedDigest = ByteBuffer.Empty();
         if (!excess && !cancel)
             expectedDigest = try File.ReadBytes("stream.sha256", 32, token);
@@ -118,12 +141,14 @@ public Class Entry {
             // The launcher cancels the explicit body token. Abort uses
             // CancellationToken.None and the invocation remains active for this check.
             ExpectRetired(session);
+
             return Result<void,string>.Success();
         }
         if (excess) {
             if (!transfer.IsFailure || transfer.Error.code != "tls.input_limit" || transfer.Error.bytesWritten != limit)
                 throw Error("unexpected over-limit outcome from the bounded TLS transfer");
             ExpectRetired(session);
+
             return Result<void,string>.Success();
         }
         if (!transfer.IsSuccess || transfer.Value.bytesWritten != limit || transfer.Value.sha256 != expectedDigest)
@@ -133,36 +158,46 @@ public Class Entry {
         if (!released.IsSuccess)
             throw Error("failed to release the receiving TLS owner");
         ExpectRetired(session);
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Confirm that an upgraded transport ticket cannot be reused.</summary>
     private static void ExpectConsumed(TcpResult transport) {
         var oldTicket = Tcp.Close(transport.handle);
         if (oldTicket.outcome != TcpOutcome.InvalidHandle)
             throw Error("failed TLS handshake left a usable TCP ticket");
     }
 
-    private static void ExpectUpgradeFailure(Result<TlsSession,TlsUpgradeError> result, string code, bool consumed) {
+    /// <summary>Check the failure code and ticket ownership after a rejected handshake.</summary>
+    private static void ExpectUpgradeFailure(Result<TlsSession,TlsUpgradeError> result,
+        string code,
+        bool consumed) {
         if (!result.IsFailure || result.Error.code != code || result.Error.tcpTicketConsumed != consumed)
             throw Error("TLS upgrade reported the wrong failure or TCP ticket ownership");
     }
 
-    private static void VerifyConnectOwnership(TcpResult connected, TlsCredentials credentials, CancellationToken token) {
+    /// <summary>Distinguish invalid arguments before handoff from failures that consume the TCP ticket.</summary>
+    private static void VerifyConnectOwnership(TcpResult connected,
+        TlsCredentials credentials,
+        CancellationToken token) {
         var refused = Tls.Connect(connected.handle, "", credentials, TlsKeyExchange.RequireX25519MLKEM768, token);
         ExpectUpgradeFailure(refused, "tls.invalid_argument", false);
 
         // The same ticket must still be usable after the pre-handoff failure.
-        var invalidIp = Tls.Connect(connected.handle, "not-an-ip", credentials,
+        var invalidIdentity = Tls.Connect(connected.handle, "bad..example", credentials,
                                     TlsKeyExchange.RequireX25519MLKEM768, token);
-        ExpectUpgradeFailure(invalidIp, "tls.invalid_argument", true);
+        ExpectUpgradeFailure(invalidIdentity, "tls.invalid_argument", true);
         ExpectConsumed(connected);
     }
 
+    /// <summary>Check that the server retires the accepted ticket at the correct point.</summary>
     private static void VerifyAcceptOwnership(TcpResult accepted, CancellationToken token) {
         var oversized = ByteBuffer.FromUtf8("x");
         while (oversized.Length <= 262144) {
             oversized.Append(oversized);
         }
+
         var refused = Tls.Accept(accepted.handle, TlsCredentials(oversized, ByteBuffer.Empty(), ByteBuffer.Empty()),
                                  TlsKeyExchange.RequireX25519MLKEM768, token);
         ExpectUpgradeFailure(refused, "tls.invalid_argument", false);
@@ -174,7 +209,11 @@ public Class Entry {
         ExpectConsumed(accepted);
     }
 
-    private static void VerifyCancelledReply(TcpResult connected, TlsCredentials credentials, int deadline, CancellationToken token) {
+    /// <summary>Check ownership after cancelling an in-flight handshake.</summary>
+    private static void VerifyCancelledReply(TcpResult connected,
+        TlsCredentials credentials,
+        int deadline,
+        CancellationToken token) {
         var localListener = Tcp.Listen(2130706433, 0, deadline, token);
         if (localListener.outcome != TcpOutcome.Success)
             throw Error("failed to create the retained-ticket fixture");
@@ -188,11 +227,13 @@ public Class Entry {
                                 TlsKeyExchange.RequireX25519MLKEM768, token);
         if (!early.IsCancelled || early.Error.tcpTicketConsumed)
             throw Error("pre-dispatch cancellation reported a consumed TCP ticket");
+
         var retained = Tcp.Close(localListener.handle);
         if (retained.outcome != TcpOutcome.Success)
             throw Error("pre-dispatch cancellation invalidated the retained TCP ticket");
     }
 
+    /// <summary>Check reported progress after a completed transfer.</summary>
     private static void VerifyCompletedProgress(TlsSession session, CancellationToken token) {
         var published = Native.Call("tls_witness_publish_reader", NativePacket(0, ByteBuffer.Empty()), 0, token);
         if (!published.IsSuccess)
@@ -208,18 +249,22 @@ public Class Entry {
             throw Error("cancellation before close dispatch reported retirement");
     }
 
+    /// <summary>Confirm that shutdown retires the session ticket.</summary>
     private static void VerifyCloseRetirement(TlsSession session, CancellationToken token) {
         var deadline = Native.Call("tls_witness_wait_until", NativePacket(session.deadline, ByteBuffer.Empty()), 0, token);
         if (!deadline.IsSuccess)
             throw Error("failed to wait for the TLS deadline");
+
         var closed = Tls.Close(session, token);
         if (!closed.IsFailure || closed.Error.code != "tls.timed_out" || !closed.Error.sessionRetired)
             throw Error("timed-out close did not report retirement");
+
         var stale = Tls.Read(session, 1, token);
         if (!stale.IsFailure || stale.Error.code != "tls.closed")
             throw Error("timed-out close left a usable ticket");
     }
 
+    /// <summary>Keep the test connection open until the deadline or cancellation.</summary>
     private static void Stall(TcpResult transport, int deadline, CancellationToken token) {
         try {
             var input = Tcp.Read(transport.handle, 4096, deadline, token);
@@ -235,6 +280,10 @@ public Class Entry {
         }
     }
 
+    /// <summary>Exercise TLS ticket ownership, cancellation and transfer limits on a loopback connection.</summary>
+    /// <param name="port">Loopback port used by the handoff test.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Zero when the requested handoff scenario completes.</returns>
     public static Result<int,string> Run(int port, CancellationToken token) {
         int loopback = 2130706433;
         int limit = 10485760;
@@ -264,6 +313,7 @@ public Class Entry {
                 certificateFile = "stranger.pem";
                 keyFile = "stranger.key";
             }
+
             var certificate = ByteBuffer.Empty();
             var key = ByteBuffer.Empty();
             if (scenario != "missing-client" && !serverOnly && !compatible && !requireHybrid) {
@@ -286,6 +336,7 @@ public Class Entry {
             var connected = Tcp.Connect(loopback, port, deadline, token);
             if (connected.outcome != TcpOutcome.Success)
                 throw Error("TCP connect failed");
+
             var credentials = TlsCredentials(trust, certificate, key);
             if (ownership) {
                 VerifyConnectOwnership(connected, credentials, token);
@@ -357,6 +408,7 @@ public Class Entry {
                 var ready = Native.Call("tls_witness_listening", NativePacket(listener.port, ByteBuffer.Empty()), 0, token);
                 if (!ready.IsSuccess)
                     throw Error("failed to report listener readiness");
+
                 var accepted = Tcp.Accept(listener.handle, deadline, token);
                 if (accepted.outcome != TcpOutcome.Success)
                     throw Error("TCP accept failed");
@@ -420,6 +472,7 @@ public Class Entry {
                     throw Error("failed to release listener");
             }
         }
+
         return Result<int,string>.Success(0);
     }
 }

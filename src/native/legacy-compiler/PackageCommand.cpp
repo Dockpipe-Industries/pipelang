@@ -1,0 +1,263 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "PackageCommand.hpp"
+
+#include <cstdlib>
+#include <iostream>
+
+#ifdef __linux__
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace pipelang::cli {
+using namespace tools;
+
+namespace {
+fs::path defaultCache()
+{
+    const char* cache = std::getenv("XDG_CACHE_HOME");
+    if (cache && fs::path(cache).is_absolute())
+        return fs::path(cache) / "pipelang/packages";
+
+    const char* home = std::getenv("HOME");
+    require(home && fs::path(home).is_absolute(), "select --cache or set an absolute HOME");
+    return fs::path(home) / ".cache/pipelang/packages";
+}
+
+// Allow a bounded multi-library graph without changing ordinary application limits.
+ProcessResult runPackageEngine(std::vector<std::string> command)
+{
+    if (!std::getenv("PIPELANG_APPLICATION_STEPS"))
+        command.insert(command.begin(), {"/usr/bin/env", "PIPELANG_APPLICATION_STEPS=33554432"});
+    return process(command, {}, std::chrono::seconds(120));
+}
+
+#ifdef __linux__
+int lease(const fs::path& directory)
+{
+    // Each directory is selected independently by the caller. Lock the same
+    // directory that was validated, even when a parent is a symlink.
+    auto selected = directory;
+    if (!selected.has_filename())
+        selected = selected.parent_path();
+
+    struct stat expected {};
+    require(lstat(selected.c_str(), &expected) == 0 && S_ISDIR(expected.st_mode),
+        "expected a package directory, not a symlink: " + directory.string());
+
+    char resolved[PATH_MAX];
+    require(realpath(selected.c_str(), resolved) != nullptr,
+        "cannot resolve package directory " + directory.string());
+    const int descriptor = open(resolved, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
+    require(descriptor >= 0, "cannot open package directory " + directory.string());
+
+    struct stat opened {};
+    if (fstat(descriptor, &opened) != 0 || opened.st_dev != expected.st_dev || opened.st_ino != expected.st_ino) {
+        close(descriptor);
+        throw std::runtime_error("package directory changed: " + directory.string());
+    }
+    if (flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+        close(descriptor);
+        throw std::runtime_error("package directory is busy: " + directory.string());
+    }
+    return descriptor;
+}
+#endif
+}
+
+PackageSession::~PackageSession()
+{
+#ifdef __linux__
+    if (cacheLease >= 0)
+        close(cacheLease);
+    if (projectLease >= 0)
+        close(projectLease);
+#endif
+}
+
+int PackageSession::command(int argc, char** argv)
+{
+    if (argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--help")) {
+        std::cout << "pipelang package add NAME@VERSION --publisher OWNER [--registry ID]\n"
+                     "pipelang package pack --publisher OWNER  Prepare an unsigned release locally.\n"
+                     "pipelang package sign --publisher OWNER --key FILE\n"
+                     "pipelang package init-registry --admin NEW_DIR --registry ID\n"
+                     "pipelang package authorize --admin DIR --registry ID --name NAME --publisher OWNER --public-key FILE\n"
+                     "pipelang package publish --admin DIR --registry ID --primary DIR --mirror DIR --identity NAME@VERSION [--mode publish|stage|withdraw]\n"
+                     "pipelang package upload --admin DIR --registry ID --origin DIR --account ID --previous SHA256|- --profile FILE [--bucket NAME]\n"
+                     "pipelang package update\n"
+                     "pipelang package install [--offline] [--cache DIR]\n"
+                     "  --project-root DIR defaults to the current directory.\n"
+                     "  pipelang.json declares exact versions. Review and commit pipelang.lock.json.\n"
+                     "  --origin DIR selects a local registry instead of HTTPS.\n"
+                     "  Configure REGISTRY.pem and REGISTRY.floor before add or update.\n"
+                     "  Project builds restore pipelang.lock.json automatically.\n";
+        return 0;
+    }
+    const std::string operation = argv[2];
+    Arguments arguments(argc, argv, 3);
+    const auto project = fs::canonical(arguments.optional("--project-root", "."));
+    return run(operation, project, arguments, false);
+}
+
+int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation)
+{
+    const fs::path root = arguments.optional("--project-root");
+    if (root.empty())
+        return 0;
+    invocation.insert(invocation.end(), {"--project-root", root.string()});
+    if (!fs::exists(fs::symlink_status(root / "pipelang.json")) &&
+        !fs::exists(fs::symlink_status(root / "pipelang.lock.json")))
+        return 0;
+
+    const auto project = fs::canonical(root);
+    require(fs::exists(project / "pipelang.json"), "pipelang.lock.json requires pipelang.json");
+    require(arguments.optional("--source-libraries").empty(),
+        "a package-managed build cannot override --source-libraries");
+    const int status = run("install", project, arguments, true);
+    if (status == 0)
+        invocation.insert(invocation.end(), {"--source-libraries", (project / ".pipelang/references.json").string()});
+    return status;
+}
+
+int PackageSession::run(const std::string& operation,
+    const fs::path& project,
+    Arguments& arguments,
+    bool building)
+{
+    const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
+    const auto engine = model / "native-application/pipelang-packages";
+    require(fs::is_regular_file(engine), "package management requires a Linux x64 SDK with pipelang-packages");
+    regularFile(engine);
+    for (const auto* name : {"pipelang.json", "pipelang.lock.json"}) {
+        const auto path = project / name;
+        require(!fs::is_symlink(path), "package inputs cannot be symlinks: " + path.string());
+        if (fs::exists(path))
+            regularFile(path);
+    }
+    const auto manifest = model / "sdk-manifest.json";
+    regularFile(manifest);
+
+    if (operation != "install" && operation != "update" && operation != "pack" && operation != "add") {
+        const auto input = arguments.optional("--admin");
+        std::string admin = "-";
+        if (!input.empty()) {
+            const auto path = fs::weakly_canonical(fs::absolute(input));
+            admin = path.string();
+#ifdef __linux__
+            if (operation != "init-registry")
+                cacheLease = lease(path);
+#endif
+        }
+        std::vector<std::string> command{engine.string(), "operator", operation, project.string(),
+            manifest.string(), admin, arguments.optional("--registry", "-")};
+        const auto options = arguments.rest();
+        for (std::size_t index = 0; index < options.size(); index += 2) {
+            require(index + 1 < options.size(), "expected a value for " + options[index]);
+            const auto& flag = options[index];
+            const auto& value = options[index + 1];
+            command.push_back(flag);
+            if (flag == "--primary" || flag == "--mirror" || flag == "--origin" ||
+                flag == "--key" || flag == "--public-key" || flag == "--profile") {
+                require(!value.empty(), "missing path for " + flag);
+                const auto path = fs::weakly_canonical(fs::absolute(value));
+                if (flag == "--primary" || flag == "--mirror" || flag == "--origin") {
+                    const auto relative = fs::path(admin).lexically_relative(path);
+                    const auto reverse = path.lexically_relative(admin);
+                    require(!relative.empty() && *relative.begin() == ".." &&
+                        !reverse.empty() && *reverse.begin() == "..",
+                        "private admin directory must be outside the public registry");
+                } else {
+                    regularFile(path);
+                }
+                command.push_back(path.string());
+            } else {
+                command.push_back(value);
+            }
+        }
+#ifdef __linux__
+        if (operation == "sign" || operation == "publish") {
+            projectLease = lease(project);
+            const auto state = project / ".pipelang";
+            fs::create_directory(state);
+            require(!fs::is_symlink(state), "package state must be a project directory");
+        }
+#endif
+        const auto result = runPackageEngine(std::move(command));
+        std::cout << result.output;
+        std::cerr << result.diagnostic;
+        return result.exit;
+    }
+
+    const bool offline = arguments.flag("--offline");
+    const auto origin = arguments.optional("--origin");
+    require(!offline || (origin.empty() && operation == "install"),
+        "--offline requires install or build without --origin");
+    std::string source = "public-https";
+    if (offline)
+        source = "-";
+    else if (!origin.empty())
+        source = fs::canonical(origin).string();
+
+    std::string registry = "-";
+    std::string identity = "-";
+    std::string publisher = "-";
+    if (operation == "pack") {
+        require(origin.empty(), "pack does not use a registry origin");
+        publisher = arguments.take("--publisher");
+    } else if (operation == "add") {
+        registry = arguments.optional("--registry", "-");
+        publisher = arguments.take("--publisher");
+        const auto positional = arguments.rest();
+        require(positional.size() == 1, "expected one package NAME@VERSION");
+        identity = positional.front();
+    }
+
+    fs::path cache = project;
+    if (operation == "install") {
+        const auto selected = arguments.optional("--cache");
+        cache = selected.empty() ? defaultCache() : fs::absolute(selected).lexically_normal();
+    }
+    if (!building)
+        arguments.finish();
+
+#ifdef __linux__
+    projectLease = lease(project);
+    if (operation == "install") {
+        if (fs::create_directories(cache))
+            fs::permissions(cache, fs::perms::owner_all);
+        require(fs::canonical(cache) != project, "choose a separate package cache directory");
+        cacheLease = lease(cache);
+    }
+    const auto state = project / ".pipelang";
+    fs::create_directory(state);
+    require(!fs::is_symlink(state), "package state must be a project directory");
+#endif
+    std::vector<std::string> command{engine.string(), operation, project.string(), manifest.string(),
+        cache.string(), source, registry, identity, publisher};
+#ifdef __linux__
+    if (operation == "install") {
+        // Address the parent-held lease across exec and every nested tool. The
+        // persistent compiler references must still use the user's cache path.
+        command.push_back("/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(cacheLease));
+    }
+#endif
+    const auto result = runPackageEngine(std::move(command));
+#ifdef __linux__
+    if (operation == "install") {
+        struct stat leased {};
+        struct stat selected {};
+        require(fstat(cacheLease, &leased) == 0 && stat(cache.c_str(), &selected) == 0 &&
+                leased.st_dev == selected.st_dev && leased.st_ino == selected.st_ino,
+            "package cache directory changed during install");
+    }
+#endif
+    std::cout << result.output;
+    std::cerr << result.diagnostic;
+    return result.exit;
+}
+
+}

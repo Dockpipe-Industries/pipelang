@@ -63,11 +63,15 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         native/src/NativeAtomics.cpp native/src/NativeBytes.cpp native/src/NativeConcurrentDictionaries.cpp
         native/src/NativeConcurrentSequences.cpp native/src/NativeDictionaries.cpp
         native/src/NativeFileInput.cpp native/src/NativeFileOutput.cpp
-        native/src/NativeFloating.cpp native/src/NativeJsonServices.cpp native/src/NativeParallel.cpp native/src/NativeProcess.cpp native/src/NativeReceiverStorage.cpp
+        native/src/NativeFloating.cpp native/src/NativeJsonServices.cpp native/src/NativeParallel.cpp native/src/NativeReceiverStorage.cpp
+        $<IF:$<BOOL:${WIN32}>,native/src/NativeProcessWindows.cpp,native/src/NativeProcess.cpp>
         native/src/NativeTcp.cpp native/src/NativeTcpDependency.cpp native/src/NativeDependencyResources.cpp
         native/src/NativeSequences.cpp native/src/NativeWorkspace.cpp
         $<TARGET_OBJECTS:pipelang_json_objects>)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
+    if(WIN32)
+        target_link_libraries(pipelang_native_app_runtime PRIVATE ws2_32)
+    endif()
     target_include_directories(pipelang_native_app_runtime PRIVATE "${PIPELANG_MODEL_SOURCE_ROOT}/modules/json/include")
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_native_app_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -75,6 +79,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         target_compile_options(pipelang_native_app_runtime PRIVATE -ffunction-sections -fdata-sections)
     elseif(APPLE)
         target_compile_options(pipelang_native_app_runtime PRIVATE -mmacosx-version-min=11.0)
+        target_compile_options(pipelang_json_objects PRIVATE -mmacosx-version-min=11.0)
     endif()
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-app-runtime-compiler"
         CONTENT "${CMAKE_CXX_COMPILER}\n")
@@ -112,6 +117,7 @@ install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native/byte-streams")
 
 install(TARGETS pipelang_model_runtime EXPORT PipeLangModelTargets)
+install(TARGETS pipelang-data RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-application")
 install(TARGETS pipelang-modelc pipelang-model-viewc pipelang-sdk-tool pipelang-contained pipelang-native pipelang
     pipelang-cpp-lexer pipelang-cpp-view-parser pipelang-cpp-emitter
     pipelang-native-cpp
@@ -209,5 +215,15 @@ add_subdirectory("${PIPELANG_MODEL_SOURCE_ROOT}/sdk/native-dependencies"
 configure_file(cmake/InstallModelManifest.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake" @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
+
+# Bootstrap the self-hosted client against the installed SDK, then seal the
+# inventory again so consumers verify the actual packaged binary as well.
+if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND
+    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    configure_file(cmake/InstallPackageClient.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")
+    install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
+endif()
 
 pipelang_native_finalize("${CMAKE_CURRENT_SOURCE_DIR}")

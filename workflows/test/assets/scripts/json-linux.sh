@@ -38,7 +38,7 @@ if [ "${1:-}" != --inside ]; then
     run_native_job "$runner" "$workspace/job" --estate "$workspace" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_JSON_TEST_MODE="$mode" PIPELANG_CXX_RESOURCE_PROFILE="$profile" \
-        sh "$0" --inside "$workspace"
+        sh "$0" --inside "$workspace" "${PIPELANG_JSON_ARCHIVE:-}" "${PIPELANG_JSON_ARCHIVE_SHA256:-}"
     "$PIPELANG_CMAKE" "-DJSON_PROOF=$workspace" "-DJSON_ARCH=$(uname -m)" "-DJSON_MODE=$mode" \
         -P "$script_directory/json-proof-budget.cmake"
     cat "$workspace/test.output"
@@ -82,7 +82,11 @@ unit configure "$PIPELANG_CMAKE" -S "$PWD/tests/json" -B "$build" \
     -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG' \
     "-DPIPELANG_JSON_SANITIZERS=$sanitizers"
 unit generate "$PIPELANG_CMAKE" --build "$build" --target json_model_generate --parallel 1
-unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
+if [ -n "$3" ] && [ -n "$4" ]; then
+    unit build /usr/bin/bash "$script_directory/json-binaries.sh" restore "$build" "$3" "$4"
+else
+    unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
+fi
 unit test /usr/bin/env ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
     /usr/bin/ctest --test-dir "$build" --parallel 1 --verbose --no-tests=error --output-junit "$proof/results.xml"

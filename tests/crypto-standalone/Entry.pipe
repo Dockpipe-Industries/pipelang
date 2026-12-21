@@ -157,7 +157,10 @@ public Class Entry {
             throw Error(detail);
     }
 
-    private static string Hex(ByteBuffer digest) {
+    /// <summary>Formats a binary test digest for known-answer comparisons.</summary>
+    /// <param name="digest">Bytes returned by the SHA-256 provider.</param>
+    /// <returns>Lowercase hexadecimal digits.</returns>
+    public static string Hex(ByteBuffer digest) {
         Expect(digest.Length == 32, "SHA-256 must return exactly 32 owned bytes");
         var digits = ByteBuffer.FromUtf8("0123456789abcdef");
         var hex = ByteBuffer.Empty();

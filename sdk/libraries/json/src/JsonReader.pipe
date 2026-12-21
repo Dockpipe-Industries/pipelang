@@ -20,5 +20,10 @@ public Interface JsonReader {
     Result<int,string> NameLength(JsonNode node);
     Result<ByteBuffer,string> NameSlice(JsonNode node, int start, int count);
     Result<int,string> InputLength(int document);
+    /// <summary>Copies the exact value without the member name or surrounding whitespace.</summary>
+    /// <param name="node">Validated node in an open UTF-8 document at most one fragment long.</param>
+    /// <param name="token">Cancels the bounded scan without returning partial input.</param>
+    /// <returns>Original bytes including escapes, cancellation or an encoding, lifetime or limit failure.</returns>
+    Result<ByteBuffer,string> ValueInput(JsonNode node, CancellationToken token);
     Result<ByteBuffer,string> InputSlice(int document, int start, int count);
 }

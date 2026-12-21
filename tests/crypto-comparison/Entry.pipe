@@ -1,0 +1,62 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ComparisonProof;
+
+import PipeLang.Crypto.Comparison;
+import PipeLang.Native;
+
+/// <summary>Exercises the installed digest comparison binding from an asynchronous application.</summary>
+public Class Entry {
+    /// <summary>Checks equality, mismatches, malformed inputs and recovery without sharing secret material.</summary>
+    /// <param name="token">Cancels the test run.</param>
+    /// <returns>Zero when the installed provider satisfies the contract.</returns>
+    public static async Task<Result<int,string>> Run(CancellationToken token) {
+        var left = ByteBuffer.FromUtf8("0123456789abcdef0123456789abcdef");
+        var same = ByteBuffer.FromUtf8("0123456789abcdef0123456789abcdef");
+        var first = ByteBuffer.FromUtf8("X123456789abcdef0123456789abcdef");
+        var last = ByteBuffer.FromUtf8("0123456789abcdef0123456789abcdeX");
+
+        var equal = try await DigestComparison.Equal256Async(left, same, token);
+        var differsAtStart = try await DigestComparison.Equal256Async(left, first, token);
+        var differsAtEnd = try await DigestComparison.Equal256Async(left, last, token);
+        if (!equal || differsAtStart || differsAtEnd)
+            return Result<int,string>.Failure("incorrect digest equality");
+
+        var shortInput = left.Slice(0, 31);
+        var longInput = ByteBuffer.FromUtf8("0123456789abcdef0123456789abcdefX");
+        var shortLeft = await DigestComparison.Equal256Async(shortInput, longInput, token);
+        var longLeft = await DigestComparison.Equal256Async(longInput, shortInput, token);
+        var shortRight = await DigestComparison.Equal256Async(left, shortInput, token);
+        if (!shortLeft.IsFailure || !longLeft.IsFailure || !shortRight.IsFailure)
+            return Result<int,string>.Failure("accepted an invalid digest length");
+
+        // Exercise the native boundary independently of the typed size checks.
+        var malformed = await Native.CallAsync("digest_equal_256", NativePacket(0, left), 0, token);
+        if (!malformed.IsFailure)
+            return Result<int,string>.Failure("provider accepted an incomplete pair");
+
+        var recovered = try await DigestComparison.Equal256Async(left, same, token);
+        if (!recovered || left.Length != 32 || same.Length != 32)
+            return Result<int,string>.Failure("comparison changed its inputs or failed to recover");
+
+        return Result<int,string>.Success(0);
+    }
+
+    /// <summary>Waits for explicit body cancellation before submitting a valid comparison.</summary>
+    /// <param name="token">The launcher cancels this token after startup.</param>
+    /// <returns>Zero only when cancellation is distinct from failure and inequality.</returns>
+    public static async Task<Result<int,string>> Cancel(CancellationToken token) {
+        var timer = SemaphoreSlim.Create(0, 1);
+        int attempts = 0;
+        while (!token.IsCancellationRequested && attempts < 500) {
+            var signalled = await timer.WaitAsync(10, CancellationToken.None);
+            attempts = attempts + 1;
+        }
+
+        var digest = ByteBuffer.FromUtf8("0123456789abcdef0123456789abcdef");
+        var result = await DigestComparison.Equal256Async(digest, digest, token);
+        if (!result.IsCancelled)
+            return Result<int,string>.Failure("comparison lost cancellation");
+
+        return Result<int,string>.Success(0);
+    }
+}

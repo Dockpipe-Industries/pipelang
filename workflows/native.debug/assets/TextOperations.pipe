@@ -16,6 +16,11 @@ public Class App {
                 return Result<int,string>.Failure(failure.Message);
             }
         }
+        if (string.Utf8Compare("", "") != 0 || string.Utf8Compare("a", "ab") != -1 ||
+            string.Utf8Compare(value, "z") != 1 || string.Utf8Compare("é", "中") != -1 ||
+            string.Utf8Compare("é中1", value) != 0)
+            return Result<int,string>.Failure("ordinal UTF-8 comparison changed");
+
         string slice = string.Utf8Slice(value, 2, 3);
         var gate = SemaphoreSlim.Create(0, 1);
         var acquired = await gate.WaitAsync(15);

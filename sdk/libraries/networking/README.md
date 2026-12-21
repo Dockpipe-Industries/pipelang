@@ -5,8 +5,11 @@ Select the checksum-pinned `PipeLang.Networking` SDK source library and import
 operations `Connect`, `Accept`, `Read`, and `Write` wait synchronously
 and can run in bounded `parallel foreach` workers. Use them outside async,
 lock and `finally` bodies, including through helper calls. Directly await
-`ConnectAsync(address, port, deadline, token)` or
-`AcceptAsync(listener, deadline, token)` from an async method. These return
+`ConnectAsync(address, port, deadline, token)`,
+`AcceptAsync(listener, deadline, token)`,
+`ReadAsync(connection, maximumBytes, deadline, token)` or
+`WriteAsync(connection, bytes, offset, count, deadline, token)` from an async
+method. These return
 the same `TcpResult` on the source owner thread after the SDK worker
 finishes the bounded wait. The SDK
 implements IPv4 TCP on Linux, macOS and Windows. Other native hosts
@@ -54,6 +57,13 @@ adjustments.
   readiness within the same deadline. Zero-progress failures carry a zero
   count. `PeerReset`, `ConnectionRefused`, `TimedOut`, `Cancelled`, validation
   failures and unexpected system errors have distinct outcomes.
+
+An awaited read reserves up to 65,536 bytes of the requested capacity before
+the worker runs. Budget exhaustion therefore leaves data queued. Only the
+bytes actually read appear in the result. An awaited write takes a snapshot
+of the buffer before suspension. A completed transfer reports its count
+even when cancellation races with delivery of the result. Advance the offset
+by that count before deciding whether to continue.
 
 ## Ownership and cancellation
 

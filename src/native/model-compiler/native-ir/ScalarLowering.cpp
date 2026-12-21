@@ -2012,6 +2012,7 @@ private:
             Entry{"string_from_int", TextOperation::FromInt},
             Entry{"string_utf8_length", TextOperation::Utf8Length},
             Entry{"string_utf8_slice", TextOperation::Utf8Slice},
+            Entry{"string_utf8_compare", TextOperation::Utf8Compare},
             Entry{"string_utf8_index_of", TextOperation::Utf8IndexOf}
         };
         const auto found = std::find_if(operations.begin(), operations.end(), [&](const Entry& item) {

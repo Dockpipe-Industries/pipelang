@@ -30,6 +30,8 @@ struct TcpResult {
     std::int64_t cleanupError = 0;
 };
 
+inline constexpr std::int64_t maximumTcpChunk = 65'536;
+
 struct TcpRequest {
     TcpOperation operation;
     std::int64_t subject;

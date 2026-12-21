@@ -28,7 +28,7 @@ enum class FloatingBuiltin : std::int32_t {
     Log10, ObserveExtendedEnvironment
 };
 enum class TextOperation : std::int32_t {
-    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf
+    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf, Utf8Compare
 };
 
 struct OwnedShape;

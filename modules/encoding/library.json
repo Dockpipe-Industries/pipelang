@@ -1,0 +1,12 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Encoding",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "Base64.pipe",
+      "sha256": "9228a94a46107aa442776997c97b04275827809e173ccfbda234cecb7abacf37"
+    }
+  ]
+}

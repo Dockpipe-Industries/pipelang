@@ -26,7 +26,6 @@ using Milliseconds = std::chrono::milliseconds;
 constexpr std::int64_t maximumTimeout = 86'400'000;
 constexpr std::size_t maximumSockets = 128;
 constexpr std::int64_t maximumBuffer = model::maximumByteBufferBytes;
-constexpr std::int64_t maximumChunk = 65'536;
 
 // Identity must outlive the invocation. A copied ticket retained in an older
 // source result must never address a socket opened by a later invocation.
@@ -378,7 +377,7 @@ TcpResult NativeTcp::transfer(const TcpRequest& request, const model::Cancellati
     } release{*socket};
 
     TcpResult result;
-    const auto chunk = static_cast<std::size_t>(std::min(request.amount, maximumChunk));
+    const auto chunk = static_cast<std::size_t>(std::min(request.amount, maximumTcpChunk));
     std::optional<PendingSocket> peer;
     std::vector<std::uint8_t> preview;
     std::span<std::uint8_t> readBuffer;

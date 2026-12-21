@@ -116,6 +116,11 @@ private:
             }, [&] { return token.is_cancelled(); });
             return Response::Success(HostedValue::fromBytes(bytes));
         }
+        if (signature == "ValueInput(PipeLang.Json.JsonNode,CancellationToken)") {
+            const auto& token = std::get<CancellationToken>(arguments[1]);
+            const auto bytes = reader_.valueInput(handle(), [&] { return token.is_cancelled(); });
+            return Response::Success(HostedValue::fromBytes(bytes));
+        }
         if (signature == "InputLength(int)")
             return Response::Success(reader_.inputLength(integer(0)));
         if (signature == "InputSlice(int,int,int)")

@@ -1,0 +1,12 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Crypto.Comparison",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "DigestComparison.pipe",
+      "sha256": "6c7dd44d50fb770bdf22faffcfc2230762fe3c745b5c47385013c00c029db76c"
+    }
+  ]
+}

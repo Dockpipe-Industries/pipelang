@@ -2898,6 +2898,7 @@ private:
         case TextOperation::FromInt: return Runtime::FromInt;
         case TextOperation::Utf8Length: return Runtime::Utf8Length;
         case TextOperation::Utf8Slice: return Runtime::Utf8Slice;
+        case TextOperation::Utf8Compare: return Runtime::Utf8Compare;
         case TextOperation::Utf8IndexOf: return Runtime::Utf8IndexOf;
         }
         throw std::logic_error("unknown native text operation");

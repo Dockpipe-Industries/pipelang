@@ -293,6 +293,31 @@ void readAdmissionPreservesBytes(NativeTcp& tcp, const TcpResult& listener)
     close(tcp, server.handle);
 }
 
+void pendingReadRetainsOnlyItsReservation()
+{
+    NativeBytes storage;
+    NativeBytes::Input incoming(storage);
+    auto destination = incoming.prepare(64);
+    storage.reclaim();
+    storage.restore(0);
+    destination.front() = 42;
+    const auto received = incoming.commit(1);
+    require(storage.at(received, 0) == 42 && received.size == 1,
+            "suspension reclaimed a pending receive buffer");
+
+    auto later = received;
+    {
+        NativeBytes::Input abandoned(storage);
+        abandoned.prepare(128);
+        later = storage.add({}, 73, storage.checkpoint());
+    }
+
+    require(storage.at(later, 0) == 73 && storage.at(received, 0) == 42,
+            "abandoning an async read discarded unrelated allocations");
+    storage.reclaim();
+    require(storage.checkpoint() == 0, "finished input reservations survived collection");
+}
+
 void byteReclamationPreservesLiveAllocations()
 {
     NativeBytes storage;
@@ -429,6 +454,7 @@ extern "C" int __wrap_close(int fd)
 
 int main()
 {
+    pendingReadRetainsOnlyItsReservation();
     byteReclamationPreservesLiveAllocations();
     byteCollectionRearmsUnderPressure();
     retainedByteCapacityDoesNotRepeatCollection();

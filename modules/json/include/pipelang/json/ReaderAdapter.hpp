@@ -112,6 +112,15 @@ public:
         return invoke<Buffer>([&] { return Buffer(reader_.inputSlice(document, start, count)); });
     }
 
+    Result<Buffer> ValueInput(Node node, Token token) override {
+        const auto result = invoke<Buffer>([&] {
+            return Buffer(reader_.valueInput(handle(node), [&] { return token.is_cancelled(); }));
+        });
+        if (result.is_failure() && result.error() == "json.cancelled")
+            return Result<Buffer>::Cancelled(result.error());
+        return result;
+    }
+
     Reader& nativeReader() noexcept { return reader_; }
 
 private:

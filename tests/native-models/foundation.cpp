@@ -118,6 +118,13 @@ void utf8Text(App& model) {
     assert(model.ByteIndexOf(text, "z", 8) == -1);
     assert(model.ByteIndexOf(text, "", 8) == 8);
     assert(model.ByteIndexOf("", "", 0) == 0);
+    assert(model.CompareText("", "") == 0);
+    assert(model.CompareText("a", "ab") == -1);
+    assert(model.CompareText("ab", "a") == 1);
+    assert(model.CompareText("\xc3\xa9", "z") == 1);
+    assert(model.CompareText(std::string("a\0b", 3), std::string("a\0c", 3)) == -1);
+    expectTextFailure([&] { (void)model.CompareText(std::string("\x80", 1), ""); });
+    expectTextFailure([&] { (void)model.CompareText("", std::string("\x80", 1)); });
     assert(model.ByteIndexOf(std::string("a\0b", 3), std::string("\0b", 2), 0) == 1);
     for (const auto start : {-1, 2, 4, 5, 6, 9}) {
         expectTextFailure([&] { (void)model.ByteSlice(text, start, 0); });

@@ -1,0 +1,45 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module EncodingTests;
+
+import PipeLang.Encoding;
+
+/// <summary>Exercises binary decoding in an external source-library consumer.</summary>
+public Class Entry {
+    /// <summary>Checks known vectors, invalid inputs and the exact caller-supplied byte limit.</summary>
+    /// <param name="arguments">Optional large encoded fixture and expected decoded file.</param>
+    /// <param name="token">Cancels file access and decoding.</param>
+    /// <returns>Success only when all decoded bytes match independent expectations.</returns>
+    public static Result<void,string> Run(Array<string> arguments,
+        CancellationToken token) {
+        if (arguments.Length == 2) {
+            var text = try File.ReadBytes(arguments.At(0), 1024, token);
+            var expected = try File.ReadBytes(arguments.At(1), 768, token);
+            var actual = try Base64.Decode(text.DecodeUtf8(), expected.Length, token);
+            if (actual != expected)
+                return Result<void,string>.Failure("Decoded bytes differ");
+
+            return Result<void,string>.Success();
+        }
+
+        if ((try Base64.Decode("", 0, token)).Length != 0
+            || (try Base64.Decode("Zg==", 1, token)).DecodeUtf8() != "f"
+            || (try Base64.Decode("Zm8=", 2, token)).DecodeUtf8() != "fo"
+            || (try Base64.Decode("Zm9v", 3, token)).DecodeUtf8() != "foo")
+            return Result<void,string>.Failure("Standard vectors failed");
+
+        var binary = try Base64.Decode("AP+/", 3, token);
+        if (binary.At(0) != 0u || binary.At(1) != 255u || binary.At(2) != 191u)
+            return Result<void,string>.Failure("Binary vector failed");
+
+        if (!Base64.Decode("a", 1, token).IsFailure
+            || !Base64.Decode("=AAA", 3, token).IsFailure
+            || !Base64.Decode("AA=A", 3, token).IsFailure
+            || !Base64.Decode("AA==AA==", 4, token).IsFailure
+            || !Base64.Decode("AA-_", 3, token).IsFailure
+            || !Base64.Decode("AA A", 3, token).IsFailure
+            || !Base64.Decode("Zm9v", 2, token).IsFailure)
+            return Result<void,string>.Failure("Invalid input accepted");
+
+        return Result<void,string>.Success();
+    }
+}

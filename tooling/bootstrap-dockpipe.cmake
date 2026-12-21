@@ -48,14 +48,13 @@ if(EXISTS "${OUTPUT_DIRECTORY}")
 endif()
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}/staging")
 set(candidate "${OUTPUT_DIRECTORY}/staging/${executable}")
-# The pinned M6 workflow also invokes this script directly. Release jobs
-# and local archive installs always use the full archive verification path.
-if(NOT DEFINED ARCHIVE AND ("$ENV{GITHUB_EVENT_NAME}" MATCHES "^(pull_request|merge_group)$" OR
-   ("$ENV{GITHUB_EVENT_NAME}" STREQUAL "push" AND "$ENV{GITHUB_REF}" STREQUAL "refs/heads/dev")))
-    string(JSON digest GET "${lock}" dockpipe artifacts "${target}" executable_sha256)
+# Candidate executables are available by digest before a GitHub release exists.
+# Use the same locked bytes for local runs, CI and release orchestration.
+string(JSON executable_sha256 GET "${lock}" dockpipe artifacts "${target}" executable_sha256)
+if(NOT DEFINED ARCHIVE AND release MATCHES "^cli-candidate-")
     set(staging "https://packages.staging.dockpipe.com/packages/candidates/native-bootstrap")
-    file(DOWNLOAD "${staging}/${digest}/dockpipe-${system}-${architecture}" "${candidate}"
-        EXPECTED_HASH "SHA256=${digest}" TLS_VERIFY ON TIMEOUT 180)
+    file(DOWNLOAD "${staging}/${executable_sha256}/dockpipe-${system}-${architecture}" "${candidate}"
+        EXPECTED_HASH "SHA256=${executable_sha256}" TLS_VERIFY ON TIMEOUT 180)
 else()
     set(payload "${OUTPUT_DIRECTORY}/release.archive")
     if(DEFINED ARCHIVE)
@@ -84,7 +83,6 @@ file(SIZE "${candidate}" candidate_size)
 if(NOT candidate_size EQUAL executable_size_bytes)
     message(FATAL_ERROR "DockPipe executable size differs from the lock")
 endif()
-string(JSON executable_sha256 GET "${lock}" dockpipe artifacts "${target}" executable_sha256)
 file(SHA256 "${candidate}" actual_executable_hash)
 if(NOT actual_executable_hash STREQUAL executable_sha256)
     message(FATAL_ERROR "DockPipe executable digest differs from the lock")

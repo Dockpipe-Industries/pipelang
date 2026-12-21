@@ -95,10 +95,10 @@ that dependency. Changing the bucket or generating a new digest preserves it.
 
 PR and dev Linux x64 jobs and the manual release job run the independent
 workflow before normal build and packaging. The external runner retains
-the stack pin `0.6.50-staging.cli.shaacbc318f822f`. PR, merge group and dev
-bootstrap verify the pinned executable. Release bootstrap verifies the
-archive and extracted executable. Local Linux x64 CMake bootstrap from the
-locked archive produced the same executable as the one used for the tests.
+the stack pin `0.6.50-staging.cli.shaacbc318f822f`. All events fetch the
+candidate executable by digest independently of GitHub release publication.
+An explicit local archive must match the archive pin before extraction.
+Both paths verify executable size, SHA-256 and version.
 Docker builds the tool image from a pinned Ubuntu base and distribution packages.
 Only the source archive and a fresh output directory enter the SDK build.
 No previous job's SDK, dependency cache, staged candidate or credentials
@@ -129,3 +129,14 @@ was mounted in the disconnected SDK build.
   Local publish advanced both and matched the admin head. The new indexes
   matched byte for byte and OpenSSL verified the signature. All writes
   stayed in temporary local trees. No remote release or publication ran.
+
+## Runner acquisition regression
+
+The manual release invocation failed with HTTP 404 while the PR succeeded
+on the same lock. The GitHub release tag was unavailable. Candidate selection
+now follows the lock regardless of the event. With the same Linux x64 lock,
+manual dispatch, staging and master pushes, PR, merge group and local CMake
+invocations all produced the exact executable extracted from the verified
+offline archive. A truncated archive was rejected. All five hosted binaries
+matched their locked sizes and SHA-256 digests. Only Linux x64 was executed
+locally. No release workflow was dispatched.

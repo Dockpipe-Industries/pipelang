@@ -43,11 +43,12 @@ cmake -DOUTPUT_DIRECTORY=/absolute/tools/dockpipe -P tooling/bootstrap-dockpipe.
 export DOCKPIPE_BIN=/absolute/tools/dockpipe/dockpipe
 ```
 
-Before the candidate is published, pass `-DARCHIVE=/absolute/path/to/archive`
-to use a verified local archive. Pull requests, merge groups and dev pushes fetch
-the executable directly from DockPipe staging by its locked SHA-256. Both paths
-check the executable digest, size and version before installation. Release jobs
-require the locked archive. Download failures stop the job.
+For a `cli-candidate-` tag, local runs, CI and release jobs fetch the same
+executable from DockPipe staging by its locked SHA-256. Other tags use the
+locked GitHub release archive. Pass `-DARCHIVE=/absolute/path/to/archive`
+to supply the locked archive offline. Archive installs check its size and
+digest before extraction. All paths check the executable digest, size and
+version. A failed download stops the job without switching sources.
 
 The lock's source SHA, version, tag and per-platform identities come from
 the reviewed `cli-candidate.json`. To regenerate it, first verify the candidate

@@ -40,6 +40,10 @@ struct Node {
     int height = 0;
     std::vector<Node> children;
 };
+struct FormTheme {
+    styles::ResolvedStyle light;
+    styles::ResolvedStyle dark;
+};
 struct View {
     std::string name;
     std::string model;
@@ -47,6 +51,7 @@ struct View {
     std::string modelHeader;
     Node root;
     std::optional<styles::ResolvedStyle> style;
+    std::optional<FormTheme> theme;
 };
 Json styleDescriptor(const View &view);
 Json compile(const Json &request);

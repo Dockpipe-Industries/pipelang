@@ -2,6 +2,7 @@
 
 #include <X11/Xlib.h>
 #include <pthread.h>
+#include <pipelang/pipeview/palette.h>
 
 #define ButtonEvents (ExposureMask | KeyPressMask | KeyReleaseMask | \
                       ButtonPressMask | ButtonReleaseMask | FocusChangeMask | StructureNotifyMask)
@@ -14,7 +15,6 @@ typedef struct InputState {
 extern "C" {
 #endif
 
-typedef struct PipeViewForm PipeViewForm;
 int FormCount(void);
 int FormKind(int index);
 int FormTarget(int index);

@@ -23,7 +23,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 81ca64f, including tests.
+packages/PipeKit.Controls from PipeKit commit ad8a7d6, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -85,3 +85,15 @@ values, malformed submissions, validation, refresh, Save and Cancel.
 NODE_EXTRA_CA_CERTS="$TEST/ca.crt" node "$SOURCE/serve/form.mjs" \
     "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
 ```
+
+## Filament light and dark
+
+The packaged FilamentLight and FilamentDark styles feed both resolvers.
+Launch the installed example with `"$OUT/window/settings-window" --theme=dark`
+or `--theme=light` (the default). The Xvfb tests run the whole interaction
+in each mode and check pixels for focus, actions, fields and the checkbox.
+
+The browser uses its preferred color scheme. The driver starts in light
+mode and changes to dark at a narrow viewport. Append `dark` to the driver
+command with a fresh test directory to exercise the whole form starting
+in dark mode. Both runs check computed colors with page JavaScript disabled.

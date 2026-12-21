@@ -60,6 +60,30 @@ inline std::vector<Node> rows(const View &view)
     return result;
 }
 
+inline std::string nativePalette(const styles::ResolvedStyle &style)
+{
+    std::ostringstream out;
+    out << "PipeViewPalette{\n";
+    // Primary actions use the focus color with background text, as in HTML.
+    for (const auto *role : {"background", "text", "focus", "background", "control", "field", "border", "focus"}) {
+        const auto &rgb = style.properties.at(role).color;
+        out << "    {0x" << rgb.substr(1, 2) << " / 255.0, 0x" << rgb.substr(3, 2)
+            << " / 255.0, 0x" << rgb.substr(5, 2) << " / 255.0},\n";
+    }
+    return out.str() + "}";
+}
+
+inline std::string cssPalette(const FormTheme &theme)
+{
+    std::string result = ":root{";
+    for (const auto *mode : {"light", "dark"}) {
+        const auto &style = std::string_view(mode) == "light" ? theme.light : theme.dark;
+        for (const auto &[role, value] : style.properties)
+            result += std::string("--") + mode + "-" + role + ":" + value.color.substr(0, 7) + ";";
+    }
+    return result + "}";
+}
+
 inline std::string header(const View &view, Literal quote, bool native)
 {
     const auto controls = rows(view);
@@ -72,9 +96,27 @@ inline std::string header(const View &view, Literal quote, bool native)
     if (!native)
         return out.str();
 
-    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <cstring>\n#include <pthread.h>\nstruct PipeViewForm : " << view.nameSpace
-        << "::" << view.name << "Adapter {};\n"
-        << R"cpp(
+    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <cstring>\n#include <pthread.h>\n"
+        << "#include <pipelang/pipeview/palette.h>\nstruct PipeViewForm : " << view.nameSpace
+        << "::" << view.name << "Adapter { bool dark = false; };\n";
+    if (view.theme) {
+        out << "static constexpr auto lightPalette = " << nativePalette(view.theme->light) << ";\n"
+            << "static constexpr auto darkPalette = " << nativePalette(view.theme->dark) << ";\n";
+    } else {
+        // Retain the original standalone colors for views without a theme.
+        out << R"cpp(static constexpr PipeViewPalette lightPalette{
+    {0.97, 0.98, 1.0}, {0.08, 0.14, 0.23}, {0.09, 0.30, 0.65}, {1.0, 1.0, 1.0},
+    {0.85, 0.91, 1.0}, {1.0, 1.0, 1.0}, {0.23, 0.32, 0.45}, {0.04, 0.37, 0.82}
+};
+static constexpr auto darkPalette = lightPalette;
+)cpp";
+    }
+    out << R"cpp(
+extern "C" void FormColors(PipeViewForm *form, PipeViewPalette *palette)
+{
+    *palette = form->dark ? darkPalette : lightPalette;
+}
+
 extern "C" int FormCount()
 {
     return PipeViewForm::count;
@@ -178,9 +220,13 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
 
 extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
 
-int main()
+int main(int argc, char **argv)
 {
     PipeViewForm form;
+    if (argc == 2 && std::strcmp(argv[1], "--theme=dark") == 0)
+        form.dark = true;
+    else if (argc > 1 && (argc != 2 || std::strcmp(argv[1], "--theme=light") != 0))
+        return 2;
     return pipelang_form_run(pthread_self(), &form);
 }
 #endif
@@ -194,6 +240,10 @@ inline std::string html(const View &view, Literal literal, Literal escape)
     std::ostringstream out;
     out << "module PipeView.Generated." << view.name << ";\n\nimport " << view.model
         << ";\n\npublic Class " << view.name << "Adapter {\n";
+    if (view.theme) {
+        out << "    /// <summary>CSS variables for the imported light and dark palettes.</summary>\n"
+            << "    public static pure string Palette() => " << literal(cssPalette(*view.theme)) << ";\n\n";
+    }
     std::string alphabet;
     for (char c = 32; c < 127; ++c)
         alphabet.push_back(c);

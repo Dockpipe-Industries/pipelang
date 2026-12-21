@@ -255,3 +255,27 @@ handling, focus and activation. PipeKit supplies component declarations and
 selects control variants. The application supplies the view and typed model.
 See the [installed consumer](../../../examples/pipeview-settings) for input
 tests, package setup and the separate HTML backend.
+
+### Shared form colors
+
+A component package can declare named styles before its components.
+Select both styles on a flat form with
+`view Profile(model: Settings) theme(light: Kit.Day, dark: Kit.Night)`.
+Each imported style must resolve exactly six opaque #RRGGBBAA colors.
+Inheritance and token references use the existing PipeView style rules.
+
+| Property | Use |
+| --- | --- |
+| background | Window and primary action text |
+| text | Labels and editor text |
+| focus | Keyboard focus, links, checkmarks and primary actions |
+| control | Secondary actions |
+| field | Editor surface |
+| border | Editor edge |
+
+Native compiles the styles into constant palettes. The executable starts
+in light mode. Select a startup mode with `--theme=light` or `--theme=dark`.
+X11 does not track desktop theme changes. The generated HTML adapter's
+`Palette()` supplies a CSS root rule with variables such as
+`--light-background` and `--dark-background`. Include it before the
+component stylesheet so the browser can switch modes without a script.

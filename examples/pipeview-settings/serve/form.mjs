@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-const [server, directory, certPath, keyPath, playwright] = process.argv.slice(2);
+const [server, directory, certPath, keyPath, playwright, colorScheme = 'light'] = process.argv.slice(2);
 const { chromium } = await import(pathToFileURL(playwright));
 const portFile = join(directory, 'listener.port');
 assert.ok(!existsSync(portFile));
@@ -22,6 +22,7 @@ try {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
         javaScriptEnabled: false,
+        colorScheme,
         hasTouch: true,
         clientCertificates: [{ origin, certPath, keyPath }]
     });
@@ -37,6 +38,25 @@ try {
     const save = page.getByRole('button', { name: 'Save' });
     const cancel = page.getByRole('button', { name: 'Cancel' });
     const press = key => page.keyboard.press(key);
+    async function expectPalette(scheme) {
+        const dark = scheme === 'dark';
+        const paper = dark ? 'rgb(22, 35, 56)' : 'rgb(255, 255, 255)';
+        const ink = dark ? 'rgb(255, 255, 255)' : 'rgb(22, 35, 56)';
+        const accent = dark ? 'rgb(168, 206, 255)' : 'rgb(23, 78, 166)';
+        const soft = dark ? 'rgb(38, 62, 96)' : 'rgb(219, 234, 254)';
+        const style = (locator, property) =>
+            locator.evaluate((element, key) => getComputedStyle(element)[key], property);
+        assert.equal(await style(page.locator('body'), 'backgroundColor'), paper);
+        assert.equal(await style(name, 'color'), ink);
+        assert.equal(await style(name, 'backgroundColor'), paper);
+        assert.equal(await style(updates, 'accentColor'), accent);
+        assert.equal(await style(save, 'backgroundColor'), accent);
+        assert.equal(await style(save, 'color'), paper);
+        assert.equal(await style(cancel, 'backgroundColor'), soft);
+        assert.equal(await style(page.getByRole('link'), 'color'), accent);
+        console.log('Verified Filament', scheme);
+    }
+    await expectPalette(colorScheme);
     async function expectState(message, count) {
         await page.getByText(message, { exact: true }).waitFor();
         assert.equal(await page.locator('output').last().innerText(), 'Saves: ' + count);
@@ -61,6 +81,8 @@ try {
     await expectState('Enter a display name without leading spaces.', 0);
     await press('Tab');
     assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
+    const outline = await name.evaluate(element => getComputedStyle(element).outlineColor);
+    assert.equal(outline, colorScheme === "dark" ? "rgb(168, 206, 255)" : "rgb(23, 78, 166)");
     const displayName = 'Lee & "<A>"';
     await page.keyboard.type(displayName);
     await press('Tab');
@@ -111,6 +133,7 @@ try {
     assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
     await page.setViewportSize({ width: 320, height: 640 });
     await page.emulateMedia({ colorScheme: "dark" });
+    await expectPalette("dark");
     await link.tap();
     assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);

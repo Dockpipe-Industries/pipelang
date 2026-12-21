@@ -110,6 +110,17 @@ public:
         }
         take("rparen");
         view.style = styles::selection(styleDeclarations, tokens_, index_);
+        if (peek().literal == "theme") {
+            if (view.style)
+                fail("a form theme cannot be combined with a local style");
+            word("theme");
+            take("lparen");
+            auto light = palette("light");
+            take("comma");
+            auto dark = palette("dark");
+            take("rparen");
+            view.theme = FormTheme{std::move(light), std::move(dark)};
+        }
         for (const auto &item : manifest_.at("classes")) {
             if (item.at("name") == view.model)
                 model_ = &item;
@@ -118,6 +129,8 @@ public:
             fail("view model must resolve a public model class");
         take("lbrace");
         view.root = element(1);
+        if (view.theme && view.root.kind != "Column")
+            fail("a form theme requires a Column");
         take("rbrace");
         take("eof");
         return view;
@@ -267,6 +280,29 @@ private:
     };
     std::map<std::string, Component> components_;
     std::set<std::string> aliases_;
+    styles::StyleSet importedStyles_;
+
+    styles::ResolvedStyle palette(const std::string &mode)
+    {
+        word(mode);
+        take("colon");
+        const auto alias = identifier();
+        take("dot");
+        const auto name = alias + "." + identifier();
+        const auto found = importedStyles_.find(name);
+        if (found == importedStyles_.end())
+            fail("unknown imported form palette: " + name);
+        const auto &properties = found->second.properties;
+        if (properties.size() != 6)
+            fail("form palette requires exactly background, text, focus, control, field and border");
+        for (const auto *role : {"background", "text", "focus", "control", "field", "border"}) {
+            const auto entry = properties.find(role);
+            if (entry == properties.end() || entry->second.kind != styles::ValueKind::Color ||
+                entry->second.color.find_first_not_of("fF", 7) != std::string::npos)
+                fail(std::string("expected an opaque form color for ") + role);
+        }
+        return found->second;
+    }
 
     void definitions(const std::string &alias)
     {
@@ -342,6 +378,11 @@ private:
             if (library.failure)
                 fail("invalid component source: " + path);
             Parser declarations(std::move(library.tokens), manifest_);
+            auto palettes = styles::parse(declarations.tokens_, declarations.index_);
+            if (importedStyles_.size() + palettes.size() > 32)
+                fail("imported style limit exceeded");
+            for (auto &[name, style] : palettes)
+                importedStyles_.emplace(alias + "." + name, std::move(style));
             declarations.definitions(alias);
             components_.merge(declarations.components_);
             if (components_.size() > 128)

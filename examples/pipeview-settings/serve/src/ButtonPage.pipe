@@ -2,6 +2,7 @@
 module ButtonDemo;
 
 import PipeKit.Controls;
+import PipeView.Generated.SettingsView;
 
 /// <summary>Wraps the generated settings fields and current save count in a script-free form.</summary>
 public Class ButtonPage {
@@ -10,6 +11,7 @@ public Class ButtonPage {
         return "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             + "<title>Settings</title>\n<style>\n"
+            + SettingsViewAdapter.Palette()
             + Filament.Automatic()
             + "body { margin: 2rem auto; max-width: 28rem; padding: 1rem; }"
             + "</style>\n<form method=\"post\">\n"

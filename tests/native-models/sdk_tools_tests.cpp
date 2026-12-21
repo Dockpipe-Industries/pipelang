@@ -705,7 +705,22 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     fs::create_directories(components / "src/forms");
     fs::copy_file(source / "examples/pipeview-settings/Settings.pipe", settings / "src/Settings.pipe");
     const auto controls = components / "src/forms/Fields.pview";
-    atomicWrite(controls, R"(component Field : TextField(label: caption, value: text, changed: edit, maxLength: 33);
+    atomicWrite(controls, R"(style Day {
+    background: "#eeeeeeff";
+    text: "#010203ff";
+    focus: "#123456ff";
+    control: "#dededeff";
+    field: "#ffffffff";
+    border: "#555555ff";
+}
+style Night extends Day {
+    override background: "#070809ff";
+    override text: "#fafafaff";
+}
+style Transparent extends Day {
+    override background: "#11111180";
+}
+component Field : TextField(label: caption, value: text, changed: edit, maxLength: 33);
 component Jump : Link(label: caption, target: destination);
 )");
     const Json descriptor{
@@ -719,7 +734,7 @@ component Jump : Link(label: caption, target: destination);
                                            {"libraries", Json::array({library})}}));
     const auto form = settings / "Settings.pview";
     atomicWrite(form, R"(use Kit from "Fixture.Controls/forms/Fields.pview";
-view SettingsView(model: Settings) {
+view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     Column(id: "profile") {
         Kit.Field(id: "name", caption: "Name", text: bind model.Name, edit: model.SetName);
         Label(id: "prompt", text: "Email");
@@ -740,6 +755,8 @@ view SettingsView(model: Settings) {
         resolveForm(backend, destination);
         if (backend == "native") {
             const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
+            require(header.find("0x07 / 255.0, 0x08 / 255.0, 0x09 / 255.0") != std::string::npos,
+                    "Native did not consume the imported dark background");
             require(header.find("text.size() < 33") != std::string::npos &&
                     header.find("form->model.SetName(text)") != std::string::npos &&
                     header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
@@ -748,6 +765,9 @@ view SettingsView(model: Settings) {
                     "native form lost its checked model operations");
         } else {
             const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
+            require(projection.find("--light-text:#010203;") != std::string::npos &&
+                    projection.find("--dark-background:#070809;") != std::string::npos,
+                    "HTML did not consume the imported palettes");
             require(projection.find("A &amp; B") != std::string::npos &&
                     projection.find("#name") != std::string::npos &&
                     projection.find("Escape(instance.Email)") != std::string::npos &&
@@ -771,6 +791,8 @@ view SettingsView(model: Settings) {
     rejectEdit("id: \"jump\"", "id: \"save\"", "duplicate instance ID");
     rejectEdit("edit: model.SetName", "edit: model.SetUpdates", "wrong component event type");
     rejectEdit("forms/Fields.pview", "../forms/Fields.pview", "unlisted component import");
+    rejectEdit("Kit.Day", "Kit.Missing", "unknown form palette");
+    rejectEdit("Kit.Night", "Kit.Transparent", "unsupported alpha in form palette");
     atomicWrite(form, originalForm);
 
     atomicWrite(controls, "component Changed : Label(value: message);");

@@ -7,7 +7,32 @@ case "${XAUTHORITY:-}" in
     *) echo "Run SettingsInput through CTest with xvfb-run" >&2; exit 1 ;;
 esac
 
-"$1" &
+theme=$2
+case "$theme" in
+    light)
+        paper=ffffff
+        accent=174ea6
+        soft=dbeafe
+        ;;
+    dark)
+        paper=162338
+        accent=a8ceff
+        soft=263e60
+        ;;
+    *) exit 1 ;;
+esac
+
+# Sample solid interiors in the private 32-bit little-endian Xvfb image.
+expect_pixel() {
+    local frame=$1 x=$2 y=$3 expected=$4 actual
+    actual=$(od -An -tx4 -N4 -j "$(((y * 540 + x) * 4))" "$frame.pixels" | tr -d ' ')
+    if [[ ${actual: -6} != "$expected" ]]; then
+        echo "$theme $frame ($x,$y) expected $expected, got $actual" >&2
+        exit 1
+    fi
+}
+
+"$1" "--theme=$theme" &
 process=$!
 trap 'kill "$process" 2>/dev/null || true' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
@@ -37,8 +62,13 @@ different() {
 }
 
 capture empty
+expect_pixel empty 10 10 "$paper"
+expect_pixel empty 470 115 "$paper"
+expect_pixel empty 470 400 "$accent"
+expect_pixel empty 470 470 "$soft"
 click_row 1
 capture direct
+expect_pixel direct 27 115 "$accent"
 click_row 8
 capture linked
 cmp direct.fields linked.fields
@@ -62,6 +92,7 @@ click_row 2
 xdotool type --delay 35 '@example.org'
 xdotool key Tab Tab Tab Return
 capture saved
+expect_pixel saved 43 252 "$accent"
 different invalid.status saved.status
 different missing.status saved.status
 different empty.status saved.status

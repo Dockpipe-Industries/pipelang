@@ -1,6 +1,6 @@
 use Kit from "PipeKit.Controls/Forms/Controls.pview";
 
-view SettingsView(model: Settings) {
+view SettingsView(model: Settings) theme(light: Kit.FilamentLight, dark: Kit.FilamentDark) {
     Column(id: "profile") {
         Label(id: "title", text: "Profile settings");
         Kit.Field(id: "name", caption: "Display name", text: bind model.Name, edit: model.SetName, feedback: "status");

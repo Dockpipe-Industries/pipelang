@@ -7,6 +7,15 @@ import PipeLang.Processes;
 public Class RegistryTests {
     public static Result<void,string> Run(string root, string tool, string manifest, CancellationToken token) {
         string created = try Host.Execute("mkdir", ["-m", "700", root], token);
+        string receipt = root + "/empty-receipt.json";
+        try Host.Write(receipt, "{\"schema\":1,\"phase\":\"verified-head\",\"bucket\":\"test\"," +
+            "\"endpoint\":\"https://example.org\",\"identity\":\"example\",\"expected\":[],\"observed\":[]}", token);
+        var emptyReceipt = Publication.Verify(receipt, "test", "https://example.org", "example", token);
+        if (emptyReceipt.IsCancelled)
+            return Result<void,string>.Cancelled("test.cancelled");
+        if (!emptyReceipt.IsFailure || emptyReceipt.Error != "Publication metadata changed after preparation")
+            return Result<void,string>.Failure("empty publication receipt accepted or misclassified");
+
         string admin = root + "/admin";
         string source = root + "/source";
         string project = root + "/project";
@@ -64,8 +73,9 @@ public Class RegistryTests {
         install.Set(5, "public-outage");
         try Expect(tool, install, root, "", token);
 
+        promote.Set(0, "publish");
         promote.Set(7, "withdraw");
-        try Expect(tool, promote, root, "", token);
+        try Registry.Promote(promote, token);
         string locked = try Host.Read(project + "/pipelang.lock.json", token);
         try Expect(tool, update, root, "package.unavailable", token);
         if (try Host.Read(project + "/pipelang.lock.json", token) != locked)

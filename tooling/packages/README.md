@@ -414,7 +414,7 @@ PACKAGE_TEST_CLI="$relocated/bin/pipelang" PACKAGE_TEST_PEER="$peer" \
 ```
 
 The peer accepts disposable requests for one fixture bucket. The test exercises
-conditional object creation, generation checks, full readback, replay rejection,
+conditional object creation, generation checks, full readback, identical retry recovery, stale write rejection,
 signed HTTPS installation, mirror restrictions and warm offline recovery.
 
 ### Hosted Linux x64 inputs

@@ -27,7 +27,8 @@ public Class Registry {
         if (lines.Count != 2 || lines.At(1) != "" || (row.Count != 6 && row.Count != 7) || row.At(0) != identity ||
             row.At(1) != owner || !Format.Hash(row.At(2)) || !Format.Hash(row.At(3)))
             return Result<void,string>.Failure("registry.unauthorized");
-        if ((official || args.At(0) == "publish") && row.Count != 7)
+        string mode = args.At(7);
+        if ((official || (args.At(0) == "publish" && mode != "withdraw")) && row.Count != 7)
             return Result<void,string>.Failure("registry.metadata_required");
         if (row.Count == 7) {
             var metadata = try ReleaseMetadata.Verify(source + "/release.json", identity, row.At(6), token);
@@ -66,7 +67,6 @@ public Class Registry {
             }
         }
 
-        string mode = args.At(7);
         if (mode == "publish" || mode == "stage") {
             if (try Storage.Exists(admin, identity + ".withdrawn", token))
                 return Result<void,string>.Failure("registry.withdrawn");

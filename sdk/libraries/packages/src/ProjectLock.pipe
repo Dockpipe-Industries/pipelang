@@ -34,7 +34,10 @@ public Class ProjectLock {
             packages.Add(LockedRelease(identity.At(0), identity.At(1), fields.At(1),
                 fields.At(3), metadata, dependencies, sources));
         }
-        var document = PackageLock(Protocol, header.At(1), header.At(2), Format.Fields(header.At(3), ","), packages);
+        var roots = List<string>.Empty();
+        if (header.At(3) != "")
+            roots = Format.Fields(header.At(3), ",");
+        var document = PackageLock(Protocol, header.At(1), header.At(2), roots, packages);
         if (try Graph(document) != graph)
             return Result<PackageLock,string>.Failure("package.noncanonical_release");
         return Result<PackageLock,string>.Success(document);

@@ -25,8 +25,11 @@ public Class PublicationDriver {
         var result = PublishLocked(args, planner, token);
         var handle = NativePacket(lease.Value.scalar, ByteBuffer.Empty());
         var closed = Native.Call("release_lock", handle, 0, CancellationToken.None);
-        if (result.IsSuccess && !closed.IsSuccess)
-            return Result<void,string>.Failure("s3.unlock_failed");
+        if (result.IsSuccess && !closed.IsSuccess) {
+            // A cleanup warning must never invite a retry of a committed plan.
+            var message = ByteBuffer.FromUtf8("warning: publication completed but lock release failed\n");
+            var warning = Native.Call("write_stdout", NativePacket(0, message), 0, CancellationToken.None);
+        }
         return result;
     }
 

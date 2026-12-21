@@ -46,7 +46,7 @@ public Class RegistryUpload {
         int expires = try Storage.Number(header.At(3));
         if (expires <= try Catalog.Clock(token))
             return Result<void,string>.Failure("registry.expired");
-        if (previous != "-") {
+        if (previous != "-" && previous != pointer) {
             string old = try SignedIndex(admin, origin, registry, previous, token);
             var prior = Format.Fields(Format.Fields(old, "\n").At(0), " ");
             if (sequence <= try Storage.Number(prior.At(2)))
@@ -90,6 +90,7 @@ public Class RegistryUpload {
     private static Result<string,string> SignedIndex(string admin, string origin, string registry,
         string pointer, CancellationToken token) {
         string path = origin + "/indexes/" + pointer;
+        // Verified replaces catalog.snapshot with the exact bytes it authenticated.
         string index = try Host.Verified(path, admin + "/" + registry + ".pem", admin, token);
         var rows = Format.Fields(index, "\n");
         var header = Format.Fields(rows.At(0), " ");

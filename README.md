@@ -41,11 +41,10 @@ export DOCKPIPE_BIN=/absolute/tools/dockpipe/dockpipe
 ```
 
 Before the candidate is published, pass `-DARCHIVE=/absolute/path/to/archive`
-to use a verified local archive. On Linux, `-DBUILD_CANDIDATE=ON` instead uses
-Docker Buildx and a pinned DockPipe recipe to reproduce the exact executable
-from public source. Linux pull requests use this option explicitly. Download
-errors never select it automatically. Both paths check the executable digest,
-size and version before installation. Release jobs require the locked archive.
+to use a verified local archive. Pull requests, merge groups and dev pushes fetch
+the executable directly from DockPipe staging by its locked SHA-256. Both paths
+check the executable digest, size and version before installation. Release jobs
+require the locked archive. Download failures stop the job.
 
 The lock's source SHA, version, tag and per-platform identities come from
 the reviewed `cli-candidate.json`. To regenerate it, first verify the candidate

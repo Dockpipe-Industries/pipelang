@@ -119,12 +119,17 @@ public Class PublicationPlanner {
         var bytes = try File.ReadBytes(path, 1048576, token);
         var limits = new JsonReadLimits { inputBytes = 1048576 };
         var plan = try PublicationPlanJsonCodec.DecodeOwned(bytes, limits, true, token);
-        if (plan.Schema != 1 || plan.Objects.Count == 0 || try PublicationDriver.Digest(path, token) != digest)
+        if (plan.Schema != 1 || plan.Objects.Count == 0 || plan.Bucket == "" ||
+            !string.StartsWith(plan.Endpoint, "https://") || try PublicationDriver.Digest(path, token) != digest)
             return Result<PublicationPlan,string>.Failure("publication.invalid_plan");
         int phase = 0;
+        string destinations = "\n";
         foreach (PlannedArtifact item in plan.Objects) {
             if (item.Phase < phase || item.Phase > 10 || !Publication.ValidKey(item.Key))
                 return Result<PublicationPlan,string>.Failure("publication.invalid_order");
+            if (string.Utf8IndexOf(destinations, "\n" + item.Key + "\n", 0) >= 0)
+                return Result<PublicationPlan,string>.Failure("publication.invalid_artifact");
+            destinations = destinations + item.Key + "\n";
             phase = item.Phase;
             var observed = try Inspect(item.Source, token);
             if (observed.Size != item.Size || observed.Sha256 != item.Sha256)

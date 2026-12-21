@@ -6,7 +6,7 @@ public Class PackageClient {
     public static Result<void,string> Run(Array<string> args, IRegistryTransport network, CancellationToken token) {
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
-        if (args.Count != 8)
+        if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install"))
             return Result<void,string>.Failure("package.invalid_request");
         string operation = args.At(0);
         string project = args.At(1);
@@ -35,12 +35,18 @@ public Class PackageClient {
                 references.Add(LibraryReference(null, null, null, name, sdk));
         }
         if (selection.Dependencies.Count == 0) {
-            if (try Storage.Exists(project, "pipelang.lock.json", token))
-                return Result<void,string>.Failure("package.stale_lock");
+            if (try Storage.Exists(project, "pipelang.lock.json", token)) {
+                var checked = try Locked(project, selection, token);
+            }
             return LibraryMetadata.Publish(project + "/.pipelang/references.json", references, token);
         }
         string pinned = try Locked(project, selection, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
+        if (args.Count == 9) {
+            if (!string.StartsWith(args.At(8), "/proc/"))
+                return Result<void,string>.Failure("package.invalid_location");
+            return store.InstallLeased(args.At(8) + "/" + selection.Registry, pinned, project, references, token);
+        }
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
     }
 
@@ -84,7 +90,9 @@ public Class PackageClient {
         if (origin == "-")
             return Result<void,string>.Failure("package.update_requires_origin");
         string configuration = try ProjectManifest.Configuration(selection);
-        string releases = try Catalog.Read(project, selection.Registry, origin, network, token);
+        string releases = "";
+        if (selection.Dependencies.Count != 0)
+            releases = try Catalog.Read(project, selection.Registry, origin, network, token);
         var resolver = new Resolver(configuration, releases);
         string graph = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
         if (try Storage.Exists(project, "pipelang.lock.json", token)) {

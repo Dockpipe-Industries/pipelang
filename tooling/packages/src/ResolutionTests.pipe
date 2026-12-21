@@ -17,6 +17,10 @@ public Class ResolutionTests {
 
     /// Exercise typed lock conversion in its own bounded invocation.
     public static Result<void,string> Lock(CancellationToken token) {
+        string empty = try Resolve("", "", token);
+        var emptyLock = try ProjectLock.FromGraph(empty, token);
+        if (emptyLock.Dependencies.Count != 0 || emptyLock.Packages.Count != 0)
+            return Result<void,string>.Failure("dependency-free lock must be empty");
         string core = Release("Core@1", "-");
         string app = Release("App@1", "Core@1");
         string graph = try Resolve("App@1", app + core, token);

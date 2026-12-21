@@ -3,6 +3,7 @@ module PipeLang.Packages;
 
 public Class Cache {
     private string scope;
+    private string referenceRoot;
     private string origin;
     private IRegistryTransport network;
     private int fetched;
@@ -10,8 +11,18 @@ public Class Cache {
 
     public Cache(string directory, string source, IRegistryTransport provider) {
         scope = directory;
+        referenceRoot = directory;
         origin = source;
         network = provider;
+    }
+
+    /// Keep all cache I/O on the open directory, even if its original path moves.
+    public Result<void,string> InstallLeased(string leased, string graph, string project,
+        List<LibraryReference> references, CancellationToken token) {
+        scope = leased;
+        var result = InstallTo(graph, project, project + "/.pipelang", references, token);
+        scope = referenceRoot;
+        return result;
     }
 
     public Result<void,string> Install(string graph, string project, CancellationToken token) {
@@ -107,6 +118,6 @@ public Class Cache {
         string members = try Host.Execute("find", [root + "/src", "-mindepth", "1", "-printf", "%y"], token);
         if (string.Utf8Length(members) != files.Count || string.Utf8IndexOf(members, "l", 0) >= 0)
             return Result<string,string>.Failure("package.unexpected_entry");
-        return Result<string,string>.Success(root);
+        return Result<string,string>.Success(referenceRoot + "/sources-v1/" + row.At(3));
     }
 }

@@ -1,8 +1,27 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
 import PipeLang.Packages;
+import PipeLang.Processes;
 
 public Class App {
+    /// The fixture has no network bindings. Use the selected installed SDK for public operations.
+    private static Result<void,string> Public(string manifest, string project, string operation,
+        string cache, CancellationToken token) {
+        string suffix = "/share/pipelang-model/sdk-manifest.json";
+        if (!string.StartsWith(manifest, "/") || !Publication.EndsWith(manifest, suffix))
+            return Result<void,string>.Failure("package.installed_sdk_required");
+        string sdk = string.Utf8Slice(manifest, 0, string.Utf8Length(manifest) - string.Utf8Length(suffix));
+        Array<string> command = ["package", "update"];
+        if (operation != "update")
+            command = ["package", "install", "--cache", cache];
+        var result = Process.Run(sdk + "/bin/pipelang", command, project, 150000, 65536, 65536, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 || result.cleanupError != 0)
+            return Result<void,string>.Failure("package.public_operation_failed " + result.stderr.DecodeUtf8());
+        return Result<void,string>.Success();
+    }
+
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
         if (arguments.Count > 0 && arguments.At(0) == "operator")
             return PackageClient.Run(arguments, new FixtureTransport(), token);
@@ -59,10 +78,20 @@ public Class App {
         var selection = try ProjectManifest.Read(project, sdk, token);
         if (selection.Registry != registry)
             return Result<void,string>.Failure("package.registry_or_sdk_mismatch");
+        if (operation == "update" && location == "public-https")
+            return Public(manifest, project, operation, location, token);
         if (operation == "update")
             return PackageClient.Update(project, selection, location, false, new OfflineTransport(), token);
 
         string pinned = try PackageClient.Locked(project, selection, token);
+        if ((operation == "install" || operation == "build") && arguments.At(5) == "public-https") {
+            if (operation == "build")
+                try Host.Write(project + "/build.receipt", "", token);
+            try Public(manifest, project, operation, location, token);
+            if (operation == "build")
+                return Build.Run(arguments, token);
+            return Result<void,string>.Success();
+        }
         if (operation == "build" && arguments.Count == 12) {
             try Host.Write(project + "/build.receipt", "", token);
             var installed = new Cache(location + "/" + registry, arguments.At(5), new OfflineTransport());

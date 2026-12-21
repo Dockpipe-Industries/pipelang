@@ -99,17 +99,11 @@ jobs:
       - name: Exercise native CI contracts without credentials
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: bash workflows/check/assets/scripts/native-ci-contracts.sh
-      - &candidate
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && runner.os == 'macOS'
-        uses: Dockpipe-Industries/dockpipe/.github/actions/locked-cli@713a234d6aeb70f39280a7aad7c8d6008c55d990
       - &dockpipe
         name: Install checksum-locked DockPipe
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) || runner.os == 'Linux' }}
-        env:
-          BUILD_CANDIDATE: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && runner.os == 'Linux' }}
         run: >-
           cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
-          -DBUILD_CANDIDATE="$BUILD_CANDIDATE" -P tooling/bootstrap-dockpipe.cmake
+          -P tooling/bootstrap-dockpipe.cmake
       - name: Stage offline package inputs
         if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
         uses: ./.github/actions/package-inputs
@@ -201,7 +195,6 @@ jobs:
       - *verify
       - *prepare
       - *prepare_macos
-      - *candidate
       - *dockpipe
       - &before_download
         name: Measure disk space before SDK download
@@ -307,7 +300,6 @@ jobs:
       - *verify
       - *prepare
       - *prepare_macos
-      - *candidate
       - *dockpipe
       - *before_download
       - *download

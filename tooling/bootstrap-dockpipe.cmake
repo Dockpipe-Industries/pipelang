@@ -34,46 +34,6 @@ if(system STREQUAL "windows" AND architecture STREQUAL "arm64")
     set(architecture amd64)
 endif()
 set(target "${system}/${architecture}")
-# The restricted M6 workflow is pinned independently of this checkout.
-# Reuse the same checked producer as the hosted PR jobs on that runner.
-if(APPLE AND architecture STREQUAL "arm64" AND NOT DEFINED ARCHIVE AND
-   "$ENV{GITHUB_EVENT_NAME}" STREQUAL "pull_request" AND
-   OUTPUT_DIRECTORY STREQUAL "$ENV{RUNNER_TEMP}/dockpipe")
-    set(tools "$ENV{RUNNER_TEMP}/dockpipe-pr-tools")
-    if(EXISTS "${tools}")
-        message(FATAL_ERROR "Use fresh bootstrap scratch")
-    endif()
-    file(MAKE_DIRECTORY "${tools}")
-    set(recipe f4dd4073440988b53fa8971c44c3adc461f00adb)
-    execute_process(COMMAND git init --quiet "${tools}/producer"
-        TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND git -C "${tools}/producer" fetch --no-tags --depth 1
-        https://github.com/Dockpipe-Industries/dockpipe.git "${recipe}"
-        TIMEOUT 180 COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND git -C "${tools}/producer" show
-        "${recipe}:.github/actions/locked-cli/build.cmake"
-        OUTPUT_FILE "${tools}/build.cmake" TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
-    file(SHA256 "${tools}/build.cmake" recipe_hash)
-    if(NOT recipe_hash STREQUAL "75a34691552faa81feaa80d0312ae2b86b0871f3ef39fee92c3f99562a12b711")
-        message(FATAL_ERROR "Unexpected DockPipe bootstrap recipe")
-    endif()
-    set(go_root "${tools}/go")
-    file(DOWNLOAD
-        "https://github.com/actions/go-versions/releases/download/1.26.12-48338781608/go-1.26.12-darwin-arm64.tar.gz"
-        "${tools}/go.tar.gz" TLS_VERIFY ON TIMEOUT 180
-        EXPECTED_HASH SHA256=9cd01a8385883b7d70a292e349a9c3a9147bc8ce64a4f1228d2adb2c03c5d40e)
-    file(ARCHIVE_EXTRACT INPUT "${tools}/go.tar.gz" DESTINATION "${go_root}")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-        "PATH=${go_root}/bin:$ENV{PATH}" "GOROOT=${go_root}"
-        "GOPATH=${tools}/modules" "GOCACHE=${tools}/cache"
-        "${CMAKE_COMMAND}" -P "${tools}/build.cmake"
-        WORKING_DIRECTORY "${source_root}" RESULT_VARIABLE result TIMEOUT 1200)
-    file(REMOVE_RECURSE "${tools}")
-    if(NOT result STREQUAL "0")
-        message(FATAL_ERROR "M6 candidate reproduction failed: ${result}")
-    endif()
-    return()
-endif()
 foreach(key url sha256 size_bytes executable executable_size_bytes)
     string(JSON ${key} GET "${lock}" dockpipe artifacts "${target}" "${key}")
 endforeach()
@@ -88,24 +48,14 @@ if(EXISTS "${OUTPUT_DIRECTORY}")
 endif()
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}/staging")
 set(candidate "${OUTPUT_DIRECTORY}/staging/${executable}")
-if(BUILD_CANDIDATE)
-    if(DEFINED ARCHIVE OR NOT system STREQUAL "linux")
-        message(FATAL_ERROR "Source qualification requires Linux and no archive override")
-    endif()
-    string(JSON source_sha GET "${lock}" dockpipe source_sha)
-    string(LENGTH "${source_sha}" source_length)
-    if(NOT source_length EQUAL 40 OR NOT source_sha MATCHES "^[0-9a-f]+$")
-        message(FATAL_ERROR "DockPipe source must be a full commit")
-    endif()
-    set(recipe "84bff88833ba72cd797980e9cd9c5ff4c1689a8b")
-    execute_process(
-        COMMAND docker buildx build
-            --build-arg "SOURCE_SHA=${source_sha}"
-            --build-arg "CLI_VERSION=${version}"
-            --output "type=local,dest=${OUTPUT_DIRECTORY}/staging"
-            "https://github.com/Dockpipe-Industries/dockpipe.git#${recipe}:workflows/build/cli-candidate/assets/bootstrap"
-        TIMEOUT 600
-        COMMAND_ERROR_IS_FATAL ANY)
+# The pinned M6 workflow also invokes this script directly. Release jobs
+# and local archive installs always use the full archive verification path.
+if(NOT DEFINED ARCHIVE AND ("$ENV{GITHUB_EVENT_NAME}" MATCHES "^(pull_request|merge_group)$" OR
+   ("$ENV{GITHUB_EVENT_NAME}" STREQUAL "push" AND "$ENV{GITHUB_REF}" STREQUAL "refs/heads/dev")))
+    string(JSON digest GET "${lock}" dockpipe artifacts "${target}" executable_sha256)
+    set(staging "https://packages.staging.dockpipe.com/packages/candidates/native-bootstrap")
+    file(DOWNLOAD "${staging}/${digest}/dockpipe-${system}-${architecture}" "${candidate}"
+        EXPECTED_HASH "SHA256=${digest}" TLS_VERIFY ON TIMEOUT 180)
 else()
     set(payload "${OUTPUT_DIRECTORY}/release.archive")
     if(DEFINED ARCHIVE)

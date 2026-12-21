@@ -236,8 +236,25 @@ int PackageSession::run(const std::string& operation,
     fs::create_directory(state);
     require(!fs::is_symlink(state), "package state must be a project directory");
 #endif
-    const auto result = runPackageEngine({engine.string(), operation, project.string(), manifest.string(),
-        cache.string(), source, registry, identity, publisher});
+    std::vector<std::string> command{engine.string(), operation, project.string(), manifest.string(),
+        cache.string(), source, registry, identity, publisher};
+#ifdef __linux__
+    if (operation == "install") {
+        // Address the parent-held lease across exec and every nested tool. The
+        // persistent compiler references must still use the user's cache path.
+        command.push_back("/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(cacheLease));
+    }
+#endif
+    const auto result = runPackageEngine(std::move(command));
+#ifdef __linux__
+    if (operation == "install") {
+        struct stat leased {};
+        struct stat selected {};
+        require(fstat(cacheLease, &leased) == 0 && stat(cache.c_str(), &selected) == 0 &&
+                leased.st_dev == selected.st_dev && leased.st_ino == selected.st_ino,
+            "package cache directory changed during install");
+    }
+#endif
     std::cout << result.output;
     std::cerr << result.diagnostic;
     return result.exit;

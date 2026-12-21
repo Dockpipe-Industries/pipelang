@@ -58,22 +58,25 @@ public Class RegistryNetwork : IRegistryTransport {
         var bytes = try File.ReadBytes(item.Path, 1048576, token);
         string generation = "";
         string cache = "";
-        if (item.Key == "current") {
+        if (item.Key == "current")
             cache = "no-store";
+        var spec = ObjectSpec(item.Key, item.Path, bytes.Length, item.Digest, "", cache, item.Key == "current");
+        if (item.Key == "current") {
             if (item.Previous != "-") {
                 var prior = try objects.Current(item.Key, true, token);
+                if (prior.status == 200 && prior.body == bytes)
+                    return ConfirmHead(client, objects, item, spec, token);
                 if (prior.status != 200 || prior.body.Length != 64 || prior.body.DecodeUtf8() != item.Previous)
                     return Result<void,string>.Failure("registry.r2_mismatch current");
                 generation = try ObjectCommit.Generation(prior);
             }
         }
 
-        var spec = ObjectSpec(item.Key, item.Path, bytes.Length, item.Digest, "", cache, item.Key == "current");
         var committed = objects.Commit(spec, generation, token);
         if (committed.IsCancelled || committed.IsSuccess)
             return committed;
         if (item.Key == "current")
-            return Result<void,string>.Failure("registry.r2_request_failed");
+            return ConfirmHead(client, objects, item, spec, token);
 
         // An immutable create may race or lose its response after a successful write.
         // Reconcile only against a full signed GET of the expected length and digest.
@@ -84,5 +87,20 @@ public Class RegistryNetwork : IRegistryTransport {
         if (verified.IsFailure)
             return Result<void,string>.Failure("registry.r2_mismatch " + item.Key);
         return verified;
+    }
+
+    /// A lost PUT response is recoverable only for the exact intended generation and bytes.
+    private static Result<void,string> ConfirmHead(SignedSession client, ObjectCommit objects,
+        RegistryObject item, ObjectSpec spec, CancellationToken token) {
+        try client.CheckSource(spec, token);
+        var head = try objects.Current(item.Key, false, token);
+        string tag = try ObjectCommit.Generation(head);
+        if (tag == "" || try BulkUpload.Field(head, "x-amz-meta-sha256") != item.Digest ||
+            try BulkUpload.Field(head, "cache-control") != "no-store")
+            return Result<void,string>.Failure("registry.r2_mismatch current");
+        var read = try S3Requests.Head(item.Endpoint, item.Bucket, item.Key);
+        read.method = "GET";
+        read.headers.Add(ClientHeader("if-match", ByteBuffer.FromUtf8(tag)));
+        return client.VerifyBody(read, spec, token);
     }
 }

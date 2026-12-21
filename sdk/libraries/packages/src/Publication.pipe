@@ -79,7 +79,7 @@ public Class Publication {
             bucket == "" || review.Bucket != bucket || !string.StartsWith(endpoint, "https://") ||
             review.Endpoint != endpoint || identity == "" || review.Identity != identity)
             return Result<void,string>.Failure("Bulk payload verification must complete before publishing metadata");
-        if (review.Expected.Count != review.Observed.Count)
+        if (review.Expected.Count == 0 || review.Expected.Count != review.Observed.Count)
             return Result<void,string>.Failure("Publication metadata changed after preparation");
         for (int index = 0; index < review.Expected.Count; index = index + 1) {
             if (token.IsCancellationRequested)

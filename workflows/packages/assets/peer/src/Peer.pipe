@@ -92,6 +92,11 @@ public Class Peer {
                 try File.WriteBytesAtomic(file, body, 1048576, token);
                 if (try Host.Digest(file, token) != Header(head, "x-amz-content-sha256"))
                     return Result<void,string>.Failure("fixture.digest");
+                // Drop the first committed pointer response to exercise read-back recovery.
+                if (pointer && !existing.IsSuccess) {
+                    var dropped = Tls.Close(tls, token);
+                    return Result<void,string>.Success();
+                }
             }
         } else if (!existing.IsSuccess) {
             status = "404 Not Found";
@@ -105,15 +110,23 @@ public Class Peer {
         }
         var reply = ByteBuffer.FromUtf8("HTTP/1.1 " + status + "\r\nConnection: close\r\n" + headers +
             "Content-Length: " + string.FromInt(size) + "\r\n\r\n");
-        reply.Append(data);
+        try Send(tls, reply, token);
+        try Send(tls, data, token);
+        var closed = Tls.Close(tls, token);
+        return Result<void,string>.Success();
+    }
+
+    private static Result<void,string> Send(TlsSession tls, ByteBuffer reply, CancellationToken token) {
         int offset = 0;
         while (offset < reply.Length) {
-            var sent = Tls.Write(tls, reply.Slice(offset, reply.Length - offset), token);
+            int count = reply.Length - offset;
+            if (count > 65536)
+                count = 65536;
+            var sent = Tls.Write(tls, reply.Slice(offset, count), token);
             if (!sent.IsSuccess || sent.Value == 0)
                 return Result<void,string>.Failure("fixture.write");
             offset = offset + sent.Value;
         }
-        var closed = Tls.Close(tls, token);
         return Result<void,string>.Success();
     }
 }

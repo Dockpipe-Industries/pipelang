@@ -73,7 +73,7 @@ public Class Network {
         try RunClient(root, "/reader", cli, TransferArguments(root, "-"), "", token);
         if (try Host.Read(pointer, token) != original)
             return Result<void,string>.Failure("network.creation");
-        try RunClient(root, "/reader", cli, TransferArguments(root, "-"), "reject", token);
+        try RunClient(root, "/reader", cli, TransferArguments(root, "-"), "", token);
         if (try Host.Read(pointer, token) != original)
             return Result<void,string>.Failure("network.replay");
         try RunClient(root, "/author", cli, ["publish", "--admin", root + "/custom", "--registry", "local", "--primary",
@@ -91,7 +91,12 @@ public Class Network {
         try RunClient(root, "/reader", cli, advance, "", token);
         if (try Host.Read(pointer, token) != next)
             return Result<void,string>.Failure("network.advancement");
+        // Retry with either predecessor after losing the successful response.
+        try RunClient(root, "/reader", cli, advance, "", token);
+        try RunClient(root, "/reader", cli, TransferArguments(root, next), "", token);
+        try Host.Write(pointer, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", token);
         try RunClient(root, "/reader", cli, advance, "reject", token);
+        try Host.Write(pointer, next, token);
         string reader = root + "/reader/";
         string origin = reader + "local.public-origin";
         string local = "https://localhost/example-custom";

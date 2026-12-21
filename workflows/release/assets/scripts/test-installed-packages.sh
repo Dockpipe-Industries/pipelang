@@ -125,12 +125,17 @@ jq -e --arg digest "$digest" '.libraries[0] == {sdk_library: "PipeLang.Json", sd
 mkdir -p "$root/author/src"
 cd "$root/author"
 cp "$registry/source/src/Api.pipe" src/
+# Exercise multiple TLS writes for a single source object.
+printf "%70000s\n" "" >> src/Api.pipe
 printf 'Package documentation.\n' > README.md
 jq '.dependencies = [] | .publishers = [] | .package = {
     name: "Other", version: "1.0.0", description: "Standalone library", authors: ["Example"],
     license: "MIT", keywords: ["sample"], repository: "https://example.org/source",
     homepage: "https://example.org", readme: "README.md"
 }' "$root/manifest" > pipelang.json
+pipelang package update
+jq -e '.dependencies == [] and .packages == []' pipelang.lock.json
+pipelang package install --offline
 pipelang package pack --publisher team
 test ! -e release.sig
 jq -e --rawfile readme README.md '.readme_text == $readme and .package.name == "Other"' release.json
@@ -167,6 +172,13 @@ reject pipelang package upload "${channel[@]}" "${upload[@]}" --bucket example-c
 test ! -e "$admin/profile.objects/current"
 "$root/operator" operator upload "$PWD" "$model/sdk-manifest.json" "$admin" local \
     "${upload[@]}" --bucket example-custom
+cmp "$root/public/current" "$admin/profile.objects/current"
+previous=$(cat "$root/public/current")
+"${publish[@]}"
+test "$(cat "$root/public/current")" != "$previous"
+"$root/operator" operator upload "$PWD" "$model/sdk-manifest.json" "$admin" local \
+    --origin "$root/public" --account 00000000000000000000000000000000 \
+    --previous "$previous" --profile "$admin/profile" --bucket example-custom
 cmp "$root/public/current" "$admin/profile.objects/current"
 mkdir "$root/reader"
 (

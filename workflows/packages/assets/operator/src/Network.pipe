@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PackageWorkflow;
+
 import PipeLang.Native;
 import PipeLang.Packages;
 import PipeLang.Processes;
@@ -9,16 +10,20 @@ public Class Network {
     private const string Account = "00000000000000000000000000000000";
     private const string Hostname = "00000000000000000000000000000000.r2.cloudflarestorage.com";
 
+    /// <summary>Require a loopback-only namespace before creating test origins and TLS credentials.</summary>
     private static Result<void,string> Prepare(string root, string project, CancellationToken token) {
         if (try Host.Execute("ls", ["-1", "/sys/class/net"], token) != "lo\n")
             return Result<void,string>.Failure("network.requires_isolation");
+
         string addresses = try Host.Execute("getent", ["-A", "ahostsv4", Hostname], token);
         if (!string.StartsWith(addresses, "127.0.0.1 "))
             return Result<void,string>.Failure("network.requires_loopback");
+
         foreach (string line in Format.Fields(addresses, "\n")) {
             if (line != "" && !string.StartsWith(line, "127.0.0.1 "))
                 return Result<void,string>.Failure("network.external_address");
         }
+
         string bucket = root + "/example-custom";
         string folders = try Host.Execute("mkdir", ["-p", root + "/home", root + "/reader",
             bucket + "/manifests", bucket + "/indexes", bucket + "/blobs"], token);
@@ -28,12 +33,20 @@ public Class Network {
             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,DNS:" + Hostname,
             "-keyout", root + "/key", "-out", root + "/cert"], token);
         string profile = try Host.Execute("jq", ["-n", "--arg", "endpoint", "https://" + Hostname, "--arg", "ca", root + "/cert",
-            "{endpoint:$endpoint,bucket:\"example-custom\",region:\"auto\",authority_file:$ca,access_key:\"EXAMPLE\",secret_key:\"fixture\"}"], token);
+            "{endpoint:$endpoint,bucket:\"example-custom\",region:\"auto\"," +
+            "authority_file:$ca,access_key:\"EXAMPLE\",secret_key:\"fixture\"}"], token);
         return Host.Write(root + "/profile", profile, token);
     }
 
-    private static Result<void,string> RunClient(string root, string cwd, string cli, Array<string> args, string expected, CancellationToken token) {
-        Array<string> prefix = ["-i", "HOME=" + root + "/home", "PATH=/usr/bin:/bin", "PIPELANG_APPLICATION_STEPS=33554432", cli, "package"];
+    /// <summary>Run the installed package CLI in a clean environment and check the expected outcome.</summary>
+    private static Result<void,string> RunClient(string root,
+        string cwd,
+        string cli,
+        Array<string> args,
+        string expected,
+        CancellationToken token) {
+        Array<string> prefix = ["-i", "HOME=" + root + "/home", "PATH=/usr/bin:/bin",
+            "PIPELANG_APPLICATION_STEPS=33554432", cli, "package"];
         var command = Array<string>.Create(prefix.Count + args.Count, "");
         for (int index = 0; index < prefix.Count; index = index + 1)
             command.Set(index, prefix.At(index));
@@ -42,7 +55,8 @@ public Class Network {
         var result = Process.Run("/usr/bin/env", command, root + cwd, 90000, 65536, 65536, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("network.cancelled");
-        if (result.outcome != ProcessOutcome.Exited || result.cleanupError != 0 || result.stdoutTruncated || result.stderrTruncated)
+        if (result.outcome != ProcessOutcome.Exited ||
+            result.cleanupError != 0 || result.stdoutTruncated || result.stderrTruncated)
             return Result<void,string>.Failure("network.process_failure");
         if (expected == "" && result.exitCode != 0)
             return Result<void,string>.Failure("network.command_failed " + args.At(0) + " " + result.stderr.DecodeUtf8());
@@ -52,21 +66,25 @@ public Class Network {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Bind a test upload to the fixture account and expected previous head.</summary>
     private static Array<string> TransferArguments(string root, string previous) {
         return ["upload", "--admin", root + "/custom", "--registry", "local", "--origin", root + "/public",
             "--account", Account, "--profile", root + "/profile", "--bucket", "example-custom", "--previous", previous];
     }
 
+    /// <summary>Check conditional writes, retries, mirror selection and TLS trust against the local peer.</summary>
     private static Result<void,string> Exercise(string root, string cli, CancellationToken token) {
         for (int index = 0; index < 100; index = index + 1) {
             if (File.ReadBytes(root + "/ready", 32, token).IsSuccess)
                 break;
+
             var pause = Native.Call("wait_milliseconds", NativePacket(100, ByteBuffer.Empty()), 0, token);
             if (!pause.IsSuccess)
                 return Result<void,string>.Failure("network.wait_failed");
         }
         if (try Host.Read(root + "/ready", token) != "ready")
             return Result<void,string>.Failure("network.peer_not_ready");
+
         string bucket = root + "/example-custom";
         string pointer = bucket + "/current";
         string original = try Host.Read(root + "/public/current", token);
@@ -81,12 +99,14 @@ public Class Network {
         string next = try Host.Read(root + "/public/current", token);
         if (original == next)
             return Result<void,string>.Failure("network.unchanged");
+
         var advance = TransferArguments(root, original);
         string blob = "/blobs/" + try Host.Digest(root + "/author/src/Api.pipe", token);
         try Host.Write(bucket + blob, "corrupt", token);
         try RunClient(root, "/reader", cli, advance, "reject", token);
         if (try Host.Read(pointer, token) != original)
             return Result<void,string>.Failure("network.early_pointer");
+
         string restored = try Host.Execute("cp", [root + "/public" + blob, bucket + blob], token);
         try RunClient(root, "/reader", cli, advance, "", token);
         if (try Host.Read(pointer, token) != next)
@@ -97,11 +117,13 @@ public Class Network {
         try Host.Write(pointer, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", token);
         try RunClient(root, "/reader", cli, advance, "reject", token);
         try Host.Write(pointer, next, token);
+
         string reader = root + "/reader/";
         string origin = reader + "local.public-origin";
         string local = "https://localhost/example-custom";
         string copied = try Host.Execute("cp", [root + "/custom/local.pem", reader], token);
         try Host.Write(reader + "local.floor", "0", token);
+
         string ca = try Host.Read(root + "/cert", token);
         try Host.Write(reader + "local.ca", ca, token);
         try Host.Write(origin, local, token);
@@ -111,22 +133,31 @@ public Class Network {
         try Host.Write(origin, local + "/missing", token);
         try RunClient(root, "/reader", cli, ["install", "--cache", root + "/denied"], "reject", token);
         try Host.Write(origin, "https://" + Hostname + "/example-custom", token);
+
         string changed = try Host.Execute("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/CN=untrusted", "-keyout", root + "/untrusted-key", "-out", reader + "local.ca"], token);
         try RunClient(root, "/reader", cli, ["install", "--cache", root + "/bad-ca"], "package.download_denied", token);
         try Host.Write(reader + "local.ca", ca, token);
         try Host.Write(origin, "https://localhost:1/example-custom", token);
         try RunClient(root, "/reader", cli, ["update"], "reject", token);
+
         return RunClient(root, "/reader", cli, ["install", "--cache", root + "/mirror-cache"], "", token);
     }
 
+    /// <summary>Start the disposable peer and verify both connected and offline restores. Always stop the
+    /// peer.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(string root, CancellationToken token) {
         string cli = try Workflow.Path("PACKAGE_TEST_CLI", token);
         string peer = try Workflow.Path("PACKAGE_TEST_PEER", token);
         try Prepare(root, try Workflow.Path("PACKAGE_TEST_PROJECT", token), token);
-        var server = Process.Start(peer, [root], root, ["PIPELANG_APPLICATION_STEPS=33554432", "PATH=/usr/bin:/bin", "HOME=" + root + "/home"], 65536, token);
+
+        var server = Process.Start(peer, [root], root,
+            ["PIPELANG_APPLICATION_STEPS=33554432", "PATH=/usr/bin:/bin", "HOME=" + root + "/home"], 65536, token);
         if (server.outcome != ManagedProcessOutcome.Started)
             return Result<void,string>.Failure("network.peer_failed");
+
         var outcome = server;
         try {
             try Exercise(root, cli, token);
@@ -136,6 +167,7 @@ public Class Network {
         if (outcome.outcome != ManagedProcessOutcome.Stopped || outcome.cleanupError != 0 || outcome.stderrTruncated)
             return Result<void,string>.Failure("network.cleanup");
         try RunClient(root, "/reader", cli, ["install", "--offline", "--cache", root + "/cache"], "", token);
+
         return RunClient(root, "/reader", cli, ["install", "--offline", "--cache", root + "/missing"], "reject", token);
     }
 }

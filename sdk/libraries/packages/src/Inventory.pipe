@@ -2,18 +2,26 @@
 module PipeLang.Packages;
 
 public Class Inventory {
+    /// <summary>Collect a stable source listing for release comparison.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The canonical source inventory row.</returns>
     public static Result<string,string> Scan(string root, CancellationToken token) {
         var collected = try Collect(root, token);
         return Result<string,string>.Success(collected.Row);
     }
 
-    /// Collect the canonical row and the matching typed descriptor inputs in one pass.
+    /// <summary>Collect the canonical row and the matching typed descriptor inputs in one pass.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Ordered paths, lengths and digests with the matching catalog row.</returns>
     public static Result<SourceInventory,string> Collect(string root, CancellationToken token) {
         var files = List<LibrarySource>.Empty();
         string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
         int length = string.Utf8Length(entries);
         if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
             return Result<SourceInventory,string>.Failure("package.empty_inventory");
+
         var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
         if (items.Count < 2 || items.Count > 129)
             return Result<SourceInventory,string>.Failure("package.source_count");
@@ -24,6 +32,7 @@ public Class Inventory {
             string item = items.At(index);
             if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
                 return Result<SourceInventory,string>.Failure("package.unsafe_entry");
+
             string folded = Format.Fold(string.Utf8Slice(item, 2, string.Utf8Length(item) - 7));
             if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
                 return Result<SourceInventory,string>.Failure("package.duplicate_source");
@@ -47,9 +56,11 @@ public Class Inventory {
                 inventory = inventory + ",";
             inventory = inventory + selected + ":" + string.FromInt(bytes.Length) + ":" + digest;
         }
+
         return Result<SourceInventory,string>.Success(SourceInventory(inventory, files));
     }
 
+    /// <summary>Merge adjacent sorted runs without changing the relative order of equal entries.</summary>
     private static List<string> Merge(List<string> names, int width) {
         var result = List<string>.Empty();
         for (int start = 0; start < names.Count; start = start + width * 2) {
@@ -71,9 +82,14 @@ public Class Inventory {
                 }
             }
         }
+
         return result;
     }
 
+    /// <summary>Compare names by their UTF-8 bytes to keep inventory order independent of locale.</summary>
+    /// <param name="left">First name in the comparison.</param>
+    /// <param name="right">Second name in the comparison.</param>
+    /// <returns>True when the first name sorts before the second.</returns>
     public static bool Before(string left, string right) {
         for (int index = 0; index < string.Utf8Length(left); index = index + 1) {
             int first = string.ByteAtOr(left, index, -1);
@@ -81,6 +97,7 @@ public Class Inventory {
             if (first != second)
                 return first < second;
         }
+
         return string.Utf8Length(left) < string.Utf8Length(right);
     }
 }

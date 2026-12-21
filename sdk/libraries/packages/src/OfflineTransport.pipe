@@ -3,10 +3,23 @@ module PipeLang.Packages;
 
 /// <summary>Bootstrap builds can pack libraries and consume verified local files without a network provider.</summary>
 public Class OfflineTransport : IRegistryTransport {
-    public Result<ByteBuffer,string> Download(string origin, string path, string certificates, CancellationToken token) {
+    /// <summary>Reject downloads when the SDK has no network provider.</summary>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="certificates">Path to the trusted certificate bundle.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A network-unavailable failure.</returns>
+    public Result<ByteBuffer,string> Download(string origin,
+        string path,
+        string certificates,
+        CancellationToken token) {
         return Result<ByteBuffer,string>.Failure("package.network_unavailable");
     }
 
+    /// <summary>Reject remote writes during offline bootstrap.</summary>
+    /// <param name="item">Local object and remote write conditions.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A network-unavailable failure.</returns>
     public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
         return Result<void,string>.Failure("package.network_unavailable");
     }

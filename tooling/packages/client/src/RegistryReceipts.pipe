@@ -5,6 +5,10 @@ import PipeLang.Storage.S3;
 
 /// <summary>Registry objects require a conditional commit and full readback. Bulk receipts cannot authorize them.</summary>
 public Class RegistryReceipts : IReceiptStore {
+    /// <summary>Reject bulk receipts because the registry requires a conditional write and readback.</summary>
+    /// <param name="receipt">Bulk receipt supplied by the transfer layer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A failure because bulk receipts cannot authorize registry writes.</returns>
     public Result<void,string> Save(VerifiedObject receipt, CancellationToken token) {
         return Result<void,string>.Failure("registry.unexpected_bulk_receipt");
     }

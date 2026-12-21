@@ -2,6 +2,15 @@
 module PipeLang.Packages;
 
 public Class Transport {
+    /// <summary>Save a bounded download atomically. Only locked blobs may use a custom mirror after an
+    /// outage.</summary>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="trust">Base path for the registry trust files.</param>
+    /// <param name="objectPath">Relative path within the registry.</param>
+    /// <param name="output">Destination for the verified output.</param>
+    /// <param name="lockedBlob">Whether the object digest is pinned in the lockfile.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Fetch(IRegistryTransport network,
         string registry,
         string trust,

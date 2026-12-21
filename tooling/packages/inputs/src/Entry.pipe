@@ -6,10 +6,13 @@ import PipeLang.Packages;
 
 /// <summary>Restore the reviewed Linux transport inputs before the full client exists.</summary>
 public Class App {
-
+    /// <summary>Restore reviewed bootstrap inputs after verifying the archive against its pin.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         if (args.Count != 3)
             return Result<void,string>.Failure("bootstrap.invalid_arguments");
+
         string workspace = args.At(2);
         string archivePath = workspace + "/offline.tar";
         string expectedDigest = try Host.Read(args.At(1), token);
@@ -34,6 +37,7 @@ public Class App {
             if (!item.Root.HasValue || !item.Descriptor.HasValue || !item.Sha256.HasValue ||
                 item.SdkLibrary.HasValue || item.SdkManifestSha256.HasValue || item.Descriptor.Value != "library.json")
                 return Result<void,string>.Failure("bootstrap.invalid_reference");
+
             string name = item.Root.Value;
             if ((name != "serve" && name != "http" && name != "s3") ||
                 string.Utf8IndexOf(seen, "\n" + name + "\n", 0) >= 0)
@@ -45,6 +49,7 @@ public Class App {
                 return Result<void,string>.Failure("bootstrap.descriptor_mismatch");
             references.Add(LibraryReference(directory, "library.json", hash, null, null));
         }
+
         return LibraryMetadata.Publish(workspace + "/resolved.json", references, token);
     }
 }

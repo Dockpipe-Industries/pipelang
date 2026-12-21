@@ -7,7 +7,11 @@ public Class LibraryMetadata {
     // Reserve one byte for the canonical trailing newline of both v1 files.
     private const int MaximumJsonBytes = 65535;
 
-    /// Encode a validated package identity and its ordered file inventory.
+    /// <summary>Encode a validated package identity and its ordered file inventory.</summary>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="inventory">Encoded source names, lengths and digests.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The canonical descriptor text.</returns>
     public static Result<string,string> Descriptor(string identity,
         string inventory,
         CancellationToken token) {
@@ -24,7 +28,11 @@ public Class LibraryMetadata {
         return Encode(identity, sources, token);
     }
 
-    /// Encode the sources admitted during the filesystem scan.
+    /// <summary>Encode the sources admitted during the filesystem scan.</summary>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="sources">Verified source entries in descriptor order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The encoded library descriptor.</returns>
     public static Result<string,string> Encode(string identity,
         List<LibrarySource> sources,
         CancellationToken token) {
@@ -32,10 +40,14 @@ public Class LibraryMetadata {
         var descriptor = LibraryDescriptor("pipelang.source-library.v1",
             parts.At(0), parts.At(1), "src", sources);
         var bytes = try LibraryDescriptorJsonCodec.EncodeOwned(descriptor, MaximumJsonBytes, false, token);
+
         return Result<string,string>.Success(bytes.DecodeUtf8() + "\n");
     }
 
-    /// Publish compiler input only after all packages have passed admission.
+    /// <summary>Publish compiler input only after all packages have passed admission.</summary>
+    /// <param name="destination">Output location for verified compiler inputs.</param>
+    /// <param name="libraries">SDK and package references to expose to the compiler.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Publish(string destination,
         List<LibraryReference> libraries,
         CancellationToken token) {

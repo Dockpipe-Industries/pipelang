@@ -3,7 +3,20 @@ module PipeLang.Packages;
 
 /// <summary>Network boundary supplied by the installed client. Offline resolution never opens a connection.</summary>
 public source Interface IRegistryTransport {
-    Result<ByteBuffer,string> Download(string origin, string path, string certificates, CancellationToken token);
+    /// <summary>Read a bounded object from the selected origin using the registry trust configuration.</summary>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="certificates">Path to the trusted certificate bundle.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Downloaded bytes or a transport failure.</returns>
+    Result<ByteBuffer,string> Download(string origin,
+        string path,
+        string certificates,
+        CancellationToken token);
+
+    /// <summary>Store a verified object subject to its creation or replacement condition.</summary>
+    /// <param name="item">Local object and remote write conditions.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     Result<void,string> Commit(RegistryObject item, CancellationToken token);
 }
 

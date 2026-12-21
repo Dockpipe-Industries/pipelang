@@ -2,10 +2,22 @@
 module PipeLang.Packages;
 
 public Class Admission {
-    public static Result<void,string> Generate(string directory, string identity, string publisher,
-        string sdk, string edges, CancellationToken token) {
+    /// <summary>Write the source descriptor and unsigned release row from the package directory.</summary>
+    /// <param name="directory">Absolute directory containing the package inputs.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="publisher">Authorized publisher identifier.</param>
+    /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
+    /// <param name="edges">Encoded dependency identities or a dash for no dependencies.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Generate(string directory,
+        string identity,
+        string publisher,
+        string sdk,
+        string edges,
+        CancellationToken token) {
         if (!Format.Identity(identity) || !Format.Safe(publisher) || !Format.Hash(sdk))
             return Result<void,string>.Failure("package.invalid_release");
+
         var collected = try Inventory.Collect(directory + "/src", token);
         string inventory = collected.Row;
         string descriptor = directory + "/library.json";
@@ -18,10 +30,19 @@ public Class Admission {
             string metadata = try ReleaseMetadata.Generate(directory, identity, sdk, edges, token);
             row = row + " " + metadata;
         }
+
         return Host.Write(directory + "/release", row + "\n", token);
     }
 
-    public static Result<void,string> Verify(string graph, string root, string destination, CancellationToken token) {
+    /// <summary>Check the resolved inventory against disk before exposing compiler references.</summary>
+    /// <param name="graph">Resolved package rows in dependency order.</param>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="destination">Output location for verified compiler inputs.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Verify(string graph,
+        string root,
+        string destination,
+        CancellationToken token) {
         var rows = Format.Fields(graph, "\n");
         var references = List<LibraryReference>.Empty();
 
@@ -31,10 +52,12 @@ public Class Admission {
             string pin = try Host.Digest(directory + "/library.json", token);
             if (pin != fields.At(3))
                 return Result<void,string>.Failure("package.descriptor " + fields.At(0));
+
             var collected = try Inventory.Collect(directory + "/src", token);
             string inventory = collected.Row;
             if (inventory != fields.At(5))
                 return Result<void,string>.Failure("package.inventory " + fields.At(0));
+
             string descriptor = try Host.Read(directory + "/library.json", token);
             var expected = try LibraryMetadata.Encode(fields.At(0), collected.Sources, token);
             if (descriptor != expected)

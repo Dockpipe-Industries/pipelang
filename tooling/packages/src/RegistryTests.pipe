@@ -1,11 +1,20 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+
 import PipeLang.Packages;
 
 import PipeLang.Processes;
 
 public Class RegistryTests {
-    public static Result<void,string> Run(string root, string tool, string manifest, CancellationToken token) {
+    /// <summary>Rehearse registry admission, local restoration, withdrawal and rollback protection.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="tool">Absolute path of the fixture executable.</param>
+    /// <param name="manifest">Installed SDK manifest path.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(string root,
+        string tool,
+        string manifest,
+        CancellationToken token) {
         string created = try Host.Execute("mkdir", ["-m", "700", root], token);
         string receipt = root + "/empty-receipt.json";
         try Host.Write(receipt, "{\"schema\":1,\"phase\":\"verified-head\",\"bucket\":\"test\"," +
@@ -35,11 +44,13 @@ public Class RegistryTests {
         try Host.Write(admin + "/head", "-", token);
         try GenerateKey(admin + "/signing.key", admin + "/local.pem", token);
         try GenerateKey(admin + "/publisher.key", admin + "/team.pem", token);
+
         string signature = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", admin + "/publisher.key",
             "-out", source + "/release.sig", source + "/release"], token);
         string key = try Host.Read(admin + "/local.pem", token);
         try Host.Write(project + "/local.pem", key, token);
         try Host.Write(project + "/local.floor", "0", token);
+
         var selection = try ProjectManifest.Add(project, "local", sdk, "Example@1.0.0", "team", token);
         try ProjectManifest.Write(project, selection, token);
 
@@ -76,6 +87,7 @@ public Class RegistryTests {
         promote.Set(0, "publish");
         promote.Set(7, "withdraw");
         try Registry.Promote(promote, token);
+
         string locked = try Host.Read(project + "/pipelang.lock.json", token);
         try Expect(tool, update, root, "package.unavailable", token);
         if (try Host.Read(project + "/pipelang.lock.json", token) != locked)
@@ -86,15 +98,27 @@ public Class RegistryTests {
         return Result<void,string>.Success();
     }
 
-    private static Result<void,string> GenerateKey(string path, string output, CancellationToken token) {
+    /// <summary>Create a disposable signing key and export its public counterpart.</summary>
+    private static Result<void,string> GenerateKey(string path,
+        string output,
+        CancellationToken token) {
         string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC", "-pkeyopt",
             "ec_paramgen_curve:P-256", "-out", path], token);
         string exported = try Host.Execute("openssl", ["pkey", "-in", path, "-pubout", "-out", output], token);
+
         return Result<void,string>.Success();
     }
 
-    /// Run one bounded registry operation and verify its expected outcome.
-    public static Result<void,string> Expect(string tool, Array<string> args, string root, string error,
+    /// <summary>Run one bounded registry operation and verify its expected outcome.</summary>
+    /// <param name="tool">Absolute path of the fixture executable.</param>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="error">Expected diagnostic or an empty string for success.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Expect(string tool,
+        Array<string> args,
+        string root,
+        string error,
         CancellationToken token) {
         int timeout = 15000;
         if (args.Count > 0 && args.At(0) == "build")

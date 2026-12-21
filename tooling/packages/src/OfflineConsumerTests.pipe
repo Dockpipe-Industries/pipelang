@@ -1,9 +1,12 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+
 import PipeLang.Packages;
 
 public Class OfflineConsumerTests {
-    /// Build from relocated blobs without an origin and run both the fresh and reused binary.
+    /// <summary>Build from relocated blobs without an origin and run both the fresh and reused binary.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         string tool = args.At(1);
         string root = args.At(2);
@@ -18,6 +21,7 @@ public Class OfflineConsumerTests {
             "linux-x64", "Consumer.pipe", "Consumer.Program.Run", "release"
         ];
         try RegistryTests.Expect(tool, build, root, "", token);
+
         string executable = try CheckBuild(project, cache, "built", token);
 
         try RegistryTests.Expect(tool, build, root, "", token);
@@ -28,6 +32,7 @@ public Class OfflineConsumerTests {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Check the build receipt and the behavior of the compiled consumer.</summary>
     private static Result<string,string> CheckBuild(string project,
         string cache,
         string expected,

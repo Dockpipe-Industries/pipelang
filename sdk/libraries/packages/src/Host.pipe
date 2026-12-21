@@ -1,9 +1,17 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PipeLang.Packages;
+
 import PipeLang.Processes;
 
 public Class Host {
-    public static Result<string,string> Execute(string tool, Array<string> arguments, CancellationToken token) {
+    /// <summary>Run a system tool with a ten-second deadline. Reject truncated output and failed cleanup.</summary>
+    /// <param name="tool">System utility name relative to /usr/bin.</param>
+    /// <param name="arguments">Argument vector passed without shell expansion.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Decoded standard output or a tool failure.</returns>
+    public static Result<string,string> Execute(string tool,
+        Array<string> arguments,
+        CancellationToken token) {
         var result = Process.Run("/usr/bin/" + tool, arguments, "/", 10000, 65536, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<string,string>.Cancelled("package.cancelled");
@@ -13,26 +21,49 @@ public Class Host {
         return Result<string,string>.Success(result.stdout.DecodeUtf8());
     }
 
+    /// <summary>Read the SHA-256 digest without parsing the file name.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The lowercase hexadecimal SHA-256 digest.</returns>
     public static Result<string,string> Digest(string path, CancellationToken token) {
         string output = try Execute("sha256sum", ["--zero", "--", path], token);
         return Result<string,string>.Success(string.Utf8Slice(output, 0, 64));
     }
 
     // The project is private to one writer. Verify the exact copy returned to the resolver.
-    public static Result<string,string> Verified(string path, string key, string workspace, CancellationToken token) {
+    /// <summary>Replace the private catalog snapshot and check its detached signature against the selected
+    /// key.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="key">Path to the verification key.</param>
+    /// <param name="workspace">Private directory held by the current writer.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The exact text covered by the detached signature.</returns>
+    public static Result<string,string> Verified(string path,
+        string key,
+        string workspace,
+        CancellationToken token) {
         string copyPath = workspace + "/catalog.snapshot";
         string data = try Read(path, token);
         try Write(copyPath, data, token);
+
         string verified = try Execute("openssl", ["dgst", "-sha256", "-verify", key,
             "-signature", path + ".sig", copyPath], token);
         return Result<string,string>.Success(data);
     }
 
+    /// <summary>Decode a UTF-8 control file of at most 64 KiB.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Decoded text or a file error.</returns>
     public static Result<string,string> Read(string path, CancellationToken token) {
         var bytes = try File.ReadBytes(path, 65536, token);
         return Result<string,string>.Success(bytes.DecodeUtf8());
     }
 
+    /// <summary>Atomically replace a UTF-8 control file of at most 64 KiB.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="data">UTF-8 text to persist.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Write(string path, string data, CancellationToken token) {
         return File.WriteBytesAtomic(path, ByteBuffer.FromUtf8(data), 65536, token);
     }

@@ -1,16 +1,23 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+
 import PipeLang.Packages;
 
 import PipeLang.Json;
 
 public Class RelocationTests {
-    /// Exercise JSON escaping in the local compiler references.
+    /// <summary>Exercise JSON escaping in the local compiler references.</summary>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <returns>The cache path within the relocated test workspace.</returns>
     public static string CacheRoot(string root) {
         return root + "/cache \"relocated\"\\local";
     }
 
-    /// Restore only locked blobs in a new location and decode the generated compiler input.
+    /// <summary>Restore only locked blobs in a new location and decode the generated compiler input.</summary>
+    /// <param name="tool">Absolute path of the fixture executable.</param>
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="manifest">Installed SDK manifest path.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(string tool,
         string root,
         string manifest,

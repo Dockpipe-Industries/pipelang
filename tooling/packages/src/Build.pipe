@@ -1,10 +1,14 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module Packages;
+
 import PipeLang.Packages;
 
 import PipeLang.Processes;
 
 public Class Build {
+    /// <summary>Reuse a verified build or compile offline and record the new artifact digest.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         string project = args.At(1);
         string sdk = args.At(3);
@@ -16,6 +20,7 @@ public Class Build {
         string profile = args.At(11);
         if (!Format.Source(entry) || !Format.Safe(method) || !Format.Safe(target) || !Format.Safe(profile))
             return Result<void,string>.Failure("package.invalid_build");
+
         string compiler = sdk + "/bin/pipelang";
         string manifest = sdk + "/share/pipelang-model/sdk-manifest.json";
         string sdkPin = try Host.Digest(manifest, token);
@@ -29,6 +34,7 @@ public Class Build {
             "\n" + sdkPin + "\n" + linkPin + "\n" + compilerPin + "\n" + llvmPin + "\n" + linkerPin +
             "\n" + graph + "\n" + inventory + "\n";
         try Host.Write(project + "/build.inputs", inputs, token);
+
         string key = try Host.Digest(project + "/build.inputs", token);
         string store = args.At(4) + "/" + args.At(2) + "/compiled";
         string created = try Host.Execute("mkdir", ["-p", store], token);
@@ -58,15 +64,18 @@ public Class Build {
                 "--link-sdk-sha256", linkPin, "--output", staging
             ];
         }
+
         var result = Process.Run(compiler, arguments, project, 60000, 4096, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("package.cancelled");
         if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 || result.cleanupError != 0)
             return Result<void,string>.Failure("package.build_failed " + result.stderr.DecodeUtf8());
+
         try Storage.Reserve(args.At(4) + "/" + args.At(2), 4096, token);
         string digest = try Host.Digest(staging, token);
         string published = try Host.Execute("mv", ["-T", staging, output], token);
         try Host.Write(output + ".sha256", digest, token);
+
         return Host.Write(project + "/build.receipt", "built " + output + "\n", token);
     }
 }

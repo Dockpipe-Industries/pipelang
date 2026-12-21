@@ -41,13 +41,17 @@ public Class PublicationPlanner {
     private List<PlannedArtifact> entries = List<PlannedArtifact>.Empty();
     private string keys = "\n";
 
+    /// <summary>Select the inventory executable used to inspect publication inputs.</summary>
+    /// <param name="executable">Absolute path to the verified inventory tool.</param>
     public PublicationPlanner(string executable) {
         dataTool = executable;
     }
 
+    /// <summary>Run a bounded inventory query and reject incomplete output.</summary>
     private Result<ByteBuffer,string> Query(string operation, string path, CancellationToken token) {
         if (!PublicationDriver.Absolute(dataTool) || !PublicationDriver.Absolute(path))
             return Result<ByteBuffer,string>.Failure("publication.absolute_paths_required");
+
         Array<string> arguments = [operation, path];
         var result = Process.Run(dataTool, arguments, PublicationDriver.Root(dataTool), 300000, 1048576, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
@@ -59,16 +63,26 @@ public Class PublicationPlanner {
     }
 
     /// <summary>Enumerate bounded, sorted regular inputs. Reject symbolic paths.</summary>
-    public Result<PublicationInventory,string> Inventory(string root, bool recursive, CancellationToken token) {
+    /// <param name="root">Root directory for the operation.</param>
+    /// <param name="recursive">Whether to include nested directories.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Verified files in stable order.</returns>
+    public Result<PublicationInventory,string> Inventory(string root,
+        bool recursive,
+        CancellationToken token) {
         string operation = "files";
         if (recursive)
             operation = "tree";
         var bytes = try Query(operation, root, token);
         var limits = new JsonReadLimits { inputBytes = 1048576 };
+
         return PublicationInventoryJsonCodec.DecodeOwned(bytes, limits, true, token);
     }
 
     /// <summary>Hash a single source using the same identity checks as the tree inventory.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The regular file and its observed size and digest.</returns>
     public Result<PublicationSource,string> Inspect(string path, CancellationToken token) {
         var bytes = try Query("inspect", path, token);
         var limits = new JsonReadLimits { inputBytes = 1048576 };
@@ -76,6 +90,8 @@ public Class PublicationPlanner {
     }
 
     /// <summary>Reject duplicate destinations before the first remote operation.</summary>
+    /// <param name="source">Inspected local file.</param>
+    /// <param name="destination">Destination key and publication phase.</param>
     public Result<void,string> Add(PublicationSource source, PublicationObject destination) {
         string key = destination.Key;
         if (!Publication.ValidKey(key) || destination.Phase < 0 || destination.Phase > 10 ||
@@ -89,6 +105,11 @@ public Class PublicationPlanner {
     }
 
     /// <summary>Write payloads first and preserve input order within each metadata phase.</summary>
+    /// <param name="output">Destination for the verified output.</param>
+    /// <param name="endpoint">HTTPS service origin for the bucket.</param>
+    /// <param name="bucket">Expected storage bucket.</param>
+    /// <param name="dryRun">Whether the plan prohibits remote changes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Save(string output,
         string endpoint,
         string bucket,
@@ -96,6 +117,7 @@ public Class PublicationPlanner {
         CancellationToken token) {
         if (!string.StartsWith(endpoint, "https://") || bucket == "" || entries.Count == 0)
             return Result<void,string>.Failure("publication.invalid_plan");
+
         var ordered = List<PlannedArtifact>.Empty();
         for (int phase = 0; phase <= 10; phase = phase + 1) {
             foreach (PlannedArtifact entry in entries) {
@@ -107,21 +129,28 @@ public Class PublicationPlanner {
                     ordered.Add(entry);
             }
         }
+
         var plan = PublicationPlan(1, endpoint, bucket, dryRun, ordered);
         var bytes = try PublicationPlanJsonCodec.EncodeOwned(plan, 1048576, false, token);
         return File.WriteBytesAtomic(output, bytes, 1048576, token);
     }
 
     /// <summary>Require the reviewed plan digest and rehash all inputs before a transfer.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The reviewed plan or an error if the plan or an input changed.</returns>
     public Result<PublicationPlan,string> Load(string path, string digest, CancellationToken token) {
         if (!Format.Hash(digest) || try PublicationDriver.Digest(path, token) != digest)
             return Result<PublicationPlan,string>.Failure("publication.plan_changed");
+
         var bytes = try File.ReadBytes(path, 1048576, token);
         var limits = new JsonReadLimits { inputBytes = 1048576 };
         var plan = try PublicationPlanJsonCodec.DecodeOwned(bytes, limits, true, token);
         if (plan.Schema != 1 || plan.Objects.Count == 0 || plan.Bucket == "" ||
             !string.StartsWith(plan.Endpoint, "https://") || try PublicationDriver.Digest(path, token) != digest)
             return Result<PublicationPlan,string>.Failure("publication.invalid_plan");
+
         int phase = 0;
         string destinations = "\n";
         foreach (PlannedArtifact item in plan.Objects) {
@@ -135,6 +164,7 @@ public Class PublicationPlanner {
             if (observed.Size != item.Size || observed.Sha256 != item.Sha256)
                 return Result<PublicationPlan,string>.Failure("publication.source_changed");
         }
+
         return Result<PublicationPlan,string>.Success(plan);
     }
 }

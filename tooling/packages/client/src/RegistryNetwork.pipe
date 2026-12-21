@@ -9,11 +9,19 @@ import PipeLang.Storage.S3;
 /// <summary>Use the statically linked HTTP and object-store providers, even before the first package install.</summary>
 public Class RegistryNetwork : IRegistryTransport {
     /// <summary>Fetch one bounded HTTPS object without following redirects or using ambient proxies.</summary>
-    public Result<ByteBuffer,string> Download(string origin, string path, string certificates,
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="certificates">Path to the trusted certificate bundle.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Response bytes after transport and size checks.</returns>
+    public Result<ByteBuffer,string> Download(string origin,
+        string path,
+        string certificates,
         CancellationToken token) {
         if (!string.StartsWith(origin, "https://") || string.Utf8IndexOf(origin, "@", 0) >= 0 ||
             string.Utf8IndexOf(origin, "?", 0) >= 0 || string.Utf8IndexOf(origin, "#", 0) >= 0)
             return Result<ByteBuffer,string>.Failure("package.invalid_public_origin");
+
         string authority = origin;
         string target = "/" + path;
         int prefix = string.Utf8IndexOf(origin, "/", 8);
@@ -21,9 +29,11 @@ public Class RegistryNetwork : IRegistryTransport {
             authority = string.Utf8Slice(origin, 0, prefix);
             target = string.Utf8Slice(origin, prefix, string.Utf8Length(origin) - prefix) + target;
         }
+
         var endpoint = ClientRoute.HttpsEndpoint(authority, 0);
         if (endpoint.port == 0)
             return Result<ByteBuffer,string>.Failure("package.invalid_public_origin");
+
         var roots = try File.ReadBytes(certificates, ClientRequestPolicy.MaximumPemBytes, token);
         var resolved = ClientRoute.Resolve(endpoint.ip, token);
         if (resolved.IsCancelled)
@@ -43,6 +53,7 @@ public Class RegistryNetwork : IRegistryTransport {
                 return Result<ByteBuffer,string>.Failure("package.unavailable_origin");
             return Result<ByteBuffer,string>.Failure("package.download_denied");
         }
+
         int status = response.Value.status;
         if (status == 502 || status == 503 || status == 504)
             return Result<ByteBuffer,string>.Failure("package.unavailable_origin");
@@ -52,6 +63,8 @@ public Class RegistryNetwork : IRegistryTransport {
     }
 
     /// <summary>Commit an immutable object or compare and advance the signed head.</summary>
+    /// <param name="item">Local object and remote write conditions.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
         var client = try S3Connection.Open(item.Profile, item.Endpoint, item.Bucket, new RegistryReceipts(), token);
         var objects = new ObjectCommit(client, item.Endpoint, item.Bucket);
@@ -81,6 +94,7 @@ public Class RegistryNetwork : IRegistryTransport {
         // An immutable create may race or lose its response after a successful write.
         // Reconcile only against a full signed GET of the expected length and digest.
         try client.CheckSource(spec, token);
+
         var read = try S3Requests.Head(item.Endpoint, item.Bucket, item.Key);
         read.method = "GET";
         var verified = client.VerifyBody(read, spec, token);
@@ -89,18 +103,23 @@ public Class RegistryNetwork : IRegistryTransport {
         return verified;
     }
 
-    /// A lost PUT response is recoverable only for the exact intended generation and bytes.
-    private static Result<void,string> ConfirmHead(SignedSession client, ObjectCommit objects,
-        RegistryObject item, ObjectSpec spec, CancellationToken token) {
+    /// <summary>A lost PUT response is recoverable only for the exact intended generation and bytes.</summary>
+    private static Result<void,string> ConfirmHead(SignedSession client,
+        ObjectCommit objects,
+        RegistryObject item,
+        ObjectSpec spec,
+        CancellationToken token) {
         try client.CheckSource(spec, token);
         var head = try objects.Current(item.Key, false, token);
         string tag = try ObjectCommit.Generation(head);
         if (tag == "" || try BulkUpload.Field(head, "x-amz-meta-sha256") != item.Digest ||
             try BulkUpload.Field(head, "cache-control") != "no-store")
             return Result<void,string>.Failure("registry.r2_mismatch current");
+
         var read = try S3Requests.Head(item.Endpoint, item.Bucket, item.Key);
         read.method = "GET";
         read.headers.Add(ClientHeader("if-match", ByteBuffer.FromUtf8(tag)));
+
         return client.VerifyBody(read, spec, token);
     }
 }

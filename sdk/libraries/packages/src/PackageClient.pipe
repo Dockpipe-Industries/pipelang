@@ -2,12 +2,18 @@
 module PipeLang.Packages;
 
 public Class PackageClient {
-    /// Run an installed CLI request using the caller-selected SDK and private cache.
-    public static Result<void,string> Run(Array<string> args, IRegistryTransport network, CancellationToken token) {
+    /// <summary>Run an installed CLI request using the caller-selected SDK and private cache.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args,
+        IRegistryTransport network,
+        CancellationToken token) {
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
         if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install"))
             return Result<void,string>.Failure("package.invalid_request");
+
         string operation = args.At(0);
         string project = args.At(1);
         string sdk = try Host.Digest(args.At(2), token);
@@ -21,6 +27,7 @@ public Class PackageClient {
             var updated = try ProjectManifest.Add(project, args.At(5), sdk, args.At(6), args.At(7), token);
             return Update(project, updated, origin, true, network, token);
         }
+
         var selection = try ProjectManifest.Read(project, sdk, token);
         if (operation == "pack")
             return Pack(project, selection, args.At(7), token);
@@ -38,8 +45,10 @@ public Class PackageClient {
             if (try Storage.Exists(project, "pipelang.lock.json", token)) {
                 var checked = try Locked(project, selection, token);
             }
+
             return LibraryMetadata.Publish(project + "/.pipelang/references.json", references, token);
         }
+
         string pinned = try Locked(project, selection, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
         if (args.Count == 9) {
@@ -47,16 +56,22 @@ public Class PackageClient {
                 return Result<void,string>.Failure("package.invalid_location");
             return store.InstallLeased(args.At(8) + "/" + selection.Registry, pinned, project, references, token);
         }
+
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
     }
 
-    /// Generate the descriptor and signed payload from the selected package metadata.
+    /// <summary>Generate the descriptor and signed payload from the selected package metadata.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="publisher">Authorized publisher identifier.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Pack(string project,
         PackageManifest selection,
         string publisher,
         CancellationToken token) {
         if (!selection.Package.HasValue)
             return Result<void,string>.Failure("package.missing_metadata");
+
         var metadata = selection.Package.Value;
         string identity = metadata.Name + "@" + metadata.Version;
         string edges = try ProjectManifest.Identities(selection.Dependencies);
@@ -65,12 +80,17 @@ public Class PackageClient {
         return Admission.Generate(project, identity, publisher, selection.SdkSha256, edges, token);
     }
 
-    /// Resolve only against the reviewed lock, including offline builds.
+    /// <summary>Resolve only against the reviewed lock, including offline builds.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A verified graph or a stale lock error.</returns>
     public static Result<string,string> Locked(string project,
         PackageManifest selection,
         CancellationToken token) {
         if (!(try Storage.Exists(project, "pipelang.lock.json", token)))
             return Result<string,string>.Failure("package.missing_lock: run pipelang package update");
+
         string pinned = try ProjectLock.Read(project, token);
         string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, pinned);
@@ -80,7 +100,13 @@ public Class PackageClient {
         return Result<string,string>.Success(pinned);
     }
 
-    /// Resolve and encode before writing either file. Never change a pinned release in place.
+    /// <summary>Resolve and encode before writing either file. Never change a pinned release in place.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="saveManifest">Whether to persist the changed project dependencies.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Update(string project,
         PackageManifest selection,
         string origin,
@@ -89,6 +115,7 @@ public Class PackageClient {
         CancellationToken token) {
         if (origin == "-")
             return Result<void,string>.Failure("package.update_requires_origin");
+
         string configuration = try ProjectManifest.Configuration(selection);
         string releases = "";
         if (selection.Dependencies.Count != 0)
@@ -99,6 +126,7 @@ public Class PackageClient {
             string previous = try ProjectLock.Read(project, token);
             try Resolver.CheckUpdate(previous, graph, token);
         }
+
         string encoded = try ProjectLock.Encode(graph, token);
         if (saveManifest)
             try ProjectManifest.Write(project, selection, token);

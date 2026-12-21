@@ -4,7 +4,8 @@ module Consumer;
 import Example;
 
 public Class Program {
-    /// An imported release must supply the expected value on both cold and warm builds.
+    /// <summary>An imported release must supply the expected value on both cold and warm builds.</summary>
+    /// <returns>Zero when the imported API supplies version one.</returns>
     public static int Run() {
         return Api.Version() - 1;
     }

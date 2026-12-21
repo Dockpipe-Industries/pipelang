@@ -4,6 +4,9 @@ module PackageTool;
 import PipeLang.Packages;
 
 public Class App {
+    /// <summary>Dispatch the installed package command through the registry network provider.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         return PackageClient.Run(args, new RegistryNetwork(), token);
     }

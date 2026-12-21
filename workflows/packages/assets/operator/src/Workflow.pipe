@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PackageWorkflow;
+
 import PipeLang.Native;
 import PipeLang.Packages;
 import PipeLang.Processes;
@@ -7,12 +8,18 @@ import PipeLang.Processes;
 public Class Workflow {
     public const string SdkHash = "373f29a624684afba9ed4c1adb3c59ce90ad88f565498527866995615bb8a75e";
 
+    /// <summary>Read a bounded environment value or apply the supplied fallback.</summary>
+    /// <param name="name">Workflow environment variable.</param>
+    /// <param name="fallback">Value to use when the variable is unset.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The selected nonempty value or a missing-variable error.</returns>
     public static Result<string,string> Value(string name, string fallback, CancellationToken token) {
         var value = Native.Call("environment_value", NativePacket(0, ByteBuffer.FromUtf8(name)), 4096, token);
         if (value.IsCancelled)
             return Result<string,string>.Cancelled("workflow.cancelled");
         if (!value.IsSuccess)
             return Result<string,string>.Failure("workflow.invalid " + name);
+
         string text = value.Value.bytes.DecodeUtf8();
         if (text == "")
             text = fallback;
@@ -21,6 +28,10 @@ public Class Workflow {
         return Result<string,string>.Success(text);
     }
 
+    /// <summary>Require an absolute path from the workflow environment.</summary>
+    /// <param name="name">Workflow environment variable.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The absolute path or a configuration error.</returns>
     public static Result<string,string> Path(string name, CancellationToken token) {
         string path = try Value(name, "", token);
         if (!string.StartsWith(path, "/") || path == "/" || string.Utf8IndexOf(path, "\n", 0) >= 0)
@@ -28,11 +39,20 @@ public Class Workflow {
         return Result<string,string>.Success(path);
     }
 
-    public static Result<void,string> Check(string binary, Array<string> args, string expected, CancellationToken token) {
+    /// <summary>Run a bounded child process and validate its outcome.</summary>
+    /// <param name="binary">Absolute path of the executable to check.</param>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="expected">Expected process output or diagnostic.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Check(string binary,
+        Array<string> args,
+        string expected,
+        CancellationToken token) {
         var child = Process.Run(binary, args, "/", 180000, 1048576, 65536, token);
         if (child.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("workflow.cancelled");
-        if (child.outcome != ProcessOutcome.Exited || child.cleanupError != 0 || child.stdoutTruncated || child.stderrTruncated)
+        if (child.outcome != ProcessOutcome.Exited ||
+            child.cleanupError != 0 || child.stdoutTruncated || child.stderrTruncated)
             return Result<void,string>.Failure("workflow.process_failed");
         if (expected != "") {
             if (child.exitCode == 0 || string.Utf8IndexOf(child.stderr.DecodeUtf8(), expected, 0) < 0)
@@ -40,24 +60,41 @@ public Class Workflow {
         } else if (child.exitCode != 0) {
             return Result<void,string>.Failure("workflow.failed " + args.At(0) + " " + child.stderr.DecodeUtf8());
         }
+
         return Result<void,string>.Success();
     }
 
-    public static Result<void,string> Compile(string repo, string project, string references, string output, CancellationToken token) {
+    /// <summary>Compile the package tool with the selected SDK and pinned link inputs.</summary>
+    /// <param name="repo">Absolute path of the PipeLang checkout.</param>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="references">Compiler reference document path.</param>
+    /// <param name="output">Destination for the verified output.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Compile(string repo,
+        string project,
+        string references,
+        string output,
+        CancellationToken token) {
         string sdk = try Path("PACKAGE_SDK", token);
         return Check(sdk + "/bin/pipelang", ["build", "--project-root", project, "--project-entry", "Entry.pipe",
             "--resource-budget", repo + "/tooling/packages/compiler-budget.json", "--entry", "Packages.App.Run",
-            "--source-libraries", references, "--sdk-prefix", sdk, "--sdk-manifest", sdk + "/share/pipelang-model/sdk-manifest.json",
+            "--source-libraries", references, "--sdk-prefix", sdk,
+                "--sdk-manifest", sdk + "/share/pipelang-model/sdk-manifest.json",
             "--sdk-manifest-sha256", SdkHash, "--target", "linux-x64", "--profile", "release", "--llc",
             try Path("PACKAGE_LLC", token), "--linker", "/usr/bin/ld", "--link-sdk", try Path("PACKAGE_LINK_SDK", token),
             "--link-sdk-sha256", try Value("PACKAGE_LINK_SHA256", "", token), "--output", output], "", token);
     }
 
-    private static Result<void,string> Build(string role, string repo, string stage, CancellationToken token) {
+    /// <summary>Dispatch a build or network rehearsal inside a temporary workspace.</summary>
+    private static Result<void,string> Build(string role,
+        string repo,
+        string stage,
+        CancellationToken token) {
         if (role == "network")
             return Network.Run(stage, token);
         if (role == "pins")
             return Fixture.Review(repo, stage, token);
+
         string tools = repo + "/tooling/packages";
         string library = repo + "/sdk/libraries/packages";
         string references = tools + "/libraries.json";
@@ -66,6 +103,7 @@ public Class Workflow {
             string refs = try Host.Execute("jq", ["--arg", "root", library, "--arg", "digest", descriptor,
                 ".libraries += [{root: $root, descriptor: \"library.json\", sha256: $digest}]", references], token);
             try Host.Write(stage + "/refs.json", refs, token);
+
             return Compile(repo, tools, stage + "/refs.json", try Path("PACKAGE_OUTPUT", token), token);
         }
 
@@ -76,19 +114,26 @@ public Class Workflow {
         } else {
             tool = try Path("PACKAGE_OUTPUT", token);
         }
+
         string copied = try Host.Execute("cp", ["-R", library + "/src", stage + "/src"], token);
         try Check(tool, ["pack", stage, "PipeLang.Packages@0.1.0", "pipelang", SdkHash, "-"], "", token);
         if (role == "write") {
-            string installed = try Host.Execute("install", ["-m", "644", stage + "/library.json", library + "/library.json"], token);
+            string installed = try Host.Execute("install", ["-m", "644", stage + "/library.json",
+                library + "/library.json"], token);
         } else {
             string equal = try Host.Execute("cmp", [stage + "/library.json", library + "/library.json"], token);
         }
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Select the requested package workflow step and release any temporary workspace.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         if (args.Count != 1)
             return Result<void,string>.Failure("workflow.usage");
+
         string role = args.At(0);
         string repo = try Path("DOCKPIPE_STEP_CWD", token);
         if (role == "network" || role == "pins" || role == "compile" || role == "descriptor" || role == "write") {
@@ -97,20 +142,25 @@ public Class Workflow {
                 return Result<void,string>.Cancelled("workflow.cancelled");
             if (!temp.IsSuccess)
                 return Result<void,string>.Failure("workflow.temporary_directory");
+
             var result = Build(role, repo, temp.Value.bytes.DecodeUtf8(), token);
-            var released = Native.Call("release_tree", NativePacket(temp.Value.scalar, ByteBuffer.Empty()), 0, CancellationToken.None);
+            var released = Native.Call("release_tree", NativePacket(temp.Value.scalar, ByteBuffer.Empty()),
+                0, CancellationToken.None);
             if (!released.IsSuccess)
                 return Result<void,string>.Failure("workflow.cleanup");
             return result;
         }
+
         string root = try Path("PACKAGE_REHEARSAL", token);
         if (role == "promote")
             return Check(try Path("PIPELANG_CLI", token), ["package", "publish", "--admin", root + "/admin",
                 "--registry", try Value("PACKAGE_REGISTRY", "", token), "--project-root", root + "/source",
-                "--primary", root + "/primary", "--mirror", root + "/mirror", "--identity", try Value("PACKAGE_IDENTITY", "", token),
+                "--primary", root + "/primary", "--mirror", root + "/mirror",
+                    "--identity", try Value("PACKAGE_IDENTITY", "", token),
                 "--mode", try Value("PACKAGE_MODE", "stage", token)], "", token);
         if (role == "fixture-keys")
             return Fixture.Create(repo, root + "/fixture", token);
+
         string tool = try Path("PACKAGE_OUTPUT", token);
         string sdk = try Path("PACKAGE_SDK", token);
         string manifest = sdk + "/share/pipelang-model/sdk-manifest.json";

@@ -3,5 +3,16 @@ module PipeLang.Packages;
 
 /// <summary>Write the product-specific plan under the lease. Return false only for an explicit skip.</summary>
 public source Interface IPublicationPlan {
-    Result<bool,string> Plan(Array<string> args, string prefix, string path, string mode, CancellationToken token);
+    /// <summary>Prepare the product-specific transfer plan under the publication lease.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="prefix">Storage key prefix.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="mode">Requested publication mode.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>True to transfer the prepared plan, false for an explicit skip.</returns>
+    Result<bool,string> Plan(Array<string> args,
+        string prefix,
+        string path,
+        string mode,
+        CancellationToken token);
 }

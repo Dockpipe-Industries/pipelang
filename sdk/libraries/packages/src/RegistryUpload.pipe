@@ -2,10 +2,16 @@
 module PipeLang.Packages;
 
 public Class RegistryUpload {
-    /// Publish only the objects referenced by the signed local head under the writer lease.
-    public static Result<void,string> Run(Array<string> args, IRegistryTransport network, CancellationToken token) {
+    /// <summary>Publish only the objects referenced by the signed local head under the writer lease.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args,
+        IRegistryTransport network,
+        CancellationToken token) {
         if (args.Count != 7 && args.Count != 8)
             return Result<void,string>.Failure("registry.invalid_request");
+
         string admin = args.At(1);
         string registry = args.At(2);
         string origin = args.At(3);
@@ -59,6 +65,7 @@ public Class RegistryUpload {
             var row = Format.Fields(release, " ");
             if (row.Count != 7 || !Format.Identity(row.At(0)) || !Format.Safe(row.At(1)) || !Format.Hash(row.At(6)))
                 return Result<void,string>.Failure("registry.unauthorized");
+
             string name = Format.Fields(row.At(0), "@").At(0);
             if (RegistryOrigins.IsOfficial(registry)) {
                 if (row.At(1) != OfficialTrust.PublisherId)
@@ -66,10 +73,12 @@ public Class RegistryUpload {
             } else if (row.At(1) != try Host.Read(admin + "/" + name + ".owner", token)) {
                 return Result<void,string>.Failure("registry.unauthorized");
             }
+
             string path = origin + "/manifests/" + row.At(0);
             string signedRelease = try Host.Verified(path, admin + "/" + row.At(1) + ".pem", admin, token);
             if (signedRelease != release + "\n")
                 return Result<void,string>.Failure("registry.manifest_copy");
+
             var metadata = try ReleaseMetadata.Verify(origin + "/blobs/" + row.At(6), row.At(0), row.At(6), token);
         }
 
@@ -80,6 +89,7 @@ public Class RegistryUpload {
         string key = "indexes/" + pointer;
         string path = origin + "/" + key;
         try store.Create(key, path, pointer, token);
+
         string signature = try Host.Digest(path + ".sig", token);
         try store.Create(key + ".sig", path + ".sig", signature, token);
         if (expires <= try Catalog.Clock(token))
@@ -87,8 +97,12 @@ public Class RegistryUpload {
         return store.Advance(previous, pointer, token);
     }
 
-    private static Result<string,string> SignedIndex(string admin, string origin, string registry,
-        string pointer, CancellationToken token) {
+    /// <summary>Authenticate the selected generation and compare its snapshot digest with the pointer.</summary>
+    private static Result<string,string> SignedIndex(string admin,
+        string origin,
+        string registry,
+        string pointer,
+        CancellationToken token) {
         string path = origin + "/indexes/" + pointer;
         // Verified replaces catalog.snapshot with the exact bytes it authenticated.
         string index = try Host.Verified(path, admin + "/" + registry + ".pem", admin, token);
@@ -101,11 +115,15 @@ public Class RegistryUpload {
         return Result<string,string>.Success(index);
     }
 
-    private static Result<void,string> UploadRelease(R2Store store, string origin, string release,
+    /// <summary>Transfer the immutable objects for one release before updating the remote index.</summary>
+    private static Result<void,string> UploadRelease(R2Store store,
+        string origin,
+        string release,
         CancellationToken token) {
         var row = Format.Fields(release, " ");
         if (row.Count != 7 || !Format.Identity(row.At(0)))
             return Result<void,string>.Failure("registry.invalid_release");
+
         string key = "manifests/" + row.At(0);
         string path = origin + "/" + key;
         if (try Host.Read(path, token) != release + "\n")
@@ -116,13 +134,16 @@ public Class RegistryUpload {
             var file = Format.Fields(files.At(index), ":");
             if (file.Count != 3 || !Format.Hash(file.At(2)))
                 return Result<void,string>.Failure("registry.invalid_blob");
+
             string blob = "blobs/" + file.At(2);
             try store.Create(blob, origin + "/" + blob, file.At(2), token);
         }
+
         string metadataKey = "blobs/" + row.At(6);
         try store.Create(metadataKey, origin + "/" + metadataKey, row.At(6), token);
         string signature = try Host.Digest(path + ".sig", token);
         try store.Create(key + ".sig", path + ".sig", signature, token);
+
         string digest = try Host.Digest(path, token);
         return store.Create(key, path, digest, token);
     }

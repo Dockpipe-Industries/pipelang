@@ -8,6 +8,9 @@ import PipeServe.Client.Native;
 
 /// <summary>Bounded loopback test peer for a disposable registry. Accept only fixture paths.</summary>
 public Class Peer {
+    /// <summary>Serve disposable registry requests on loopback until cancellation.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
         string root = args.At(0);
         var cert = try File.ReadBytes(root + "/cert", 65536, token);
@@ -15,12 +18,14 @@ public Class Peer {
         var listener = Tcp.Listen(2130706433, 443, Tcp.DeadlineAfter(180000).deadline, token);
         if (listener.outcome != TcpOutcome.Success)
             return Result<void,string>.Failure("fixture.bind_failed");
+
         try {
             try Host.Write(root + "/ready", "ready", token);
             while (!token.IsCancellationRequested) {
                 var incoming = Tcp.Accept(listener.handle, Tcp.DeadlineAfter(30000).deadline, token);
                 if (incoming.outcome != TcpOutcome.Success)
                     return Result<void,string>.Failure("fixture.accept_failed");
+
                 var tls = Tls.AcceptServerOnly(incoming.handle, cert, key, TlsKeyExchange.Compatible, token);
                 if (tls.IsSuccess)
                     try Reply(root, tls.Value, token);
@@ -28,9 +33,11 @@ public Class Peer {
         } finally {
             var closed = Tcp.Close(listener.handle);
         }
+
         return Result<void,string>.Cancelled("fixture.cancelled");
     }
 
+    /// <summary>Extract a request header for the fixture protocol.</summary>
     private static string Header(string head, string name) {
         string prefix = name + ": ";
         foreach (string raw in Format.Fields(head, "\n")) {
@@ -41,9 +48,11 @@ public Class Peer {
             if (string.StartsWith(ClientRequestHead.LowerAscii(line), prefix))
                 return string.Utf8Slice(line, string.Utf8Length(prefix), string.Utf8Length(line) - string.Utf8Length(prefix));
         }
+
         return "";
     }
 
+    /// <summary>Process a bounded request and enforce conditional writes before sending the response.</summary>
     private static Result<void,string> Reply(string root, TlsSession tls, CancellationToken token) {
         var buffer = ByteBuffer.Empty();
         int end = -1;
@@ -54,6 +63,7 @@ public Class Peer {
             buffer.Append(chunk.Value);
             end = buffer.IndexOf(ByteBuffer.FromUtf8("\r\n\r\n"), 0);
         }
+
         string head = buffer.Slice(0, end).DecodeUtf8();
         var line = Format.Fields(Format.Fields(head, "\n").At(0), " ");
         string method = line.At(0);
@@ -61,6 +71,7 @@ public Class Peer {
         if (!string.StartsWith(target, "/example-custom/") || string.Utf8IndexOf(target, "..", 0) >= 0 ||
             string.Utf8IndexOf(target, "\\", 0) >= 0)
             return Result<void,string>.Failure("fixture.target");
+
         string file = root + target;
         bool pointer = target == "/example-custom/current";
         var existing = File.ReadBytes(file, 1048576, token);
@@ -74,8 +85,10 @@ public Class Peer {
         int size = 0;
         if (method == "PUT") {
             int length = try Storage.Number(Header(head, "content-length"));
-            if (length > 1048576 || !string.StartsWith(Header(head, "authorization"), "AWS4-HMAC-SHA256 Credential=EXAMPLE/"))
+            if (length > 1048576 ||
+                !string.StartsWith(Header(head, "authorization"), "AWS4-HMAC-SHA256 Credential=EXAMPLE/"))
                 return Result<void,string>.Failure("fixture.unsigned");
+
             var body = buffer.Slice(end + 4, buffer.Length - end - 4);
             while (body.Length < length) {
                 var part = Tls.Read(tls, 16384, token);
@@ -108,14 +121,17 @@ public Class Peer {
             if (pointer)
                 headers = headers + "Cache-Control: no-store\r\n";
         }
+
         var reply = ByteBuffer.FromUtf8("HTTP/1.1 " + status + "\r\nConnection: close\r\n" + headers +
             "Content-Length: " + string.FromInt(size) + "\r\n\r\n");
         try Send(tls, reply, token);
         try Send(tls, data, token);
+
         var closed = Tls.Close(tls, token);
         return Result<void,string>.Success();
     }
 
+    /// <summary>Write at most 64 KiB per TLS call and advance by the accepted byte count.</summary>
     private static Result<void,string> Send(TlsSession tls, ByteBuffer reply, CancellationToken token) {
         int offset = 0;
         while (offset < reply.Length) {
@@ -127,6 +143,7 @@ public Class Peer {
                 return Result<void,string>.Failure("fixture.write");
             offset = offset + sent.Value;
         }
+
         return Result<void,string>.Success();
     }
 }

@@ -10,11 +10,19 @@ public Class Resolver {
     private string sdk;
     private bool official;
 
+    /// <summary>Bind a project configuration to the candidate registry rows.</summary>
+    /// <param name="configuration">Encoded project registry and publisher bindings.</param>
+    /// <param name="releases">Authenticated registry index.</param>
     public Resolver(string configuration, string releases) {
         project = Format.Fields(configuration, "\n");
         catalog = Format.Fields(releases, "\n");
     }
 
+    /// <summary>Resolve the exact dependency closure. An empty root set produces a dependency-free graph.</summary>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="manifest">Digest of the selected SDK manifest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The selected graph or an error identifying an invalid dependency.</returns>
     public Result<string,string> Resolve(string registry, string manifest, CancellationToken token) {
         var header = Format.Fields(project.At(0), " ");
         if (header.Count != 3 || header.At(0) != registry || header.At(1) != manifest ||
@@ -29,8 +37,13 @@ public Class Resolver {
         return Result<string,string>.Success("lock-v1 " + project.At(0) + selected);
     }
 
-    /// A new signed catalog may add versions, but cannot redefine a locked release.
-    public static Result<void,string> CheckUpdate(string previous, string graph, CancellationToken token) {
+    /// <summary>A new signed catalog may add versions, but cannot redefine a locked release.</summary>
+    /// <param name="previous">Graph from the previous lock.</param>
+    /// <param name="graph">Resolved package rows in dependency order.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> CheckUpdate(string previous,
+        string graph,
+        CancellationToken token) {
         var rows = Format.Fields(previous, "\n");
         var header = Format.Fields(rows.At(0), " ");
         if (header.Count != 4 || header.At(0) != "lock-v1" || rows.At(rows.Count - 1) != "")
@@ -52,19 +65,25 @@ public Class Resolver {
                 string.Utf8IndexOf(graph, "\n" + row + "\n", 0) < 0)
                 return Result<void,string>.Failure("package.release_changed " + identity);
         }
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Traverse dependency edges within the depth limit and reject cycles or conflicting
+    /// versions.</summary>
     private Result<void,string> Visit(string requirements, int depth, CancellationToken token) {
         if (depth > 8)
             return Result<void,string>.Failure("package.depth");
+
         var edges = Format.Fields(requirements, ",");
         for (int index = 0; index < edges.Count; index = index + 1) {
             if (token.IsCancellationRequested)
                 return Result<void,string>.Cancelled("package.cancelled");
+
             string identity = edges.At(index);
             if (!Format.Identity(identity))
                 return Result<void,string>.Failure("package.exact_version_required");
+
             string name = Format.Fields(identity, "@").At(0);
             if (string.Utf8IndexOf(active, "\n" + name + "\n", 0) >= 0)
                 return Result<void,string>.Failure("package.cycle " + identity);
@@ -96,13 +115,16 @@ public Class Resolver {
             }
             selected = selected + row + "\n";
         }
+
         return Result<void,string>.Success();
     }
 
+    /// <summary>Check the signed row layout before reading dependency or source fields.</summary>
     private static bool ValidRelease(List<string> fields) {
         return fields.Count == 6 || (fields.Count == 7 && Format.Hash(fields.At(6)));
     }
 
+    /// <summary>Select one matching row and reject missing or ambiguous entries.</summary>
     private Result<string,string> Unique(List<string> rows, string prefix) {
         string match = "";
         for (int index = 1; index < rows.Count; index = index + 1) {

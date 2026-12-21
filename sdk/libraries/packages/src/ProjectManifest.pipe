@@ -6,8 +6,14 @@ import PipeLang.Json;
 public Class ProjectManifest {
     private const string Protocol = "pipelang.packages.v1";
 
-    /// Load the project-owned registry and publisher bindings before any network access.
-    public static Result<PackageManifest,string> Read(string project, string sdk, CancellationToken token) {
+    /// <summary>Load the project-owned registry and publisher bindings before any network access.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The validated manifest or a project configuration error.</returns>
+    public static Result<PackageManifest,string> Read(string project,
+        string sdk,
+        CancellationToken token) {
         var bytes = try File.ReadBytes(project + "/pipelang.json", 65536, token);
         var limits = new JsonReadLimits { inputBytes = 65536 };
         var manifest = try PackageManifestJsonCodec.DecodeOwned(bytes, limits, true, token);
@@ -23,6 +29,7 @@ public Class ProjectManifest {
                 known = known + library + "\n";
             }
         }
+
         string names = "\n";
         foreach (PublisherBinding binding in manifest.Publishers) {
             if (!Format.Safe(binding.Name) || !Format.Safe(binding.Publisher) ||
@@ -30,13 +37,21 @@ public Class ProjectManifest {
                 return Result<PackageManifest,string>.Failure("package.invalid_publisher");
             names = names + binding.Name + "\n";
         }
+
         string roots = try Identities(manifest.Dependencies);
         if (roots == "" && !manifest.Package.HasValue)
             return Result<PackageManifest,string>.Failure("package.empty_manifest");
         return Result<PackageManifest,string>.Success(manifest);
     }
 
-    /// Select a new exact dependency without changing any existing publisher binding.
+    /// <summary>Select a new exact dependency without changing any existing publisher binding.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="publisher">Authorized publisher identifier.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The updated selection before persistence.</returns>
     public static Result<PackageManifest,string> Add(string project,
         string registry,
         string sdk,
@@ -59,10 +74,12 @@ public Class ProjectManifest {
             registry = previous.Registry;
             metadata = previous.Package;
             imports = previous.SdkImports;
+
             foreach (string dependency in previous.Dependencies) {
                 if (!string.StartsWith(dependency, name + "@"))
                     dependencies.Add(dependency);
             }
+
             foreach (PublisherBinding binding in previous.Publishers) {
                 if (binding.Name == name) {
                     if (binding.Publisher != publisher)
@@ -79,10 +96,14 @@ public Class ProjectManifest {
         if (!bound)
             publishers.Add(PublisherBinding(name, publisher));
         dependencies.Add(identity);
-        return Result<PackageManifest,string>.Success(PackageManifest(Protocol, metadata, registry, sdk, dependencies, publishers, imports));
+
+        return Result<PackageManifest,string>.Success(PackageManifest(Protocol, metadata, registry, sdk,
+            dependencies, publishers, imports));
     }
 
-    /// Validate every exact identity before encoding a signed-index dependency field.
+    /// <summary>Validate every exact identity before encoding a signed-index dependency field.</summary>
+    /// <param name="dependencies">Exact dependency identities in manifest order.</param>
+    /// <returns>The dependency field for the release row.</returns>
     public static Result<string,string> Identities(List<string> dependencies) {
         string value = "";
         foreach (string identity in dependencies) {
@@ -92,10 +113,13 @@ public Class ProjectManifest {
                 value = value + ",";
             value = value + identity;
         }
+
         return Result<string,string>.Success(value);
     }
 
-    /// Adapt the typed project to the resolver's existing registry protocol.
+    /// <summary>Adapt the typed project to the resolver's existing registry protocol.</summary>
+    /// <param name="manifest">Project metadata and dependency selections.</param>
+    /// <returns>Registry configuration for the resolver.</returns>
     public static Result<string,string> Configuration(PackageManifest manifest) {
         string roots = try Identities(manifest.Dependencies);
         string configuration = manifest.Registry + " " + manifest.SdkSha256 + " " + roots + "\n";
@@ -104,8 +128,13 @@ public Class ProjectManifest {
         return Result<string,string>.Success(configuration);
     }
 
-    /// Encode the complete document before replacing the project file.
-    public static Result<void,string> Write(string project, PackageManifest manifest, CancellationToken token) {
+    /// <summary>Encode the complete document before replacing the project file.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="manifest">Project metadata and dependency selections.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Write(string project,
+        PackageManifest manifest,
+        CancellationToken token) {
         var data = try PackageManifestJsonCodec.EncodeOwned(manifest, 65535, false, token);
         return Host.Write(project + "/pipelang.json", data.DecodeUtf8() + "\n", token);
     }

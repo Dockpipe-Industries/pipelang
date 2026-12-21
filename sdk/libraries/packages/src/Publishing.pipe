@@ -2,10 +2,16 @@
 module PipeLang.Packages;
 
 public Class Publishing {
-    /// Dispatch an installed command under the caller's project and registry leases.
-    public static Result<void,string> Run(Array<string> args, IRegistryTransport network, CancellationToken token) {
+    /// <summary>Dispatch an installed command under the caller's project and registry leases.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Run(Array<string> args,
+        IRegistryTransport network,
+        CancellationToken token) {
         if (args.Count < 6)
             return Result<void,string>.Failure("package.invalid_request");
+
         string operation = args.At(1);
         string project = args.At(2);
         string admin = args.At(4);
@@ -31,6 +37,7 @@ public Class Publishing {
             string name = try Option(args, "--name");
             string publisher = try Option(args, "--publisher");
             string publicKey = try Option(args, "--public-key");
+
             return Authorize(admin, registry, name, publisher, publicKey, token);
         }
         if (operation == "publish" && (args.Count == 12 || args.Count == 14)) {
@@ -41,6 +48,7 @@ public Class Publishing {
             if (args.Count == 14)
                 mode = try Option(args, "--mode");
             try OfficialTrust.Operator(admin, registry, token);
+
             Array<string> promote = ["publish", admin, registry, project, primary, mirror, identity, mode];
             return Registry.Promote(promote, token);
         }
@@ -53,23 +61,30 @@ public Class Publishing {
                 Array<string> official = ["upload", admin, registry, origin, account, previous, profile];
                 return RegistryUpload.Run(official, network, token);
             }
+
             string bucket = try Option(args, "--bucket");
             Array<string> custom = ["upload", admin, registry, origin, account, previous, profile, bucket];
             return RegistryUpload.Run(custom, network, token);
         }
+
         return Result<void,string>.Failure("package.invalid_request");
     }
 
+    /// <summary>Find an operator option without interpreting its value as a command.</summary>
     private static Result<string,string> Option(Array<string> args,
         string name) {
         for (int position = 6; position < args.Count; position = position + 2) {
             if (args.At(position) == name && args.At(position + 1) != "")
                 return Result<string,string>.Success(args.At(position + 1));
         }
+
         return Result<string,string>.Failure("package.missing_option " + name);
     }
 
-    /// Sign the generated release and check the signature before installing it.
+    /// <summary>Sign the generated release and check the signature before installing it.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="key">Private signing key path.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Sign(string project,
         string key,
         CancellationToken token) {
@@ -79,6 +94,7 @@ public Class Publishing {
         string publicKey = state + "/candidate.pem";
         try Host.Write(signature, "", token);
         try Host.Write(publicKey, "", token);
+
         string exported = try Host.Execute("openssl", ["pkey", "-in", key,
             "-passin", "pass:", "-pubout", "-out", publicKey], token);
         string signatureResult = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", key,
@@ -86,25 +102,37 @@ public Class Publishing {
         string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", publicKey,
             "-signature", signature, release], token);
         var bytes = try File.ReadBytes(signature, 4096, token);
+
         return File.WriteBytesAtomic(release + ".sig", bytes, 4096, token);
     }
 
-    /// Create a new private operator directory for a self-hosted registry.
+    /// <summary>Create a new private operator directory for a self-hosted registry.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Initialize(string admin,
         string registry,
         CancellationToken token) {
         if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry))
             return Result<void,string>.Failure("registry.reserved");
+
         string created = try Host.Execute("mkdir", ["-m", "700", "--", admin], token);
         string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC",
             "-pkeyopt", "ec_paramgen_curve:P-256", "-out", admin + "/signing.key"], token);
         string exported = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-out", admin + "/" + registry + ".pem"], token);
         try Host.Write(admin + "/" + registry + ".floor", "0", token);
+
         return Host.Write(admin + "/head", "-", token);
     }
 
-    /// Bind an owner once. A new request cannot replace an existing publisher or key.
+    /// <summary>Bind an owner once. A new request cannot replace an existing publisher or key.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="name">Package name to bind to the publisher.</param>
+    /// <param name="owner">Publisher bound to the package.</param>
+    /// <param name="key">Path to the verification key.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Authorize(string admin,
         string registry,
         string name,
@@ -114,6 +142,7 @@ public Class Publishing {
         if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry) || !Format.Safe(name) ||
             !Format.Safe(owner) || Format.Fold(owner) == Format.Fold(registry))
             return Result<void,string>.Failure("registry.invalid_owner");
+
         try OfficialTrust.Operator(admin, registry, token);
         string publicKey = try Host.Execute("openssl", ["pkey", "-pubin", "-in", key, "-pubout"], token);
         string path = admin + "/" + owner + ".pem";
@@ -125,6 +154,7 @@ public Class Publishing {
         } else {
             try Host.Write(path, publicKey, token);
         }
+
         return Host.Write(admin + "/" + name + ".owner", owner, token);
     }
 }

@@ -4,7 +4,11 @@ module PipeLang.Packages;
 public Class OfficialTrust {
     public const string PublisherId = "pipelang";
 
-    /// Require the exact public key for each official registry, independent of the operator directory.
+    /// <summary>Require the exact public key for each official registry, independent of the operator
+    /// directory.</summary>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="key">Path to the verification key.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Channel(string registry, string key, CancellationToken token) {
         if (!RegistryOrigins.IsOfficial(registry))
             return Result<void,string>.Success();
@@ -17,14 +21,21 @@ public Class OfficialTrust {
         return Result<void,string>.Success();
     }
 
-    /// Neither package authors nor a writable owner mapping can grant publication rights.
+    /// <summary>Neither package authors nor a writable owner mapping can grant publication rights.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="owner">Publisher bound to the package.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Publisher(string admin, string owner, CancellationToken token) {
-        if (owner != OfficialTrust.PublisherId || try Host.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
+        if (owner != OfficialTrust.PublisherId ||
+            try Host.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
             return Result<void,string>.Failure("registry.untrusted_publisher");
         return Result<void,string>.Success();
     }
 
-    /// A signed index is public. Require possession of the matching private key for upload too.
+    /// <summary>A signed index is public. Require possession of the matching private key for upload too.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Operator(string admin, string registry, CancellationToken token) {
         string key = admin + "/" + registry + ".pem";
         try Channel(registry, key, token);

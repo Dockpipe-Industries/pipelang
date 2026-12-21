@@ -2,37 +2,52 @@
 module PipeLang.Packages;
 
 public Class Format {
+    /// <summary>Split on a single-byte separator, preserving empty fields and trailing delimiters.</summary>
+    /// <param name="text">Encoded record to split.</param>
+    /// <param name="separator">Single-byte field delimiter.</param>
+    /// <returns>Ordered fields, including empty entries.</returns>
     public static List<string> Fields(string text, string separator) {
         var fields = List<string>.Empty();
         int start = 0;
         int end = string.Utf8IndexOf(text, separator, start);
+
         while (end >= 0) {
             fields.Add(string.Utf8Slice(text, start, end - start));
             start = end + 1;
             end = string.Utf8IndexOf(text, separator, start);
         }
         fields.Add(string.Utf8Slice(text, start, string.Utf8Length(text) - start));
+
         return fields;
     }
 
+    /// <summary>Check whether a bounded ASCII identifier is safe as one path component.</summary>
+    /// <param name="value">Candidate path component.</param>
+    /// <returns>True for an admissible component of at most 128 bytes.</returns>
     public static bool Safe(string value) {
         int size = string.Utf8Length(value);
         if (size == 0 || size > 128 || string.StartsWith(value, ".") || string.StartsWith(value, "-"))
             return false;
+
         string allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
         for (int index = 0; index < size; index = index + 1) {
             int next = string.ByteAtOr(value, index, -1);
             if (next > 127 || string.Utf8IndexOf(allowed, string.Utf8Slice(value, index, 1), 0) < 0)
                 return false;
         }
+
         return true;
     }
 
     // Only call on admitted ASCII names. Keep original spellings in descriptors.
+    /// <summary>Normalize ASCII case for library name comparisons.</summary>
+    /// <param name="name">Name to validate or normalize.</param>
+    /// <returns>The case-folded name.</returns>
     public static string Fold(string name) {
         string folded = "";
         int start = 0;
         int length = string.Utf8Length(name);
+
         for (int index = 0; index < length; index = index + 1) {
             int code = string.ByteAtOr(name, index, -1);
             if (code >= 65 && code <= 90) {
@@ -41,29 +56,45 @@ public Class Format {
                 start = index + 1;
             }
         }
+
         return folded + string.Utf8Slice(name, start, length - start);
     }
 
+    /// <summary>Check for a lowercase SHA-256 digest.</summary>
+    /// <param name="value">Candidate SHA-256 digest.</param>
+    /// <returns>True for exactly 64 lowercase hexadecimal digits.</returns>
     public static bool Hash(string value) {
         return LowerHex(value, 64);
     }
 
+    /// <summary>Require an exact number of lowercase hexadecimal characters.</summary>
+    /// <param name="value">Text to validate.</param>
+    /// <param name="length">Required number of hexadecimal digits.</param>
+    /// <returns>True when the length and alphabet both match.</returns>
     public static bool LowerHex(string value, int length) {
         if (string.Utf8Length(value) != length)
             return false;
+
         for (int index = 0; index < length; index = index + 1) {
             int next = string.ByteAtOr(value, index, -1);
             if ((next < 48 || next > 57) && (next < 97 || next > 102))
                 return false;
         }
+
         return true;
     }
 
+    /// <summary>Validate a package name and its exact version.</summary>
+    /// <param name="value">Package identity including the version.</param>
+    /// <returns>True for a valid exact package identity.</returns>
     public static bool Identity(string value) {
         var pair = Fields(value, "@");
         return pair.Count == 2 && Safe(pair.At(0)) && Safe(pair.At(1));
     }
 
+    /// <summary>Check whether a relative PipeLang source name is admissible.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <returns>True for an allowed source filename.</returns>
     public static bool Source(string path) {
         int length = string.Utf8Length(path);
         return length > 5 && length <= 128 && string.Utf8Slice(path, length - 5, 5) == ".pipe" &&

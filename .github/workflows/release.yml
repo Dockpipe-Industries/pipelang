@@ -6,12 +6,11 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/package-inputs
       - name: Prepare native containment
         run: |
           sudo apt-get update
@@ -23,6 +22,8 @@ jobs:
           command -v cmake c++ strace systemd-run
       - name: Install checksum-locked DockPipe
         run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Prove disconnected SDK installation and loopback package operations
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
       - name: Build, qualify and package through DockPipe
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml

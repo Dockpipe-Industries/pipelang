@@ -1,0 +1,128 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+
+/// <summary>Bind an R2 write to its approved destination and verify the committed bytes.</summary>
+public Class Publisher {
+    /// <summary>Require a single strong generation and exact metadata from the same GET as the pointer.</summary>
+    private static Result<string,string> Generation(ByteBuffer response, ByteBuffer expected, string digest) {
+        int end = response.IndexOf(ByteBuffer.FromUtf8("\r\n\r\n"), 0);
+        if (end < 0 || end > 16384 || response.Slice(end + 4, response.Length - end - 4) != expected)
+            return Result<string,string>.Failure("registry.r2_mismatch current");
+
+        string tag = "";
+        bool verified = false;
+        bool uncached = false;
+        foreach (string line in Format.Fields(response.Slice(0, end).DecodeUtf8() + "\r", "\n")) {
+            int length = string.Utf8Length(line);
+            if (length == 0 || !Publication.EndsWith(line, "\r"))
+                return Result<string,string>.Failure("registry.invalid_header");
+            string field = string.Utf8Slice(line, 0, length - 1);
+            string name = Format.Fold(field);
+            if (string.StartsWith(name, "etag: ")) {
+                if (tag != "" || length < 10)
+                    return Result<string,string>.Failure("registry.invalid_generation");
+                tag = string.Utf8Slice(field, 6, length - 7);
+                if (!string.StartsWith(tag, "\"") || !Publication.EndsWith(tag, "\"") ||
+                    !Format.Safe(string.Utf8Slice(tag, 1, length - 9)))
+                    return Result<string,string>.Failure("registry.invalid_generation");
+            }
+            if (string.StartsWith(name, "cache-control:")) {
+                if (uncached || name != "cache-control: no-store")
+                    return Result<string,string>.Failure("registry.invalid_cache");
+                uncached = true;
+            }
+            if (string.StartsWith(name, "x-amz-meta-sha256:")) {
+                if (verified || name != "x-amz-meta-sha256: " + digest)
+                    return Result<string,string>.Failure("registry.invalid_digest");
+                verified = true;
+            }
+        }
+        if (tag == "" || !verified || !uncached)
+            return Result<string,string>.Failure("registry.r2_mismatch current");
+        return Result<string,string>.Success(tag);
+    }
+
+    /// <summary>Upload an immutable snapshot. Reconcile even a lost response through signed readback.</summary>
+    private static Result<void,string> Transfer(RegistryObject item,
+        StorageProfile profile,
+        string root,
+        CancellationToken token) {
+        string url = item.Endpoint + "/" + item.Bucket + "/" + item.Key;
+        string config = root + "/options";
+        string bodyPath = root + "/body";
+        var bytes = try File.ReadBytes(item.Path, 1048576, token);
+        try File.WriteBytesAtomic(bodyPath, bytes, 1048576, token);
+        if (try Host.Digest(bodyPath, token) != item.Digest)
+            return Result<void,string>.Failure("registry.input_changed");
+
+        try Host.Write(config, "aws-sigv4 = \"aws:amz:auto:s3\"\nuser = \"" +
+            profile.AccessKey + ":" + profile.SecretKey + "\"\n", token);
+        string condition = "If-None-Match: *";
+        string cache = "Cache-Control:";
+        bool pointer = item.Key == "current";
+        if (pointer) {
+            cache = "Cache-Control: no-store";
+            if (item.Previous != "-") {
+                var prior = try Https.Fetch(url, profile.AuthorityFile, ["--config", config, "--include"], token);
+                int end = prior.IndexOf(ByteBuffer.FromUtf8("\r\n\r\n"), 0);
+                if (end < 0)
+                    return Result<void,string>.Failure("registry.invalid_head");
+                if (prior.Slice(end + 4, prior.Length - end - 4) == bytes) {
+                    string confirmed = try Generation(prior, bytes, item.Digest);
+                    return Result<void,string>.Success();
+                }
+
+                try Host.Write(root + "/previous", item.Previous, token);
+                string digest = try Host.Digest(root + "/previous", token);
+                string generation = try Generation(prior, ByteBuffer.FromUtf8(item.Previous), digest);
+                condition = "If-Match: " + generation;
+            }
+        }
+
+        var write = Https.Fetch(url, profile.AuthorityFile, ["--config", config, "--upload-file", bodyPath,
+            "--header", "Expect:", "--header", condition, "--header", cache,
+            "--header", "x-amz-content-sha256: " + item.Digest,
+            "--header", "x-amz-meta-sha256: " + item.Digest], token);
+        if (write.IsCancelled)
+            return Result<void,string>.Cancelled("registry.cancelled");
+
+        if (pointer) {
+            var head = try Https.Fetch(url, profile.AuthorityFile, ["--config", config, "--include"], token);
+            string tag = try Generation(head, bytes, item.Digest);
+            var current = try Https.Fetch(url, profile.AuthorityFile,
+                ["--config", config, "--header", "If-Match: " + tag], token);
+            if (current != bytes)
+                return Result<void,string>.Failure("registry.r2_mismatch current");
+        } else {
+            var stored = try Https.Fetch(url, profile.AuthorityFile, ["--config", config], token);
+            if (stored != bytes)
+                return Result<void,string>.Failure("registry.r2_mismatch " + item.Key);
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Keep credentials in a private directory and remove them even after cancellation.</summary>
+    /// <param name="item">Approved destination, source digest and write condition.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> Commit(RegistryObject item, CancellationToken token) {
+        var bytes = try File.ReadBytes(item.Profile, 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var profile = try StorageProfileJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (profile.Endpoint != item.Endpoint || profile.Bucket != item.Bucket || profile.Region != "auto" ||
+            !string.StartsWith(profile.AuthorityFile, "/") ||
+            !Format.Safe(profile.AccessKey) || !Format.Safe(profile.SecretKey))
+            return Result<void,string>.Failure("registry.invalid_profile");
+
+        string created = try Host.Execute("mktemp", ["-d", "/dev/shm/pipelang-upload.XXXXXXXX"], token);
+        string root = Format.Fields(created, "\n").At(0);
+        var result = Transfer(item, profile, root, token);
+        var cleanup = Host.Execute("rm", ["-rf", "--", root], CancellationToken.None);
+        if (!cleanup.IsSuccess)
+            return Result<void,string>.Failure("registry.cleanup_failed");
+        return result;
+    }
+}

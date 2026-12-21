@@ -29,6 +29,9 @@ The default qualified development path requires Linux, cgroup v2, a working
 systemd user manager, CMake 3.21.1+, a C++20 compiler, POSIX shell and `strace`.
 Linux x64 SDK builds also require LLVM `llc`, GNU binutils, static GNU runtime
 libraries and `jq` to bootstrap the bundled package client.
+The default install builds the full client from the new SDK and local sources.
+See the [disconnected build and network checks](tooling/packages/README.md#offline-sdk-bootstrap-and-distribution).
+
 The first build compiles and independently qualifies native containment from
 source inside a capped systemd unit; it needs no prebuilt PipeLang SDK.
 
@@ -64,6 +67,7 @@ jq '{
 ```
 
 Set `dockpipe_version` in `dockpipe.config.json` to the same version.
+
 Then run the default workflows, with no native feature flags:
 
 ```sh

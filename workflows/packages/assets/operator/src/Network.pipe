@@ -127,7 +127,15 @@ public Class Network {
         string ca = try Host.Read(root + "/cert", token);
         try Host.Write(reader + "local.ca", ca, token);
         try Host.Write(origin, local, token);
+        string signature = bucket + "/indexes/" + next + ".sig";
+        var valid = try File.ReadBytes(signature, 4096, token);
+        try Host.Write(signature, "invalid", token);
+        try RunClient(root, "/reader", cli, ["add", "Other@1.0.0", "--publisher", "team", "--registry", "local"], "reject", token);
+        try File.WriteBytesAtomic(signature, valid, 4096, token);
         try RunClient(root, "/reader", cli, ["add", "Other@1.0.0", "--publisher", "team", "--registry", "local"], "", token);
+        try Host.Write(bucket + blob, "corrupt", token);
+        try RunClient(root, "/reader", cli, ["install", "--cache", root + "/wrong-hash"], "reject", token);
+        string repaired = try Host.Execute("cp", [root + "/public" + blob, bucket + blob], token);
         try RunClient(root, "/reader", cli, ["install", "--cache", root + "/cache"], "", token);
         try Host.Write(reader + "local.public-mirror", local, token);
         try Host.Write(origin, local + "/missing", token);

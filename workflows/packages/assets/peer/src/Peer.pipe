@@ -4,7 +4,6 @@ module RegistryTests;
 import PipeLang.Packages;
 import PipeLang.Networking;
 import PipeLang.Tls;
-import PipeServe.Client.Native;
 
 /// <summary>Bounded loopback test peer for a disposable registry. Accept only fixture paths.</summary>
 public Class Peer {
@@ -45,7 +44,7 @@ public Class Peer {
             int size = string.Utf8Length(raw);
             if (size > 0 && string.ByteAtOr(raw, size - 1, -1) == 13)
                 line = string.Utf8Slice(raw, 0, size - 1);
-            if (string.StartsWith(ClientRequestHead.LowerAscii(line), prefix))
+            if (string.StartsWith(Format.Fold(line), prefix))
                 return string.Utf8Slice(line, string.Utf8Length(prefix), string.Utf8Length(line) - string.Utf8Length(prefix));
         }
 

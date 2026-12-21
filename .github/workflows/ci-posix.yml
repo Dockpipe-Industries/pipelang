@@ -104,9 +104,9 @@ jobs:
         run: >-
           cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
           -P tooling/bootstrap-dockpipe.cmake
-      - name: Stage offline package inputs
+      - name: Prove disconnected SDK installation and loopback package operations
         if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
-        uses: ./.github/actions/package-inputs
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
       - name: Build and check through DockPipe
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}

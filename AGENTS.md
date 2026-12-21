@@ -99,11 +99,14 @@ absent, including a library consumer, successful operations, rejected tampering
 and failure paths. DockPipe orchestrates the installed commands and supplies
 runtime credentials. Keep operator keys outside SDKs, fixtures and logs.
 
-Keep registry policy in `PipeLang.Packages`. Link PipeServe.Client and
-PipeLang.Storage.S3 into the installed client from reviewed offline inputs.
-Never fetch those packages while building the resolver or substitute the
-bootstrap or fixture transport in a distributed SDK. Maintain the isolated
-network checks in `workflows/packages` when transport behavior changes.
+Keep registry policy in `PipeLang.Packages`. Before adding any build input,
+trace its dependencies through CI preparation and the default SDK install.
+Reject any path back through DockPipe artifacts, a previous SDK, PipeServe,
+S3 or another SDK consumer, including prefilled caches and staged bundles.
+Keep workflow orchestration outside the product. Require a clean disconnected
+build and a relocated full-client test before review. Never ship a fixture or
+bootstrap-only transport. Preserve the isolated `workflows/packages` checks.
+See [SDK independence and regression criteria](docs/agents/tasks/sdk-bootstrap-independence-20261221.md).
 
 Use the versioned SDK contract for compatibility and its package tooling to
 produce descriptors, lockfiles and integrity hashes. Never hand-maintain a

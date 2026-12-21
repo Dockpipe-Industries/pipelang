@@ -6,7 +6,7 @@ reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.
 same installed SDK manifest digest. Import `PipeLang.Packages` in your source. The installed CLI resolves its engine relative to the executable.
 There is no DockPipe runtime, project configuration or server dependency.
 The client uses GNU core utilities and findutils, OpenSSL for index verification
-and the linked PipeServe client for HTTPS. The native compiler still needs its
+and Ubuntu 24.04 curl with OpenSSL for HTTPS. The native compiler still needs its
 [normal LLVM and link inputs](../../examples/native/README.md).
 
 ## Using the installed CLI
@@ -159,7 +159,7 @@ and LLVM 22.1.2. No stable release was available.
 
 ## Maintaining the SDK library
 
-After editing the library, use the pinned build inputs below and run
+For the separate operator workflow, use its pinned inputs below and run
 `"$PACKAGE_WORKFLOW_BIN" write` with `DOCKPIPE_STEP_CWD` set to the
 repository root. The package workflow regenerates the inventory with the
 compiled library and checks it byte for byte. Keep signing keys out of the build.
@@ -174,7 +174,9 @@ The package tool computes each source digest from the bytes it packs.
 Set PACKAGE_REHEARSAL to a fresh absolute directory outside the checkout for
 the disposable registry test (the workflow creates it). Set PACKAGE_SDK to that installed prefix, PACKAGE_LINK_SDK and PACKAGE_LINK_SHA256
 to the target link SDK and reviewed manifest digest, PACKAGE_LLC to LLVM llc
-and PACKAGE_OUTPUT to an absolute executable destination. Use a local DockPipe build with `trusted_executable`
+and PACKAGE_OUTPUT to an absolute executable destination. Set PACKAGE_WORKFLOW_BIN
+to the absolute operator path and PACKAGE_WORKFLOW_SHA256 to its independently
+verified digest. Use the stack-pinned DockPipe runner with `trusted_executable`
 and set `DOCKPIPE_BIN` to its absolute path. Use `--workflow-file workflows/packages/config.yml`.
 The workflow exercises signed promotion, resolution, cache relocation and a
 native consumer built and run twice offline. It also rehearses R2 publication
@@ -323,7 +325,7 @@ offline restore. Only add and update consult the signed release index.
 For other public static HTTPS registries use public-https in place of ORIGIN. Configure the
 trusted PROJECT/REGISTRY.public-origin and .public-mirror base URLs without
 trailing slashes or LF and a .ca PEM bundle. Only mark wholly public namespaces
-this way. The PipeServe client uses explicit CA roots and no ambient proxies, redirects
+this way. The client uses explicit CA roots and disables ambient proxies, redirects
 and URL globbing. Only locked blob requests can fail over after a connection
 or DNS failure, a TCP connect timeout, or HTTP 502/503/504.
 Authorization, TLS, digest and signature errors fail closed. For local rehearsals
@@ -345,7 +347,7 @@ The local recovery tree is not the other environment.
 
 Under the same exclusive admin lease as promotion, run the following command
 after publishing to the local trees. Supply a private service profile via an absolute
-path outside the project and registry. PipeLang.Storage.S3 binds its endpoint and
+path outside the project and registry. The publisher binds its endpoint and
 bucket before sending a request. The profile contains `endpoint`, `bucket`, `region`
 (`auto` for R2), `authority_file`, `access_key` and `secret_key`. Keep it private to
 the invoking user and remove it when the command exits.
@@ -371,38 +373,30 @@ consumer receipts remain separate work.
 
 ## Offline SDK bootstrap and distribution
 
-The previous SDK can bootstrap the resolver with no registry or service credentials.
-For this first stage only, set `PIPELANG_PACKAGE_BOOTSTRAP_ONLY=1` before the Linux
-SDK install. The bootstrap client supports local registries and cached restores.
-It fails closed on network operations. Do not distribute this intermediate SDK.
+The Linux x64 install builds the client from this checkout and the SDK it just
+installed. The installer binds its imports to the intermediate manifest. CMake
+then seals the final manifest including the executable. No registry, package
+cache, prior SDK or DockPipe binary participates in installation.
 
-For the full client unset that flag. Use the previous SDK and reviewed cached
-packages to generate the dependency project references with
-`pipelang package install --offline`. The project needs `PipeServe.Client`,
-`PipeServe.Client.Native` and `PipeLang.Storage.S3` at their reviewed versions.
-Keep the referenced sources available on the build host. The installation
-takes four explicit inputs.
+Run `"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml` on Linux x64 with
+Docker and Git to check the committed tree. It prepares an Ubuntu toolchain,
+builds with networking disabled, verifies the manifest after relocation and
+tests a consumer. Only after that succeeds does it acquire the pinned OpenSSL
+source for the test peer. The second container uses loopback only.
 
-| Build variable | Input |
-| --- | --- |
-| `PIPELANG_PACKAGE_REFERENCES` | Absolute path to the generated source library references |
-| `PIPELANG_PACKAGE_REFERENCES_SHA256` | Independently reviewed SHA-256 of those references |
-| `PIPELANG_PACKAGE_PROVIDER` | Absolute path to `transfer-native.json` from the SDK TLS workflow |
-| `PIPELANG_PACKAGE_PROVIDER_SHA256` | Independently reviewed digest of the provider descriptor |
-
-The installer binds SDK imports to the SDK being built and preserves the external
-descriptor pins. The compiler validates the referenced sources and provider archives.
-The final package executable includes the transport implementations. Installation
-does not invoke the new resolver, contact a registry or require a DockPipe runtime.
-Rebuild the SDK manifest after installing the executable. The normal CMake install
-does this automatically.
+The installed client runs `/usr/bin/curl` with an empty environment, an explicit
+CA bundle, a 15-second deadline and a 1 MiB output limit. R2 publication uses
+curl SigV4 and requires writable private scratch space under `/dev/shm`. The
+publisher removes its request snapshot and temporary credential file after
+the transfer, including cooperative cancellation. A hard kill can leave this
+private directory until cleanup or reboot. Ordinary restores never create it.
 
 ### Local registry verification
 
 Use the relocated SDK test in `workflows/release/assets/scripts/test-installed-packages.sh`
 to create a disposable custom registry. Compile
 `workflows/packages/assets/peer` with `Peer.pipe` and entry `RegistryTests.Peer.Run`
-using the same full SDK, source references, compiler budget and native provider.
+using the installed SDK and the test TLS provider as shown in `test-network.sh`.
 Run the following test in a Linux container with networking disabled, no service
 credentials, and only the loopback interface. Map
 `00000000000000000000000000000000.r2.cloudflarestorage.com` to `127.0.0.1`
@@ -416,34 +410,3 @@ PACKAGE_TEST_CLI="$relocated/bin/pipelang" PACKAGE_TEST_PEER="$peer" \
 The peer accepts disposable requests for one fixture bucket. The test exercises
 conditional object creation, generation checks, full readback, identical retry recovery, stale write rejection,
 signed HTTPS installation, mirror restrictions and warm offline recovery.
-
-### Hosted Linux x64 inputs
-
-Pull requests compare every source file in the verified archive with the pinned
-public sources, then rebuild the provider from source. Other CI
-runs and SDK candidates fetch the digest-addressed archive from DockPipe
-staging and check its SHA-256 before starting the offline build.
-For local runs set `PIPELANG_PACKAGE_ARCHIVE` to
-its absolute path. The first compiler pass builds [the restore tool](inputs/src/Entry.pipe)
-from SDK imports alone. It verifies a private copy against the source-controlled
-[archive digest](inputs/linux-x64.sha256), extracts only after verification,
-and relocates the three source roots. The compiler checks source and provider
-pins during the second pass. A missing or corrupt bundle fails the build.
-
-The 0.1.1 input set contains PipeServe.Client, PipeServe.Client.Native and
-PipeLang.Storage.S3 at 0.1.0 and the Linux x64 transfer provider. To refresh,
-use the reviewed offline install described above. Stage the source directories
-as serve, http and s3 with the transfer descriptor and archives in provider.
-Run these commands from the staging directory with REFERENCES set to the
-absolute path of the generated library references. Review the resulting input
-set before updating the versioned asset URL and digest together.
-
-```sh
-jq '.libraries |= [ .[] | select(.root) | .root |= split("/")[-1] ]' "$REFERENCES" > references.json
-tar --format=ustar --sort=name --mode=u=rwX,go=rX --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    -cf pipelang-package-inputs-0.1.1-linux-x64.tar references.json http serve s3 provider
-sha256sum < pipelang-package-inputs-0.1.1-linux-x64.tar | cut -d' ' -f1 > linux-x64.sha256
-```
-
-The staging object must exist before activating the hosted workflows.
-Never commit the provider archives or a developer's absolute library paths.

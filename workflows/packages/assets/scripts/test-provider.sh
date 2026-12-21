@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-# shellcheck disable=SC2034 # The sourced provider functions consume the build context.
+# shellcheck disable=SC2034,SC1091 # The sourced provider functions consume the build context.
 set -euo pipefail
 
-# The SDK install unit already runs under containment. Keep generated inputs
+# The loopback peer alone needs a server TLS provider. Keep generated inputs
 # in its private staging directory and never fetch anything here.
 sdk=$1
 proof=$2

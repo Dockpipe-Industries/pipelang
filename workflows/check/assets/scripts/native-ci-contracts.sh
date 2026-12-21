@@ -6,6 +6,7 @@ routing="$PWD/workflows/check/assets/scripts/manual-action-only.sh"
 workspace=$(mktemp -d)
 trap 'rm -rf -- "$workspace"' EXIT
 
+# Require the negative case to fail before continuing.
 reject() {
     if "$@" > "$workspace/unexpected.log" 2>&1; then
         printf 'Unexpected acceptance: %s\n' "$*" >&2
@@ -29,6 +30,7 @@ mkdir -p .github/workflows workflows/test/assets/scripts tests/json
 workflow=.github/workflows/ci.yml
 cp "$workspace/ci.yml" "$workflow"
 
+# Capture the fixture tree without creating a commit.
 snapshot() {
     git add -- .
     GITHUB_SHA=$(git write-tree)
@@ -44,6 +46,7 @@ echo '# additional change' >> "$workflow"
 snapshot
 reject bash "$routing" "$base" "$GITHUB_SHA"
 
+# Read the evidence fingerprint emitted by the fixture.
 key() {
     : > "$GITHUB_OUTPUT"
     bash "$scripts/native-evidence.sh" fingerprint "$1" || return 1
@@ -76,6 +79,8 @@ echo 'Routing, change scope and SDK invalidation passed'
 export GITHUB_REPOSITORY=Dockpipe-Industries/pipelang
 export GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=dev BASE_SHA="$base"
 export TEST_KEY="$core"
+
+# Serve workflow and artifact metadata from the local test fixture.
 gh() {
     case "$2" in
         */actions/workflows/ci.yml/runs\?*)
@@ -116,6 +121,7 @@ bash "$scripts/json-binaries.sh" restore "$workspace/restore" "$archive" "$check
 cmp build/json_sample restore/json_sample
 echo 'JSON inventory and checksum contracts passed'
 
+# Evaluate the fixture timings against the toolchain build budget.
 budget() {
     awk -v arch=x86_64 -v shard=toolchain-build -f "$scripts/native-budget.awk" "$1"
 }

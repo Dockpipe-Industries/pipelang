@@ -6,6 +6,7 @@ operation=$1
 build=$2
 archive=$3
 
+# Check the declared inventory before selecting test units.
 validate_inventory() {
     local name
     mapfile -t contracts < "$build/json-contracts.txt"
@@ -16,6 +17,7 @@ validate_inventory() {
     LC_ALL=C sort -cu "$build/json-contracts.txt"
 }
 
+# Compare the selected commands with the expected contract set.
 verify_commands() {
     ctest --test-dir "$build" --show-only=json-v1 |
         jq -er --arg root "$build/" '

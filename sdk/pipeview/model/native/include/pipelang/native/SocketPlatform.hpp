@@ -38,6 +38,7 @@ public:
     int error = 0;
 };
 
+/// Map platform socket errors to the transport error vocabulary.
 inline int normalize(int error)
 {
     switch (error) {
@@ -52,12 +53,14 @@ inline int normalize(int error)
     }
 }
 
+/// Report the current socket failure to the transport caller.
 inline int failed()
 {
     errno = normalize(WSAGetLastError());
     return -1;
 }
 
+/// Set nonblocking mode before exposing the socket to the transport.
 inline int configure(SOCKET socket)
 {
     if (socket == INVALID_SOCKET)
@@ -78,6 +81,7 @@ inline int configure(SOCKET socket)
     return static_cast<int>(socket);
 }
 
+/// Create a TCP stream socket and release it if configuration fails.
 inline int openStream()
 {
     static Winsock runtime;
@@ -85,10 +89,12 @@ inline int openStream()
         errno = runtime.error;
         return -1;
     }
+
     return configure(WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
                                 WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
 }
 
+/// Accept a connection and configure the new stream for nonblocking I/O.
 inline int acceptStream(int fd, sockaddr* address, socklen_t* size)
 {
     const auto socket = ::accept(fd, address, size);
@@ -99,14 +105,17 @@ inline int acceptStream(int fd, sockaddr* address, socklen_t* size)
         errno = EIO;
         return -1;
     }
+
     return configure(socket);
 }
 
+/// Release the native socket associated with this descriptor.
 inline int closeStream(int fd)
 {
     return closesocket(fd) == 0 ? 0 : failed();
 }
 
+/// Wait for the requested socket events within the timeout.
 inline int wait(int fd, short events, int timeout)
 {
     WSAPOLLFD descriptor{static_cast<SOCKET>(fd), events, 0};
@@ -114,6 +123,7 @@ inline int wait(int fd, short events, int timeout)
     return ready == SOCKET_ERROR ? failed() : ready;
 }
 
+/// Read up to the supplied capacity and preserve short reads.
 inline int receive(int fd, void* bytes, std::size_t count, int flags)
 {
     const auto size = std::min<std::size_t>(count, std::numeric_limits<int>::max());
@@ -121,6 +131,7 @@ inline int receive(int fd, void* bytes, std::size_t count, int flags)
     return result == SOCKET_ERROR ? failed() : result;
 }
 
+/// Send one buffer and return the number of bytes accepted.
 inline int send(int fd, const void* bytes, std::size_t count)
 {
     const auto size = std::min<std::size_t>(count, std::numeric_limits<int>::max());
@@ -128,11 +139,16 @@ inline int send(int fd, const void* bytes, std::size_t count)
     return result == SOCKET_ERROR ? failed() : result;
 }
 
-inline int lastError() { return normalize(WSAGetLastError()); }
+/// Read the last socket error before another system call changes it.
+inline int lastError()
+{
+    return normalize(WSAGetLastError());
+}
 
 #else
 
 #ifdef __APPLE__
+/// Set nonblocking mode before exposing the socket to the transport.
 inline int configure(int fd)
 {
     if (fd < 0)
@@ -150,6 +166,7 @@ inline int configure(int fd)
 }
 #endif
 
+/// Create a TCP stream socket and release it if configuration fails.
 inline int openStream()
 {
 #ifdef __APPLE__
@@ -159,6 +176,7 @@ inline int openStream()
 #endif
 }
 
+/// Accept a connection and configure the new stream for nonblocking I/O.
 inline int acceptStream(int fd, sockaddr* address, socklen_t* size)
 {
 #ifdef __APPLE__
@@ -168,21 +186,36 @@ inline int acceptStream(int fd, sockaddr* address, socklen_t* size)
 #endif
 }
 
-inline int closeStream(int fd) { return ::close(fd); }
-inline int lastError() { return errno; }
-inline int normalize(int error) { return error; }
+/// Release the native socket associated with this descriptor.
+inline int closeStream(int fd)
+{
+    return ::close(fd);
+}
+/// Read the last socket error before another system call changes it.
+inline int lastError()
+{
+    return errno;
+}
+/// Map platform socket errors to the transport error vocabulary.
+inline int normalize(int error)
+{
+    return error;
+}
 
+/// Wait for the requested socket events within the timeout.
 inline int wait(int fd, short events, int timeout)
 {
     pollfd descriptor{fd, events, 0};
     return ::poll(&descriptor, 1, timeout);
 }
 
+/// Read up to the supplied capacity and preserve short reads.
 inline auto receive(int fd, void* bytes, std::size_t count, int flags)
 {
     return ::recv(fd, bytes, count, flags);
 }
 
+/// Send one buffer and return the number of bytes accepted.
 inline auto send(int fd, const void* bytes, std::size_t count)
 {
 #ifdef __APPLE__

@@ -3,6 +3,7 @@
 # Missing permissions, artifacts, or platform identity mean a fresh run.
 set -euo pipefail
 
+# Hash the selected evidence inputs in a stable order.
 fingerprint() {
     local scope=$1
     local driver
@@ -52,6 +53,7 @@ fingerprint() {
     )
 }
 
+# Reuse evidence only from the matching successful base workflow.
 lookup() {
     local key=$1
     local repo=Dockpipe-Industries/pipelang

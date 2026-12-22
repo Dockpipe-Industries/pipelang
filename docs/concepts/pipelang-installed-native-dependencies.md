@@ -156,6 +156,14 @@ the safety of its machine code and its handling of borrowed memory.
 The existing [checked synchronous C object profile](pipelang-c-interop.md)
 continues to support its distinct `extern C` grammar and resource scopes.
 
+## Application diagnostics
+
+The installed Linux application provider (`native-application/platform.json`)
+exports `write_stderr` for diagnostic output. Supply 1 to 1,048,576 bytes,
+including any line ending. Cancellation and failure can leave partial output,
+as with `write_stdout`. The transfer provider built by `stage-transfer.sh`
+does not export `write_stderr`.
+
 ## Platform operations for transfer workers
 
 The [transfer staging script](../../workflows/tls.stream/assets/scripts/stage-transfer.sh)
@@ -167,7 +175,6 @@ the host libc process. A missing helper fails the lookup.
 | Operation | Inputs and result |
 | --- | --- |
 | `write_stdout` | Write and flush 1 to 1,048,576 bytes to the process output. Supply the line ending when needed. Treat failure as a potentially partial write. |
-| `write_stderr` | Write 1 to 1,048,576 diagnostic bytes to standard error with the same cancellation and partial-write rules as `write_stdout`. |
 | `host_target` | Return the supported native target as UTF-8. Unsupported hosts fail. |
 | `archive_program` | Return the absolute system tar path. The caller selects arguments and verifies the archive. |
 | `physical_directory` | Create missing directories. Scalar 1 requires a new final directory under an existing parent. |

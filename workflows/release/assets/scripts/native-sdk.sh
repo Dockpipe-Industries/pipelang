@@ -53,7 +53,19 @@ unit() {
         set -- /usr/bin/env TMPDIR="$PIPELANG_DISK_SCRATCH/temp" XDG_CACHE_HOME="$PIPELANG_DISK_SCRATCH/cache" "$@"
     fi
     if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
-        set -- /usr/bin/strace -f -e trace=execve -s 4096 -o "$prefix.exec" "$@"
+        trace=execve
+        if [ "$unit_name" = stage-cleanup ]; then
+            # The staged bundle has moved. The first directory removal is the
+            # empty scratch tree. Linux ARM64 implements removal with unlinkat.
+            case "$(uname -m)" in
+                x86_64) removal="rmdir" ;;
+                aarch64) removal="unlinkat" ;;
+                *) exit 1 ;;
+            esac
+            trace="execve,renameat2,$removal"
+            set -- -e "inject=$removal:error=EIO:when=1" "$@"
+        fi
+        set -- /usr/bin/strace -f -e "trace=$trace" -s 4096 -o "$prefix.exec" "$@"
     fi
     if "$runner" unit --output "$prefix" --estate "$estate" --timeout 900 -- \
         "$@" > "$prefix.launcher.log" 2>&1; then
@@ -73,6 +85,17 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
     unit relocated-packages /bin/bash "$platform_directory/test-installed-packages.sh" \
         "$PWD" "$proof/relocated-sdk" "$proof/package-consumer" "$PIPELANG_CXX" "$expected"
+
+    # A post-commit cleanup error must leave a successful, verifiable publication.
+    application="$proof/package-consumer/application"
+    mkdir "$application/linked"
+    cp "$application/relocated/sample" "$application/linked/program"
+    unit stage-cleanup "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-packages" \
+        stage "$application/project" application.json "$application/linked" "$application" published
+    grep -Fq '(INJECTED)' "$proof/units/stage-cleanup.exec"
+    grep -Fxq 'warning: application published but scratch cleanup failed' "$proof/units/stage-cleanup.output"
+    cmp "$application/relocated/SHA256SUMS" "$application/published/SHA256SUMS"
+    (cd "$application/published" && sha256sum --check --strict SHA256SUMS)
 fi
 unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"

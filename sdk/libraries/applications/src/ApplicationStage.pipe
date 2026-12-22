@@ -16,7 +16,8 @@ public Class ApplicationStage {
     /// <param name="parent">Existing absolute physical directory for staging and final publication.</param>
     /// <param name="name">New directory name under parent.</param>
     /// <param name="token">Cancels preparation. The final exclusive rename runs to completion.</param>
-    /// <returns>Success, cancellation or a validation or filesystem failure.</returns>
+    /// <returns>Success once published, even if scratch cleanup warns on standard error.
+    /// Before publication, returns cancellation or a validation or filesystem failure.</returns>
     public static Result<void,string> Publish(string project,
         string descriptor,
         string linked,
@@ -47,6 +48,7 @@ public Class ApplicationStage {
             return Result<void,string>.Failure("application.invalid_parent");
 
         string directory = scratch.Value.bytes.DecodeUtf8() + "/bundle";
+        bool cleanupFailed = false;
         try {
             try Prepare(manifest, project, linked, directory, token);
             if (token.IsCancellationRequested)
@@ -57,14 +59,19 @@ public Class ApplicationStage {
                 0, CancellationToken.None);
             if (!commit.IsSuccess)
                 return Result<void,string>.Failure("application.destination_unavailable");
-
-            return Result<void,string>.Success();
         } finally {
             var handle = NativePacket(scratch.Value.scalar, ByteBuffer.Empty());
             var released = Native.CallCleanup("release_tree", handle, 0, CancellationToken.None);
-            if (!released.IsSuccess)
-                throw Error("application.scratch_cleanup");
+            cleanupFailed = !released.IsSuccess;
         }
+
+        // Only a successful rename reaches here. A retry would collide with the published tree.
+        if (cleanupFailed) {
+            var message = ByteBuffer.FromUtf8("warning: application published but scratch cleanup failed\n");
+            var warning = Native.Call("write_stderr", NativePacket(0, message), 0, CancellationToken.None);
+        }
+
+        return Result<void,string>.Success();
     }
 
     private static Result<void,string> Prepare(ApplicationManifest manifest,

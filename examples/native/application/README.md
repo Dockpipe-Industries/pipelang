@@ -105,7 +105,9 @@ or hyphen. Components are at most 128 bytes, paths at most 256 bytes and 16
 components. The manifest is limited to 64 KiB and each copied file to 256 MiB.
 Links, missing files, conflicting outputs and the reserved `SHA256SUMS`
 name fail staging. The tool verifies the private copies before the exclusive
-rename. Failure before that commit leaves no final directory.
+rename. Failure before that commit leaves no final directory. After the rename,
+scratch cleanup failure produces a warning on standard error and staging
+still succeeds. The published directory is complete and needs no retry.
 
 Keep a trusted copy or digest of `SHA256SUMS` when transporting the tree.
 It covers the executable, runtime companions and data. Verify it before

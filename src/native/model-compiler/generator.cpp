@@ -2209,6 +2209,8 @@ private:
                 result += "return pipelang::model::stringFromInt(" + arguments + "); ";
             else if (value->resolution == "string_utf8_slice")
                 result += "return pipelang::model::utf8Slice(" + arguments + "); ";
+            else if (value->resolution == "string_utf8_compare")
+                result += "return pipelang::model::utf8Compare(" + arguments + "); ";
             else if (value->resolution == "string_utf8_index_of")
                 result += "return pipelang::model::utf8IndexOf(" + arguments + "); ";
             else if (value->resolution == "error_construct")

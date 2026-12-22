@@ -118,6 +118,8 @@ public:
     std::vector<std::uint8_t> nameSlice(NodeHandle node, std::int64_t start, std::int64_t count) const;
     std::int64_t inputLength(std::int64_t document) const;
     std::vector<std::uint8_t> inputSlice(std::int64_t document, std::int64_t start, std::int64_t count) const;
+    /// Returns one exact UTF-8 value from a completed document within the fragment ceiling.
+    std::vector<std::uint8_t> valueInput(NodeHandle node, const std::function<bool()>& cancelled = {}) const;
     std::size_t retainedCapacity(std::int64_t document) const;
 
 private:

@@ -12,8 +12,13 @@ namespace pipelang::native_app_v19 {
 
 NativeBytes::Input::~Input()
 {
-    if (!committed_ && view_.block != 0)
-        owner_.restore(checkpoint_);
+    if (committed_ || view_.block == 0)
+        return;
+
+    // An async read can outlive other allocations. Release only its own reservation.
+    const auto block = owner_.blocks_.find(view_.block);
+    owner_.bytes_ -= block->second.bytes.capacity();
+    owner_.blocks_.erase(block);
 }
 
 std::span<std::uint8_t> NativeBytes::Input::prepare(std::size_t size)
@@ -23,6 +28,7 @@ std::span<std::uint8_t> NativeBytes::Input::prepare(std::size_t size)
     model::byte_buffer::admitAppend(0, size);
     auto& block = owner_.allocateBlock(size);
     block.resize(size);
+    owner_.blocks_.find(owner_.lastBlock_)->second.pendingInput = true;
     view_ = {owner_.lastBlock_, 0, size};
     return block;
 }
@@ -30,7 +36,9 @@ std::span<std::uint8_t> NativeBytes::Input::prepare(std::size_t size)
 ByteView NativeBytes::Input::commit(std::size_t size) noexcept
 {
     assert(view_.block != 0 && size <= view_.size);
-    owner_.blocks_.find(view_.block)->second.bytes.resize(size);
+    auto& allocation = owner_.blocks_.find(view_.block)->second;
+    allocation.bytes.resize(size);
+    allocation.pendingInput = false;
     view_.size = size;
     committed_ = true;
     return view_;
@@ -94,6 +102,10 @@ void NativeBytes::restore(std::size_t checkpoint) noexcept
 {
     auto first = blocks_.upper_bound(checkpoint);
     while (first != blocks_.end()) {
+        if (first->second.pendingInput) {
+            ++first;
+            continue;
+        }
         bytes_ -= first->second.bytes.capacity();
         first = blocks_.erase(first);
     }
@@ -154,7 +166,7 @@ void NativeBytes::mark(std::span<const std::byte> words) noexcept
 void NativeBytes::reclaim(std::uint64_t protectedThrough) noexcept
 {
     for (auto block = blocks_.begin(); block != blocks_.end();) {
-        if (block->first <= protectedThrough || block->second.marked) {
+        if (block->first <= protectedThrough || block->second.marked || block->second.pendingInput) {
             block->second.marked = false;
             ++block;
         } else {
@@ -257,7 +269,7 @@ NativeBytes::Block& NativeBytes::allocateBlock(std::size_t size)
         charges.push_back(std::move(charge));
     if (capacity > size)
         charges.push_back(budget_.retain(capacity - size));
-    auto inserted = blocks_.emplace(identity, Allocation{std::move(block), false, std::move(charges)});
+    auto inserted = blocks_.emplace(identity, Allocation{std::move(block), false, false, std::move(charges)});
     lastBlock_ = identity;
     bytes_ += capacity;
     collectionRequested_ = true;

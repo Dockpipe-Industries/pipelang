@@ -345,6 +345,18 @@ inline std::string utf8Slice(std::string_view value, std::int64_t start, std::in
     return std::string(utf8SliceView(value, start, count));
 }
 
+/// Compare validated strings in unsigned UTF-8 byte order, including embedded zeroes.
+inline std::int64_t utf8Compare(std::string_view left, std::string_view right) {
+    validateText(left);
+    validateText(right);
+    const auto ordering = left.compare(right);
+    if (ordering < 0)
+        return -1;
+    if (ordering > 0)
+        return 1;
+    return 0;
+}
+
 inline std::int64_t utf8IndexOf(std::string_view value, std::string_view pattern, std::int64_t start) {
     validateText(value);
     validateText(pattern);

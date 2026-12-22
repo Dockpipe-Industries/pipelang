@@ -156,7 +156,7 @@ struct TextLiteral {
 };
 
 enum class TextOperation {
-    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf
+    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf, Utf8Compare
 };
 
 struct TextCall {

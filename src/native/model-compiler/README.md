@@ -372,6 +372,10 @@ and read-only `values()`; no borrowed native pointers enter source values.
 out-of-range bounds, including an overflow-sized count, fail through the existing
 execution/transaction boundary. Both slice endpoints must lie between complete
 Unicode scalars; empty slices are valid at scalar boundaries, including the end.
+`string.Utf8Compare(left, right)` compares the unsigned UTF-8 bytes of two
+strings in order, including embedded zeroes. It returns exactly -1, 0 or 1
+for less than, equal or greater than. A proper prefix sorts first. No locale,
+case folding or normalization is applied. Use it for public ordering only.
 `string.Utf8IndexOf(value, pattern, start)` performs an ordinal byte search and
 returns its byte offset or `-1`. The start must be a valid scalar boundary within
 the string; an empty pattern matches the start, including the end. Strings retain

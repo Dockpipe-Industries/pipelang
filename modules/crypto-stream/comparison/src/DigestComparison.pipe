@@ -1,0 +1,41 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Crypto.Comparison;
+
+import PipeLang.Native;
+
+/// <summary>Compares fixed-width binary digests with the selected cryptographic provider.</summary>
+public Class DigestComparison {
+    private const int DigestBytes = 32;
+
+    /// <summary>Checks equality of two 256-bit digests using the provider's constant-time comparison.</summary>
+    /// <param name="left">First raw 32-byte digest. Hexadecimal text is not accepted.</param>
+    /// <param name="right">Second raw 32-byte digest.</param>
+    /// <param name="token">Cancels the comparison without reporting a mismatch.</param>
+    /// <returns>True for equal digests, false for different digests, or failure for invalid sizes or provider errors.</returns>
+    public static async Task<Result<bool,string>> Equal256Async(ByteBuffer left,
+        ByteBuffer right,
+        CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<bool,string>.Cancelled("crypto.cancelled");
+
+        if (left.Length != DigestBytes || right.Length != DigestBytes)
+            return Result<bool,string>.Failure("crypto.invalid_digest_size");
+
+        var pair = ByteBuffer.Empty();
+        pair.Append(left);
+        pair.Append(right);
+
+        var response = await Native.CallAsync("digest_equal_256", NativePacket(0, pair), 0, token);
+        if (response.IsCancelled)
+            return Result<bool,string>.Cancelled("crypto.cancelled");
+
+        if (response.IsFailure)
+            return Result<bool,string>.Failure("crypto.provider_unavailable");
+
+        var reply = response.Value;
+        if (reply.bytes.Length != 0 || (reply.scalar != 0 && reply.scalar != 1))
+            return Result<bool,string>.Failure("crypto.invalid_provider_output");
+
+        return Result<bool,string>.Success(reply.scalar == 1);
+    }
+}

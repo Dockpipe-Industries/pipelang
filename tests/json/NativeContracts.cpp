@@ -100,6 +100,50 @@ void compactArrayTraversal() {
     require(Reader::aggregateRetainedBytes() == 0, "node pages leaked an arena reservation");
 }
 
+void exactValueInput() {
+    using namespace pipelang::json;
+    Reader reader;
+    const auto document = reader.begin({});
+    const std::string object = R"({"escaped\"key" : ["a\\b", 1.20E+02, null, {}, false, "}"]})";
+    const auto wire = " \t[ true, " + object + ", \"last\" ]\n";
+    append(reader, document, wire);
+    const auto root = reader.complete(document);
+    const auto nested = reader.at(root, 1);
+    const auto array = reader.at(nested, 0);
+    const auto expect = [&](NodeHandle node, std::string_view expected) {
+        const auto bytes = reader.valueInput(node);
+        require(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == expected,
+                "exact JSON value input changed");
+    };
+    expect(root, std::string_view(wire).substr(2, wire.size() - 3));
+    expect(nested, object);
+    expect(reader.at(array, 0), R"("a\\b")");
+    expect(reader.at(array, 1), "1.20E+02");
+    expect(reader.at(array, 2), "null");
+    expect(reader.at(array, 3), "{}");
+    expect(reader.at(array, 4), "false");
+    expect(reader.at(array, 5), R"("}")");
+    expect(reader.at(root, 2), R"("last")");
+    refusal("json.cancelled", [&] { reader.valueInput(array, [] { return true; }); });
+    reader.close(document);
+    refusal("json.document", [&] { reader.valueInput(nested); });
+
+    ReadLimits limits;
+    limits.detectUnicodeEncoding = true;
+    const auto wide = reader.begin(limits);
+    append(reader, wide, std::string("\xff\xfe[\0]\0", 6));
+    const auto value = reader.complete(wide);
+    refusal("json.encoding", [&] { reader.valueInput(value); });
+    reader.close(wide);
+
+    const auto large = reader.begin({});
+    append(reader, large, std::string(Reader::maximumFragmentBytes, ' '));
+    append(reader, large, "0");
+    const auto number = reader.complete(large);
+    refusal("json.slice", [&] { reader.valueInput(number); });
+    reader.close(large);
+}
+
 void whitespaceAndWireBytes() {
     using namespace pipelang::json;
     Reader reader;
@@ -241,6 +285,7 @@ int main(int argc, char** argv) {
         if (selection != "aggregate") {
             allocationAndCleanup();
             compactArrayTraversal();
+            exactValueInput();
             whitespaceAndWireBytes();
             cancellationAndFragments();
             allHardCeilings();

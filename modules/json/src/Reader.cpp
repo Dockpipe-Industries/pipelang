@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "pipelang/json/Reader.hpp"
+#include "ValueInput.hpp"
 #include "ValueRenderer.hpp"
 #include "UtfInput.hpp"
 
@@ -1008,6 +1009,25 @@ std::vector<std::uint8_t> Reader::inputSlice(std::int64_t id, std::int64_t start
 
 std::span<const std::uint8_t> Reader::inputSliceView(std::int64_t id, std::int64_t start, std::int64_t count) const {
     return slice(state_->get(id).input, start, count);
+}
+
+std::vector<std::uint8_t> Reader::valueInput(NodeHandle handle, const std::function<bool()>& cancelled) const {
+    state_->node(handle);
+    const auto& document = state_->get(handle.document);
+    if (document.input.size() > maximumFragmentBytes)
+        refuse("json.slice");
+
+    auto input = std::span<const std::uint8_t>(document.input);
+    if (document.limits.detectUnicodeEncoding) {
+        const auto encoding = detail::detectInputEncoding(input);
+        if (encoding.unitBytes != 1)
+            refuse("json.encoding");
+        input = input.subspan(encoding.prefixBytes);
+    }
+
+    const auto ordinal = static_cast<std::size_t>(handle.node - handle.document * maximumNodes);
+    detail::ValueInput locator(input, cancelled);
+    return copySlice(locator.locate(ordinal));
 }
 
 std::size_t Reader::retainedCapacity(std::int64_t id) const {

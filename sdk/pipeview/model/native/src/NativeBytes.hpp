@@ -17,7 +17,7 @@ public:
     const model::ByteGraphBudget& byteGraphBudget() const noexcept { return budget_; }
     class Input {
     public:
-        explicit Input(NativeBytes& owner) : owner_(owner), checkpoint_(owner.checkpoint()) {}
+        explicit Input(NativeBytes& owner) : owner_(owner) {}
         Input(const Input&) = delete;
         Input& operator=(const Input&) = delete;
         ~Input();
@@ -27,7 +27,6 @@ public:
 
     private:
         NativeBytes& owner_;
-        std::size_t checkpoint_;
         ByteView view_{};
         bool committed_ = false;
     };
@@ -60,6 +59,7 @@ private:
     struct Allocation {
         Block bytes;
         bool marked = false;
+        bool pendingInput = false;
         std::vector<std::shared_ptr<const void>> charges;
     };
 

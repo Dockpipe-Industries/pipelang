@@ -279,8 +279,10 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
             require(receipt.value("error", "").find("proactive memory stop") != std::string::npos, "memory probe failed for another reason");
         if (mode == "threads")
             require(receipt.value("error", "").find("proactive thread stop") != std::string::npos, "thread probe failed for another reason");
-        if (mode == "logs")
-            require(receipt.value("error", "").find("output exceeds") != std::string::npos, "output probe failed for another reason");
+        if (mode == "logs") {
+            const auto reason = receipt.value("error", "missing error in the unit receipt");
+            require(reason.find("output exceeds") != std::string::npos, "unexpected output probe failure: " + reason);
+        }
         if (mode == "cancellation")
             require(receipt.at("outcome") == "cancelled", "native cancellation was misclassified");
         cases.push_back(mode);

@@ -32,6 +32,9 @@ bound address and actual port. Connect requires an explicit IPv4 address and
 port from 1 to 65535. `Accept` returns one connected handle and its peer
 address and port. Each listener admits an OS connection queue with a requested
 backlog of 16. Applications own their endpoint selection policy.
+Linux listeners set `SO_REUSEADDR` before binding so an application can restart
+after closing an accepted connection. A second live listener on that endpoint
+still fails.
 
 `DeadlineAfter(milliseconds)` accepts 1 through 86,400,000 and returns an
 absolute steady clock deadline in milliseconds. Pass that same value through

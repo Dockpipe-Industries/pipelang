@@ -36,7 +36,9 @@ int buildNativeExecutable(int argc, char** argv)
     });
     std::cout << result.output;
     std::cerr << result.diagnostic;
-    return result.exit;
+    if (result.exit != 0)
+        return result.exit;
+    return packages.publishApplication();
 }
 
 }
@@ -61,6 +63,8 @@ static int runCommand(int argc, char** argv) {
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
+                         "  --process-entry enables Linux process cancellation and integer exit status.\n"
+                         "  --stage FILE stages a locked Linux project and its declared assets in a new --output directory.\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif
         return status;

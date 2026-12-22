@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PackageTool;
 
+import PipeLang.Applications;
 import PipeLang.Packages;
 
 public Class App {
@@ -8,6 +9,9 @@ public Class App {
     /// <param name="args">Ordered arguments for this command.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Count == 6 && args.At(0) == "stage")
+            return ApplicationStage.Publish(args.At(1), args.At(2), args.At(3), args.At(4), args.At(5), token);
+
         return PackageClient.Run(args, new RegistryNetwork(), token);
     }
 }

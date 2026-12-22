@@ -71,6 +71,10 @@ int lease(const fs::path& directory)
 PackageSession::~PackageSession()
 {
 #ifdef __linux__
+    if (!linkDirectory.empty()) {
+        std::error_code ignored;
+        fs::remove_all(linkDirectory, ignored);
+    }
     if (cacheLease >= 0)
         close(cacheLease);
     if (projectLease >= 0)
@@ -110,6 +114,25 @@ int PackageSession::command(int argc, char** argv)
 int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation)
 {
     const fs::path root = arguments.optional("--project-root");
+    applicationManifest = arguments.optional("--stage");
+    if (!applicationManifest.empty()) {
+#ifdef __linux__
+        require(!root.empty() && fs::is_regular_file(root / "pipelang.lock.json"),
+            "--stage requires a locked project");
+        applicationProject = fs::absolute(root);
+        applicationOutput = fs::absolute(arguments.take("--output"));
+        require(applicationOutput.has_filename(), "--stage requires a new output directory");
+
+        // The compiler can publish more than one file. Keep them private until
+        // the installed PipeLang tool admits the complete asset inventory.
+        auto directory = (fs::temp_directory_path() / "pipelang-application.XXXXXX").string();
+        require(mkdtemp(directory.data()) != nullptr, "cannot reserve private application build directory");
+        linkDirectory = directory;
+        invocation.insert(invocation.end(), {"--output", (linkDirectory / "program").string()});
+#else
+        throw std::runtime_error("--stage requires a Linux SDK");
+#endif
+    }
     if (root.empty())
         return 0;
     invocation.insert(invocation.end(), {"--project-root", root.string()});
@@ -125,6 +148,22 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
     if (status == 0)
         invocation.insert(invocation.end(), {"--source-libraries", (project / ".pipelang/references.json").string()});
     return status;
+}
+
+int PackageSession::publishApplication() const
+{
+    if (linkDirectory.empty())
+        return 0;
+
+    const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
+    const auto engine = model / "native-application/pipelang-packages";
+    regularFile(engine);
+    const auto result = runPackageEngine({engine.string(), "stage", applicationProject.string(),
+        applicationManifest, linkDirectory.string(), applicationOutput.parent_path().string(),
+        applicationOutput.filename().string()});
+    std::cout << result.output;
+    std::cerr << result.diagnostic;
+    return result.exit;
 }
 
 int PackageSession::run(const std::string& operation,

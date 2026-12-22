@@ -167,6 +167,7 @@ the host libc process. A missing helper fails the lookup.
 | Operation | Inputs and result |
 | --- | --- |
 | `write_stdout` | Write and flush 1 to 1,048,576 bytes to the process output. Supply the line ending when needed. Treat failure as a potentially partial write. |
+| `write_stderr` | Write 1 to 1,048,576 diagnostic bytes to standard error with the same cancellation and partial-write rules as `write_stdout`. |
 | `host_target` | Return the supported native target as UTF-8. Unsupported hosts fail. |
 | `archive_program` | Return the absolute system tar path. The caller selects arguments and verifies the archive. |
 | `physical_directory` | Create missing directories. Scalar 1 requires a new final directory under an existing parent. |

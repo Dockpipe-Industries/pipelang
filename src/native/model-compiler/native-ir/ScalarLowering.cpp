@@ -5032,10 +5032,17 @@ ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view
     return ClosedCalls(checked).lower(declaring, selected, owner.sourceName + '.' + name, FunctionMode::Scalar);
 }
 
-ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry)
+ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry,
+    bool processEntry)
 {
     const auto [owner, declaring, parent, name] = selectEntry(checked, entry);
     const auto& result = parent.asynchronous ? parent.result.arguments.at(0) : parent.result;
+    if (processEntry && (parent.parameters.size() != 2 || parent.parameters[0].type != processArgumentsType ||
+        parent.parameters[1].type != cancellationToken || result != integerResult)) {
+        failAtOwner(declaring, "--process-entry requires (Array<string>, CancellationToken) returning "
+            "Result<int,string> or Task<Result<int,string>>", parent.offset);
+    }
+
     const bool wrappedResult = result == integerResult || result == voidResult;
     const bool supportedResult = wrappedResult ||
         (!parent.asynchronous && (result == Type{"int", {}} || result == voidType));
@@ -5045,7 +5052,9 @@ ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_vie
                                "Result<T,string> or Task<Result<T,string>>",
                     parent.offset);
 
-    return ClosedCalls(checked).lower(declaring, parent, owner.sourceName + '.' + name, FunctionMode::Continuation);
+    auto program = ClosedCalls(checked).lower(declaring, parent, owner.sourceName + '.' + name, FunctionMode::Continuation);
+    program.processEntry = processEntry;
+    return program;
 }
 
 ScalarProgram lowerNumericProgram(const CheckedProgram& checked, std::string_view entry, std::string symbol)

@@ -1,0 +1,161 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Applications;
+
+import PipeLang.Json;
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Publish a complete native application without replacing an existing destination.</summary>
+public Class ApplicationStage {
+    private const string Receipt = "SHA256SUMS";
+
+    /// <summary>Move a verified private tree into place after all compiler outputs and assets pass admission.</summary>
+    /// <param name="project">Absolute root of the leased, restored project.</param>
+    /// <param name="descriptor">Name of the reviewed application manifest in that root.</param>
+    /// <param name="linked">Private compiler output directory containing program and any runtime companions.</param>
+    /// <param name="parent">Existing absolute physical directory for staging and final publication.</param>
+    /// <param name="name">New directory name under parent.</param>
+    /// <param name="token">Cancels preparation. The final exclusive rename runs to completion.</param>
+    /// <returns>Success, cancellation or a validation or filesystem failure.</returns>
+    public static Result<void,string> Publish(string project,
+        string descriptor,
+        string linked,
+        string parent,
+        string name,
+        CancellationToken token) {
+        if (!Format.Safe(name) || !Format.Safe(descriptor))
+            return Result<void,string>.Failure("application.invalid_name");
+
+        string path = project + "/" + descriptor;
+        var metadata = Native.Call("physical_stat", NativePacket(0, ByteBuffer.FromUtf8(path)), 0, token);
+        if (metadata.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!metadata.IsSuccess || metadata.Value.scalar <= 0 || metadata.Value.scalar > 65536)
+            return Result<void,string>.Failure("application.invalid_manifest");
+
+        var bytes = try File.ReadBytes(path, 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var manifest = try ApplicationManifestJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (manifest.Protocol != "pipelang.application.v1" || !Format.Safe(manifest.Executable) ||
+            manifest.Executable == Receipt || manifest.Assets.Count > 128)
+            return Result<void,string>.Failure("application.invalid_manifest");
+
+        var scratch = Native.Call("scratch_tree", NativePacket(0, ByteBuffer.FromUtf8(parent)), 4096, token);
+        if (scratch.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!scratch.IsSuccess)
+            return Result<void,string>.Failure("application.invalid_parent");
+
+        string directory = scratch.Value.bytes.DecodeUtf8() + "/bundle";
+        try {
+            try Prepare(manifest, project, linked, directory, token);
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("application.cancelled");
+
+            string paths = directory + "\n" + parent + "/" + name;
+            var commit = Native.Call("rename_exclusive", NativePacket(0, ByteBuffer.FromUtf8(paths)),
+                0, CancellationToken.None);
+            if (!commit.IsSuccess)
+                return Result<void,string>.Failure("application.destination_unavailable");
+
+            return Result<void,string>.Success();
+        } finally {
+            var handle = NativePacket(scratch.Value.scalar, ByteBuffer.Empty());
+            var released = Native.CallCleanup("release_tree", handle, 0, CancellationToken.None);
+            if (!released.IsSuccess)
+                throw Error("application.scratch_cleanup");
+        }
+    }
+
+    private static Result<void,string> Prepare(ApplicationManifest manifest,
+        string project,
+        string linked,
+        string directory,
+        CancellationToken token) {
+        try CreateDirectory(directory, token);
+
+        // Only the compiler writes here. Include the linker's runtime companions
+        // without coupling application manifests to an SDK-specific soname.
+        var listing = Native.Call("physical_files", NativePacket(0, ByteBuffer.FromUtf8(linked)), 4096, token);
+        if (listing.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!listing.IsSuccess)
+            return Result<void,string>.Failure("application.invalid_link_output");
+
+        string receipt = "";
+        foreach (string file in Format.Fields(listing.Value.bytes.DecodeUtf8(), "\n")) {
+            if (file != "") {
+                if (!Format.Safe(file))
+                    return Result<void,string>.Failure("application.invalid_link_output");
+
+                string target = file;
+                if (file == "program")
+                    target = manifest.Executable;
+                receipt = receipt + (try Copy(linked + "/" + file, directory, target, "", token));
+            }
+        }
+
+        string binary = directory + "/" + manifest.Executable;
+        var executable = Native.Call("executable_target", NativePacket(0, ByteBuffer.FromUtf8(binary)), 0, token);
+        if (executable.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!executable.IsSuccess)
+            return Result<void,string>.Failure("application.invalid_executable");
+
+        foreach (LibrarySource asset in manifest.Assets) {
+            if (!Format.Hash(asset.Sha256) || string.Utf8Length(asset.Path) > 256)
+                return Result<void,string>.Failure("application.invalid_asset");
+
+            var components = Format.Fields(asset.Path, "/");
+            if (components.Count > 16)
+                return Result<void,string>.Failure("application.invalid_asset");
+
+            string folder = directory;
+            for (int index = 0; index < components.Count; index = index + 1) {
+                string part = components.At(index);
+                if (!Format.Safe(part) || (index == 0 && part == Receipt))
+                    return Result<void,string>.Failure("application.invalid_asset");
+                if (index + 1 < components.Count) {
+                    folder = folder + "/" + part;
+                    try CreateDirectory(folder, token);
+                }
+            }
+
+            string source = project + "/" + asset.Path;
+            receipt = receipt + (try Copy(source, directory, asset.Path, asset.Sha256, token));
+        }
+
+        return Host.Write(directory + "/" + Receipt, receipt, token);
+    }
+
+    private static Result<void,string> CreateDirectory(string path, CancellationToken token) {
+        var created = Native.Call("physical_directory", NativePacket(0, ByteBuffer.FromUtf8(path)), 0, token);
+        if (created.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!created.IsSuccess)
+            return Result<void,string>.Failure("application.directory_collision");
+
+        return Result<void,string>.Success();
+    }
+
+    // Hash the private copy, including the executable and any shared runtime.
+    private static Result<string,string> Copy(string source,
+        string directory,
+        string path,
+        string expected,
+        CancellationToken token) {
+        string destination = directory + "/" + path;
+        var pair = NativePacket(268435456, ByteBuffer.FromUtf8(source + "\n" + destination));
+        var copied = Native.Call("copy_exclusive", pair, 0, token);
+        if (copied.IsCancelled)
+            return Result<string,string>.Cancelled("application.cancelled");
+        if (!copied.IsSuccess)
+            return Result<string,string>.Failure("application.copy_failed " + path);
+
+        string digest = try Host.Digest(destination, token);
+        if (expected != "" && digest != expected)
+            return Result<string,string>.Failure("application.digest_mismatch " + path);
+
+        return Result<string,string>.Success(digest + "  " + path + "\n");
+    }
+}

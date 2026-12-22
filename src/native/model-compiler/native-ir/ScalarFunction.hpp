@@ -754,6 +754,7 @@ struct ScalarProgram {
     bool tracksSourceCallDepth = false;
     bool tracksHostedSourceCallDepth = false;
     std::optional<std::string> numericExport = {};
+    bool processEntry = false;
 };
 
 enum class OperationFilter { All, Nonblocking, Cleanup };
@@ -913,7 +914,8 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
 }
 
 ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view entry);
-ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry);
+ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry,
+    bool processEntry = false);
 ScalarProgram lowerNumericProgram(const CheckedProgram& checked, std::string_view entry, std::string symbol);
 ScalarProgram lowerHostedProgram(const CheckedProgram& checked, std::string_view entry, std::string symbol,
                                 std::span<const std::string> methods = {}, HostedOptions options = {});

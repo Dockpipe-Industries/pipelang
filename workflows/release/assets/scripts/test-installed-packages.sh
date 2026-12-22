@@ -6,6 +6,11 @@ sdk=$2
 root=$3
 compiler=$4
 digest=$5
+case "$(uname -m)" in
+    x86_64) target=linux-x64 ;;
+    aarch64) target=linux-arm64 ;;
+    *) echo 'Unsupported Linux package client architecture' >&2; exit 1 ;;
+esac
 model="$sdk/share/pipelang-model"
 runtime="$model/native-application"
 test -x "$runtime/pipelang-packages"
@@ -19,14 +24,14 @@ bash "$repo/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
 jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}] | .libraries[].sdk_manifest_sha256 = $digest' \
     "$repo/tooling/packages/libraries.json" > "$root/libraries.json"
 native=(--llc /usr/bin/llc --linker /usr/bin/ld --link-sdk "$root/link"
-    --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target linux-x64 --profile release)
+    --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target "$target" --profile release)
 "$sdk/bin/pipelang" build --project-root "$repo/tooling/packages" --project-entry Entry.pipe --resource-budget "$repo/tooling/packages/compiler-budget.json" \
     --entry Packages.App.Run --source-libraries "$root/libraries.json" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest" \
     "${native[@]}" --output "$root/operator"
 "$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
 "$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
-    /usr/bin/llc "$repo/workflows/packages/assets/consumer/Consumer.pipe"
+    /usr/bin/llc "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"
 
 cd "$root/project"
 cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/
@@ -74,6 +79,28 @@ pipelang package install --offline
 grep -Fxq downloads=0 .pipelang/install.receipt
 cmp "$root/reviewed" pipelang.lock.json
 
+# Pin a different source SDK to this exact graph for an install-only consumer.
+source_digest=$(printf '%s' test-source-sdk | sha256sum | cut -d' ' -f1)
+jq --arg source "$source_digest" '.sdk_sha256 = $source' "$root/manifest" > pipelang.json
+jq --arg source "$source_digest" '.sdk_sha256 = $source' "$root/reviewed" > pipelang.lock.json
+reject pipelang package install --offline
+grep -Fq package.registry_or_sdk_mismatch "$root/rejected.log"
+
+jq -n --arg host "$digest" --arg source "$source_digest" \
+    --arg project "$(sha256sum pipelang.json | cut -d' ' -f1)" \
+    --arg lock "$(sha256sum pipelang.lock.json | cut -d' ' -f1)" \
+    '{protocol:"pipelang.packages.host.v1", host_sdk_sha256:$host,
+      source_sdk_sha256:$source, project_sha256:$project, lock_sha256:$lock}' > "$root/host"
+cp "$root/host" pipelang.host.json
+pipelang package install --offline
+reject pipelang package update --origin "$origin"
+for field in host_sdk_sha256 source_sdk_sha256 project_sha256 lock_sha256; do
+    jq --arg field "$field" '.[$field] = ("0" * 64)' "$root/host" > pipelang.host.json
+    reject pipelang package install --offline
+    grep -Eq 'package.(registry_or_sdk_mismatch|host_sdk_mismatch|host_input_mismatch)' "$root/rejected.log"
+done
+rm pipelang.host.json
+cp "$root/reviewed" pipelang.lock.json
 jq '.dependencies = ["Example@2.0.0"]' "$root/manifest" > pipelang.json
 reject "${build[@]}" --offline --output "$root/stale"
 test ! -e "$root/stale"

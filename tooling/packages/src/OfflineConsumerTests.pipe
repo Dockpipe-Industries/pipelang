@@ -16,9 +16,13 @@ public Class OfflineConsumerTests {
         string source = try Host.Read(args.At(6), token);
         try Host.Write(project + "/src/Consumer.pipe", source, token);
 
+        string target = "linux-x64";
+        if (args.Count == 8)
+            target = args.At(7);
+
         Array<string> build = [
             "build", project, "local", args.At(3), cache, "-", args.At(4), args.At(5),
-            "linux-x64", "Consumer.pipe", "Consumer.Program.Run", "release"
+            target, "Consumer.pipe", "Consumer.Program.Run", "release"
         ];
         try RegistryTests.Expect(tool, build, root, "", token);
 

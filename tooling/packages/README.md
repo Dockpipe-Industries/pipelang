@@ -1,6 +1,6 @@
 # PipeLang source packages
 
-The Linux x64 native SDK ships [PipeLang.Packages](../../sdk/libraries/packages/src)
+The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)
 and the `pipelang package` commands built from it. To use the library directly,
 reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the
 same installed SDK manifest digest. Import `PipeLang.Packages` in your source. The installed CLI resolves its engine relative to the executable.
@@ -8,6 +8,20 @@ There is no DockPipe runtime, project configuration or server dependency.
 The client uses GNU core utilities and findutils, OpenSSL for index verification
 and Ubuntu 24.04 curl with OpenSSL for HTTPS. The native compiler still needs its
 [normal LLVM and link inputs](../../examples/native/README.md).
+
+## Installing one reviewed graph on another SDK
+
+Keep the original manifest and lock unchanged. When a second SDK has been
+qualified against that exact source graph, add a private project input named
+`pipelang.host.json`. Use protocol `pipelang.packages.host.v1` and four
+lowercase SHA-256 fields. Pin `host_sdk_sha256` to the installed SDK manifest,
+`source_sdk_sha256` to the publisher SDK in the lock, `project_sha256` to
+the bytes of `pipelang.json` and `lock_sha256` to `pipelang.lock.json`.
+Review the binding with the project and refresh it after any input changes.
+
+Only locked install accepts this binding. Package source checks still use the
+publisher SDK and the original graph. Compiler references bind SDK libraries
+to the host manifest. Add, update, pack and sign retain the original SDK checks.
 
 ## Using the installed CLI
 
@@ -373,7 +387,7 @@ consumer receipts remain separate work.
 
 ## Offline SDK bootstrap and distribution
 
-The Linux x64 install builds the client from this checkout and the SDK it just
+The Linux x64 and ARM64 installer builds the client from this checkout and the SDK it just
 installed. The installer binds its imports to the intermediate manifest. CMake
 then seals the final manifest including the executable. No registry, package
 cache, prior SDK or DockPipe binary participates in installation.

@@ -33,7 +33,7 @@ public Class App {
     public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
         if (arguments.Count > 0 && arguments.At(0) == "operator")
             return PackageClient.Run(arguments, new FixtureTransport(), token);
-        if (arguments.Count == 7 && arguments.At(0) == "test-consumer")
+        if ((arguments.Count == 7 || arguments.Count == 8) && arguments.At(0) == "test-consumer")
             return OfflineConsumerTests.Run(arguments, token);
 
         if (arguments.Count == 4 && arguments.At(0) == "rehearse")

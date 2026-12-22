@@ -4,7 +4,8 @@
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/detail/managed_process_limits.hpp>
 
-#if defined(__APPLE__) || (defined(__linux__) && defined(__x86_64__) && defined(__GLIBC__) && \
+#if defined(__APPLE__) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && \
+                           defined(__GLIBC__) && \
                            (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34))
 #ifdef __APPLE__
 #include <crt_externs.h>

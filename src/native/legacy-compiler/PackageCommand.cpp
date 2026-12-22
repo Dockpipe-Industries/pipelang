@@ -130,9 +130,9 @@ int PackageSession::run(const std::string& operation,
 {
     const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
     const auto engine = model / "native-application/pipelang-packages";
-    require(fs::is_regular_file(engine), "package management requires a Linux x64 SDK with pipelang-packages");
+    require(fs::is_regular_file(engine), "package management requires a Linux SDK with pipelang-packages");
     regularFile(engine);
-    for (const auto* name : {"pipelang.json", "pipelang.lock.json"}) {
+    for (const auto* name : {"pipelang.json", "pipelang.lock.json", "pipelang.host.json"}) {
         const auto path = project / name;
         require(!fs::is_symlink(path), "package inputs cannot be symlinks: " + path.string());
         if (fs::exists(path))

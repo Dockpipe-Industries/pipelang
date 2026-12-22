@@ -1,0 +1,101 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// <summary>Generate local project inputs without signing or contacting a registry.</summary>
+public Class ProjectAuthoring {
+    /// <summary>Initialize a library from its author-supplied metadata under the project lease.</summary>
+    /// <param name="args">Validated command shape including identity and publishing metadata.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="token">Cancels local preparation and file operations.</param>
+    /// <returns>Success, cancellation or an invalid input or filesystem error.</returns>
+    public static Result<void,string> Initialize(Array<string> args,
+        string sdk,
+        CancellationToken token) {
+        string project = args.At(1);
+        string registry = args.At(5);
+        string identity = args.At(6);
+        if (!Format.Identity(identity) || !Format.Safe(registry))
+            return Result<void,string>.Failure("package.invalid_identity");
+
+        var parts = Format.Fields(identity, "@");
+        string name = parts.At(0);
+        string description = args.At(12);
+        if (description == "")
+            description = name;
+
+        var authors = List<string>.Empty();
+        authors.Add(args.At(8));
+        var metadata = PackageMetadata(name, parts.At(1), description, authors, args.At(9),
+            args.At(10), args.At(11), List<string>.Empty(), "README.md");
+        if (!ReleaseMetadata.Valid(metadata, identity))
+            return Result<void,string>.Failure("package.invalid_metadata");
+
+        Array<string> reserved = ["pipelang.json", "pipelang.lock.json", "pipelang.host.json",
+            "library.json", "release", "release.json", "release.sig"];
+        foreach (string file in reserved) {
+            if (try Storage.Exists(project, file, token))
+                return Result<void,string>.Failure("package.existing_input " + file);
+        }
+
+        bool documented = try Storage.Exists(project, "README.md", token);
+        string directory = try Host.Execute("mkdir", ["-p", "--", project + "/src"], token);
+        string source = try Host.Execute("find", [project + "/src", "-maxdepth", "0", "-printf", "%y"], token);
+        if (source != "d")
+            return Result<void,string>.Failure("package.invalid_source_root");
+
+        if (!documented)
+            try Host.Write(project + "/README.md", "# " + name + "\n\n" + description + "\n", token);
+
+        var manifest = PackageManifest("pipelang.packages.v1", metadata, registry, sdk,
+            List<string>.Empty(), List<PublisherBinding>.Empty(), null);
+        return PackageClient.Update(project, manifest, project, true, new OfflineTransport(), token);
+    }
+
+    /// <summary>Regenerate only an SDK library inventory from its existing identity and current sources.</summary>
+    /// <param name="project">SDK library directory with an existing descriptor.</param>
+    /// <param name="token">Cancels scanning, hashing and replacement.</param>
+    /// <returns>Success, cancellation or a descriptor or source validation error.</returns>
+    public static Result<void,string> Describe(string project,
+        CancellationToken token) {
+        if (try Storage.Exists(project, "pipelang.json", token))
+            return Result<void,string>.Failure("package.use_pack_for_release");
+
+        if (!(try Storage.Exists(project, "library.json", token)))
+            return Result<void,string>.Failure("package.missing_descriptor");
+
+        string path = project + "/library.json";
+        var bytes = try File.ReadBytes(path, 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var library = try LibraryDescriptorJsonCodec.DecodeOwned(bytes, limits, true, token);
+        string identity = library.Name + "@" + library.Version;
+        if (library.Protocol != "pipelang.source-library.v1" || library.SourceRoot != "src" ||
+            !Format.Identity(identity))
+            return Result<void,string>.Failure("package.invalid_descriptor");
+
+        var inventory = try Inventory.Collect(project + "/src", token);
+        string descriptor = try LibraryMetadata.Encode(identity, inventory.Sources, token);
+        return Host.Write(path, descriptor, token);
+    }
+
+    /// <summary>Record an explicit host selection after checking the entire reviewed graph.</summary>
+    /// <param name="project">Directory containing an unchanged project and lock.</param>
+    /// <param name="sdk">Digest of the installed consumer SDK.</param>
+    /// <param name="token">Cancels validation and atomic publication.</param>
+    /// <returns>Success, cancellation or a lock or binding error.</returns>
+    public static Result<void,string> BindHost(string project,
+        string sdk,
+        CancellationToken token) {
+        string manifest = try Host.Digest(project + "/pipelang.json", token);
+        string lockDigest = try Host.Digest(project + "/pipelang.lock.json", token);
+        string graph = try ProjectLock.Read(project, token);
+        var document = try ProjectLock.FromGraph(graph, token);
+        var selection = try ProjectManifest.Read(project, document.SdkSha256, token);
+        string checked = try PackageClient.Locked(project, selection, token);
+
+        var binding = InstallHost("pipelang.packages.host.v1", sdk, document.SdkSha256, manifest, lockDigest);
+        var encoded = try InstallHostJsonCodec.EncodeOwned(binding, 4095, false, token);
+        return Host.Write(project + "/pipelang.host.json", encoded.DecodeUtf8() + "\n", token);
+    }
+}

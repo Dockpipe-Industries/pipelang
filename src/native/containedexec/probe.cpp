@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../support/support.hpp"
 namespace pipelang::contained {
+void probeEstatePermissions(const std::filesystem::path& estate);
 void probeEstate(const std::filesystem::path& output);
 void churnEstate(const std::filesystem::path& root);
 std::uint64_t probeFileAllocation(const std::filesystem::path& path);
@@ -233,6 +234,10 @@ int main(int argc, char** argv) {
         const fs::path output = fs::absolute(argv[3]);
         require(!fs::exists(output), "probe output must be fresh");
         fs::create_directories(output);
+
+        // Test access refusal before either live guard starts scanning the parent.
+        // Allocation, symlink and churn checks still run within the bounded unit.
+        pipelang::contained::probeEstatePermissions(output / "estate-scanner-tests");
         const auto self = fs::canonical(argv[0]);
         const auto direct = process({runner.string(), "--inside-unit", "--output", (output / "uncontained").string(), "--",
             self.string(), "--workload", "normal", (output / "uncontained.marker").string()});

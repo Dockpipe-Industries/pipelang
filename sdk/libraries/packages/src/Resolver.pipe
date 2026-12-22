@@ -9,6 +9,7 @@ public Class Resolver {
     private string names = "\n";
     private string sdk;
     private bool official;
+    private string discoveryOwner = "";
 
     /// <summary>Bind a project configuration to the candidate registry rows.</summary>
     /// <param name="configuration">Encoded project registry and publisher bindings.</param>
@@ -16,6 +17,33 @@ public Class Resolver {
     public Resolver(string configuration, string releases) {
         project = Format.Fields(configuration, "\n");
         catalog = Format.Fields(releases, "\n");
+    }
+
+    /// <summary>Discover only reachable libraries from the selected publisher during add.</summary>
+    /// <param name="selection">Manifest including all previously reviewed bindings.</param>
+    /// <param name="publisher">The one publisher approved for new names.</param>
+    /// <param name="token">Cancels traversal of the authenticated catalog.</param>
+    /// <returns>The complete project, cancellation or an untrusted or conflicting dependency.</returns>
+    public Result<PackageManifest,string> Discover(PackageManifest selection,
+        string publisher,
+        CancellationToken token) {
+        discoveryOwner = publisher;
+        string graph = try Resolve(selection.Registry, selection.SdkSha256, token);
+        var document = try ProjectLock.FromGraph(graph, token);
+        var publishers = selection.Publishers;
+        foreach (LockedRelease item in document.Packages) {
+            bool present = false;
+            foreach (PublisherBinding binding in selection.Publishers) {
+                if (binding.Name == item.Name)
+                    present = true;
+            }
+
+            if (!present)
+                publishers.Add(PublisherBinding(item.Name, item.Publisher));
+        }
+
+        return Result<PackageManifest,string>.Success(PackageManifest(selection.Protocol, selection.Package,
+            selection.Registry, selection.SdkSha256, selection.Dependencies, publishers, selection.SdkImports));
     }
 
     /// <summary>Resolve the exact dependency closure. An empty root set produces a dependency-free graph.</summary>
@@ -97,8 +125,8 @@ public Class Resolver {
                 return Result<void,string>.Failure("package.duplicate_library " + name);
             names = names + folded + "\n";
 
-            string owner = try Unique(project, name + " ");
-            string row = try Unique(catalog, identity + " ");
+            string owner = try Unique(project, name + " ", discoveryOwner);
+            string row = try Unique(catalog, identity + " ", "");
             var fields = Format.Fields(row, " ");
             if (!ValidRelease(fields) || owner != name + " " + fields.At(1) ||
                 !Format.Safe(fields.At(1)) || fields.At(2) != sdk || !Format.Hash(fields.At(3)))
@@ -125,7 +153,9 @@ public Class Resolver {
     }
 
     /// <summary>Select one matching row and reject missing or ambiguous entries.</summary>
-    private Result<string,string> Unique(List<string> rows, string prefix) {
+    private Result<string,string> Unique(List<string> rows,
+        string prefix,
+        string approvedOwner) {
         string match = "";
         for (int index = 1; index < rows.Count; index = index + 1) {
             if (string.StartsWith(rows.At(index), prefix)) {
@@ -134,6 +164,9 @@ public Class Resolver {
                 match = rows.At(index);
             }
         }
+        if (match == "" && approvedOwner != "")
+            return Result<string,string>.Success(prefix + approvedOwner);
+
         if (match == "")
             return Result<string,string>.Failure("package.unavailable " + prefix);
         return Result<string,string>.Success(match);

@@ -1,0 +1,146 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Select additions from one authenticated catalog before writing project files.</summary>
+public Class PackageSelection {
+    /// <summary>Resolve the requested version and reachable bindings under the project lease.</summary>
+    /// <param name="args">Installed add command with a name or exact identity.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="sourceSdk">Source SDK from the validated host binding or current SDK.</param>
+    /// <param name="network">Transport for the selected registry.</param>
+    /// <param name="token">Cancels catalog verification and resolution.</param>
+    /// <returns>Success, cancellation or an identity, trust or graph error.</returns>
+    public static Result<void,string> Add(Array<string> args,
+        string sdk,
+        string sourceSdk,
+        IRegistryTransport network,
+        CancellationToken token) {
+        string project = args.At(1);
+        string registry = args.At(5);
+        string requested = args.At(6);
+        string publisher = args.At(7);
+        if (!Format.Safe(requested) && !Format.Identity(requested))
+            return Result<void,string>.Failure("package.invalid_identity");
+
+        bool existing = try Storage.Exists(project, "pipelang.json", token);
+        if (existing) {
+            var previous = try ProjectManifest.Read(project, sourceSdk, token);
+            if (registry != "-" && registry != previous.Registry)
+                return Result<void,string>.Failure("package.wrong_registry");
+
+            registry = previous.Registry;
+        }
+
+        if (registry == "-")
+            registry = "pipelang-production";
+
+        if (!Format.Safe(registry))
+            return Result<void,string>.Failure("package.invalid_registry");
+
+        if (RegistryOrigins.IsOfficial(registry)) {
+            if (publisher == "-")
+                publisher = OfficialTrust.PublisherId;
+
+            if (publisher != OfficialTrust.PublisherId)
+                return Result<void,string>.Failure("package.untrusted_release");
+
+            if (existing && (try Storage.Exists(project, "pipelang.lock.json", token)) &&
+                !(try Storage.Exists(project, registry + ".floor", token))) {
+                string pinned = try ProjectLock.Read(project, token);
+                var prior = try ProjectLock.FromGraph(pinned, token);
+                if (prior.Packages.Count > 0)
+                    return Result<void,string>.Failure("package.missing_floor");
+            }
+
+            try PrepareChannel(project, registry, args.At(2), token);
+        }
+
+        if (!Format.Safe(publisher))
+            return Result<void,string>.Failure("package.publisher_required: select --publisher OWNER");
+
+        string releases = try Catalog.Read(project, registry, args.At(4), network, token);
+        string identity = requested;
+        if (!Format.Identity(requested))
+            identity = try SelectVersion(releases, requested);
+
+        bool bindHost = args.Count == 9;
+        if (!existing) {
+            string releaseSdk = try PublisherSdk(releases, identity);
+            if (releaseSdk != sdk && !bindHost)
+                return Result<void,string>.Failure("package.different_sdk: review the release and use add --bind-host");
+
+            sourceSdk = releaseSdk;
+        }
+
+        var selection = try ProjectManifest.Add(project, registry, sourceSdk, identity, publisher, token);
+        string configuration = try ProjectManifest.Configuration(selection);
+        var resolver = new Resolver(configuration, releases);
+        var complete = try resolver.Discover(selection, publisher, token);
+        try PackageClient.Save(project, complete, releases, true, token);
+        if (bindHost)
+            return ProjectAuthoring.BindHost(project, sdk, token);
+
+        return Result<void,string>.Success();
+    }
+
+    // Only a first add can select a different publishing SDK. The resolver still
+    // verifies uniqueness, publisher, digest and every edge before publication.
+    private static Result<string,string> PublisherSdk(string releases,
+        string identity) {
+        foreach (string row in Format.Fields(releases, "\n")) {
+            if (string.StartsWith(row, identity + " ")) {
+                var fields = Format.Fields(row, " ");
+                if (fields.Count < 3 || !Format.Hash(fields.At(2)))
+                    return Result<string,string>.Failure("package.invalid_release");
+
+                return Result<string,string>.Success(fields.At(2));
+            }
+        }
+
+        return Result<string,string>.Failure("package.unavailable " + identity);
+    }
+
+    private static Result<string,string> SelectVersion(string releases,
+        string name) {
+        string identity = "";
+        foreach (string row in Format.Fields(releases, "\n")) {
+            if (!string.StartsWith(row, name + "@"))
+                continue;
+
+            if (identity != "")
+                return Result<string,string>.Failure("package.ambiguous_version: specify " + name + "@VERSION");
+
+            identity = Format.Fields(row, " ").At(0);
+        }
+
+        if (identity == "")
+            return Result<string,string>.Failure("package.unavailable " + name);
+
+        return Result<string,string>.Success(identity);
+    }
+
+    // Bootstrap only a new trust pair. A missing half must never reset a previous floor.
+    private static Result<void,string> PrepareChannel(string project,
+        string registry,
+        string manifest,
+        CancellationToken token) {
+        bool key = try Storage.Exists(project, registry + ".pem", token);
+        bool floor = try Storage.Exists(project, registry + ".floor", token);
+        if (key != floor)
+            return Result<void,string>.Failure("package.incomplete_trust");
+
+        if (key)
+            return Result<void,string>.Success();
+
+        string suffix = "/sdk-manifest.json";
+        int prefix = string.Utf8Length(manifest) - string.Utf8Length(suffix);
+        if (prefix <= 0 || string.Utf8IndexOf(manifest, suffix, prefix) != prefix)
+            return Result<void,string>.Failure("package.invalid_sdk_location");
+
+        string bundled = string.Utf8Slice(manifest, 0, prefix) + "/trust/" + registry + ".pem";
+        try OfficialTrust.Channel(registry, bundled, token);
+        string pem = try Host.Read(bundled, token);
+        try Host.Write(project + "/" + registry + ".pem", pem, token);
+        return Host.Write(project + "/" + registry + ".floor", "0", token);
+    }
+}

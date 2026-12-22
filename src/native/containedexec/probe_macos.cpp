@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 namespace pipelang::contained {
+void probeEstatePermissions(const std::filesystem::path& estate);
 void probeEstate(const std::filesystem::path& output);
 void churnEstate(const std::filesystem::path& root);
 }
@@ -172,9 +173,8 @@ int main(int argc, char** argv) {
         const fs::path output = argv[3];
         require(output.is_absolute() && !fs::exists(output), "native probe output must be fresh and absolute");
         fs::create_directories(output);
-        // The bounded scanner fixture deliberately makes a directory unreadable.
-        // Complete it before starting any coordinator which scans this estate;
-        // permission failures remain fatal in every live guard sample.
+        // Complete the deliberately unreadable fixture before starting the coordinator.
+        pipelang::contained::probeEstatePermissions(output / "estate-scanner-tests");
         pipelang::contained::probeEstate(output / "estate-scanner-tests");
         const auto refusal = process({runner.string(), "unit", "--output", (output / "uncontained").string(),
             "--estate", output.string(), "--", executablePath().string(), "--workload", "normal", (output / "uncontained.marker").string()});

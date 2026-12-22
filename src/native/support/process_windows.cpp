@@ -246,6 +246,8 @@ ProcessResult windowsProcess(const std::vector<std::string>& arguments, std::str
             // kernel refused. Current private commit owns the sampled stop.
             require(usage.privateCommit < policy.memoryStop, "proactive memory stop");
             require(usage.threads <= policy.threadLimit, "proactive thread stop");
+
+            bool receivedOutput = false;
             const auto receive = [&](HANDLE handle, std::string& bytes, std::size_t maximum, bool& open) {
                 if (!open)
                     return;
@@ -268,6 +270,7 @@ ProcessResult windowsProcess(const std::vector<std::string>& arguments, std::str
                     require(count <= maximum - bytes.size(), "native process output exceeds its capacity");
                     bytes.append(buffer.data(), count);
                     received += count;
+                    receivedOutput = true;
                     if (stream.is_open()) {
                         stream.write(buffer.data(), count);
                         stream.flush();
@@ -277,7 +280,11 @@ ProcessResult windowsProcess(const std::vector<std::string>& arguments, std::str
             };
             receive(outputRead.get(), result.output, maximumOutput, outputOpen);
             receive(diagnosticRead.get(), result.diagnostic, maximumDiagnostic, diagnosticOpen);
-            const auto waited = WaitForSingleObject(processHandle.get(), 10);
+
+            // A writer may have filled the pipe again while the other stream drained.
+            // Recheck the job and deadline before reading another bounded batch.
+            constexpr DWORD idleWaitMilliseconds = 10;
+            const auto waited = WaitForSingleObject(processHandle.get(), receivedOutput ? 0 : idleWaitMilliseconds);
             require(waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT, "cannot observe native process");
             exited = waited == WAIT_OBJECT_0;
         }

@@ -1,6 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PipeLang.Packages;
 
+import PipeLang.Json;
+
 public Class PackageClient {
     /// <summary>Run an installed CLI request using the caller-selected SDK and private cache.</summary>
     /// <param name="args">Ordered arguments for this command.</param>
@@ -28,7 +30,11 @@ public Class PackageClient {
             return Update(project, updated, origin, true, network, token);
         }
 
-        var selection = try ProjectManifest.Read(project, sdk, token);
+        string sourceSdk = sdk;
+        if (operation == "install" && (try Storage.Exists(project, "pipelang.host.json", token)))
+            sourceSdk = try InstallSourceSdk(project, sdk, token);
+
+        var selection = try ProjectManifest.Read(project, sourceSdk, token);
         if (operation == "pack")
             return Pack(project, selection, args.At(7), token);
         if (operation == "update")
@@ -58,6 +64,29 @@ public Class PackageClient {
         }
 
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
+    }
+
+    // The registry rows stay pinned to the publisher SDK. Only the SDK imports in
+    // compiler references use the explicitly qualified local host manifest.
+    private static Result<string,string> InstallSourceSdk(string project,
+        string sdk,
+        CancellationToken token) {
+        var bytes = try File.ReadBytes(project + "/pipelang.host.json", 4096, token);
+        var limits = new JsonReadLimits { inputBytes = 4096 };
+        var binding = try InstallHostJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (binding.Protocol != "pipelang.packages.host.v1" || binding.HostSdkSha256 != sdk ||
+            !Format.Hash(binding.SourceSdkSha256))
+            return Result<string,string>.Failure("package.host_sdk_mismatch");
+
+        if (!(try Storage.Exists(project, "pipelang.lock.json", token)) ||
+            !(try Storage.Exists(project, "pipelang.json", token)))
+            return Result<string,string>.Failure("package.host_requires_lock");
+
+        if (try Host.Digest(project + "/pipelang.json", token) != binding.ProjectSha256 ||
+            try Host.Digest(project + "/pipelang.lock.json", token) != binding.LockSha256)
+            return Result<string,string>.Failure("package.host_input_mismatch");
+
+        return Result<string,string>.Success(binding.SourceSdkSha256);
     }
 
     /// <summary>Generate the descriptor and signed payload from the selected package metadata.</summary>

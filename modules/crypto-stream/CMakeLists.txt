@@ -1,8 +1,18 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangCryptoStream VERSION 0.1.0 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    message(FATAL_ERROR "PipeLangCryptoStream 0.1.0 selects the Linux x86_64 maintained provider only")
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "PipeLangCryptoStream requires Linux")
+endif()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    set(crypto_provider_target x86_64-unknown-linux-gnu)
+    set(crypto_native_target linux-x64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(crypto_provider_target aarch64-unknown-linux-gnu)
+    set(crypto_native_target linux-arm64)
+else()
+    message(FATAL_ERROR "Unsupported Linux CryptoStream target")
 endif()
 
 include(GNUInstallDirs)
@@ -71,7 +81,7 @@ string(JSON receipt_lock GET "${provider_receipt}" lock_sha256)
 string(JSON receipt_target GET "${provider_receipt}" target)
 if(NOT receipt_artifact STREQUAL PIPELANG_CRYPTO_PROVIDER_LIBRARY_SHA256 OR
         NOT receipt_lock STREQUAL PIPELANG_CRYPTO_PROVIDER_LOCK_SHA256 OR
-        NOT receipt_target STREQUAL "x86_64-unknown-linux-gnu")
+        NOT receipt_target STREQUAL crypto_provider_target)
     message(FATAL_ERROR "Maintained provider receipt disagrees with selected artifact, lock or platform")
 endif()
 

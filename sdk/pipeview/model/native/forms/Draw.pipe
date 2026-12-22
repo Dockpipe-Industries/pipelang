@@ -35,6 +35,9 @@ extern C {
     void FormColors(Ptr<PipeViewForm> form, Ref<PipeViewPalette> palette);
     cint FormCount();
     cint FormKind(cint index);
+    cint FormLine(cint index, cint width);
+    cint FormLeft(cint index, cint width);
+    cint FormRight(cint index, cint width);
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint strcmp(CString left, CString right);
     constant cairo_font_weight_t CAIRO_FONT_WEIGHT_NORMAL;
@@ -44,6 +47,9 @@ extern C {
     cairo_status_t cairo_surface_status(Ptr<cairo_surface_t> surface);
     void cairo_surface_flush(Ptr<cairo_surface_t> surface);
     void cairo_set_source_rgb(Ptr<cairo_t> context, float red, float green, float blue);
+    void cairo_save(Ptr<cairo_t> context);
+    void cairo_restore(Ptr<cairo_t> context);
+    void cairo_clip(Ptr<cairo_t> context);
     void cairo_paint(Ptr<cairo_t> context);
     void cairo_rectangle(Ptr<cairo_t> context, float x, float y, float width, float height);
     void cairo_fill_preserve(Ptr<cairo_t> context);
@@ -71,14 +77,18 @@ public Class Draw {
         using (Ptr<cairo_t> context = cairo_create(surface)) {
             cairo_set_source_rgb(context, palette.background.red, palette.background.green, palette.background.blue);
             cairo_paint(context);
-            float span = toFloat(width) - 64.0;
             cint row = 0;
             while (row < count) {
                 cint kind = FormKind(row);
                 cint copied = FormText(form, row, 0, addressOf(label), label.Length);
                 if (copied != 0)
                     return 1;
-                float top = toFloat(row * rowHeight);
+                cint line = FormLine(row, width);
+                cint start = FormLeft(row, width);
+                cint end = FormRight(row, width);
+                float top = toFloat(line * rowHeight);
+                float left = toFloat(start);
+                float span = toFloat(end) - left;
                 float y = top + 14.0;
                 float h = 48.0;
                 if (kind == 1) {
@@ -88,61 +98,64 @@ public Class Draw {
                 if (focus == row) {
                     cairo_set_source_rgb(context, palette.focus.red, palette.focus.green, palette.focus.blue);
                     cairo_set_line_width(context, 3.0);
-                    cairo_rectangle(context, 27.0, y - 5.0, span + 10.0, h + 10.0);
+                    cairo_rectangle(context, left - 5.0, y - 5.0, span + 10.0, h + 10.0);
                     cairo_stroke(context);
                 }
+                cairo_save(context);
+                cairo_rectangle(context, left - 1.0, top, span + 2.0, toFloat(rowHeight));
+                cairo_clip(context);
                 cairo_select_font_face(context, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
                 cairo_set_font_size(context, 17.0);
                 cairo_set_source_rgb(context, palette.text.red, palette.text.green, palette.text.blue);
                 if (kind == 0) {
                     if (row == 0)
                         cairo_set_font_size(context, 26.0);
-                    cairo_move_to(context, 32.0, top + 44.0);
+                    cairo_move_to(context, left, top + 44.0);
                 } else if (kind == 4) {
                     cairo_set_source_rgb(context, palette.accent.red, palette.accent.green, palette.accent.blue);
-                    cairo_move_to(context, 32.0, top + 44.0);
+                    cairo_move_to(context, left, top + 44.0);
                 } else if (kind == 3 || kind == 5) {
                     if (kind == 3)
                         cairo_set_source_rgb(context, palette.accent.red, palette.accent.green, palette.accent.blue);
                     else
                         cairo_set_source_rgb(context, palette.control.red, palette.control.green, palette.control.blue);
                     cairo_set_line_width(context, 1.0);
-                    cairo_rectangle(context, 32.0, y, span, h);
+                    cairo_rectangle(context, left, y, span, h);
                     cairo_fill_preserve(context);
                     cairo_stroke(context);
                     if (kind == 3)
                         cairo_set_source_rgb(context, palette.onAccent.red, palette.onAccent.green, palette.onAccent.blue);
                     else
                         cairo_set_source_rgb(context, palette.text.red, palette.text.green, palette.text.blue);
-                    cairo_move_to(context, 50.0, top + 44.0);
+                    cairo_move_to(context, left + 18.0, top + 44.0);
                 } else {
                     cint read = FormText(form, row, 1, addressOf(value), value.Length);
                     if (read != 0)
                         return 1;
                     if (kind == 1) {
-                        cairo_move_to(context, 32.0, top + 19.0);
+                        cairo_move_to(context, left, top + 19.0);
                         cairo_show_text(context, asCString(label));
                         cairo_set_source_rgb(context, palette.field.red, palette.field.green, palette.field.blue);
-                        cairo_rectangle(context, 32.0, y, span, h);
+                        cairo_rectangle(context, left, y, span, h);
                         cairo_fill_preserve(context);
                         cairo_set_source_rgb(context, palette.border.red, palette.border.green, palette.border.blue);
                         cairo_set_line_width(context, 1.0);
                         cairo_stroke(context);
                         cairo_set_source_rgb(context, palette.text.red, palette.text.green, palette.text.blue);
                         cairo_select_font_face(context, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-                        cairo_move_to(context, 42.0, top + 50.0);
+                        cairo_move_to(context, left + 10.0, top + 50.0);
                     } else {
                         cairo_set_line_width(context, 2.0);
-                        cairo_rectangle(context, 33.0, top + 27.0, 20.0, 20.0);
+                        cairo_rectangle(context, left + 1.0, top + 27.0, 20.0, 20.0);
                         cairo_stroke(context);
                         cint checked = strcmp(asCString(value), "1");
                         if (checked == 0) {
                             cairo_set_source_rgb(context, palette.accent.red, palette.accent.green, palette.accent.blue);
-                            cairo_rectangle(context, 38.0, top + 32.0, 10.0, 10.0);
+                            cairo_rectangle(context, left + 6.0, top + 32.0, 10.0, 10.0);
                             cairo_fill_preserve(context);
                             cairo_stroke(context);
                         }
-                        cairo_move_to(context, 68.0, top + 44.0);
+                        cairo_move_to(context, left + 36.0, top + 44.0);
                     }
                 }
                 if (kind == 1) {
@@ -152,6 +165,7 @@ public Class Draw {
                 } else {
                     cairo_show_text(context, asCString(label));
                 }
+                cairo_restore(context);
                 row = row + 1;
             }
             cairo_surface_flush(surface);

@@ -9,17 +9,46 @@
 namespace pipelang::model_view::forms {
 using Literal = std::string (*)(const std::string &);
 
-// A static label immediately before a text editor supplies its accessible name.
-inline std::vector<Node> rows(const View &view)
+struct Cell {
+    int line;
+    int slot;
+    int divisions;
+};
+
+struct Group {
+    size_t first;
+    size_t end;
+    bool horizontal;
+};
+
+struct FormPlan {
+    std::vector<Node> controls;
+    std::vector<Cell> cells;
+    std::vector<Group> groups;
+    // Two 184px tracks and a 16px gap, or enough space for the narrowest nested leaf.
+    int stackWidth = 384;
+    int lines = 0;
+    size_t leaves = 0;
+};
+
+[[noreturn]] inline void unsupported()
 {
-    std::vector<Node> result;
-    bool submit = false;
-    const auto unsupported = [] {
-        throw std::runtime_error("Expected a root Button or an unstyled flat Column of labelled synchronous form controls");
-    };
-    if (view.style || view.root.width || view.root.height || view.root.children.size() > 16)
+    throw std::runtime_error("Expected a nonempty Row or Column of labelled synchronous form controls");
+}
+
+// A primitive editor takes its name only from an adjacent label in the same Column.
+inline int arrange(FormPlan &plan, const Node &parent, Cell origin)
+{
+    if (parent.children.empty() || parent.width || parent.height)
         unsupported();
-    for (auto node : view.root.children) {
+    std::vector<Node> siblings;
+    for (auto node : parent.children) {
+        if (node.kind == "Row" || node.kind == "Column") {
+            siblings.push_back(std::move(node));
+            continue;
+        }
+        if (++plan.leaves > 16)
+            throw std::runtime_error("form exceeds 16 controls");
         if (node.width || node.height || node.sensitive || node.enabledExpression != "true" ||
             node.action.asynchronous || node.action.cancellation ||
             (!node.action.method.empty() && node.action.returnType != "void") ||
@@ -28,36 +57,74 @@ inline std::vector<Node> rows(const View &view)
             (!node.value.expression.empty() && !node.value.expression.starts_with("snapshot.")))
             unsupported();
         if (node.kind == "TextField" && node.label.empty()) {
-            if (result.empty() || result.back().kind != "Label" || result.back().label.empty())
+            if (parent.kind != "Column" || siblings.empty() || siblings.back().kind != "Label" || siblings.back().label.empty())
                 unsupported();
-            node.label = result.back().label;
-            result.pop_back();
+            node.label = siblings.back().label;
+            siblings.pop_back();
         } else if (node.kind == "Label") {
             if (node.label.empty() ? node.value.type != "string" : !node.value.expression.empty())
                 unsupported();
         } else if (node.kind == "Button" || node.kind == "Toggle" || node.kind == "TextField" || node.kind == "Link") {
             if (node.label.empty())
                 unsupported();
-            if (node.kind == "Button")
-                submit = true;
         } else {
             unsupported();
         }
-        result.push_back(node);
+        siblings.push_back(std::move(node));
     }
-    if (!submit)
+
+    const bool horizontal = parent.kind == "Row";
+    const auto group = plan.groups.size();
+    plan.groups.push_back({plan.controls.size(), 0, horizontal});
+    int height = 0;
+    for (size_t i = 0; i < siblings.size(); ++i) {
+        const auto &node = siblings[i];
+        Cell cell = origin;
+        if (horizontal) {
+            const auto count = static_cast<int>(siblings.size());
+            cell.slot = origin.slot * count + static_cast<int>(i);
+            cell.divisions *= count;
+            // A 540px desktop surface leaves 476px plus the final 16px gutter.
+            if (492 / cell.divisions - 16 < 64)
+                throw std::runtime_error("form row is too narrow for a desktop control");
+        } else {
+            cell.line += height;
+        }
+        int lines = 1;
+        if (node.kind == "Row" || node.kind == "Column") {
+            lines = arrange(plan, node, cell);
+        } else {
+            plan.stackWidth = std::max(plan.stackWidth, 80 * cell.divisions - 16);
+            plan.controls.push_back(node);
+            plan.cells.push_back(cell);
+        }
+        height = horizontal ? std::max(height, lines) : height + lines;
+    }
+    plan.groups[group].end = plan.controls.size();
+    return height;
+}
+
+inline FormPlan layout(const View &view)
+{
+    if (view.style || (view.root.kind != "Column" && view.root.kind != "Row"))
         unsupported();
-    for (const auto &node : result) {
-        if (node.kind == "Link" && std::none_of(result.begin(), result.end(), [&](const Node &target) {
+    FormPlan plan;
+    plan.lines = arrange(plan, view.root, {0, 0, 1});
+    if (std::none_of(plan.controls.begin(), plan.controls.end(), [](const Node &node) {
+            return node.kind == "Button";
+        }))
+        unsupported();
+    for (const auto &node : plan.controls) {
+        if (node.kind == "Link" && std::none_of(plan.controls.begin(), plan.controls.end(), [&](const Node &target) {
                 return target.identity == node.target && (target.kind == "TextField" || target.kind == "Toggle");
             }))
             throw std::runtime_error("link must target a visible editor in this form");
-        if (!node.description.empty() && std::none_of(result.begin(), result.end(), [&](const Node &target) {
+        if (!node.description.empty() && std::none_of(plan.controls.begin(), plan.controls.end(), [&](const Node &target) {
                 return target.identity == node.description && target.kind == "Label" && !target.value.expression.empty();
             }))
             throw std::runtime_error("field description must reference a bound status label");
     }
-    return result;
+    return plan;
 }
 
 inline std::string nativePalette(const styles::ResolvedStyle &style)
@@ -86,7 +153,8 @@ inline std::string cssPalette(const FormTheme &theme)
 
 inline std::string header(const View &view, Literal quote, bool native)
 {
-    const auto controls = rows(view);
+    const auto plan = layout(view);
+    const auto &controls = plan.controls;
     std::ostringstream out;
     out << "#ifndef PIPELANG_NATIVE_FORM_MAIN\n#pragma once\n#endif\n"
         << "#include " << quote(view.modelHeader) << "\n"
@@ -96,7 +164,7 @@ inline std::string header(const View &view, Literal quote, bool native)
     if (!native)
         return out.str();
 
-    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <cstring>\n#include <pthread.h>\n"
+    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <algorithm>\n#include <cstring>\n#include <pthread.h>\n"
         << "#include <gio/gio.h>\n#include <pipelang/pipeview/palette.h>\n"
         << "struct PipeViewForm : " << view.nameSpace << "::" << view.name << R"cpp(Adapter {
     bool dark = false;
@@ -259,6 +327,44 @@ extern "C" int FormCount()
     return PipeViewForm::count;
 }
 
+struct FormCell {
+    int line;
+    int slot;
+    int divisions;
+};
+static constexpr FormCell cells[] = {
+)cpp";
+    for (const auto &cell : plan.cells) {
+        out << "    {" << cell.line << ", " << cell.slot << ", " << cell.divisions << "},\n";
+    }
+    out << "};\nstatic constexpr int stackWidth = " << plan.stackWidth + 64 << ";\n"
+        << "extern \"C\" int FormLines(int width)\n{\n"
+        << "    return width < stackWidth ? FormCount() : " << plan.lines << ";\n}\n";
+    out << R"cpp(
+extern "C" int FormLine(int index, int width)
+{
+    return width < stackWidth ? index : cells[index].line;
+}
+
+// Divide the usable width plus one gutter, then remove the trailing gutter.
+extern "C" int FormLeft(int index, int width)
+{
+    if (width < stackWidth)
+        return 32;
+    const auto &cell = cells[index];
+    const int pitch = width - 48;
+    return 32 + pitch * cell.slot / cell.divisions;
+}
+
+extern "C" int FormRight(int index, int width)
+{
+    if (width < stackWidth)
+        return std::max(33, width - 32);
+    const auto &cell = cells[index];
+    const int pitch = width - 48;
+    return 16 + pitch * (cell.slot + 1) / cell.divisions;
+}
+
 extern "C" int FormKind(int index)
 {
     switch (index) {
@@ -388,7 +494,8 @@ int main(int argc, char **argv)
 
 inline std::string html(const View &view, Literal literal, Literal escape)
 {
-    const auto controls = rows(view);
+    const auto plan = layout(view);
+    const auto &controls = plan.controls;
     std::ostringstream out;
     out << "module PipeView.Generated." << view.name << ";\n\nimport " << view.model
         << ";\n\npublic Class " << view.name << "Adapter {\n";
@@ -396,6 +503,15 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         out << "    /// <summary>CSS variables for the imported light and dark palettes.</summary>\n"
             << "    public static pure string Palette() => " << literal(cssPalette(*view.theme)) << ";\n\n";
     }
+    const std::string css =
+        ".pv-form{container-type:inline-size;min-width:0;}"
+        ".pv-column,.pv-row,.pv-editor{display:grid;gap:16px;align-content:start;min-width:0;}"
+        ".pv-editor{gap:.4rem;}"
+        ".pv-row{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:start;}"
+        ".pv-form *{min-width:0;}"
+        "@container (width < " + std::to_string(plan.stackWidth) + "px){.pv-row{grid-auto-flow:row;}}";
+    out << "    /// <summary>Responsive grid rules for the generated controls.</summary>\n"
+        << "    public static pure string Layout() => " << literal(css) << ";\n\n";
     std::string alphabet;
     for (char c = 32; c < 127; ++c)
         alphabet.push_back(c);
@@ -517,7 +633,20 @@ inline std::string html(const View &view, Literal literal, Literal escape)
     }
     out << "        return Result<bool,string>.Success(true);\n    }\n\n"
         << "    public static pure string Html(" << view.model << " instance) {\n        string markup = \"\";\n";
-    for (const auto &node : controls) {
+    for (size_t i = 0; i < controls.size(); ++i) {
+        const auto &node = controls[i];
+        std::string opening;
+        if (i == 0)
+            opening = "<div class=\"pv-form\">";
+        for (const auto &group : plan.groups) {
+            if (group.first != i)
+                continue;
+            opening += group.horizontal ? "<div class=\"pv-row\">" : "<div class=\"pv-column\">";
+        }
+        if (node.kind == "TextField")
+            opening += "<div class=\"pv-editor\">";
+        if (!opening.empty())
+            out << "        markup = markup + " << literal(opening) << ";\n";
         const auto &id = node.identity;
         const auto label = escape(node.label);
         const auto &value = node.value.sourceExpression;
@@ -542,6 +671,17 @@ inline std::string html(const View &view, Literal literal, Literal escape)
             out << literal("<output id=\"" + id + "\" role=\"status\">") << " + Escape(" << value << ") + \"</output>\"";
         }
         out << ";\n";
+        std::string closing;
+        if (node.kind == "TextField")
+            closing += "</div>";
+        for (const auto &group : plan.groups) {
+            if (group.end == i + 1)
+                closing += "</div>";
+        }
+        if (i + 1 == controls.size())
+            closing += "</div>";
+        if (!closing.empty())
+            out << "        markup = markup + " << literal(closing) << ";\n";
     }
     out << "        return markup;\n    }\n}\n";
     return out.str();

@@ -193,14 +193,15 @@ calls and input methods. HTML emits a semantic submit button. Neither links
 ForgePipe, GTK or Qt. Existing [Qt bindings](../../../docs/concepts/pipelang-qt-model-bindings.md)
 wrap a model manifest in a QObject.
 
-For [flat settings forms](../../../examples/pipeview-settings/README.md),
+For [settings forms](../../../examples/pipeview-settings/README.md),
 select `--view-backend qt` to generate a Qt 6 Widgets adapter. Construct
 the adapter with a model reference that outlives it and an optional parent.
 Use `refresh()` after external model edits and `setDark(bool)` for Filament.
 For a standalone Linux x64 window use `pipelang_add_desktop_form` with
 `BACKEND qt` or `BACKEND native` and the same MODEL, VIEW, NAMESPACE and
 CACHE arguments. Only Qt selection discovers Qt Widgets and D-Bus.
-The Qt form backend requires a Column and does not handle a root Button.
+Qt forms use nested QHBoxLayout and QVBoxLayout groups. The root must be
+a Row or Column. A standalone Button remains outside the Qt form profile.
 
 For a single native button, compiling the generated ModelView.hpp once with
 `PIPELANG_NATIVE_BUTTON_MAIN` supplies an entry point and the C ABI in
@@ -246,7 +247,7 @@ With SDL2 2.26 or newer available through pkg-config, the helper also
 builds the Wayland loop. Set PIPEVIEW_WAYLAND to OFF for X11 alone.
 With both transports built, a nonempty WAYLAND_DISPLAY or WAYLAND_SOCKET
 selects Wayland. A failed Wayland initialization returns an error.
-Otherwise Xlib handles the window. The Wayland loop uses a fixed-size
+Otherwise Xlib handles the window. The Wayland loop uses a resizable
 SDL window. A small C inline helper checks the borrowed framebuffer's
 pixel layout and exposes it to Cairo for one paint. Both loops use the
 same PipeLang control behavior and Cairo drawing. The compiler generates
@@ -265,7 +266,8 @@ directory. Binding generation verifies cached sources offline on every
 build. The first static label supplies the window title when it is the
 first row. Otherwise the title is PipeView.
 
-PipeView owns the fixed row geometry, Cairo drawing, keyboard and pointer
+PipeView owns the [responsive layout](../../../docs/concepts/pipeview-native-xml.md#nested-form-layout),
+Cairo drawing, keyboard and pointer
 handling, focus and activation. PipeKit supplies component declarations and
 selects control variants. The application supplies the view and typed model.
 See the [installed consumer](../../../examples/pipeview-settings) for input
@@ -274,7 +276,7 @@ tests, package setup and the separate HTML backend.
 ### Shared form colors
 
 A component package can declare named styles before its components.
-Select both styles on a flat form with
+Select both styles on a form with
 `view Profile(model: Settings) theme(light: Kit.Day, dark: Kit.Night)`.
 Each imported style must resolve exactly six opaque #RRGGBBAA colors.
 Inheritance and token references use the existing PipeView style rules.

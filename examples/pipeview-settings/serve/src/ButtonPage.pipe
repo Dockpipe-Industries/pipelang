@@ -11,6 +11,7 @@ public Class ButtonPage {
         return "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             + "<title>Settings</title>\n<style>\n"
+            + SettingsViewAdapter.Layout()
             + SettingsViewAdapter.Palette()
             + Filament.Automatic()
             + "body { margin: 2rem auto; max-width: 28rem; padding: 1rem; }"

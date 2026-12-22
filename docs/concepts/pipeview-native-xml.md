@@ -77,6 +77,35 @@ in a component argument. The shared checker resolves the primitive,
 parameter types and actions. Imports never read files outside the supplied
 package map. Component libraries can use either .pview or .pxml.
 
+### Nested form layout
+
+Native, Qt and HTML accept a nonempty Row or Column at the root or as a
+child of either container. Rows split available width equally and align
+children at the top. Columns stack children and place the next group below
+the tallest branch of a Row. Tab order follows the authored leaves in
+depth-first order. IDs are unique across the form, so links and status
+references can cross group boundaries.
+
+The shared form profile allows 16 leaf declarations and follows the
+parser's eight-level depth limit. A primitive TextField takes its label
+from the previous sibling in the same Column. A packaged Field carries
+its caption and can go directly inside a Row. Form controls use automatic
+sizes. Explicit dimensions, empty groups and row splits leaving less than
+64 pixels per control at the 540-pixel desktop width fail compilation.
+
+Native uses a 72-pixel line, 32-pixel side margins and 16-pixel horizontal
+gaps. The same generated bounds drive Cairo clipping and pointer input.
+Qt uses box layouts. HTML uses nested CSS grids with native form controls,
+so text can wrap and the browser can size each group without scripting.
+Include the generated adapter's `Layout()` CSS in the page stylesheet.
+
+Rows stack together in source order below 384 pixels of form content
+width. The compiler raises this threshold for denser layouts to preserve
+a minimum 64-pixel leaf width with 16-pixel gaps. Desktop windows include
+64 additional pixels of side margins. Widening the form restores its
+original groups. Reflow preserves editor instances, draft and focus.
+The settings example occupies seven desktop lines wide and nine stacked.
+
 ### Authoring a component library
 
 A library uses the same style elements as a view. Put styles before the

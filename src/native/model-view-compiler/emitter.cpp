@@ -129,7 +129,7 @@ std::string pipeLiteral(const std::string &value)
 
 std::string emitHtmlSource(const View &view)
 {
-    if (view.root.kind == "Column")
+    if (view.root.kind == "Column" || view.root.kind == "Row")
         return forms::html(view, pipeLiteral, htmlText);
     const auto &button = view.root;
     std::ostringstream output;
@@ -172,7 +172,7 @@ std::string emitButton(const View &view, const std::string &backend, const Json 
 {
     if (backend == "qt")
         return forms::qtHeader(view, quote);
-    if (view.root.kind == "Column")
+    if (view.root.kind == "Column" || view.root.kind == "Row")
         return forms::header(view, quote, backend == "native");
     const auto &button = view.root;
     if (button.kind != "Button" || button.action.asynchronous || button.action.cancellation || button.sensitive || view.style)

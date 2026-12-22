@@ -736,10 +736,14 @@ component Jump : Link(label: caption, target: destination);
     atomicWrite(form, R"(use Kit from "Fixture.Controls/forms/Fields.pview";
 view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     Column(id: "profile") {
-        Kit.Field(id: "name", caption: "Name", text: bind model.Name, edit: model.SetName);
-        Label(id: "prompt", text: "Email");
-        TextField(id: "email", value: bind model.Email, changed: model.SetEmail);
-        Toggle(id: "updates", label: "News", value: bind model.Updates, changed: model.SetUpdates);
+        Row(id: "editors") {
+            Column(id: "account") {
+                Kit.Field(id: "name", caption: "Name", text: bind model.Name, edit: model.SetName);
+                Label(id: "prompt", text: "Email");
+                TextField(id: "email", value: bind model.Email, changed: model.SetEmail);
+            }
+            Toggle(id: "updates", label: "News", value: bind model.Updates, changed: model.SetUpdates);
+        }
         Toggle(id: "compact", label: "Dense", value: bind model.Compact, changed: model.SetCompact);
         Button(id: "save", label: "Save", clicked: model.Save);
         Button(id: "cancel", label: "Cancel", clicked: model.Cancel);
@@ -757,6 +761,10 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
             const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
             require(header.find("0x07 / 255.0, 0x08 / 255.0, 0x09 / 255.0") != std::string::npos,
                     "Native did not consume the imported dark background");
+            require(header.find("{1, 0, 2},") != std::string::npos &&
+                    header.find("{0, 1, 2},") != std::string::npos &&
+                    header.find("{2, 0, 1},") != std::string::npos,
+                    "row must advance by its tallest column");
             require(header.find("text.size() < 33") != std::string::npos &&
                     header.find("form->model.SetName(text)") != std::string::npos &&
                     header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
@@ -765,7 +773,9 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     "native form lost its checked model operations");
         } else if (backend == "qt") {
             const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
-            require(header.find("background:#070809") != std::string::npos &&
+            require(header.find("new QHBoxLayout") != std::string::npos &&
+                    header.find("new QVBoxLayout") != std::string::npos &&
+                    header.find("background:#070809") != std::string::npos &&
                     header.find("color:#010203") != std::string::npos &&
                     header.find("new QLineEdit") != std::string::npos &&
                     header.find("new QCheckBox") != std::string::npos &&
@@ -777,7 +787,8 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     "Qt form lost its palettes, widgets or checked model operations");
         } else {
             const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
-            require(projection.find("--light-text:#010203;") != std::string::npos &&
+            require(projection.find("grid-auto-flow:column") != std::string::npos &&
+                    projection.find("--light-text:#010203;") != std::string::npos &&
                     projection.find("--dark-background:#070809;") != std::string::npos,
                     "HTML did not consume the imported palettes");
             require(projection.find("A &amp; B") != std::string::npos &&
@@ -803,6 +814,12 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     rejectEdit("id: \"jump\"", "id: \"save\"", "duplicate instance ID");
     rejectEdit("edit: model.SetName", "edit: model.SetUpdates", "wrong component event type");
     rejectEdit("forms/Fields.pview", "../forms/Fields.pview", "unlisted component import");
+    rejectEdit("Row(id: \"editors\")", "Row(id: \"empty\") {} Row(id: \"editors\")", "empty row");
+    rejectEdit("Column(id: \"account\")", "Row(id: \"account\")", "editor label in a different cell");
+    std::string crowded = "Row(id: \"crowded\") {\n";
+    for (int i = 0; i < 7; ++i)
+        crowded += "Label(id: \"item" + std::to_string(i) + "\", text: \"Item\");\n";
+    rejectEdit("Row(id: \"editors\")", crowded + "} Row(id: \"editors\")", "row below minimum width");
     rejectEdit("Kit.Day", "Kit.Missing", "unknown form palette");
     rejectEdit("Kit.Night", "Kit.Transparent", "unsupported alpha in form palette");
     atomicWrite(form, originalForm);
@@ -838,7 +855,7 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
             source / "tests/native-model-views/FixtureModel.pipe",
             source / "tests/native-model-views/Fixture.pview", "native_tooling",
             output / "unsupported-layout", false, "native");
-    }, "unsupported native layout", "root Button");
+    }, "unsupported sensitive form controls", "labelled synchronous form controls");
 
     generateBindings(prefix, manifest, hash, model, view,
         source / "tests/native-model-views/FixtureModel.pipe", source / "tests/native-model-views/Fixture.pview",

@@ -37,6 +37,28 @@ try {
     const compact = page.getByRole('checkbox', { name: 'Compact layout' });
     const save = page.getByRole('button', { name: 'Save' });
     const cancel = page.getByRole('button', { name: 'Cancel' });
+    async function checkLayout(stacked) {
+        const [first, second, left, right, primary, secondary] = await Promise.all(
+            [name, email, updates.locator('..'), compact.locator('..'), save, cancel].map(control => control.boundingBox()));
+        assert.ok(first.y + first.height < second.y);
+        assert.ok(second.y + second.height < left.y);
+        if (stacked) {
+            assert.ok(left.y + left.height < right.y);
+            assert.equal(left.x, right.x);
+            assert.ok(primary.y + primary.height < secondary.y);
+            assert.equal(primary.x, secondary.x);
+        } else {
+            assert.equal(left.y, right.y);
+            assert.ok(left.x + left.width < right.x);
+            assert.equal(primary.y, secondary.y);
+            assert.ok(primary.x + primary.width < secondary.x);
+        }
+        assert.ok(right.y + right.height < primary.y);
+        // Chromium distributes a fractional CSS pixel between equal grid tracks.
+        assert.ok(Math.abs(primary.width - secondary.width) <= 1 / 64);
+        assert.ok(secondary.x + secondary.width <= page.viewportSize().width);
+    }
+    await checkLayout(false);
     const press = key => page.keyboard.press(key);
     async function expectPalette(scheme) {
         const dark = scheme === 'dark';
@@ -85,6 +107,22 @@ try {
     assert.equal(outline, colorScheme === "dark" ? "rgb(168, 206, 255)" : "rgb(23, 78, 166)");
     const displayName = 'Lee & "<A>"';
     await page.keyboard.type(displayName);
+    for (const width of [360, 800]) {
+        await page.setViewportSize({ width, height: 800 });
+        await checkLayout(width === 360);
+        assert.equal(await page.locator('input:focus').getAttribute('id'), 'name');
+        assert.equal(await name.inputValue(), displayName);
+        await page.keyboard.type('x');
+        await press('Backspace');
+        assert.equal(await name.inputValue(), displayName);
+        await compact.click();
+        assert.ok(await compact.isChecked());
+        await compact.click();
+        assert.ok(!await compact.isChecked());
+        await name.click();
+        await press('End');
+    }
+    console.log('Verified wide, stacked and restored layouts, focus and pointer targets');
     const otherScheme = colorScheme === 'light' ? 'dark' : 'light';
     const draftReceipt = await page.locator('input[name=form]').inputValue();
     for (const scheme of [otherScheme, colorScheme]) {

@@ -94,7 +94,7 @@ esac
 # Sample solid interiors in the private 32-bit little-endian Xvfb image.
 expect_pixel() {
     local frame=$1 x=$2 y=$3 expected=$4 actual
-    actual=$(od -An -tx4 -N4 -j "$(((y * 540 + x) * 4))" "$frame.pixels" | tr -d ' ')
+    actual=$(od -An -tx4 -N4 -j "$(((y * ${5:-540} + x) * 4))" "$frame.pixels" | tr -d ' ')
     if [[ ${actual: -6} != "$expected" ]]; then
         echo "$theme $frame ($x,$y) expected $expected, got $actual" >&2
         exit 1
@@ -112,20 +112,20 @@ trap 'kill "$process" 2>/dev/null || true; stop_portal' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
 xdotool getwindowgeometry --shell "$window" > geometry.txt
 grep -qx WIDTH=540 geometry.txt
-grep -qx HEIGHT=648 geometry.txt
+grep -qx HEIGHT=504 geometry.txt
 xdotool windowfocus --sync "$window"
 
 click_row() {
-    xdotool mousemove --window "$window" 120 "$((72 * $1 + 44))" click 1
+    xdotool mousemove --window "$window" "${2:-120}" "$((72 * $1 + 44))" click 1
 }
 
 capture() {
     sleep 0.15
     xwd -silent -id "$window" -out "$1.xwd"
     # The private Xvfb screen stores each 540-pixel row as 32-bit pixels.
-    tail -c $((540 * 4 * 648)) "$1.xwd" > "$1.pixels"
-    dd if="$1.pixels" of="$1.fields" bs=2160 skip=72 count=288 status=none
-    dd if="$1.pixels" of="$1.status" bs=2160 skip=504 count=72 status=none
+    tail -c $((540 * 4 * 504)) "$1.xwd" > "$1.pixels"
+    dd if="$1.pixels" of="$1.fields" bs=2160 skip=72 count=216 status=none
+    dd if="$1.pixels" of="$1.status" bs=2160 skip=360 count=72 status=none
 }
 
 different() {
@@ -138,19 +138,23 @@ different() {
 capture empty
 expect_pixel empty 10 10 "$paper"
 expect_pixel empty 470 115 "$paper"
-expect_pixel empty 470 400 "$accent"
-expect_pixel empty 470 470 "$soft"
+expect_pixel empty 222 330 "$accent"
+expect_pixel empty 470 330 "$soft"
+# The gutter is outside both actions, even though it shares their line.
+click_row 4 270
+capture gutter
+cmp empty.status gutter.status
 click_row 1
 capture direct
 expect_pixel direct 27 115 "$accent"
-click_row 8
+click_row 6
 capture linked
 cmp direct.fields linked.fields
 xdotool key shift+Tab Return
 capture jumped
 cmp direct.fields jumped.fields
 different empty.fields jumped.fields
-click_row 5
+click_row 4
 capture missing
 different empty.status missing.status
 click_row 1
@@ -194,7 +198,7 @@ elif [[ $mode == auto || $mode == system ]]; then
     set_scheme prefer-light
     await_paper switched ffffff
     expect_pixel switched 27 115 174ea6
-    expect_pixel switched 470 400 174ea6
+    expect_pixel switched 222 330 174ea6
     set_scheme prefer-dark
     await_paper returned 162338
 else
@@ -208,8 +212,8 @@ cmp draft.pixels returned.pixels
 xdotool key Tab
 xdotool type --delay 35 lee
 xdotool key Tab space
+click_row 3 366
 click_row 4
-click_row 5
 capture invalid
 different missing.status invalid.status
 click_row 2
@@ -217,24 +221,44 @@ xdotool type --delay 35 '@example.org'
 xdotool key Tab Tab Tab Return
 capture saved
 expect_pixel saved 43 252 "$accent"
+expect_pixel saved 289 252 "$accent"
 different invalid.status saved.status
 different missing.status saved.status
 different empty.status saved.status
 different empty.fields saved.fields
 click_row 1
+xdotool windowsize --sync "$window" 360 648
+sleep .2
+xwd -silent -id "$window" -out narrow.xwd
+tail -c $((360 * 648 * 4)) narrow.xwd > narrow.pixels
+expect_pixel narrow 27 115 "$accent" 360
+expect_pixel narrow 43 324 "$accent" 360
+expect_pixel narrow 222 400 "$accent" 360
+expect_pixel narrow 222 470 "$soft" 360
+xdotool key BackSpace
+click_row 4
+sleep .2
+xwd -silent -id "$window" -out narrow-edit.xwd
+tail -c $((360 * 648 * 4)) narrow-edit.xwd > narrow-edit.pixels
+expect_pixel narrow-edit 43 324 "$paper" 360
+click_row 6
+xdotool windowsize --sync "$window" 540 504
+capture widened
+cmp saved.fields widened.fields
+click_row 1
 xdotool key BackSpace
 click_row 2
 xdotool key BackSpace
 click_row 3
-click_row 4
+click_row 3 366
 capture edited
-for row in 1 2 3 4; do
+for row in 1 2 3; do
     for frame in saved edited; do
         dd if="$frame.pixels" of="$frame.row" bs=2160 skip=$((row * 72 + 25)) count=30 status=none
     done
     different saved.row edited.row
 done
-click_row 6
+click_row 4 366
 capture restored
 cmp saved.fields restored.fields
 different saved.status restored.status

@@ -36,6 +36,10 @@ unsigned FormPortalScheme(PipeViewForm *form);
 int FormPreference(PipeViewForm *form, const char *key);
 void FormSetDark(PipeViewForm *form, int dark);
 int FormCount(void);
+int FormLines(int width);
+int FormLine(int index, int width);
+int FormLeft(int index, int width);
+int FormRight(int index, int width);
 int FormKind(int index);
 int FormTarget(int index);
 // Index -1 returns the static heading or a generic window title.

@@ -82,6 +82,7 @@ extern C {
     culong XInternAtom(Ptr<Display> display, CString name, cint existing);
     cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
     cint XStoreName(Ptr<Display> display, culong window, CString name);
+    cint XResizeWindow(Ptr<Display> display, culong window, cuint width, cuint height);
     cint XMapWindow(Ptr<Display> display, culong window);
     cint XConnectionNumber(Ptr<Display> display);
     cint XPending(Ptr<Display> display);
@@ -90,7 +91,7 @@ extern C {
     cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
     culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
     culong pthread_self();
-    cint FormCount();
+    cint FormLines(cint width);
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint XDefaultScreen(Ptr<Display> display);
     Ptr<Visual> XDefaultVisual(Ptr<Display> display, cint screen);
@@ -108,10 +109,10 @@ public Class WindowHost {
     /// <summary>Own focus and input on the model thread.</summary>
     public static cint Run(Ptr<PipeViewForm> form) {
         culong owner = pthread_self();
-        cint count = FormCount();
         cint rowHeight = 72;
         cint width = 540;
-        cint height = count * rowHeight;
+        cint lines = FormLines(width);
+        cint height = lines * rowHeight;
         FormState state = zeroed();
         state.focus = -1;
         state.pressed = -1;
@@ -201,8 +202,17 @@ public Class WindowHost {
                 cint x = 0;
                 cint y = 0;
                 if (event.type == ConfigureNotify) {
+                    if (width != event.xconfigure.width)
+                        state.pressed = -1;
                     width = event.xconfigure.width;
                     height = event.xconfigure.height;
+                    cint needed = FormLines(width);
+                    if (needed != lines && height < needed * rowHeight) {
+                        cint resized = XResizeWindow(display, window, toCUInt(width), toCUInt(needed * rowHeight));
+                        if (resized == 0)
+                            return 1;
+                    }
+                    lines = needed;
                     repaint = true;
                 } else if (event.type == Expose) {
                     repaint = true;

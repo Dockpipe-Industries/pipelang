@@ -83,7 +83,7 @@ for backend in native qt html; do
 
         # A misspelled action, unknown theme and missing dependency must all
         # fail before the renderer or conversion output is published.
-        for needle in Save FilamentDark PipeKit.Controls; do
+        for needle in Save FilamentDark PipeKit.Controls Row; do
             jq --arg needle "$needle" '.source |= (split($needle) | join("Missing"))' \
                 "$directory/request.json" | "$compiler" | \
                 jq -e '.ok == false and (.diagnostics | length > 0) and (has("converted_source") | not)' >/dev/null

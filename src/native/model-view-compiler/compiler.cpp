@@ -167,8 +167,8 @@ public:
             fail("view model must resolve a public model class");
         take("lbrace");
         view.root = element(1);
-        if (view.theme && view.root.kind != "Column")
-            fail("a form theme requires a Column");
+        if (view.theme && view.root.kind != "Column" && view.root.kind != "Row")
+            fail("a form theme requires a Column or Row");
         take("rbrace");
         take("eof");
         return view;
@@ -439,7 +439,7 @@ private:
         if (peek().kind == "dot") {
             take("dot");
             const auto name = node.kind + "." + identifier();
-            if (!components_.contains(name) || depth != 2)
+            if (!components_.contains(name) || depth < 2)
                 fail("expected an imported component in a form");
             component = &components_.at(name);
             node = component->defaults;

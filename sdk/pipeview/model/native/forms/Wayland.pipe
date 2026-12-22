@@ -17,6 +17,8 @@ extern C {
     }
     layout SDL_WindowEvent(24, 4) {
         byte event = 12;
+        cint data1 = 16;
+        cint data2 = 20;
     }
     layout SDL_KeyboardEvent(32, 4) {
         byte repeat = 13;
@@ -34,6 +36,9 @@ extern C {
     enum SDL_EventType;
     enum SDL_Keymod;
     enum SDL_WindowEventID;
+    enum SDL_WindowFlags;
+    constant SDL_WindowFlags SDL_WINDOW_RESIZABLE;
+    constant SDL_WindowEventID SDL_WINDOWEVENT_SIZE_CHANGED;
     constant SDL_EventType SDL_QUIT;
     constant SDL_EventType SDL_WINDOWEVENT;
     constant SDL_EventType SDL_KEYDOWN;
@@ -51,13 +56,14 @@ extern C {
     acquire SDL_DestroyWindow Ptr<SDL_Window> SDL_CreateWindow(CString title, cint x, cint y,
         cint width, cint height, cuint flags) succeeds != null;
     release void SDL_DestroyWindow(Ptr<SDL_Window> window);
+    void SDL_SetWindowSize(Ptr<SDL_Window> window, cint width, cint height);
     void SDL_StartTextInput();
     cint SDL_WaitEventTimeout(Ref<SDL_Event> event, cint timeout);
     acquire cairo_surface_destroy Ptr<cairo_surface_t> FormWindowSurface(Ptr<SDL_Window> window) succeeds != null;
     release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
     cint SDL_UpdateWindowSurface(Ptr<SDL_Window> window);
     culong pthread_self();
-    cint FormCount();
+    cint FormLines(cint width);
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
     cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
@@ -84,10 +90,10 @@ public Class Wayland {
     /// <summary>Use SDL's Wayland driver exclusively. Keep the model and display on the owner thread.</summary>
     public static cint Run(Ptr<PipeViewForm> form) {
         culong owner = pthread_self();
-        cint count = FormCount();
         cint rowHeight = 72;
         cint width = 540;
-        cint height = count * rowHeight;
+        cint lines = FormLines(width);
+        cint height = lines * rowHeight;
         FixedArray<cchar, 4096> title = zeroed();
         cint copied = FormText(form, -1, 0, addressOf(title), title.Length);
         if (copied != 0)
@@ -99,7 +105,7 @@ public Class Wayland {
         cint initialized = SDL_Init(SDL_INIT_VIDEO);
         if (initialized != 0)
             return 1;
-        using (Ptr<SDL_Window> window = SDL_CreateWindow(asCString(title), 0, 0, width, height, toCUInt(0))) {
+        using (Ptr<SDL_Window> window = SDL_CreateWindow(asCString(title), 0, 0, width, height, toCUInt(toInt(SDL_WINDOW_RESIZABLE)))) {
             FormState state = zeroed();
             state.focus = -1;
             state.pressed = -1;
@@ -151,6 +157,16 @@ public Class Wayland {
                         cint detail = toInt(event.window.event);
                         if (detail == toInt(SDL_WINDOWEVENT_CLOSE))
                             return 0;
+                        if (detail == toInt(SDL_WINDOWEVENT_SIZE_CHANGED)) {
+                            state.pressed = -1;
+                            width = event.window.data1;
+                            height = event.window.data2;
+                            cint needed = FormLines(width);
+                            if (needed != lines && height < needed * rowHeight)
+                                SDL_SetWindowSize(window, width, needed * rowHeight);
+                            lines = needed;
+                            repaint = true;
+                        }
                         if (detail == toInt(SDL_WINDOWEVENT_EXPOSED))
                             repaint = true;
                         if (detail == toInt(SDL_WINDOWEVENT_FOCUS_LOST))

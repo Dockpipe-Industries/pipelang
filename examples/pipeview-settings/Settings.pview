@@ -5,11 +5,17 @@ view SettingsView(model: Settings) theme(light: Kit.FilamentLight, dark: Kit.Fil
         Label(id: "title", text: "Profile settings");
         Kit.Field(id: "name", caption: "Display name", text: bind model.Name, edit: model.SetName, feedback: "status");
         Kit.Field(id: "email", caption: "Email", text: bind model.Email, edit: model.SetEmail, feedback: "status");
-        Kit.Checkbox(id: "updates", caption: "Email updates", checked: bind model.Updates, toggle: model.SetUpdates);
-        Kit.Checkbox(id: "compact", caption: "Compact layout", checked: bind model.Compact, toggle: model.SetCompact);
-        Kit.Action(id: "save", caption: "Save", invoke: model.Save);
-        Kit.AlternateAction(id: "cancel", caption: "Cancel", invoke: model.Cancel);
-        Kit.Feedback(id: "status", message: bind model.Message);
+        Column(id: "preferences") {
+            Row(id: "options") {
+                Kit.Checkbox(id: "updates", caption: "Email updates", checked: bind model.Updates, toggle: model.SetUpdates);
+                Kit.Checkbox(id: "compact", caption: "Compact layout", checked: bind model.Compact, toggle: model.SetCompact);
+            }
+            Row(id: "actions") {
+                Kit.Action(id: "save", caption: "Save", invoke: model.Save);
+                Kit.AlternateAction(id: "cancel", caption: "Cancel", invoke: model.Cancel);
+            }
+            Kit.Feedback(id: "status", message: bind model.Message);
+        }
         Kit.JumpLink(id: "edit", caption: "Back to display name", destination: "name");
     }
 }

@@ -84,18 +84,29 @@ else
     window=$(DISPLAY="$outer" xwininfo -root -tree | awk '/KDE Wayland Compositor/ {print $1}')
 fi
 input windowfocus --sync "$window"
-for attempt in {1..40}; do
-    kill -0 "$app"
-    screen
-    # Locate the solid interior of the Save button independently of decorations.
-    bounds=$(convert screen.xwd -fill black +opaque '#174ea6' -morphology Open Square:4 -trim -format '%w %h %X %Y' info: 2>/dev/null)
-    read -r width height left top <<< "$bounds"
-    if (( width == 476 && height == 48 )); then
-        break
-    fi
-    sleep .1
-done
-echo "Save bounds $bounds"
+# Find the Save interior even after resizing. The filter excludes thin
+# focus borders and the much smaller checked indicators of the same color.
+locate_save() {
+    local expected=$1 offset=$2
+    for attempt in {1..40}; do
+        kill -0 "$app"
+        screen
+        bounds=$(convert screen.xwd -fill black +opaque '#174ea6' -morphology Open Rectangle:25x7 \
+            -trim -format '%w %h %X %Y' info: 2>/dev/null)
+        read -r width height left top <<< "$bounds"
+        if (( width == expected && height == 48 )); then
+            x=$((left - 32))
+            y=$((top - offset))
+            echo "Save bounds $bounds"
+            return
+        fi
+        sleep .1
+    done
+    echo "Expected Save width $expected, got $bounds" >&2
+    exit 1
+}
+
+locate_save 230 302
 cp "/proc/$app/maps" application.maps
 if [[ $backend == native ]]; then
     if grep -E "/lib(gtk|Qt[56])" application.maps; then
@@ -109,11 +120,8 @@ else
         grep -q '/libqwayland' application.maps
     fi
 fi
-test "$width $height" = "476 48"
-x=$((left - 32))
-y=$((top - 374))
 click_row() {
-    input mousemove --window "$window" "$((x + 120))" "$((y + 72 * $1 + 44))"
+    input mousemove --window "$window" "$((x + ${2:-120}))" "$((y + 72 * $1 + 44))"
     sleep .1
     input click 1
 }
@@ -121,9 +129,9 @@ click_row() {
 capture() {
     sleep .25
     screen
-    convert screen.xwd -crop "540x648+$x+$y" +repage "$1.png"
-    convert "$1.png" -crop 540x288+0+72 rgb:"$1.fields"
-    convert "$1.png" -crop 540x72+0+504 rgb:"$1.status"
+    convert screen.xwd -crop "540x504+$x+$y" +repage "$1.png"
+    convert "$1.png" -crop 540x216+0+72 rgb:"$1.fields"
+    convert "$1.png" -crop 540x72+0+360 rgb:"$1.status"
 }
 
 pixel() {
@@ -152,7 +160,7 @@ await_theme() {
 
 capture empty
 pixel empty 10 10 FFFFFF
-click_row 5
+click_row 4
 capture missing
 different empty.status missing.status
 click_row 1
@@ -168,7 +176,7 @@ else
 fi
 scheme BreezeDark 1
 await_theme dark 162338
-pixel dark 470 400 A8CEFF
+pixel dark 222 330 A8CEFF
 scheme BreezeLight 2
 await_theme light FFFFFF
 if [[ $backend == native ]]; then
@@ -180,8 +188,8 @@ else
 fi
 input type --delay 55 'lee'
 input key Tab space
+click_row 3 366
 click_row 4
-click_row 5
 capture invalid
 different missing.status invalid.status
 click_row 2
@@ -190,22 +198,72 @@ input type --delay 55 'example.org'
 input key Tab Tab Tab Return
 capture saved
 pixel saved 43 252 174EA6
-if [[ $backend != native ]]; then
-    pixel saved 43 324 174EA6
-fi
+pixel saved 289 252 174EA6
 different invalid.status saved.status
 different empty.status saved.status
+# Resize only the private test client. KWin applies frame deltas so server
+# decorations do not affect the requested content size.
+resize_form() {
+    local target=$1 delta=$2 extra=$3 offset=$4 expected=$5
+    if [[ $backend == qt-x11 ]]; then
+        input windowsize --sync "$window" "$target" 648
+    else
+        local script="$PWD/resize-$target.js" handle
+        cat > "$script" <<SCRIPT
+const client = workspace.activeClient;
+const frame = client.frameGeometry;
+client.frameGeometry = {
+    x: 100, y: 40, width: frame.width + ($delta), height: frame.height + $extra
+};
+SCRIPT
+        handle=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$script" "resize-$target")
+        qdbus org.kde.KWin "/$handle" org.kde.kwin.Script.run
+    fi
+    locate_save "$expected" "$offset"
+}
+
+narrow_capture() {
+    sleep .25
+    screen
+    convert screen.xwd -crop "360x648+$x+$y" +repage "$1.png"
+}
+
 click_row 1
+resize_form 360 -180 144 374 296
+narrow_capture narrow
+focus_edge=33
+if [[ $backend == native ]]; then
+    focus_edge=27
+fi
+pixel narrow "$focus_edge" 115 174EA6
+pixel narrow 43 324 174EA6
+pixel narrow 222 470 DBEAFE
+input key BackSpace
+narrow_capture short
+convert narrow.png -crop 200x24+40+104 rgb:narrow.text
+convert short.png -crop 200x24+40+104 rgb:short.text
+different narrow.text short.text
+click_row 4
+narrow_capture unchecked
+pixel unchecked 43 324 FFFFFF
+click_row 6
+narrow_capture reset
+pixel reset 43 324 174EA6
+click_row 1
+resize_form 540 180 0 302 230
+capture wide
+pixel wide "$focus_edge" 115 174EA6
+pixel wide 289 252 174EA6
 input key BackSpace
 click_row 3
 capture edited
 different saved.fields edited.fields
-click_row 6
+click_row 4 366
 capture restored
 cmp saved.fields restored.fields
 different saved.status restored.status
 if [[ $backend != native ]]; then
-    click_row 8
+    click_row 6
     capture jump
     pixel jump 33 115 174EA6
 fi

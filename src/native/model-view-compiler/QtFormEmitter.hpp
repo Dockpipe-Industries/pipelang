@@ -29,9 +29,8 @@ inline std::string qtStyle(const styles::ResolvedStyle &style)
 
 inline std::string qtHeader(const View &view, Literal quote)
 {
-    if (view.root.kind != "Column")
-        throw std::runtime_error("Qt forms require a flat Column");
-    const auto controls = rows(view);
+    const auto plan = layout(view);
+    const auto &controls = plan.controls;
     const auto adapter = view.name + "Adapter";
     const auto &first = controls.front();
     const auto title = first.kind == "Label" && !first.label.empty() ? first.label : "PipeView";
@@ -44,16 +43,41 @@ inline std::string qtHeader(const View &view, Literal quote)
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
-#include <QVBoxLayout>
+#include <QBoxLayout>
 #include <QWidget>
 
 )cpp";
     out << "namespace " << view.nameSpace << " {\nclass " << adapter << " final : public QWidget {\n"
         << "    " << view.model << " &model_;\n";
+    out << "    QList<QBoxLayout *> rows_;\n"
+        << "    static constexpr int stackWidth = " << plan.stackWidth + 64 << ";\n";
     std::ostringstream construct;
     std::ostringstream connect;
     std::ostringstream refresh;
+    std::vector<size_t> parents;
+    size_t nextGroup = 0;
     for (size_t i = 0; i < controls.size(); ++i) {
+        while (!parents.empty() && plan.groups[parents.back()].end == i)
+            parents.pop_back();
+        while (nextGroup < plan.groups.size() && plan.groups[nextGroup].first == i) {
+            const auto &group = plan.groups[nextGroup];
+            const auto name = "group" + std::to_string(nextGroup);
+            construct << "        auto *" << name << " = new "
+                      << (group.horizontal ? "QHBoxLayout" : "QVBoxLayout")
+                      << (parents.empty() ? "(this);\n" : "();\n")
+                      << "        " << name << "->setSpacing(" << (group.horizontal ? 16 : 24) << ");\n"
+                      << "        " << name << "->setAlignment(Qt::AlignTop);\n";
+            if (group.horizontal)
+                construct << "        rows_.append(" << name << ");\n";
+            if (parents.empty())
+                construct << "        " << name << "->setContentsMargins(32, 14, 32, 10);\n";
+            else
+                construct << "        group" << parents.back() << "->addLayout(" << name << ", "
+                          << (plan.groups[parents.back()].horizontal ? 1 : 0) << ");\n";
+            parents.push_back(nextGroup++);
+        }
+        const auto parent = "group" + std::to_string(parents.back());
+        const int stretch = plan.groups[parents.back()].horizontal ? 1 : 0;
         const auto &node = controls[i];
         const auto field = "control" + std::to_string(i);
         std::string type = "QPushButton";
@@ -69,12 +93,17 @@ inline std::string qtHeader(const View &view, Literal quote)
                   << "        " << field << "->setObjectName(QString::fromUtf8(" << quote(node.identity) << "));\n"
                   << "        " << field << "->setAccessibleName(" << label << ");\n";
         if (node.kind == "TextField") {
-            construct << "        auto *caption" << i << " = new QLabel(this);\n"
+            construct << "        auto *editor" << i << " = new QVBoxLayout();\n"
+                      << "        editor" << i << "->setSpacing(0);\n"
+                      << "        editor" << i << "->setAlignment(Qt::AlignTop);\n"
+                      << "        " << parent << "->addLayout(editor" << i << ", " << stretch << ");\n"
+                      << "        auto *caption" << i << " = new QLabel(this);\n"
                       << "        caption" << i << "->setTextFormat(Qt::PlainText);\n"
                       << "        caption" << i << "->setText(" << label << ".replace('&', \"&&\"));\n"
                       << "        caption" << i << "->setBuddy(" << field << ");\n"
                       << "        caption" << i << "->setFixedHeight(16);\n"
-                      << "        layout->addWidget(caption" << i << ");\n"
+                      << "        caption" << i << "->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);\n"
+                      << "        editor" << i << "->addWidget(caption" << i << ");\n"
                       << "        " << field << "->setFixedHeight(32);\n"
                       << "        " << field << "->setMaxLength(" << node.maxLength << ");\n"
                       << "        " << field << "->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral(\"[ -~]*\")), " << field << "));\n";
@@ -116,11 +145,26 @@ inline std::string qtHeader(const View &view, Literal quote)
                 }
             }
         }
-        construct << "        layout->addWidget(" << field << ");\n";
-        if (i + 1 < controls.size())
-            construct << "        layout->addSpacing(24);\n";
+        construct << "        " << field << "->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);\n";
+        if (node.kind == "TextField")
+            construct << "        editor" << i << "->addWidget(" << field << ");\n";
+        else
+            construct << "        " << parent << "->addWidget(" << field << ", " << stretch << ");\n";
     }
     out << R"cpp(
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        const bool stacked = width() < stackWidth;
+        for (auto *row : rows_) {
+            row->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+            row->setSpacing(stacked ? 24 : 16);
+            for (int i = 0; i < row->count(); ++i)
+                row->setStretch(i, stacked ? 0 : 1);
+        }
+        layout()->activate();
+    }
+
     void apply(bool success)
     {
         refresh();
@@ -151,9 +195,6 @@ public:
         << "        setWindowTitle(QString::fromUtf8(" << quote(title) << "));\n"
         << R"cpp(        setProperty("pipeForm", true);
         setAttribute(Qt::WA_StyledBackground);
-        auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(32, 14, 32, 10);
-        layout->setSpacing(0);
 )cpp" << construct.str() << connect.str() << R"cpp(        refresh();
         setDark(false);
     }
@@ -243,7 +284,7 @@ int main(int argc, char **argv)
         return 2;
     QShortcut escape(QKeySequence(Qt::Key_Escape), &window);
     QObject::connect(&escape, &QShortcut::activated, &window, &QWidget::close);
-    window.setFixedSize(540, window.sizeHint().height());
+    window.resize(540, window.sizeHint().height());
     window.show();
     return app.exec();
 }

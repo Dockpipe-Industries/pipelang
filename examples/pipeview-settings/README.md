@@ -8,8 +8,10 @@ no leading space and a single @ between two nonempty parts without spaces.
 This is a basic shape check. Cancel restores all four committed values.
 
 The view imports [PipeKit.Controls](https://github.com/Dockpipe-Industries/pipekit/pull/24)
-by its locked library name. The standalone resolvers accept a flat Column
-with up to 16 children. PipeKit supplies the labelled editors, actions,
+by its locked library name. The view groups the checkboxes and the actions
+into separate Rows inside a Column. The feedback follows both rows, and
+the final jump targets the first editor outside that group. Native, Qt
+and HTML keep focus in declaration order. PipeKit supplies the labelled editors, actions,
 feedback and local jump. PipeView checks the model types and compiles
 the declarations. Keep setters limited to draft edits because the
 browser submits the whole draft and both desktop backends invoke setters as edits happen.
@@ -24,7 +26,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 61a6c60, including tests.
+packages/PipeKit.Controls from PipeKit commit 57906d1, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -113,7 +115,9 @@ Mesa software rendering, wayland-utils, procps, x11-utils and ImageMagick.
 The test nests KWin on a private Xvfb screen for input injection and captures.
 Only the compositor sees this outer display. The client runs with DISPLAY unset.
 The test checks protocol messages, both portal values, light and dark pixels,
-focus, validation, Save and Cancel. Keep the captures private because the
+focus, validation, Save and Cancel. It changes the active test window's
+geometry through the private KWin scripting interface and verifies hits
+in both layouts. The X11 version uses xdotool directly. Keep the captures private because the
 protocol log includes input events.
 
 The X11 tests start a private X server. They use actual key and mouse events and
@@ -124,14 +128,19 @@ The [X11](../../sdk/pipeview/model/native/forms/Window.pipe) and
 Space. Escape closes the window. [PipeView drawing](../../sdk/pipeview/model/native/forms/Draw.pipe) uses Cairo.
 Native edits append or remove the last character. Selection, clipboard,
 IME, scrolling, screen reader integration and persistent desktop storage are
-outside this example. Use the initial window size for the fixed layout.
+outside this example. Resize from 540×504 to 360×648 to stack the two
+Rows, then widen the window to restore the original grouping. The desktop
+breakpoint for this form is 448 pixels including the side margins.
+Keep enough vertical space for the controls, especially on short displays.
 
 ## HTML with PipeServe
 
 PipeServe handles HTTPS. The generated PipeView adapter projects escaped markup and dispatches
 typed form fields. The application owns the session, draft, committed values
 and form receipts. The 64 KiB snapshot limit can bind before the session cap.
-The two targets run independent instances of the model.
+Each backend runs an independent instance of the model. Include the
+generated `Layout()` rules alongside `Palette()` in the page stylesheet.
+CSS container queries stack this form below 384 pixels of content width.
 
 With the test identities and directory described in the button server guide,
 run this driver in place of live.mjs. It launches headless Chromium with

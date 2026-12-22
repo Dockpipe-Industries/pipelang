@@ -21,6 +21,9 @@ extern C {
     void FormSetDark(Ptr<PipeViewForm> form, cint dark);
     cint FormCount();
     cint FormKind(cint index);
+    cint FormLine(cint index, cint width);
+    cint FormLeft(cint index, cint width);
+    cint FormRight(cint index, cint width);
     cint FormTarget(cint index);
     cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
 }
@@ -76,12 +79,15 @@ public Class Input {
             cint hit = -1;
             cint row = 0;
             while (row < count) {
-                cint top = row * rowHeight;
+                cint line = FormLine(row, width);
+                cint left = FormLeft(row, width);
+                cint right = FormRight(row, width);
+                cint top = line * rowHeight;
                 cint kind = FormKind(row);
                 cint inset = 14;
                 if (kind == 1)
                     inset = 27;
-                if (kind != 0 && x >= 32 && x < width + (-32) && y >= top + inset && y < top + 62)
+                if (kind != 0 && x >= left && x < right && y >= top + inset && y < top + 62)
                     hit = row;
                 row = row + 1;
             }

@@ -5,6 +5,7 @@ set -euo pipefail
 umask 077
 
 source_root=$PWD/examples/pipeview-settings
+parity=$PWD/workflows/packages/assets/scripts/settings-parity.sh
 shared=$PWD/examples/pipeview-button/serve/src
 host=$PIPESERVE/share/pipeserve/host
 cli=$SDK/bin/pipelang
@@ -132,12 +133,14 @@ for unit in ButtonApplication ButtonServer ButtonSessions SessionClock SaveForms
     cp "$shared/$unit.pipe" "$project/src/"
 done
 
-"$cli" bindings --project-root "$project" --entry Settings.pipe --offline --cache "$out/cache" --view-backend html \
-    --sdk-prefix "$SDK" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$SDK_SHA" \
-    --model-compiler "$SDK/bin/pipelang-modelc" --view-compiler "$SDK/bin/pipelang-model-viewc" \
-    --namespace settings_app --view "$source_root/Settings.pview" \
-    --output-directory "$out/bindings"
-cp "$out/bindings/ModelView.pipe" "$project/src/"
+bash "$parity" "$source_root" "$project" "$asset"
+case "${SETTINGS_VIEW_FORMAT:-pview}" in
+    pview|pxml)
+        cp -R "$out/html-${SETTINGS_VIEW_FORMAT:-pview}" "$out/bindings"
+        cp "$out/bindings/ModelView.pipe" "$project/src/"
+        ;;
+    *) echo "Expected pview or pxml" >&2; exit 1 ;;
+esac
 "$cli" build --project-root "$project" --project-entry ButtonServer.pipe \
     --offline --cache "$out/cache" --sdk-prefix "$SDK" \
     --sdk-manifest "$manifest" --sdk-manifest-sha256 "$SDK_SHA" \

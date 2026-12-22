@@ -5,8 +5,13 @@ find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
 include(CTest)
 
 set(PIPEKIT_CACHE "" CACHE PATH "Cache containing the locked controls package")
+set(SETTINGS_VIEW_FORMAT "pview" CACHE STRING "Settings source format")
+set_property(CACHE SETTINGS_VIEW_FORMAT PROPERTY STRINGS pview pxml)
+if(NOT SETTINGS_VIEW_FORMAT MATCHES "^(pview|pxml)$")
+    message(FATAL_ERROR "Expected pview or pxml")
+endif()
 pipelang_add_native_form(settings-window
-    MODEL Settings.pipe VIEW Settings.pview
+    MODEL Settings.pipe VIEW "Settings.${SETTINGS_VIEW_FORMAT}"
     NAMESPACE settings_app CACHE "${PIPEKIT_CACHE}")
 
 if(BUILD_TESTING)

@@ -58,6 +58,8 @@ private:
     void identifier(const Attribute &attribute);
     void reference(const Attribute &attribute, bool binding);
     void property(const Attribute &attribute);
+    void qualified(const Attribute &attribute);
+    void argument(const Attribute &attribute);
     void element(const OpeningTag &tag, std::size_t depth);
     void style(const OpeningTag &tag);
     void styleMember(const OpeningTag &tag);

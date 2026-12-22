@@ -1,7 +1,8 @@
 # Profile settings
 
-The installed SDK compiles the same [Settings.pview](Settings.pview) and
-[Settings.pipe](Settings.pipe) for both targets. Edit the display name, email
+Choose [Settings.pview](Settings.pview) or [Settings.pxml](Settings.pxml)
+with the same [Settings.pipe](Settings.pipe) on both targets. The installed
+SDK compiles either source ahead of time. Edit the display name, email
 address, email updates and compact layout. Save requires a nonempty name with
 no leading space and a single @ between two nonempty parts without spaces.
 This is a basic shape check. Cancel restores all four committed values.
@@ -23,7 +24,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 393a9af, including tests.
+packages/PipeKit.Controls from PipeKit commit e8ed42a, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -31,6 +32,12 @@ stage the descriptor, then run the rehearsal from the PipeLang root.
 "$SDK/bin/pipelang" package pack --project-root "$PIPEKIT" --publisher pipekit
 "$DOCKPIPE_BIN" --workflow-file workflows/packages/settings.yml
 ```
+
+The workflow compiles both views for Native and HTML, checks equivalent
+outputs and exercises [conversion in both directions](../../docs/concepts/pipeview-native-xml.md#packaged-forms-and-conversion).
+Set `SETTINGS_VIEW_FORMAT=pxml` in the workflow environment to build the
+server from XML. Pass `-DSETTINGS_VIEW_FORMAT=pxml` to CMake for the same
+selection on desktop. Both default to pview.
 
 The workflow packs the installed host tree unchanged and compares every
 path and digest with its installed descriptor. It signs a disposable local

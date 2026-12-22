@@ -34,8 +34,9 @@ cancellation metadata retain the shared checker and generated adapter contracts.
 </View>
 ```
 
-`View` requires `name`, `model` and the exact native `profile`; `style` is optional.
-Zero or more `Style` declarations precede exactly one control root. The external
+`View` requires `name`, `model` and the exact native `profile`. An optional local
+`style` and an imported pair of `light` and `dark` palettes are mutually
+exclusive. Place imports first, then local styles, then one control root. The external
 model is supplied by the ordinary-model manifest. Model fields and pure scalar
 getters use `{bind model.member}` and `{bind model.Getter()}`; events reference
 typed methods as `{model.Method}`. Application state and logic stay in that model.
@@ -57,6 +58,39 @@ Values are logical pixel lengths, `#RRGGBBAA` colors or token names. XML style
 members use the existing declaration, inheritance, type, range, cycle and override
 rules, including validation of unselected styles. A `Theme.pxml` test fragment
 contains style elements for insertion inside `View`; it is not a standalone view.
+
+## Packaged forms and conversion
+
+[Settings.pxml](../../examples/pipeview-settings/Settings.pxml) and
+[Settings.pview](../../examples/pipeview-settings/Settings.pview) are equivalent
+authoring choices for the same Settings.pipe model. Both are ahead-of-time
+inputs. Changes to either frontend must keep the same checked bindings,
+actions, style resolution and emitted behavior for each supported backend.
+
+An XML import such as `<Use alias="Kit" from="PipeKit.Controls/Forms/Controls.pview"/>`
+selects the same verified package asset as a declarative import. Supply both
+`light="Kit.FilamentLight"` and `dark="Kit.FilamentDark"` on View. A
+qualified leaf such as `<Kit.Action id="save" caption="Save" invoke="{model.Save}"/>`
+uses the package's parameter names. Use `{bind model.Name}` for a binding
+and `{model.SetName}` for a method. Double an initial literal opening brace
+in a component argument. The shared checker resolves the primitive,
+parameter types and actions. Imports never read files outside the supplied
+package map. Component libraries themselves still use .pview.
+
+For source conversion, add `"convert_to": "pxml"` to a declarative
+`pipelang.native-model-view.v1` request or `"convert_to": "pview"` to an
+XML request. Use the same model manifest, backend and verified components.
+The response adds `converted_source` only after the other frontend
+reproduces the selected compiler outputs. The 64 KiB output limit and
+destination grammar apply. This preserves typed behavior and normalizes
+formatting. Comments and original whitespace are discarded. The compiler
+does not modify the input file.
+
+Packaged forms support Native and zero-JavaScript HTML. The ForgePipe
+profile retains its existing primitive views. Qt model bindings are separate
+from a general Qt view resolver. The settings package rehearsal compares
+both generated adapters, manifests and HTML PipeLang sources and tests
+conversions and refusals. Add paired cases when extending either syntax.
 
 ## XML admission and diagnostics
 

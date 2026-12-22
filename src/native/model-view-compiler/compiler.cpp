@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "compiler.hpp"
 #include "XmlViewParser.hpp"
+#include "ViewConversion.hpp"
 #include "../lexer/lexer.hpp"
 #include <algorithm>
 #include <charconv>
@@ -677,7 +678,7 @@ Json decode(const std::string &input)
 Json compile(const Json &request)
 {
     try {
-        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components"});
+        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components", "convert_to"});
         const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
         if (backend != "forgepipe" && backend != "native" && backend != "html")
             throw std::runtime_error("unknown view backend");
@@ -712,8 +713,8 @@ Json compile(const Json &request)
             throw Failure{lexed.failure->message, lexed.failure->start, lexed.failure->end};
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
-        if (request.contains("components") && (backend == "forgepipe" || sourceFormat != "pview"))
-            throw std::runtime_error("packaged components require a native or HTML pview");
+        if (request.contains("components") && backend == "forgepipe")
+            throw std::runtime_error("packaged components require a native or HTML view");
         const auto view = parser.parse(nameSpace, header, request);
         const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
@@ -723,6 +724,22 @@ Json compile(const Json &request)
             response["pipe_source"] = emitHtmlSource(view);
         if (inspectStyle)
             response["style_descriptor"] = styleDescriptor(view);
+        if (request.contains("convert_to")) {
+            const auto target = text(request, "convert_to");
+            if (target == sourceFormat || (target != "pxml" && target != "pview"))
+                throw std::runtime_error("convert_to must select the other typed view format");
+            const auto converted = target == "pxml" ? conversion::XmlWriter(lexed.tokens).write()
+                                                     : conversion::declarative(lexed.tokens);
+            if (converted.size() > 65536)
+                throw std::runtime_error("converted view exceeds 65536 bytes");
+            auto check = request;
+            check.erase("convert_to");
+            check["source_format"] = target;
+            check["source"] = converted;
+            if (compile(check) != response)
+                throw std::runtime_error("converted view did not reproduce the selected compiler outputs");
+            response["converted_source"] = converted;
+        }
         return response;
     } catch (const styles::Failure &failure) {
         return {{"protocol", "pipelang.native-model-view.v1"}, {"ok", false},

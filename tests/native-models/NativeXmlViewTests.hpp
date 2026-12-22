@@ -47,14 +47,29 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     require(themed == oracle.admitted("XmlEquivalentDeclarativeStyle", styledDeclarative, true),
         "XML style inheritance, overrides or descriptor differ from declarative styles");
 
+    const auto convert = [&](Json request, const std::string &target, const Json &expected) {
+        request["convert_to"] = target;
+        const auto converted = oracle.invoke(request, true);
+        require(converted.at("ok") == true && converted.contains("converted_source"),
+            "typed view conversion failed: " + converted.dump());
+        request.erase("convert_to");
+        request["source_format"] = target;
+        request["source"] = converted.at("converted_source");
+        require(oracle.invoke(request, true) == expected, "conversion changed typed outputs: " + target);
+    };
+    convert(styledXml, "pview", themed);
+    convert(styledDeclarative, "pxml", themed);
+
     const auto parity = [&](const std::string &id, const std::string &xmlSource,
                              const std::string &declarativeSource) {
         auto markup = xml;
         markup["source"] = xmlSource;
         auto text = declarativeRequest;
         text["source"] = declarativeSource;
-        require(oracle.admitted("Xml" + id, markup, true)
-            == oracle.admitted("Declarative" + id, text, true), "XML parity failed: " + id);
+        const auto expected = oracle.admitted("Xml" + id, markup, true);
+        convert(markup, "pview", expected);
+        convert(text, "pxml", expected);
+        require(expected == oracle.admitted("Declarative" + id, text, true), "XML parity failed: " + id);
     };
     const auto declarativeSource = declarativeRequest.at("source").template get<std::string>();
     parity("Escaping", replace(source, "label=\"Save\"",

@@ -90,6 +90,43 @@ void boundedArray(const Json &array)
 class Parser {
 public:
     Parser(std::vector<Token> tokens, const Json &manifest) : tokens_(std::move(tokens)), manifest_(manifest) {}
+    static std::vector<Token> libraryTokens(const std::string &source, const std::string &format)
+    {
+        if (format != "pxml" && format != "pview")
+            throw std::runtime_error("expected a .pxml or .pview component library");
+        auto result = format == "pxml" ? XmlViewParser(source).library() : pipelang::native::lex(source);
+        if (result.failure)
+            throw Failure{result.failure->message, result.failure->start, result.failure->end};
+        return std::move(result.tokens);
+    }
+
+    static Json convertLibrary(const Json &request)
+    {
+        members(request, {"protocol", "source_kind", "source", "source_format", "convert_to"});
+        if (text(request, "protocol") != "pipelang.native-model-view.v1" || text(request, "source_kind") != "library")
+            throw std::runtime_error("unsupported component library request");
+        const auto format = text(request, "source_format");
+        const auto target = text(request, "convert_to");
+        if (target == format || (target != "pxml" && target != "pview"))
+            throw std::runtime_error("convert_to must select the other typed library format");
+        const auto tokens = libraryTokens(text(request, "source"), format);
+        const Json emptyModel = Json::object();
+        Parser parser(tokens, emptyModel);
+        styles::parse(parser.tokens_, parser.index_);
+        parser.definitions("Library");
+        const auto converted = target == "pxml" ? conversion::XmlWriter(tokens).library()
+                                                 : conversion::declarative(tokens);
+        if (converted.size() > 65536)
+            throw std::runtime_error("converted library exceeds 65536 bytes");
+        const auto checked = libraryTokens(converted, target);
+        if (!std::equal(tokens.begin(), tokens.end(), checked.begin(), checked.end(),
+                [](const Token &left, const Token &right) {
+                    return left.kind == right.kind && left.literal == right.literal;
+                }))
+            throw std::runtime_error("converted library changed component or style declarations");
+        return {{"protocol", request.at("protocol")}, {"ok", true}, {"converted_source", converted}};
+    }
+
     View parse(std::string nameSpace, std::string modelHeader, const Json &request)
     {
         imports(request);
@@ -375,10 +412,11 @@ private:
             if (!request.contains("components") || !request.at("components").is_object() ||
                 !request.at("components").contains(path))
                 fail("missing verified component library: " + path);
-            auto library = pipelang::native::lex(text(request.at("components"), path.c_str()));
-            if (library.failure)
-                fail("invalid component source: " + path);
-            Parser declarations(std::move(library.tokens), manifest_);
+            const auto extension = path.rfind('.');
+            if (extension == std::string::npos)
+                fail("component library requires an explicit format");
+            Parser declarations(libraryTokens(text(request.at("components"), path.c_str()),
+                path.substr(extension + 1)), manifest_);
             auto palettes = styles::parse(declarations.tokens_, declarations.index_);
             if (importedStyles_.size() + palettes.size() > 32)
                 fail("imported style limit exceeded");
@@ -678,6 +716,8 @@ Json decode(const std::string &input)
 Json compile(const Json &request)
 {
     try {
+        if (request.contains("source_kind"))
+            return Parser::convertLibrary(request);
         members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components", "convert_to"});
         const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
         if (backend != "forgepipe" && backend != "native" && backend != "html")

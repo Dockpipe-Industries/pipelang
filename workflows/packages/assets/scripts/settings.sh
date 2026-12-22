@@ -77,19 +77,22 @@ jq --arg sdk "$SDK_SHA" '.sdk_sha256 = $sdk' "$source_root/pipelang.json" > "$de
 cmp "$source_root/pipelang.lock.json" "$desktop/pipelang.lock.json"
 "$cli" package install --project-root "$desktop" --cache "$out/native-cache" --origin "$out/registry"
 cat "$desktop/.pipelang/install.receipt"
-grep -qx 'downloads=2' "$desktop/.pipelang/install.receipt"
+grep -qx 'downloads=3' "$desktop/.pipelang/install.receipt"
 digest=$(jq -er '.libraries[0].sha256' "$desktop/.pipelang/references.json")
 [[ $digest =~ ^[a-f0-9]{64}$ ]]
-asset="$out/native-cache/local/sources-v1/$digest/src/Forms/Controls.pview"
-cp "$asset" original.pview
-printf '\n' >> "$asset"
-if "$cli" package install --project-root "$desktop" --cache "$out/native-cache" --offline > changed.log 2>&1; then
-    echo "Changed cached component accepted" >&2
-    exit 1
-fi
-grep -q 'package.corrupt_source' changed.log
-echo "Rejected changed PipeKit asset"
-cp original.pview "$asset"
+forms="$out/native-cache/local/sources-v1/$digest/src/Forms"
+for format in pview pxml; do
+    asset="$forms/Controls.$format"
+    cp "$asset" "original.$format"
+    printf '\n' >> "$asset"
+    if "$cli" package install --project-root "$desktop" --cache "$out/native-cache" --offline > changed.log 2>&1; then
+        echo "Changed cached $format component accepted" >&2
+        exit 1
+    fi
+    grep -q "package.corrupt_source" changed.log
+    echo "Rejected changed PipeKit $format asset"
+    cp "original.$format" "$asset"
+done
 cp "$PIPEKIT/tests/Controls.pipe" "$desktop/src/"
 "$cli" build --project-root "$desktop" --project-entry Controls.pipe \
     --offline --cache "$out/native-cache" --sdk-prefix "$SDK" \
@@ -133,7 +136,7 @@ for unit in ButtonApplication ButtonServer ButtonSessions SessionClock SaveForms
     cp "$shared/$unit.pipe" "$project/src/"
 done
 
-bash "$parity" "$source_root" "$project" "$asset"
+bash "$parity" "$source_root" "$project" "$forms"
 case "${SETTINGS_VIEW_FORMAT:-pview}" in
     pview|pxml)
         cp -R "$out/html-${SETTINGS_VIEW_FORMAT:-pview}" "$out/bindings"

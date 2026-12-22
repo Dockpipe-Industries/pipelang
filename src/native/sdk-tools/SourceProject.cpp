@@ -45,7 +45,7 @@ std::vector<fs::path> discover(const fs::path& sourceRoot, std::size_t& entryCou
                 "project directory_depth resource budget exceeded; configure directory_depth");
         const auto path = iterator->path();
         require(!symbolicPath(path), "project discovery refuses symbolic or reparse entries");
-        if (path.extension() != ".pipe" && !(includeViews && path.extension() == ".pview"))
+        if (path.extension() != ".pipe" && !(includeViews && (path.extension() == ".pview" || path.extension() == ".pxml")))
             continue;
         admitPath(path, false);
         portablePath(path.lexically_relative(sourceRoot).generic_string());
@@ -238,7 +238,7 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 const auto relative = text(record.at("path"), "source library source path", 4096);
                 portablePath(relative);
                 const auto extension = fs::path(relative).extension();
-                require(extension == ".pipe" || extension == ".pview", "source library inventory requires .pipe or .pview paths");
+                require(extension == ".pipe" || extension == ".pview" || extension == ".pxml", "source library inventory requires .pipe, .pview or .pxml paths");
                 require(previous.empty() || previous < relative, "source library inventory must have unique sorted paths");
                 previous = relative;
                 require(foldedPaths.insert(foldedName(relative)).second, "source library case-folded source path collision");
@@ -283,7 +283,7 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
         indexedBytes += bytes.size();
         require(source.expectedHash.empty() || sha256(bytes) == source.expectedHash,
                 "source library source SHA256 mismatch: " + path.generic_string());
-        if (path.extension() == ".pview") {
+        if (path.extension() == ".pview" || path.extension() == ".pxml") {
             result.index_.push_back({{"path", source.identity}, {"bytes", bytes.size()}, {"sha256", source.expectedHash}});
             result.packagedViews_[source.identity.substr(std::string_view("libraries/").size())] = std::move(bytes);
             continue;

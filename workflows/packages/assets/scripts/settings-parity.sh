@@ -6,18 +6,53 @@ set -euo pipefail
 
 source_root=$1
 project=$2
-controls=$3
+forms=$3
 out=$PWD
 compiler="$SDK/bin/pipelang-model-viewc"
+
+# Convert the restored libraries independently of any application model.
+for format in pview pxml; do
+    other=pxml
+    if [[ $format == pxml ]]; then
+        other=pview
+    fi
+    jq -n --rawfile source "$forms/Controls.$format" --arg format "$format" --arg target "$other" '{
+        protocol: "pipelang.native-model-view.v1", source_kind: "library",
+        source: $source, source_format: $format, convert_to: $target
+    }' > "$out/library-$format.json"
+    "$compiler" < "$out/library-$format.json" | jq -ej 'select(.ok) | .converted_source' > "$out/Controls.$other"
+done
+for mutation in 'maxLength="129"' 'maxLength="abc"' 'extra="unexpected"'; do
+    jq --arg replacement "$mutation" '.source |= (split("maxLength=\"40\"") | join($replacement))' \
+        "$out/library-pxml.json" | "$compiler" | \
+        jq -e '.ok == false and (has("converted_source") | not)' >/dev/null
+done
+
 for backend in native html; do
     for format in pview pxml; do
         directory="$out/$backend-$format"
-        "$SDK/bin/pipelang" bindings --project-root "$project" --entry Settings.pipe \
-            --offline --cache "$out/cache" --view-backend "$backend" \
-            --sdk-prefix "$SDK" --sdk-manifest "$SDK/share/pipelang-model/sdk-manifest.json" \
-            --sdk-manifest-sha256 "$SDK_SHA" --model-compiler "$SDK/bin/pipelang-modelc" \
-            --view-compiler "$compiler" --namespace settings_app \
-            --view "$source_root/Settings.$format" --output-directory "$directory"
+        # The authored fixtures import the opposite syntax. Also restore
+        # the same-format pairing through the installed CLI.
+        sed "s/Controls\\.pview/Controls.$format/g; s/Controls\\.pxml/Controls.$format/g" \
+            "$source_root/Settings.$format" > "$out/Local.$format"
+        for view in "$source_root/Settings.$format" "$out/Local.$format"; do
+            destination="$directory"
+            if [[ $view == "$out/Local.$format" ]]; then
+                destination="$directory-local"
+            fi
+            "$SDK/bin/pipelang" bindings --project-root "$project" --entry Settings.pipe \
+                --offline --cache "$out/cache" --view-backend "$backend" \
+                --sdk-prefix "$SDK" --sdk-manifest "$SDK/share/pipelang-model/sdk-manifest.json" \
+                --sdk-manifest-sha256 "$SDK_SHA" --model-compiler "$SDK/bin/pipelang-modelc" \
+                --view-compiler "$compiler" --namespace settings_app \
+                --view "$view" --output-directory "$destination"
+        done
+        for file in ModelView.hpp view.json; do
+            cmp "$directory/$file" "$directory-local/$file"
+        done
+        if [[ $backend == html ]]; then
+            cmp "$directory/ModelView.pipe" "$directory-local/ModelView.pipe"
+        fi
 
         other=pxml
         if [[ $format == pxml ]]; then
@@ -25,11 +60,11 @@ for backend in native html; do
         fi
         jq -n --rawfile source "$source_root/Settings.$format" --arg backend "$backend" \
             --arg format "$format" --arg target "$other" --slurpfile model "$directory/model.json" \
-            --rawfile controls "$controls" '{
+            --rawfile controls "$forms/Controls.$other" '{
                 protocol: "pipelang.native-model-view.v1", source: $source, source_format: $format,
                 convert_to: $target, backend: $backend, namespace: "settings_app",
                 model_header: "Model.hpp", model_manifest: $model[0],
-                components: {"PipeKit.Controls/Forms/Controls.pview": $controls}
+                components: {("PipeKit.Controls/Forms/Controls." + $target): $controls}
             }' > "$directory/request.json"
         "$compiler" < "$directory/request.json" > "$directory/result.json"
         jq -ej 'select(.ok) | .converted_source' "$directory/result.json" > "$directory/Settings.$other"
@@ -39,6 +74,12 @@ for backend in native html; do
         jq -e 'select(.ok)' "$directory/converted.json" >/dev/null
         jq -S 'del(.converted_source)' "$directory/result.json" > "$directory/expected.json"
         jq -S . "$directory/converted.json" | cmp "$directory/expected.json" -
+
+        # Substitute the converted component library into the original
+        # request. Import paths and package identities must stay intact.
+        jq --rawfile converted "$out/Controls.$other" \
+            'del(.convert_to) | .components[] = $converted' "$directory/request.json" | \
+            "$compiler" | jq -S . | cmp "$directory/expected.json" -
 
         # A misspelled action, unknown theme and missing dependency must all
         # fail before the renderer or conversion output is published.

@@ -538,6 +538,75 @@ void XmlViewParser::style(const OpeningTag &tag)
     token("rbrace", "}", tag);
 }
 
+native::LexResult XmlViewParser::library()
+{
+    try {
+        if (source_.size() > 65536)
+            fail("XML source byte limit is 65536", 0, 0);
+        validateCharacters();
+        if (starts("\xEF\xBB\xBF"))
+            position_ += 3;
+        if (starts("<?xml"))
+            declaration();
+        trivia();
+        const auto root = openingTag();
+        if (root.name != "Library" || root.empty)
+            fail("expected a nonempty Library root", root.start, root.end);
+        attributes(root, {"profile"});
+        if (required(root, "profile").value != "pipelang.native-model-view.v1")
+            fail("unsupported XML library profile", root.start, root.end);
+        trivia();
+        while (!starts("</")) {
+            const auto tag = openingTag();
+            if (tag.name == "Style") {
+                style(tag);
+            } else {
+                if (tag.name != "Component")
+                    fail("expected Style or Component", tag.start, tag.end);
+                token("identifier", "component", tag);
+                identifier(required(tag, "name"));
+                token("colon", ":", tag);
+                identifier(required(tag, "kind"));
+                token("lparen", "(", tag);
+                bool first = true;
+                for (const auto &field : tag.attributes) {
+                    if (field.name == "name" || field.name == "kind")
+                        continue;
+                    if (!first)
+                        token("comma", ",", field);
+                    first = false;
+                    identifier({"name", field.name, field.start, field.end});
+                    token("colon", ":", field);
+                    if (field.name == "secondary") {
+                        if (field.value != "true" && field.value != "false")
+                            fail("expected boolean secondary", field.start, field.end);
+                        token("boolean", field.value, field);
+                    } else if (field.name == "maxLength") {
+                        if (field.value.empty() || field.value.find_first_not_of("0123456789") != std::string::npos)
+                            fail("expected decimal maxLength", field.start, field.end);
+                        token("integer", field.value, field);
+                    } else {
+                        identifier(field);
+                    }
+                }
+                token("rparen", ")", tag);
+                token("semicolon", ";", tag);
+                if (!tag.empty)
+                    closingTag(tag);
+            }
+            trivia();
+        }
+        closingTag(root);
+        trivia();
+        if (position_ != source_.size())
+            fail("unexpected content after Library", position_, source_.size());
+        token("eof", "", source_.size(), source_.size());
+        return {std::move(tokens_), std::nullopt};
+    } catch (const native::LexicalFailure &failure) {
+        return {{}, failure};
+    }
+}
+
 native::LexResult XmlViewParser::parse()
 {
     try {

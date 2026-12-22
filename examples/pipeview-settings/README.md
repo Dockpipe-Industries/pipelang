@@ -24,7 +24,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit e8ed42a, including tests.
+packages/PipeKit.Controls from PipeKit commit e9f1a1f, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -32,6 +32,11 @@ stage the descriptor, then run the rehearsal from the PipeLang root.
 "$SDK/bin/pipelang" package pack --project-root "$PIPEKIT" --publisher pipekit
 "$DOCKPIPE_BIN" --workflow-file workflows/packages/settings.yml
 ```
+
+Settings.pview imports Controls.pxml and Settings.pxml imports Controls.pview.
+The rehearsal also compiles both same-format combinations and compares
+their generated bindings. It checks both library conversions and rejects
+changes to either restored file.
 
 The workflow compiles both views for Native and HTML, checks equivalent
 outputs and exercises [conversion in both directions](../../docs/concepts/pipeview-native-xml.md#packaged-forms-and-conversion).

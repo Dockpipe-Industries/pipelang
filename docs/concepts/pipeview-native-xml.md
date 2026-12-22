@@ -75,7 +75,47 @@ uses the package's parameter names. Use `{bind model.Name}` for a binding
 and `{model.SetName}` for a method. Double an initial literal opening brace
 in a component argument. The shared checker resolves the primitive,
 parameter types and actions. Imports never read files outside the supplied
-package map. Component libraries themselves still use .pview.
+package map. Component libraries can use either .pview or .pxml.
+
+### Authoring a component library
+
+A library uses the same style elements as a view. Put styles before the
+component declarations. For example, a field with an editable text binding
+and a fixed length limit can be declared as follows.
+
+```xml
+<Library profile="pipelang.native-model-view.v1">
+    <Component name="Field" kind="TextField" label="caption"
+               value="text" changed="edit" maxLength="40"/>
+</Library>
+```
+
+Each attribute after name and kind maps a primitive property to a public
+parameter. The exceptions are the fixed boolean secondary and integer
+maxLength properties. The shared component checker validates the primitive,
+required parameters and limits. Select the exact package path, including
+its extension. Neither parser searches for a sibling with another suffix.
+
+To convert a standalone component library, send the following request to
+`pipelang-model-viewc`. Use the opposite source and target formats for
+the reverse direction. No application model is needed.
+
+```json
+{
+    "protocol": "pipelang.native-model-view.v1",
+    "source_kind": "library",
+    "source_format": "pview",
+    "convert_to": "pxml",
+    "source": "component Action : Button(label: caption, clicked: invoke);"
+}
+```
+
+The compiler checks the declarations and reparses the converted library.
+It returns `converted_source` only if every projected token retains its
+kind and value. View conversion keeps import paths intact, so converting
+a library separately requires updating imports to its new signed path.
+
+### Converting a view
 
 For source conversion, add `"convert_to": "pxml"` to a declarative
 `pipelang.native-model-view.v1` request or `"convert_to": "pview"` to an

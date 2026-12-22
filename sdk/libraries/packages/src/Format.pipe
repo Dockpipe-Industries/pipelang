@@ -100,7 +100,8 @@ public Class Format {
         if (length <= 5 || length > 128)
             return false;
         int suffix = 5;
-        if (string.Utf8Slice(path, length - 5, 5) != ".pipe") {
+        string extension = string.Utf8Slice(path, length - 5, 5);
+        if (extension != ".pipe" && extension != ".pxml") {
             if (length <= 6 || string.Utf8Slice(path, length - 6, 6) != ".pview")
                 return false;
             suffix = 6;

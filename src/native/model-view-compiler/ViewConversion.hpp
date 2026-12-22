@@ -40,6 +40,30 @@ class XmlWriter {
 public:
     explicit XmlWriter(const std::vector<native::Token> &tokens) : tokens_(tokens) {}
 
+    std::string library()
+    {
+        std::string output = "<Library profile=\"pipelang.native-model-view.v1\">\n";
+        while (accept("style"))
+            output += style();
+        while (accept("component")) {
+            output += "    <Component" + attribute("name", next());
+            expect(":");
+            output += attribute("kind", next());
+            expect("(");
+            do {
+                const auto name = next();
+                expect(":");
+                output += attribute(name, next());
+            } while (accept(","));
+            expect(")");
+            expect(";");
+            output += "/>\n";
+        }
+        if (peek().kind != "eof")
+            throw std::runtime_error("unexpected trailing library syntax");
+        return output + "</Library>\n";
+    }
+
     std::string write()
     {
         std::string declarations;

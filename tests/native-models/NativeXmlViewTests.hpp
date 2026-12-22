@@ -21,6 +21,31 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
         source.replace(position, before.size(), after);
         return source;
     };
+    Json library{{"protocol", "pipelang.native-model-view.v1"}, {"source_kind", "library"},
+                 {"source_format", "pview"}, {"convert_to", "pxml"},
+                 {"source", "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
+    const auto convertedLibrary = oracle.invoke(library, true);
+    require(convertedLibrary.at("ok") == true, "component XML conversion failed");
+    const auto xmlLibrary = convertedLibrary.at("converted_source").template get<std::string>();
+    library["source_format"] = "pxml";
+    library["convert_to"] = "pview";
+    library["source"] = xmlLibrary;
+    const auto restoredLibrary = oracle.invoke(library, true);
+    require(restoredLibrary.at("ok") == true, "component declarative conversion failed");
+    library["source_format"] = "pview";
+    library["convert_to"] = "pxml";
+    library["source"] = restoredLibrary.at("converted_source");
+    require(oracle.invoke(library, true) == convertedLibrary, "component round trip changed the declaration");
+
+    library["source_format"] = "pxml";
+    library["convert_to"] = "pview";
+    for (const auto *invalid : {"maxLength=\"129\"", "maxLength=\"-1\"", "unknown=\"text\"", "label=\"again\""}) {
+        library["source"] = replace(xmlLibrary, "maxLength=\"40\"", invalid);
+        const auto rejected = oracle.invoke(library, true);
+        require(rejected.at("ok") == false && !rejected.contains("converted_source"),
+            "invalid XML component returned converted source");
+    }
+
     const auto source = oracle.source("tests/native-model-views/Fixture.pxml");
     auto xml = declarativeRequest;
     xml["source_format"] = "pxml";

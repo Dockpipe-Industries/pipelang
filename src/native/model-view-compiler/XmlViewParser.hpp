@@ -14,6 +14,7 @@ class XmlViewParser {
 public:
     explicit XmlViewParser(const std::string &source);
     native::LexResult parse();
+    native::LexResult library();
 
 private:
     struct Attribute {

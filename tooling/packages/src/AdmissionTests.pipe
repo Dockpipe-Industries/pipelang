@@ -24,13 +24,15 @@ public Class AdmissionTests {
         string nested = try Host.Execute("mkdir", ["-p", sources + "/Http/Types"], token);
         try Host.Write(sources + "/Http/Types/Api.pipe", "module Example.Types;\n", token);
         try Host.Write(sources + "/Http/Types/Header.pview", "component Title : Label(value: text);", token);
+        try Host.Write(sources + "/Http/Types/Header.pxml", "<Library/>", token);
         string valid = try Inventory.Scan(sources, token);
         if (string.Utf8IndexOf(valid, ",Http/Types/Api.pipe:", 0) < 0 ||
-            string.Utf8IndexOf(valid, ",Http/Types/Header.pview:", 0) < 0)
+            string.Utf8IndexOf(valid, ",Http/Types/Header.pview:", 0) < 0 ||
+            string.Utf8IndexOf(valid, ",Http/Types/Header.pxml:", 0) < 0)
             return Result<void,string>.Failure("nested source path or inventory order changed");
 
         Array<string> invalid = ["/Api.pipe", "A//Api.pipe", "../Api.pipe", "A/../Api.pipe",
-            "A/./Api.pipe", ".hidden/Api.pipe", "A/-.pipe", "A\\Api.pipe", "A/.pipe", "A/Other.txt"];
+            "A/./Api.pipe", ".hidden/Api.pipe", "A/-.pipe", "A\\Api.pipe", "A/.pipe", "A/Other.txt", "A/.pxml", "A/Other.xml"];
         foreach (string path in invalid) {
             if (Format.Source(path))
                 return Result<void,string>.Failure("unsafe source path admitted " + path);

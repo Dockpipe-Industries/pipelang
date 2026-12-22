@@ -107,7 +107,7 @@ inline std::string header(const View &view, Literal quote, bool native)
 
     ~PipeViewForm()
     {
-        if (settings || portal)
+        if ((settings || portal) && display.fd >= 0)
             g_main_context_remove_poll(nullptr, &display);
         g_clear_object(&portal);
         g_clear_object(&settings);
@@ -214,7 +214,8 @@ extern "C" int FormWatchDisplay(PipeViewForm *form, int fd, const char *schemaNa
     if (!form->settings && !form->portal)
         return 0;
     form->display = {fd, G_IO_IN, 0};
-    g_main_context_add_poll(nullptr, &form->display, G_PRIORITY_DEFAULT);
+    if (fd >= 0)
+        g_main_context_add_poll(nullptr, &form->display, G_PRIORITY_DEFAULT);
     return 1;
 }
 
@@ -355,6 +356,10 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
 }
 
 extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
+#ifdef PIPELANG_FORM_WAYLAND
+#include <SDL2/SDL.h>
+extern "C" int pipelang_wayland_run(pthread_t owner, PipeViewForm *form) noexcept;
+#endif
 
 int main(int argc, char **argv)
 {
@@ -365,6 +370,15 @@ int main(int argc, char **argv)
         form.dark = true;
     else if (argc > 1 && (argc != 2 || std::strcmp(argv[1], "--theme=light") != 0))
         return 2;
+#ifdef PIPELANG_FORM_WAYLAND
+    const char *wayland = g_getenv("WAYLAND_DISPLAY");
+    const char *socket = g_getenv("WAYLAND_SOCKET");
+    if ((wayland && *wayland) || (socket && *socket)) {
+        const int status = pipelang_wayland_run(pthread_self(), &form);
+        SDL_Quit();
+        return status;
+    }
+#endif
     return pipelang_form_run(pthread_self(), &form);
 }
 #endif

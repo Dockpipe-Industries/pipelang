@@ -3,9 +3,25 @@ module PipeView.NativeForms;
 extern C {
     include "gio/gio.h";
     include "Window.h";
+    include "cairo/cairo-xlib.h";
     include "X11/XKBlib.h";
     include "X11/keysym.h";
 
+    opaque Visual;
+    opaque cairo_surface_t;
+    layout FormState(12, 4) {
+        cint focus = 0;
+        cint pressed = 4;
+        cint dark = 8;
+    }
+    constant cint FormTheme;
+    constant cint FormBlur;
+    constant cint FormTab;
+    constant cint FormEnter;
+    constant cint FormSpace;
+    constant cint FormEdit;
+    constant cint FormDown;
+    constant cint FormUp;
     opaque GMainContext;
     opaque Display;
     opaque PipeViewForm;
@@ -71,19 +87,21 @@ extern C {
     cint XPending(Ptr<Display> display);
     cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
-    cuint FormPortalScheme(Ptr<PipeViewForm> form);
-    cint FormPreference(Ptr<PipeViewForm> form, CString key);
-    void FormSetDark(Ptr<PipeViewForm> form, cint dark);
     cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
     culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
     culong pthread_self();
     cint FormCount();
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
-    cint FormKind(cint index);
-    cint FormTarget(cint index);
-    cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
-    cint paint_form(culong owner, Ptr<Display> display, culong window, Ptr<PipeViewForm> form,
-        cint width, cint height, cint focus, cint rowHeight);
+    cint XDefaultScreen(Ptr<Display> display);
+    Ptr<Visual> XDefaultVisual(Ptr<Display> display, cint screen);
+
+    acquire cairo_surface_destroy Ptr<cairo_surface_t> cairo_xlib_surface_create(Ptr<Display> display,
+        culong window, Ptr<Visual> visual, cint width, cint height) succeeds != null;
+    release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
+    cint form_input(culong owner, Ptr<PipeViewForm> form, Ref<FormState> state,
+        cint action, culong symbol, cint shift, cint x, cint y, cint width, cint rowHeight);
+    cint paint_form(culong owner, Ptr<cairo_surface_t> surface, Ptr<PipeViewForm> form,
+        cint width, cint focus, cint rowHeight);
 }
 
 public Class WindowHost {
@@ -94,7 +112,9 @@ public Class WindowHost {
         cint rowHeight = 72;
         cint width = 540;
         cint height = count * rowHeight;
-        cint focus = -1;
+        FormState state = zeroed();
+        state.focus = -1;
+        state.pressed = -1;
         cint closed = 0;
 
         // Closing this private connection also destroys its window.
@@ -127,38 +147,32 @@ public Class WindowHost {
             cint named = XStoreName(display, window, asCString(title));
             if (named == 0)
                 return 1;
-            cint pressed = -1;
+            cint screen = XDefaultScreen(display);
             cint descriptor = XConnectionNumber(display);
             cint automatic = FormWatchDisplay(form, descriptor, "org.gnome.desktop.interface", "color-scheme");
-            cint dark = 0;
             cint checkTheme = automatic;
             bool repaint = true;
             while (true) {
                 cint ready = 0;
                 while (ready == 0) {
                     if (checkTheme != 0) {
-                        cuint scheme = FormPortalScheme(form);
-                        cint nextDark = 0;
-                        if (scheme == toCUInt(1)) {
-                            nextDark = 1;
-                        } else if (scheme != toCUInt(2)) {
-                            // No explicit portal preference. Consult GNOME, then default to light.
-                            cint preference = FormPreference(form, "color-scheme");
-                            if (preference == 1)
-                                nextDark = 1;
-                        }
-                        if (nextDark != dark) {
-                            dark = nextDark;
-                            FormSetDark(form, dark);
+                        cint changed = form_input(owner, form, addressOf(state), FormTheme, None, 0, 0, 0, width, rowHeight);
+                        if (changed < 0)
+                            return 1;
+                        if (changed != 0)
                             repaint = true;
-                        }
                         checkTheme = 0;
                     }
                     if (repaint) {
-                        cint drawn = paint_form(owner, display, window, form, width, height, focus, rowHeight);
-                        if (drawn != 0)
-                            return 1;
-                        repaint = false;
+                        using (Ptr<cairo_surface_t> surface = cairo_xlib_surface_create(display, window,
+                            XDefaultVisual(display, screen), width, height)) {
+                            cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight);
+                            if (drawn != 0)
+                                return 1;
+                            repaint = false;
+                        } finally {
+                            cairo_surface_destroy(surface);
+                        }
                     }
                     if (automatic == 0) {
                         ready = 1;
@@ -181,7 +195,11 @@ public Class WindowHost {
                     event.xclient.format == 32 && event.xclient.words.At(0) == toCLong(close))
                     return 0;
 
-                bool activate = false;
+                cint action = -1;
+                cint shift = 0;
+                culong symbol = None;
+                cint x = 0;
+                cint y = 0;
                 if (event.type == ConfigureNotify) {
                     width = event.xconfigure.width;
                     height = event.xconfigure.height;
@@ -189,14 +207,12 @@ public Class WindowHost {
                 } else if (event.type == Expose) {
                     repaint = true;
                 } else if (event.type == FocusOut) {
-                    pressed = -1;
+                    action = FormBlur;
                     cint index = 0;
                     while (index < input.held.Length) {
                         input.held.Set(index, 0);
                         index = index + 1;
                     }
-                    focus = -1;
-                    repaint = true;
                 } else if (event.type == KeyRelease) {
                     input.held.Set(toInt(event.xkey.keycode), 0);
                 } else if (event.type == KeyPress) {
@@ -204,75 +220,36 @@ public Class WindowHost {
                     if (input.held.At(code) == 0) {
                         input.held.Set(code, 1);
                         culong key = XLookupKeysym(addressOf(event.xkey), 0);
-                        cint shift = toInt(event.xkey.state & toCUInt(1));
+                        shift = toInt(event.xkey.state & toCUInt(1));
                         if (key == XK_Escape)
                             return 0;
                         if (key == XK_Tab) {
-                            cint step = 1;
-                            if (shift != 0)
-                                step = -1;
-                            cint next = 0;
-                            while (next == 0) {
-                                focus = focus + step;
-                                if (focus >= count)
-                                    focus = 0;
-                                if (focus < 0)
-                                    focus = count + (-1);
-                                next = FormKind(focus);
-                            }
-                            repaint = true;
-                        } else if (focus >= 0) {
-                            cint kind = FormKind(focus);
-                            if (kind == 1) {
-                                culong symbol = XLookupKeysym(addressOf(event.xkey), shift);
-                                if (key == XK_BackSpace)
-                                    symbol = toCULong(toCUInt(8));
-                                cint edited = FormChange(form, focus, symbol);
-                                if (edited != 0)
-                                    return 1;
-                                repaint = true;
-                            } else {
-                                activate = key == XK_Return || (kind != 4 && key == XK_space);
-                            }
+                            action = FormTab;
+                        } else if (key == XK_Return) {
+                            action = FormEnter;
+                        } else if (key == XK_space) {
+                            action = FormSpace;
+                        } else {
+                            action = FormEdit;
+                            symbol = XLookupKeysym(addressOf(event.xkey), shift);
+                            if (key == XK_BackSpace)
+                                symbol = toCULong(toCUInt(8));
                         }
                     }
                 } else if ((event.type == ButtonPress || event.type == ButtonRelease) &&
                     event.xbutton.button == Button1) {
-                    cint hit = -1;
-                    cint row = 0;
-                    while (row < count) {
-                        cint top = row * rowHeight;
-                        cint kind = FormKind(row);
-                        cint inset = 14;
-                        if (kind == 1)
-                            inset = 27;
-                        if (kind != 0 && event.xbutton.x >= 32 && event.xbutton.x < width + (-32) &&
-                            event.xbutton.y >= top + inset && event.xbutton.y < top + 62)
-                            hit = row;
-                        row = row + 1;
-                    }
-                    if (event.type == ButtonPress) {
-                        pressed = hit;
-                        focus = hit;
-                        repaint = true;
-                    } else {
-                        if (hit >= 0 && pressed == hit && focus == hit) {
-                            cint kind = FormKind(hit);
-                            activate = kind != 1;
-                        }
-                        pressed = -1;
-                    }
+                    x = event.xbutton.x;
+                    y = event.xbutton.y;
+                    action = FormDown;
+                    if (event.type == ButtonRelease)
+                        action = FormUp;
                 }
-                if (activate) {
-                    cint destination = FormTarget(focus);
-                    if (destination >= 0) {
-                        focus = destination;
-                    } else {
-                        cint result = FormChange(form, focus, None);
-                        if (result != 0)
-                            return 1;
-                    }
-                    repaint = true;
+                if (action >= 0) {
+                    cint changed = form_input(owner, form, addressOf(state), action, symbol, shift, x, y, width, rowHeight);
+                    if (changed < 0)
+                        return 1;
+                    if (changed != 0)
+                        repaint = true;
                 }
             }
         } finally {

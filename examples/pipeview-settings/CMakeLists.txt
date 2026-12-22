@@ -17,11 +17,21 @@ if(BUILD_TESTING)
         add_test(NAME SettingsInput-${theme}
             COMMAND "${XVFB_RUN}" -a -s "-screen 0 900x760x24 -nolisten tcp"
                 bash "${CMAKE_CURRENT_SOURCE_DIR}/WindowTest.sh" "$<TARGET_FILE:settings-window>" "${theme}")
-        set_tests_properties(SettingsInput-${theme} PROPERTIES TIMEOUT 30 WORKING_DIRECTORY "${captures}")
+        set_tests_properties(SettingsInput-${theme} PROPERTIES ENVIRONMENT "WAYLAND_DISPLAY=;WAYLAND_SOCKET=" TIMEOUT 30 WORKING_DIRECTORY "${captures}")
     endforeach()
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/portal")
     add_test(NAME SettingsPortal
         COMMAND "${XVFB_RUN}" -a -s "-screen 0 900x760x24 -nolisten tcp"
             bash "${CMAKE_CURRENT_SOURCE_DIR}/PortalTest.sh" "$<TARGET_FILE:settings-window>")
-    set_tests_properties(SettingsPortal PROPERTIES TIMEOUT 45 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/portal")
+    set_tests_properties(SettingsPortal PROPERTIES ENVIRONMENT "WAYLAND_DISPLAY=;WAYLAND_SOCKET=" TIMEOUT 45 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/portal")
+endif()
+
+option(PIPEVIEW_TEST_PLASMA "Run the isolated Debian 12 Plasma Wayland test" OFF)
+if(BUILD_TESTING AND PIPEVIEW_TEST_PLASMA)
+    if(NOT PIPEVIEW_WAYLAND OR NOT TARGET PkgConfig::PIPEVIEW_SDL)
+        message(FATAL_ERROR "The Plasma test requires the SDL2 Wayland transport")
+    endif()
+    add_test(NAME SettingsPlasma
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/PlasmaTest.sh" "$<TARGET_FILE:settings-window>")
+    set_tests_properties(SettingsPlasma PROPERTIES TIMEOUT 80)
 endif()

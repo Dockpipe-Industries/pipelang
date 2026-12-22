@@ -2,8 +2,12 @@
 
 function(_pipelang_form_object output name entry symbol)
     set(source "${PipeLangModel_FORM_DIRECTORY}/${name}.pipe")
+    set(headers "${PipeLangModel_FORM_DIRECTORY}/Window.h")
+    if(name STREQUAL "Wayland")
+        list(APPEND headers "${PipeLangModel_FORM_DIRECTORY}/Wayland.h")
+    endif()
     set(interop_includes)
-    foreach(directory IN LISTS PIPEVIEW_GIO_INCLUDE_DIRS)
+    foreach(directory IN LISTS PIPEVIEW_GIO_INCLUDE_DIRS PIPEVIEW_X11_INCLUDE_DIRS)
         list(APPEND interop_includes --c-interop-include "${directory}")
     endforeach()
     add_custom_command(OUTPUT "${output}"
@@ -14,12 +18,12 @@ function(_pipelang_form_object output name entry symbol)
             --c-interop-include "${PipeLangModel_NATIVE_RUNTIME_INCLUDE_DIRECTORY}"
             ${interop_includes}
             --profile release --output "${output}"
-        DEPENDS "${source}" "${PipeLangModel_FORM_DIRECTORY}/Window.h"
+        DEPENDS "${source}" ${headers}
             "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
         VERBATIM COMMENT "Compile PipeView ${name} interop")
 endfunction()
 
-# Opt in to the Linux x64 X11/Cairo backend only for the requested executable.
+# Opt in to the Linux x64 Cairo backend only for the requested executable.
 function(pipelang_add_native_form target)
     cmake_parse_arguments(PARSE_ARGV 1 form "" "MODEL;VIEW;CACHE;NAMESPACE" "")
     if(form_UNPARSED_ARGUMENTS OR NOT form_MODEL OR NOT form_VIEW OR NOT form_NAMESPACE
@@ -33,6 +37,10 @@ function(pipelang_add_native_form target)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(PIPEVIEW_X11 REQUIRED IMPORTED_TARGET cairo-xlib x11)
     pkg_check_modules(PIPEVIEW_GIO REQUIRED IMPORTED_TARGET gio-2.0)
+    option(PIPEVIEW_WAYLAND "Enable the SDL2 Wayland form transport when available" ON)
+    if(PIPEVIEW_WAYLAND)
+        pkg_check_modules(PIPEVIEW_SDL QUIET IMPORTED_TARGET sdl2>=2.26)
+    endif()
 
     set(work "${CMAKE_CURRENT_BINARY_DIR}/${target}-pipeview")
     set(project "${work}/project")
@@ -57,9 +65,16 @@ function(pipelang_add_native_form target)
         VERBATIM)
 
     _pipelang_form_object("${work}/Window.o" Window WindowHost.Run pipelang_form_run)
+    _pipelang_form_object("${work}/Input.o" Input Input.Apply form_input)
     _pipelang_form_object("${work}/Draw.o" Draw Draw.Paint paint_form)
     set_source_files_properties("${adapter}" PROPERTIES LANGUAGE CXX HEADER_FILE_ONLY FALSE)
-    add_executable("${target}" "${adapter}" "${work}/Window.o" "${work}/Draw.o")
+    add_executable("${target}" "${adapter}" "${work}/Window.o" "${work}/Input.o" "${work}/Draw.o")
+    if(PIPEVIEW_WAYLAND AND PIPEVIEW_SDL_FOUND)
+        _pipelang_form_object("${work}/Wayland.o" Wayland Wayland.Run pipelang_wayland_run)
+        target_sources("${target}" PRIVATE "${work}/Wayland.o")
+        target_compile_definitions("${target}" PRIVATE PIPELANG_FORM_WAYLAND)
+        target_link_libraries("${target}" PRIVATE PkgConfig::PIPEVIEW_SDL)
+    endif()
     add_dependencies("${target}" "${target}-bindings")
     target_compile_definitions("${target}" PRIVATE PIPELANG_NATIVE_FORM_MAIN)
     target_include_directories("${target}" PRIVATE "${generated}")

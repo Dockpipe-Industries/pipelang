@@ -2,10 +2,26 @@
 
 #include <X11/Xlib.h>
 #include <pthread.h>
+#include <cairo/cairo.h>
 #include <pipelang/pipeview/palette.h>
 
 #define ButtonEvents (ExposureMask | KeyPressMask | KeyReleaseMask | \
                       ButtonPressMask | ButtonReleaseMask | FocusChangeMask | StructureNotifyMask)
+
+typedef struct FormState {
+    int focus;
+    int pressed;
+    int dark;
+} FormState;
+
+#define FormTheme 0
+#define FormBlur 1
+#define FormTab 2
+#define FormEnter 3
+#define FormSpace 4
+#define FormEdit 5
+#define FormDown 6
+#define FormUp 7
 
 typedef struct InputState {
     int held[256];
@@ -26,8 +42,10 @@ int FormTarget(int index);
 int FormText(PipeViewForm *form, int index, int value, char *buffer, int capacity);
 int FormChange(PipeViewForm *form, int index, unsigned long key);
 #ifdef __cplusplus
-int paint_form(pthread_t owner, Display *display, Window window, PipeViewForm *form,
-    int width, int height, int focus, int rowHeight) noexcept;
+int form_input(pthread_t owner, PipeViewForm *form, FormState *state,
+    int action, unsigned long symbol, int shift, int x, int y, int width, int rowHeight) noexcept;
+int paint_form(pthread_t owner, cairo_surface_t *surface, PipeViewForm *form,
+    int width, int focus, int rowHeight) noexcept;
 #endif
 
 #ifdef __cplusplus

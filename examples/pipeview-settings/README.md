@@ -23,7 +23,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 12aa470, including tests.
+packages/PipeKit.Controls from PipeKit commit 393a9af, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -50,6 +50,10 @@ a fresh OUT after each reviewed change.
 ## Native on Linux x64
 
 Use the installed model SDK, X11, Cairo Xlib and GIO development files.
+Install SDL2 development files (2.26 or newer) for direct Wayland support.
+In a Wayland session the executable selects SDL's Wayland driver and never
+falls back to XWayland on connection failure. Without a Wayland display it
+uses Xlib. Configure with `-DPIPEVIEW_WAYLAND=OFF` for an X11-only build.
 The input tests need Xvfb, xauth, xdotool, xwd, gsettings and the GNOME
 desktop schemas with the color-scheme key.
 The portal test also needs dbus-run-session, gdbus and gjs. Its GJS fixture
@@ -66,9 +70,23 @@ cmake --build "$OUT/window" -j1
 ctest --test-dir "$OUT/window" --output-on-failure
 ```
 
-The test starts a private X server. It uses actual key and mouse events and
-compares captured regions for validation, edits, rollback and resubmission.
-The installed [PipeView window host](../../sdk/pipeview/model/native/forms/Window.pipe) handles Tab, Shift+Tab, printable keys, Backspace, Enter and
+For the opt-in Plasma test, add `-DPIPEVIEW_TEST_PLASMA=ON` at configure time.
+Use a fresh Debian 12 Docker container as an unprivileged user with no
+network, capabilities, host display, user configuration or D-Bus sockets.
+Include KWin Wayland, plasma-desktop, plasma-workspace-wayland,
+plasma-integration, Breeze, xdg-desktop-portal and its KDE backend, dbus-x11,
+Mesa software rendering, wayland-utils, procps, x11-utils and ImageMagick.
+The test nests KWin on a private Xvfb screen for input injection and captures.
+Only the compositor sees this outer display. The client runs with DISPLAY unset.
+The test checks protocol messages, both portal values, light and dark pixels,
+focus, validation, Save and Cancel. Keep the captures private because the
+protocol log includes input events.
+
+The X11 tests start a private X server. They use actual key and mouse events and
+compare captured regions for validation, edits, rollback and resubmission.
+The [X11](../../sdk/pipeview/model/native/forms/Window.pipe) and
+[Wayland](../../sdk/pipeview/model/native/forms/Wayland.pipe) loops share
+[PipeView input handling](../../sdk/pipeview/model/native/forms/Input.pipe) for Tab, Shift+Tab, printable keys, Backspace, Enter and
 Space. Escape closes the window. [PipeView drawing](../../sdk/pipeview/model/native/forms/Draw.pipe) uses Cairo.
 Native edits append or remove the last character. Selection, clipboard,
 IME, scrolling, screen reader integration and persistent desktop storage are

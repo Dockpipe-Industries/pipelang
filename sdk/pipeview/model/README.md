@@ -232,10 +232,17 @@ compiles both sources into one listener.
 
 ## Native form executable on Linux x64
 
-The installed package exposes an opt-in X11 and Cairo form host. Only targets
+The installed package exposes an opt-in Linux Cairo form host. Only targets
 using this helper need the X11, GIO and Cairo development files and pkg-config.
-The host is authored in PipeLang and compiled with the installed interop
-compiler. The compiler generates the adapter and its model dispatch.
+With SDL2 2.26 or newer available through pkg-config, the helper also
+builds the Wayland loop. Set PIPEVIEW_WAYLAND to OFF for X11 alone.
+With both transports built, a nonempty WAYLAND_DISPLAY or WAYLAND_SOCKET
+selects Wayland. A failed Wayland initialization returns an error.
+Otherwise Xlib handles the window. The Wayland loop uses a fixed-size
+SDL window. A small C inline helper checks the borrowed framebuffer's
+pixel layout and exposes it to Cairo for one paint. Both loops use the
+same PipeLang control behavior and Cairo drawing. The compiler generates
+the adapter and model dispatch.
 
 ```cmake
 find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
@@ -273,9 +280,9 @@ Inheritance and token references use the existing PipeView style rules.
 | field | Editor surface |
 | border | Editor edge |
 
-Native compiles the styles into constant palettes. The Linux X11 host
-requires gio-2.0 and uses the GLib main context to wait for X input and
-notifications from the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)
+Native compiles the styles into constant palettes. X11 waits in GLib for input and theme changes. Wayland processes GLib
+notifications between SDL events with a 50 ms maximum event wait in
+automatic mode. Both receive notifications from the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)
 and GSettings. With no argument or `--theme=system`, PipeView reads
 `org.freedesktop.appearance` through ReadAll and follows SettingChanged.
 The initial read has a 350 ms timeout. A replacement service triggers an

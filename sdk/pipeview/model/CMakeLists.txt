@@ -157,6 +157,11 @@ install(FILES compiler-profiles/gnu-conservative-gc.rsp
 install(DIRECTORY "${PIPELANG_MODEL_SOURCE_ROOT}/sdk/libraries/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/libraries"
     COMPONENT PipeLangSourceLibraries)
+install(FILES
+    "${PIPELANG_MODEL_SOURCE_ROOT}/tooling/packages/trust/pipelang-production.pem"
+    "${PIPELANG_MODEL_SOURCE_ROOT}/tooling/packages/trust/pipelang-staging.pem"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/trust"
+    COMPONENT PipeLangSourceLibraries)
 install(FILES "${PIPELANG_MODEL_SOURCE_ROOT}/LICENSE"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/licenses" RENAME LICENSE)
 if(EXISTS "${PIPELANG_MODEL_SOURCE_ROOT}/NOTICE")

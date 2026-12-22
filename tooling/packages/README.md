@@ -9,6 +9,52 @@ The client uses GNU core utilities and findutils, OpenSSL for index verification
 and Ubuntu 24.04 curl with OpenSSL for HTTPS. The native compiler still needs its
 [normal LLVM and link inputs](../../examples/native/README.md).
 
+## Quick start
+
+Run these commands in a private project directory with a `src` directory.
+The official registry supplies the version and publisher through its signed
+catalog. When several versions exist, specify an exact one like
+`PipeServe.Host@0.1.0`. The CLI never guesses which release to upgrade to.
+
+```sh
+pipelang package add PipeServe.Host
+pipelang package install
+pipelang package install --offline
+```
+
+If the signed release targets a different SDK, first qualify the pair and use
+`pipelang package add PipeServe.Host --bind-host` for the initial selection.
+For a checkout with a reviewed lock, run `pipelang package bind-host`.
+The command checks the existing graph and writes `pipelang.host.json` using
+the installed SDK. Review the generated binding alongside the lock. Repeat
+the explicit selection when adding another dependency to a bound project.
+An ordinary install never creates or repairs a binding.
+
+## Author a library
+
+Run in the library directory. Choose the author, license, repository and
+publisher for your project. The following values illustrate those choices.
+
+```sh
+pipelang package init Example --author "Example Team" --license MIT --repository https://example.org/source
+# Add the library's PipeLang files under src and describe them in README.md.
+pipelang package pack --publisher team
+```
+
+Initialization creates the source directory, preserves an existing README.md
+and generates the project and empty lock. The version defaults to `0.1.0`,
+the description to the name and the homepage to the repository URL. Set
+`--version`, `--description`, `--homepage` or `--registry` to override them.
+Existing manifests and release files block initialization. Packing scans the
+sources, computes their digests and prepares an unsigned release. Signing
+and publication remain separate operations.
+
+For an existing SDK source library, run `pipelang package describe` in the
+directory containing its `library.json`. This preserves the library identity,
+rebuilds the ordered inventory and writes no release. Review the source diff
+and commit the regenerated descriptor. The relocated client test regenerates
+the SDK package library in isolation and compares its bytes with the checkout.
+
 ## Installing one reviewed graph on another SDK
 
 Keep the original manifest and lock unchanged. When a second SDK has been
@@ -38,14 +84,16 @@ pipelang package install --offline
 ```
 
 Use `--project-root DIR` to work outside the current directory. Omit `--origin`
-for HTTPS and configure the registry's CA bundle. On first add, omitting
+for HTTPS and configure the CA bundle for custom registries. On first add, omitting
 `--registry` selects `pipelang-production`. See [public registries](#public-registries).
 A registry must have an active signed index. No signing key is trusted implicitly.
 
 * `add` selects an exact version and resolves it against the signed index.
   Run it again with a different version to upgrade a direct dependency.
-  When introducing a dependency with new transitive publishers, review and
-  declare those bindings in the manifest before resolving.
+  Add records the reachable transitive dependencies of the approved publisher.
+  For custom registries select the publisher explicitly. A different publisher
+  needs its own approval. Add that dependency with its publisher first.
+  Existing name-to-publisher bindings cannot change silently.
 * `pipelang.json` contains the protocol, registry, SDK manifest SHA-256,
   exact dependency identities and publisher bindings. The CLI fills in the
   SDK digest. Commit this file with `pipelang.lock.json`, which also records
@@ -332,7 +380,10 @@ rehearse command in workflows/packages/config.yml.
 | pipelang-production | https://packages.pipelang.dev | pipelang-packages-production |
 
 With `public-https`, these two identities select fixed origins and disable mirror
-fallback. Supply each channel's own trusted .pem, .floor and .ca files. Never
+fallback. A first add provisions the pinned channel key from the installed SDK
+and initializes the channel sequence floor. Preserve both files. The Linux
+client uses the system CA bundle unless a channel-specific .ca is present.
+An incomplete trust pair or a missing floor for a locked graph fails. Never
 use the staging signing key, floor or cache for production. A dash still selects
 offline restore. Only add and update consult the signed release index.
 

@@ -19,7 +19,18 @@ public Class Transport {
         bool lockedBlob,
         CancellationToken token) {
         string primary = try RegistryOrigins.Primary(registry, trust, token);
-        var response = network.Download(primary, objectPath, trust + ".ca", token);
+        string certificates = trust + ".ca";
+        if (RegistryOrigins.IsOfficial(registry)) {
+            int length = string.Utf8Length(trust) - string.Utf8Length(registry) - 1;
+            if (length <= 0)
+                return Result<void,string>.Failure("package.invalid_trust_path");
+
+            string project = string.Utf8Slice(trust, 0, length);
+            if (!(try Storage.Exists(project, registry + ".ca", token)))
+                certificates = "/etc/ssl/certs/ca-certificates.crt";
+        }
+
+        var response = network.Download(primary, objectPath, certificates, token);
         if (lockedBlob && RegistryOrigins.AllowsMirror(registry) &&
             response.IsFailure && response.Error == "package.unavailable_origin") {
             string mirror = try Host.Read(trust + ".public-mirror", token);

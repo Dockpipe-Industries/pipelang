@@ -92,7 +92,8 @@ jq -n --arg host "$digest" --arg source "$source_digest" \
     --arg lock "$(sha256sum pipelang.lock.json | cut -d' ' -f1)" \
     '{protocol:"pipelang.packages.host.v1", host_sdk_sha256:$host,
       source_sdk_sha256:$source, project_sha256:$project, lock_sha256:$lock}' > "$root/host"
-cp "$root/host" pipelang.host.json
+pipelang package bind-host
+diff -u <(jq -S . "$root/host") <(jq -S . pipelang.host.json)
 pipelang package install --offline
 
 # Only the compiler import follows the installed SDK. Both inputs retain the publisher identity.
@@ -157,6 +158,124 @@ jq -e --arg digest "$digest" '.libraries[0] == {sdk_library: "PipeLang.Json", sd
 "${build[@]}" --offline --cache "$root/transitive-cache" --output "$root/transitive" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest"
 "$root/transitive"
+
+# A fresh author supplies intent only. No JSON, keys or digests are required.
+mkdir "$root/new-library"
+(
+    cd "$root/new-library"
+    init=(package init NewLibrary --author Team --license MIT --repository https://example.org/library)
+    reject pipelang "${init[@]}" --version ../invalid
+    test ! -e pipelang.json
+
+    pipelang "${init[@]}"
+    test -s README.md
+    cp pipelang.json "$root/initial-manifest"
+    reject pipelang "${init[@]}"
+    cmp pipelang.json "$root/initial-manifest"
+    cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/
+    pipelang package install --offline
+    pipelang package pack --publisher team
+    test ! -e release.sig
+    jq -e --arg digest "$digest" '.sdk_sha256 == $digest and .package.name == "NewLibrary"
+        and .package.version == "0.1.0" and .package.authors == ["Team"]' pipelang.json
+    jq -e --arg digest "$(sha256sum src/Consumer.pipe | cut -d' ' -f1)" \
+        '.sources == [{path:"Consumer.pipe",sha256:$digest}]' library.json
+    reject pipelang package describe
+)
+
+# A source library refresh cannot modify the original or create publication files.
+cp -R "$repo/sdk/libraries/packages" "$root/library"
+(
+    cd "$root/library"
+    pipelang package describe
+    cmp library.json "$repo/sdk/libraries/packages/library.json"
+    printf '\n' >> src/PackageClient.pipe
+    pipelang package describe
+    jq -e --arg digest "$(sha256sum src/PackageClient.pipe | cut -d' ' -f1)" \
+        'any(.sources[]; .path == "PackageClient.pipe" and .sha256 == $digest)' library.json
+    test ! -e release
+    cp library.json "$root/refreshed"
+    ln -s ../library.json src/Unsafe.pipe
+    reject pipelang package describe
+    cmp library.json "$root/refreshed"
+)
+
+# The installed trust root cannot be substituted or a missing floor reset.
+mkdir "$root/untrusted"
+(
+    cd "$root/untrusted"
+    cp "$registry/project/local.pem" pipelang-production.pem
+    reject pipelang package add Other --origin "$origin"
+    grep -Fq package.incomplete_trust "$root/rejected.log"
+    test ! -e pipelang-production.floor
+    printf 0 > pipelang-production.floor
+    reject pipelang package add Other --origin "$origin"
+    grep -Fq registry.untrusted_channel "$root/rejected.log"
+    test ! -e pipelang.lock.json
+)
+
+# Select the sole active version and bind only reachable libraries from the approved publisher.
+mkdir "$root/discovery"
+(
+    cd "$root/discovery"
+    cp "$registry/project/local.pem" .
+    printf 0 > local.floor
+    reject pipelang package add Other --registry local --origin "$origin"
+    reject pipelang package add Other --publisher unknown --registry local --origin "$origin"
+    test ! -e pipelang.json
+    pipelang package add Other --publisher team --registry local --origin "$origin"
+    jq -e '.dependencies == ["Other@1.0.0"] and
+        (.publishers | sort_by(.name)) == [{name:"Example",publisher:"team"},{name:"Other",publisher:"team"}]' pipelang.json
+    jq -e '[.packages[].name] == ["Example","Other"]' pipelang.lock.json
+    pipelang package install --origin "$origin" --cache "$root/discovered"
+    pipelang package install --offline --cache "$root/discovered"
+    grep -Fxq downloads=0 .pipelang/install.receipt
+)
+
+# Sign variations of the fixture index without altering the original registry.
+mkdir -p "$root/variations/indexes" "$root/selection"
+(
+    cd "$root/selection"
+    cp "$registry/project/local.pem" .
+    index="$origin/indexes/$(cat "$origin/current")"
+    channel="$root/variations"
+    select_index() {
+        local pointer
+        pointer=$(sha256sum candidate | cut -d' ' -f1)
+        cp candidate "$channel/indexes/$pointer"
+        openssl dgst -sha256 -sign "$registry/admin/signing.key" \
+            -out "$channel/indexes/$pointer.sig" candidate
+        printf %s "$pointer" > "$channel/current"
+        printf 0 > local.floor
+    }
+
+    add=(package add Other --registry local --publisher team --origin "$channel")
+    cp "$index" candidate
+    sed -n 's/^Other@1.0.0 /Other@2.0.0 /p' "$index" >> candidate
+    select_index
+    reject pipelang "${add[@]}"
+    grep -Fq package.ambiguous_version "$root/rejected.log"
+
+    sed 's/^Example@1.0.1 team /Example@1.0.1 unexpected /' "$index" > candidate
+    select_index
+    reject pipelang "${add[@]}"
+    grep -Fq package.publisher_or_sdk "$root/rejected.log"
+    test ! -e pipelang.json
+    test ! -e pipelang.lock.json
+
+    sed "s/ $digest / $source_digest /g" "$index" > candidate
+    select_index
+    reject pipelang "${add[@]}"
+    grep -Fq package.different_sdk "$root/rejected.log"
+    test ! -e pipelang.json
+    pipelang "${add[@]}" --bind-host
+    jq -e --arg sdk "$digest" --arg source "$source_digest" \
+        '.host_sdk_sha256 == $sdk and .source_sdk_sha256 == $source' pipelang.host.json
+    pipelang package install --offline --cache "$root/discovered"
+    printf '\n' >> pipelang.lock.json
+    reject pipelang package install --offline --cache "$root/discovered"
+    grep -Fq package.host_input_mismatch "$root/rejected.log"
+)
 
 # Packing creates no signature and needs no publisher credentials.
 mkdir -p "$root/author/src"

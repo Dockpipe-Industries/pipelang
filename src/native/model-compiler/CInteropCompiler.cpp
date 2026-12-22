@@ -595,7 +595,14 @@ private:
 #include <memory>
 #include <new>
 #include <limits>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <pthread.h>
+#endif
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -616,12 +623,22 @@ private:
         }
         output_ << R"CPP(
 static_assert(sizeof(short) == 2 && sizeof(int) == 4 && sizeof(unsigned int) == 4 && std::numeric_limits<unsigned char>::digits == 8);
+#ifdef _WIN32
+static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4 && sizeof(void*) == 8);
+#else
 static_assert(sizeof(long) == 8 && sizeof(unsigned long) == 8 && sizeof(void*) == 8);
+#endif
 static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 namespace {
 struct pl_invalid_access {};
+
+#if defined(_WIN32) || defined(__APPLE__)
+using pl_thread_id = unsigned long;
+#else
+using pl_thread_id = pthread_t;
+#endif
 
 [[maybe_unused]] double pl_finite(double value)
 {
@@ -1000,10 +1017,10 @@ int pl_enum_status(Enum value) {
     return value && *value;
 }
 [[maybe_unused]] int pl_multiply(int left, int right) {
-    int result;
-    if (__builtin_mul_overflow(left, right, &result))
+    const auto result = static_cast<std::int64_t>(left) * right;
+    if (result < std::numeric_limits<int>::min() || result > std::numeric_limits<int>::max())
         throw pl_invalid_access{};
-    return result;
+    return static_cast<int>(result);
 }
 [[maybe_unused]] unsigned int pl_shift_count(unsigned int count) {
     if (count >= std::numeric_limits<unsigned int>::digits)
@@ -1011,10 +1028,10 @@ int pl_enum_status(Enum value) {
     return count;
 }
 [[maybe_unused]] int pl_add(int left, int right) {
-    int result;
-    if (__builtin_add_overflow(left, right, &result))
+    const auto result = static_cast<std::int64_t>(left) + right;
+    if (result < std::numeric_limits<int>::min() || result > std::numeric_limits<int>::max())
         throw pl_invalid_access{};
-    return result;
+    return static_cast<int>(result);
 }
 }
 )CPP";
@@ -1482,7 +1499,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 refuse(method.offset, "joined frame requires checked entry, one through three sibling views and a cint or ByteView");
             joinedFrame_ = true;
         }
-        output_ << (dynamic_ ? "static int " : "extern \"C\" int ") << symbol << "(pthread_t pl_owner";
+        output_ << (dynamic_ ? "static int " : "extern \"C\" int ") << symbol << "(pl_thread_id pl_owner";
         for (const auto& parameter : method.parameters) {
             if (borrowIdentifier && &parameter == &method.parameters.front()) {
                 const auto& acquire = leaseAcquisition(parameter.type, parameter.offset);
@@ -1637,7 +1654,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if (outputBytes_)
             output_ << ", unsigned char (*pl_reply)[" << outputBytes_ << "], std::size_t* pl_length";
         output_ << R"CPP() noexcept {
+#ifdef _WIN32
+    if (pl_owner != GetCurrentThreadId())
+#elif defined(__APPLE__)
+    if (pl_owner != reinterpret_cast<unsigned long>(pthread_self()))
+#else
     if (!pthread_equal(pl_owner, pthread_self()))
+#endif
         return -1;
 )CPP";
         if (outputWords_)

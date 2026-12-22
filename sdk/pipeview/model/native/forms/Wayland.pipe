@@ -1,10 +1,8 @@
 module PipeView.NativeForms;
 
 extern C {
-    include "gio/gio.h";
     include "Wayland.h";
 
-    opaque GMainContext;
     opaque PipeViewForm;
     opaque SDL_Window;
     opaque cairo_surface_t;
@@ -59,7 +57,6 @@ extern C {
     constant cint SDL_BUTTON_LEFT;
     constant SDL_Keymod KMOD_SHIFT;
     constant cuint SDL_INIT_VIDEO;
-    cint SDL_setenv(CString name, CString value, cint overwrite);
     cint SDL_Init(cuint flags);
     acquire SDL_DestroyWindow Ptr<SDL_Window> SDL_CreateWindow(CString title, cint x, cint y,
         cint width, cint height, cuint flags) succeeds != null;
@@ -70,11 +67,11 @@ extern C {
     acquire cairo_surface_destroy Ptr<cairo_surface_t> FormWindowSurface(Ptr<SDL_Window> window) succeeds != null;
     release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
     cint SDL_UpdateWindowSurface(Ptr<SDL_Window> window);
-    culong pthread_self();
+    culong FormOwner();
     cint FormLines(cint width);
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
-    cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
+    cint FormPollTheme();
     layout FormState(20, 4) {
         cint focus = 0;
         cint pressed = 4;
@@ -99,9 +96,9 @@ extern C {
 }
 
 public Class Wayland {
-    /// <summary>Use SDL's Wayland driver exclusively. Keep the model and display on the owner thread.</summary>
+    /// <summary>Use the selected SDL video driver. Keep the model and display on the owner thread.</summary>
     public static cint Run(Ptr<PipeViewForm> form) {
-        culong owner = pthread_self();
+        culong owner = FormOwner();
         cint rowHeight = 72;
         cint width = 540;
         cint lines = FormLines(width);
@@ -109,10 +106,6 @@ public Class Wayland {
         FixedArray<cchar, 4096> title = zeroed();
         cint copied = FormText(form, -1, 0, addressOf(title), title.Length);
         if (copied != 0)
-            return 1;
-        cint driver = SDL_setenv("SDL_VIDEODRIVER", "wayland", 1);
-        cint decorations = SDL_setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1);
-        if (driver != 0 || decorations != 0)
             return 1;
         cint initialized = SDL_Init(SDL_INIT_VIDEO);
         if (initialized != 0)
@@ -156,7 +149,7 @@ public Class Wayland {
                 // SDL owns the Wayland socket. Bound the wait when GLib also has a theme subscription.
                 cint ready = SDL_WaitEventTimeout(addressOf(event), timeout);
                 if (automatic != 0)
-                    checkTheme = g_main_context_iteration(null, 0);
+                    checkTheme = FormPollTheme();
                 cint action = -1;
                 cint shift = 0;
                 cint x = 0;

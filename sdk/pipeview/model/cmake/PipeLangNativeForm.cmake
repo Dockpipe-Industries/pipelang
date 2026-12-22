@@ -23,6 +23,81 @@ function(_pipelang_form_object output name entry symbol)
         VERBATIM COMMENT "Compile PipeView ${name} interop")
 endfunction()
 
+# Stage only compiled bindings and their runtime headers. The Linux SDK
+# remains responsible for offline lock verification and both language passes.
+function(_pipelang_export_form target backend work generated)
+    set(bundle "${work}/portable")
+    set(include "${PipeLangModel_NATIVE_RUNTIME_INCLUDE_DIRECTORY}/pipelang")
+    set(forms "${PipeLangModel_FORM_DIRECTORY}")
+    set(sources)
+    if(backend STREQUAL "native")
+        foreach(name IN ITEMS Input Draw Wayland)
+            if(name STREQUAL "Input")
+                set(entry Input.Apply)
+                set(symbol form_input)
+            elseif(name STREQUAL "Draw")
+                set(entry Draw.Paint)
+                set(symbol paint_form)
+            else()
+                set(entry Wayland.Run)
+                set(symbol pipelang_wayland_run)
+            endif()
+            set(source "${work}/${name}.cpp")
+            add_custom_command(OUTPUT "${source}"
+                COMMAND "${PipeLangModel_OBJECTC}" --source "${forms}/${name}.pipe"
+                    --entry "PipeView.NativeForms.${entry}" --target linux-x64
+                    --c-interop-emit-cxx --c-interop-symbol "${symbol}"
+                    --profile release --output "${source}"
+                DEPENDS "${forms}/${name}.pipe" "${PipeLangModel_OBJECTC}" "${PipeLangModel_MANIFEST}"
+                VERBATIM)
+            list(APPEND sources "${source}")
+        endforeach()
+        list(APPEND sources "${forms}/Window.h" "${forms}/Wayland.h")
+        set(renderer [=[
+find_path(SDL_ROOT SDL2/SDL.h REQUIRED)
+find_path(CAIRO_ROOT cairo/cairo.h REQUIRED)
+find_library(SDL_LIBRARY SDL2 REQUIRED)
+find_library(CAIRO_LIBRARY cairo REQUIRED)
+target_sources(form PRIVATE Draw.cpp Input.cpp Wayland.cpp)
+target_compile_definitions(form PRIVATE PIPELANG_NATIVE_FORM_MAIN PIPELANG_FORM_PORTABLE NOMINMAX)
+target_include_directories(form PRIVATE "${SDL_ROOT}" "${CAIRO_ROOT}")
+target_link_libraries(form PRIVATE "${SDL_LIBRARY}" "${CAIRO_LIBRARY}")
+]=])
+    else()
+        set(renderer [=[
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+target_compile_definitions(form PRIVATE PIPELANG_QT_ENTRY PIPELANG_QT_FORM_MAIN QT_NO_KEYWORDS)
+target_link_libraries(form PRIVATE Qt6::Widgets)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    set_target_properties(form PROPERTIES AUTOMOC ON)
+    target_link_libraries(form PRIVATE Qt6::DBus)
+endif()
+]=])
+    endif()
+    set(project [=[
+cmake_minimum_required(VERSION 3.21.1)
+project(PipeViewForm LANGUAGES CXX)
+add_executable(form Main.cpp ModelView.hpp)
+target_compile_features(form PRIVATE cxx_std_20)
+target_include_directories(form PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_options(form PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+]=])
+    file(GENERATE OUTPUT "${work}/CMakeLists.txt" CONTENT "${project}${renderer}")
+    file(GENERATE OUTPUT "${work}/Main.cpp" CONTENT "#include \"ModelView.hpp\"\n")
+    add_custom_target("${target}" ALL
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${bundle}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${generated}/Model.hpp" "${generated}/ModelView.hpp"
+            "${work}/CMakeLists.txt" "${work}/Main.cpp" ${sources} "${bundle}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${include}/model" "${bundle}/pipelang/model"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${include}/pipeview" "${bundle}/pipelang/pipeview"
+        DEPENDS ${sources}
+        VERBATIM)
+    add_dependencies("${target}" "${target}-bindings")
+endfunction()
+
 # Preserve the original helper as the explicit Native selection.
 function(pipelang_add_native_form target)
     pipelang_add_desktop_form("${target}" BACKEND native ${ARGN})
@@ -38,9 +113,13 @@ function(pipelang_add_desktop_form target)
             OR CMAKE_CROSSCOMPILING OR NOT PipeLangModel_OBJECTC)
         message(FATAL_ERROR "PipeView native forms require the Linux x64 native SDK")
     endif()
-    if(form_BACKEND STREQUAL "qt")
+    option(PIPEVIEW_EXPORT_ONLY "Generate a standalone CMake source bundle for another desktop" OFF)
+    if(NOT form_BACKEND MATCHES "^(native|qt)$")
+        message(FATAL_ERROR "Select BACKEND native or qt")
+    endif()
+    if(NOT PIPEVIEW_EXPORT_ONLY AND form_BACKEND STREQUAL "qt")
         find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
-    elseif(form_BACKEND STREQUAL "native")
+    elseif(NOT PIPEVIEW_EXPORT_ONLY)
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(PIPEVIEW_X11 REQUIRED IMPORTED_TARGET cairo-xlib x11)
         pkg_check_modules(PIPEVIEW_GIO REQUIRED IMPORTED_TARGET gio-2.0)
@@ -48,8 +127,6 @@ function(pipelang_add_desktop_form target)
         if(PIPEVIEW_WAYLAND)
             pkg_check_modules(PIPEVIEW_SDL QUIET IMPORTED_TARGET sdl2>=2.26)
         endif()
-    else()
-        message(FATAL_ERROR "Select BACKEND native or qt")
     endif()
 
     set(work "${CMAKE_CURRENT_BINARY_DIR}/${target}-pipeview")
@@ -73,6 +150,11 @@ function(pipelang_add_desktop_form target)
             --output-directory "${generated}"
         BYPRODUCTS "${adapter}" "${generated}/Model.hpp"
         VERBATIM)
+
+    if(PIPEVIEW_EXPORT_ONLY)
+        _pipelang_export_form("${target}" "${form_BACKEND}" "${work}" "${generated}")
+        return()
+    endif()
 
     if(form_BACKEND STREQUAL "qt")
         set(entry "${work}/QtMain.cpp")

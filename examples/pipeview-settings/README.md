@@ -26,7 +26,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 1629683, including tests.
+packages/PipeKit.Controls from PipeKit commit a8e04e9, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -136,7 +136,46 @@ and the jump link reveal the focused control. The wheel scrolls the
 viewport without moving focus. Native displays edge marks where more
 content is available. Qt uses a vertical scrollbar. The tests edit the
 draft, scroll, click Cancel and verify that the saved text returns.
-Both desktop hosts in this example currently require Linux x64.
+## Windows x64 and macOS arm64
+
+Run the signed rehearsal above with the Linux x64 SDK. It creates two
+standalone CMake projects under `$OUT/export-{native,qt}/settings-window-pipeview/portable`.
+The export repeats locked offline binding generation. It includes the
+typed model, generated adapter and runtime headers. Native also includes
+generated C++ from the same PipeLang SDL event loop, input and Cairo drawing
+units used on Wayland. The object compiler's `--c-interop-emit-cxx` mode
+accepts direct entries only. Platform ABI checks run when the destination
+compiler builds the generated sources.
+
+For another source selection use a fresh build directory on Linux.
+
+```sh
+cmake -S "$SOURCE" -B "$OUT/export-profile" -DCMAKE_PREFIX_PATH="$SDK" \
+    -DPIPEKIT_CACHE="$OUT/native-cache" -DPIPEVIEW_EXPORT_ONLY=ON \
+    -DSETTINGS_VIEW_FORMAT=pview -DSETTINGS_BACKEND=native
+cmake --build "$OUT/export-profile"
+```
+
+Copy only the resulting `settings-window-pipeview/portable` directory to the
+test machine. Verify its digest over a trusted channel. Package signing covers
+the restored inputs. Treat the generated project as a separate build artifact.
+With CMake 3.21.1 or newer and a C++20 compiler, point CMAKE_PREFIX_PATH
+at SDL2 (2.26 or newer) and Cairo for Native, or Qt 6.4+ Widgets for Qt.
+Build in a fresh directory for each renderer.
+
+```sh
+cmake -S portable -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+```
+
+Run `form` or `form.exe` with the renderer's shared libraries and platform
+plugins on the runtime search path. Qt 6.8.3 on the macOS 27 SDK still
+requests the removed AGL framework. For that combination append
+`'-DWrapOpenGL_AGL:STRING=$<0:AGL>'` to the configure command.
+Native defaults to light in the portable build and accepts explicit
+`--theme=dark` and `--theme=light`. Qt 6.5+ follows color scheme changes.
+Linux retains portal and GNOME support. The Linux desktop tests require
+X11 or Wayland. Offscreen event tests alone cannot qualify a window server.
 
 ## HTML with PipeServe
 

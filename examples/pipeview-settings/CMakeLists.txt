@@ -16,6 +16,10 @@ pipelang_add_desktop_form(settings-window BACKEND "${SETTINGS_BACKEND}"
     MODEL Settings.pipe VIEW "Settings.${SETTINGS_VIEW_FORMAT}"
     NAMESPACE settings_app CACHE "${PIPEKIT_CACHE}")
 
+if(PIPEVIEW_EXPORT_ONLY)
+    return()
+endif()
+
 if(BUILD_TESTING AND SETTINGS_BACKEND STREQUAL "native")
     find_program(XVFB_RUN xvfb-run REQUIRED)
     foreach(theme IN ITEMS auto system light dark fallback)

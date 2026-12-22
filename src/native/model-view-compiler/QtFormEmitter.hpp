@@ -36,6 +36,9 @@ inline std::string qtHeader(const View &view, Literal quote)
     const auto title = first.kind == "Label" && !first.label.empty() ? first.label : "PipeView";
     std::ostringstream out;
     out << "#pragma once\n#include " << quote(view.modelHeader) << R"cpp(
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <arm_acle.h>
+#endif
 #include <QApplication>
 #include <QCheckBox>
 #include <QKeyEvent>
@@ -247,10 +250,12 @@ public:
     out << "    }\n};\n}\n";
     out << R"cpp(
 #ifdef PIPELANG_QT_FORM_MAIN
+#include <QShortcut>
+#include <QStyleHints>
+#ifdef Q_OS_LINUX
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
-#include <QShortcut>
 
 class PipeViewAppearance final : public QObject {
     Q_OBJECT
@@ -297,6 +302,7 @@ public Q_SLOTS:
         }
     }
 };
+#endif
 
 #ifndef Q_MOC_RUN
 #ifdef PIPELANG_QT_ENTRY
@@ -306,14 +312,28 @@ int main(int argc, char **argv)
 )cpp";
     out << "    " << view.nameSpace << "::" << view.model << " model;\n"
         << "    " << view.nameSpace << "::" << adapter << " window(model);\n";
-    out << R"cpp(    PipeViewAppearance appearance(window);
+    out << R"cpp(#ifdef Q_OS_LINUX
+    PipeViewAppearance appearance(window);
+#endif
     const auto arguments = app.arguments();
-    if (arguments.size() == 1 || (arguments.size() == 2 && arguments[1] == "--theme=system"))
+    if (arguments.size() == 1 || (arguments.size() == 2 && arguments[1] == "--theme=system")) {
+#ifdef Q_OS_LINUX
         appearance.follow();
-    else if (arguments.size() == 2 && (arguments[1] == "--theme=light" || arguments[1] == "--theme=dark"))
+#elif QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+        auto follow = [&window](Qt::ColorScheme scheme) {
+            window.setDark(scheme == Qt::ColorScheme::Dark ||
+                (scheme == Qt::ColorScheme::Unknown && QApplication::palette().window().color().lightness() < 128));
+        };
+        QObject::connect(app.styleHints(), &QStyleHints::colorSchemeChanged, &window, follow);
+        follow(app.styleHints()->colorScheme());
+#else
+        window.setDark(QApplication::palette().window().color().lightness() < 128);
+#endif
+    } else if (arguments.size() == 2 && (arguments[1] == "--theme=light" || arguments[1] == "--theme=dark")) {
         window.setDark(arguments[1] == "--theme=dark");
-    else
+    } else {
         return 2;
+    }
     QShortcut escape(QKeySequence(Qt::Key_Escape), &window);
     QObject::connect(&escape, &QShortcut::activated, &window, &QWidget::close);
     window.resize(540, window.sizeHint().height());

@@ -95,3 +95,24 @@ for backend in native qt html; do
     echo "Verified $backend settings parity and bidirectional conversion"
 done
 cmp html-pview/ModelView.pipe html-pxml/ModelView.pipe
+
+# The target host needs only the generated bundle and its renderer libraries.
+# Exercise the SDK export without relying on a desktop or a target toolchain.
+for backend in native qt; do
+    build="$out/export-$backend"
+    cmake -S "$source_root" -B "$build" -DCMAKE_PREFIX_PATH="$SDK" \
+        -DPIPEKIT_CACHE="$out/native-cache" -DPIPEVIEW_EXPORT_ONLY=ON \
+        -DSETTINGS_BACKEND="$backend" -DSETTINGS_VIEW_FORMAT=pxml
+    cmake --build "$build" --parallel 1
+    bundle="$build/settings-window-pipeview/portable"
+    cmp "$bundle/Model.hpp" "$out/$backend-pview/Model.hpp"
+    cmp "$bundle/ModelView.hpp" "$out/$backend-pview/ModelView.hpp"
+    test -s "$bundle/pipelang/model/runtime.hpp"
+    if [[ $backend == native ]]; then
+        for unit in Input Draw Wayland; do
+            test -s "$bundle/$unit.cpp"
+        done
+    else
+        test ! -e "$bundle/Wayland.cpp"
+    fi
+done

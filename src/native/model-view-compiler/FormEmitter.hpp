@@ -164,11 +164,19 @@ inline std::string header(const View &view, Literal quote, bool native)
     if (!native)
         return out.str();
 
-    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <algorithm>\n#include <cstring>\n#include <pthread.h>\n"
-        << "#include <gio/gio.h>\n#include <pipelang/pipeview/palette.h>\n"
+    out << "#ifdef PIPELANG_NATIVE_FORM_MAIN\n#include <algorithm>\n#include <cstring>\n#ifdef _WIN32\n#include <windows.h>\n#else\n#include <pthread.h>\n#endif\n"
+        << "#ifndef PIPELANG_FORM_PORTABLE\n#include <gio/gio.h>\n#endif\n#include <pipelang/pipeview/palette.h>\n"
         << "struct PipeViewForm : " << view.nameSpace << "::" << view.name << R"cpp(Adapter {
     bool dark = false;
     bool automatic = false;
+#ifdef PIPELANG_FORM_PORTABLE
+};
+
+extern "C" int FormWatchDisplay(PipeViewForm *, int, const char *, const char *) { return 0; }
+extern "C" unsigned FormPortalScheme(PipeViewForm *) { return 0; }
+extern "C" int FormPreference(PipeViewForm *, const char *) { return 0; }
+extern "C" int FormPollTheme() { return 0; }
+#else
     GSettings *settings = nullptr;
     GDBusProxy *portal = nullptr;
     GPollFD display{};
@@ -297,6 +305,20 @@ extern "C" unsigned FormPortalScheme(PipeViewForm *form)
 extern "C" int FormPreference(PipeViewForm *form, const char *key)
 {
     return form->settings ? g_settings_get_enum(form->settings, key) : 0;
+}
+
+extern "C" int FormPollTheme() { return g_main_context_iteration(nullptr, false); }
+#endif
+
+extern "C" unsigned long FormOwner()
+{
+#ifdef _WIN32
+    return GetCurrentThreadId();
+#elif defined(__APPLE__)
+    return reinterpret_cast<unsigned long>(pthread_self());
+#else
+    return pthread_self();
+#endif
 }
 
 extern "C" void FormSetDark(PipeViewForm *form, int dark)
@@ -461,10 +483,13 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
     }
 }
 
+#ifndef PIPELANG_FORM_PORTABLE
 extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
-#ifdef PIPELANG_FORM_WAYLAND
+#endif
+#if defined(PIPELANG_FORM_WAYLAND) || defined(PIPELANG_FORM_PORTABLE)
+#define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
-extern "C" int pipelang_wayland_run(pthread_t owner, PipeViewForm *form) noexcept;
+extern "C" int pipelang_wayland_run(unsigned long owner, PipeViewForm *form) noexcept;
 #endif
 
 int main(int argc, char **argv)
@@ -476,16 +501,26 @@ int main(int argc, char **argv)
         form.dark = true;
     else if (argc > 1 && (argc != 2 || std::strcmp(argv[1], "--theme=light") != 0))
         return 2;
+#ifdef PIPELANG_FORM_PORTABLE
+    SDL_SetMainReady();
+    const int status = pipelang_wayland_run(FormOwner(), &form);
+    SDL_Quit();
+    return status;
+#else
 #ifdef PIPELANG_FORM_WAYLAND
     const char *wayland = g_getenv("WAYLAND_DISPLAY");
     const char *socket = g_getenv("WAYLAND_SOCKET");
     if ((wayland && *wayland) || (socket && *socket)) {
-        const int status = pipelang_wayland_run(pthread_self(), &form);
+        if (SDL_setenv("SDL_VIDEODRIVER", "wayland", 1) != 0 ||
+            SDL_setenv("SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR", "0", 1) != 0)
+            return 1;
+        const int status = pipelang_wayland_run(FormOwner(), &form);
         SDL_Quit();
         return status;
     }
 #endif
     return pipelang_form_run(pthread_self(), &form);
+#endif
 }
 #endif
 )cpp";

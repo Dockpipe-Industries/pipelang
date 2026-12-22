@@ -1,7 +1,9 @@
 #pragma once
 
+#ifndef PIPELANG_FORM_PORTABLE
 #include <X11/Xlib.h>
 #include <pthread.h>
+#endif
 #include <cairo/cairo.h>
 #include <pipelang/pipeview/palette.h>
 
@@ -35,6 +37,8 @@ typedef struct InputState {
 extern "C" {
 #endif
 
+unsigned long FormOwner(void);
+int FormPollTheme(void);
 int FormWatchDisplay(PipeViewForm *form, int fd, const char *schema, const char *key);
 unsigned FormPortalScheme(PipeViewForm *form);
 int FormPreference(PipeViewForm *form, const char *key);
@@ -50,9 +54,9 @@ int FormTarget(int index);
 int FormText(PipeViewForm *form, int index, int value, char *buffer, int capacity);
 int FormChange(PipeViewForm *form, int index, unsigned long key);
 #ifdef __cplusplus
-int form_input(pthread_t owner, PipeViewForm *form, FormState *state,
+int form_input(unsigned long owner, PipeViewForm *form, FormState *state,
     int action, unsigned long symbol, int shift, int x, int y, int width, int rowHeight) noexcept;
-int paint_form(pthread_t owner, cairo_surface_t *surface, PipeViewForm *form,
+int paint_form(unsigned long owner, cairo_surface_t *surface, PipeViewForm *form,
     int width, int focus, int rowHeight, int scroll, int height) noexcept;
 #endif
 

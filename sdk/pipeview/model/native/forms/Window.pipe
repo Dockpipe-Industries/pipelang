@@ -9,10 +9,12 @@ extern C {
 
     opaque Visual;
     opaque cairo_surface_t;
-    layout FormState(12, 4) {
+    layout FormState(20, 4) {
         cint focus = 0;
         cint pressed = 4;
         cint dark = 8;
+        cint height = 12;
+        cint scroll = 16;
     }
     constant cint FormTheme;
     constant cint FormBlur;
@@ -22,6 +24,8 @@ extern C {
     constant cint FormEdit;
     constant cint FormDown;
     constant cint FormUp;
+    constant cint FormResize;
+    constant cint FormWheel;
     opaque GMainContext;
     opaque Display;
     opaque PipeViewForm;
@@ -61,6 +65,8 @@ extern C {
     constant cint ButtonPress;
     constant cint ButtonRelease;
     constant cuint Button1;
+    constant cuint Button4;
+    constant cuint Button5;
     constant cint FocusOut;
     constant cint ConfigureNotify;
     constant cint DestroyNotify;
@@ -82,7 +88,7 @@ extern C {
     culong XInternAtom(Ptr<Display> display, CString name, cint existing);
     cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
     cint XStoreName(Ptr<Display> display, culong window, CString name);
-    cint XResizeWindow(Ptr<Display> display, culong window, cuint width, cuint height);
+
     cint XMapWindow(Ptr<Display> display, culong window);
     cint XConnectionNumber(Ptr<Display> display);
     cint XPending(Ptr<Display> display);
@@ -102,7 +108,7 @@ extern C {
     cint form_input(culong owner, Ptr<PipeViewForm> form, Ref<FormState> state,
         cint action, culong symbol, cint shift, cint x, cint y, cint width, cint rowHeight);
     cint paint_form(culong owner, Ptr<cairo_surface_t> surface, Ptr<PipeViewForm> form,
-        cint width, cint focus, cint rowHeight);
+        cint width, cint focus, cint rowHeight, cint scroll, cint height);
 }
 
 public Class WindowHost {
@@ -114,6 +120,7 @@ public Class WindowHost {
         cint lines = FormLines(width);
         cint height = lines * rowHeight;
         FormState state = zeroed();
+        state.height = height;
         state.focus = -1;
         state.pressed = -1;
         cint closed = 0;
@@ -167,7 +174,7 @@ public Class WindowHost {
                     if (repaint) {
                         using (Ptr<cairo_surface_t> surface = cairo_xlib_surface_create(display, window,
                             XDefaultVisual(display, screen), width, height)) {
-                            cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight);
+                            cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight, state.scroll, height);
                             if (drawn != 0)
                                 return 1;
                             repaint = false;
@@ -206,13 +213,8 @@ public Class WindowHost {
                         state.pressed = -1;
                     width = event.xconfigure.width;
                     height = event.xconfigure.height;
-                    cint needed = FormLines(width);
-                    if (needed != lines && height < needed * rowHeight) {
-                        cint resized = XResizeWindow(display, window, toCUInt(width), toCUInt(needed * rowHeight));
-                        if (resized == 0)
-                            return 1;
-                    }
-                    lines = needed;
+                    state.height = height;
+                    action = FormResize;
                     repaint = true;
                 } else if (event.type == Expose) {
                     repaint = true;
@@ -246,6 +248,12 @@ public Class WindowHost {
                                 symbol = toCULong(toCUInt(8));
                         }
                     }
+                } else if (event.type == ButtonPress &&
+                    (event.xbutton.button == Button4 || event.xbutton.button == Button5)) {
+                    action = FormWheel;
+                    y = 1;
+                    if (event.xbutton.button == Button5)
+                        y = -1;
                 } else if ((event.type == ButtonPress || event.type == ButtonRelease) &&
                     event.xbutton.button == Button1) {
                     x = event.xbutton.x;

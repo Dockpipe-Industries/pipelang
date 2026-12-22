@@ -773,7 +773,9 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     "native form lost its checked model operations");
         } else if (backend == "qt") {
             const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
-            require(header.find("new QHBoxLayout") != std::string::npos &&
+            require(header.find("public QScrollArea") != std::string::npos &&
+                    header.find("ensureWidgetVisible") != std::string::npos &&
+                    header.find("new QHBoxLayout") != std::string::npos &&
                     header.find("new QVBoxLayout") != std::string::npos &&
                     header.find("background:#070809") != std::string::npos &&
                     header.find("color:#010203") != std::string::npos &&

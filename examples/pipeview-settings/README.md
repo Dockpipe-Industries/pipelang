@@ -26,7 +26,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit 57906d1, including tests.
+packages/PipeKit.Controls from PipeKit commit 1629683, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -127,11 +127,16 @@ The [X11](../../sdk/pipeview/model/native/forms/Window.pipe) and
 [PipeView input handling](../../sdk/pipeview/model/native/forms/Input.pipe) for Tab, Shift+Tab, printable keys, Backspace, Enter and
 Space. Escape closes the window. [PipeView drawing](../../sdk/pipeview/model/native/forms/Draw.pipe) uses Cairo.
 Native edits append or remove the last character. Selection, clipboard,
-IME, scrolling, screen reader integration and persistent desktop storage are
+IME, screen reader integration and persistent desktop storage are
 outside this example. Resize from 540×504 to 360×648 to stack the two
 Rows, then widen the window to restore the original grouping. The desktop
 breakpoint for this form is 448 pixels including the side margins.
-Keep enough vertical space for the controls, especially on short displays.
+For scrolling, shrink the window to 540×216 or 360×216. Tab, Shift+Tab
+and the jump link reveal the focused control. The wheel scrolls the
+viewport without moving focus. Native displays edge marks where more
+content is available. Qt uses a vertical scrollbar. The tests edit the
+draft, scroll, click Cancel and verify that the saved text returns.
+Both desktop hosts in this example currently require Linux x64.
 
 ## HTML with PipeServe
 

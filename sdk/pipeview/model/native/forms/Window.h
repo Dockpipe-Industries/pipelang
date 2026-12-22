@@ -12,6 +12,8 @@ typedef struct FormState {
     int focus;
     int pressed;
     int dark;
+    int height;
+    int scroll;
 } FormState;
 
 #define FormTheme 0
@@ -22,6 +24,8 @@ typedef struct FormState {
 #define FormEdit 5
 #define FormDown 6
 #define FormUp 7
+#define FormResize 8
+#define FormWheel 9
 
 typedef struct InputState {
     int held[256];
@@ -49,7 +53,7 @@ int FormChange(PipeViewForm *form, int index, unsigned long key);
 int form_input(pthread_t owner, PipeViewForm *form, FormState *state,
     int action, unsigned long symbol, int shift, int x, int y, int width, int rowHeight) noexcept;
 int paint_form(pthread_t owner, cairo_surface_t *surface, PipeViewForm *form,
-    int width, int focus, int rowHeight) noexcept;
+    int width, int focus, int rowHeight, int scroll, int height) noexcept;
 #endif
 
 #ifdef __cplusplus

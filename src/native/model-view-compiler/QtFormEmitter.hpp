@@ -44,12 +44,14 @@ inline std::string qtHeader(const View &view, Literal quote)
 #include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QBoxLayout>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QWidget>
 
 )cpp";
-    out << "namespace " << view.nameSpace << " {\nclass " << adapter << " final : public QWidget {\n"
+    out << "namespace " << view.nameSpace << " {\nclass " << adapter << " final : public QScrollArea {\n"
         << "    " << view.model << " &model_;\n";
-    out << "    QList<QBoxLayout *> rows_;\n"
+    out << "    QWidget *content_ = new QWidget;\n    QList<QBoxLayout *> rows_;\n"
         << "    static constexpr int stackWidth = " << plan.stackWidth + 64 << ";\n";
     std::ostringstream construct;
     std::ostringstream connect;
@@ -64,7 +66,7 @@ inline std::string qtHeader(const View &view, Literal quote)
             const auto name = "group" + std::to_string(nextGroup);
             construct << "        auto *" << name << " = new "
                       << (group.horizontal ? "QHBoxLayout" : "QVBoxLayout")
-                      << (parents.empty() ? "(this);\n" : "();\n")
+                      << (parents.empty() ? "(content_);\n" : "();\n")
                       << "        " << name << "->setSpacing(" << (group.horizontal ? 16 : 24) << ");\n"
                       << "        " << name << "->setAlignment(Qt::AlignTop);\n";
             if (group.horizontal)
@@ -89,7 +91,7 @@ inline std::string qtHeader(const View &view, Literal quote)
             type = "QLabel";
         out << "    " << type << " *" << field << ";\n";
         const auto label = "QString::fromUtf8(" + quote(node.label) + ")";
-        construct << "        " << field << " = new " << type << "(this);\n"
+        construct << "        " << field << " = new " << type << "(content_);\n"
                   << "        " << field << "->setObjectName(QString::fromUtf8(" << quote(node.identity) << "));\n"
                   << "        " << field << "->setAccessibleName(" << label << ");\n";
         if (node.kind == "TextField") {
@@ -97,7 +99,7 @@ inline std::string qtHeader(const View &view, Literal quote)
                       << "        editor" << i << "->setSpacing(0);\n"
                       << "        editor" << i << "->setAlignment(Qt::AlignTop);\n"
                       << "        " << parent << "->addLayout(editor" << i << ", " << stretch << ");\n"
-                      << "        auto *caption" << i << " = new QLabel(this);\n"
+                      << "        auto *caption" << i << " = new QLabel(content_);\n"
                       << "        caption" << i << "->setTextFormat(Qt::PlainText);\n"
                       << "        caption" << i << "->setText(" << label << ".replace('&', \"&&\"));\n"
                       << "        caption" << i << "->setBuddy(" << field << ");\n"
@@ -128,7 +130,6 @@ inline std::string qtHeader(const View &view, Literal quote)
                     connect << "        connect(" << field << ", &QCheckBox::clicked, this, [this](bool checked) {\n"
                             << "            apply(model_." << node.action.method << "(checked).is_success());\n        });\n";
                 } else {
-                    construct << "        " << field << "->installEventFilter(this);\n";
                     connect << "        connect(" << field << ", &QPushButton::clicked, this, [this] {\n";
                     if (node.kind == "Link") {
                         const auto target = std::find_if(controls.begin(), controls.end(), [&](const Node &other) {
@@ -154,7 +155,9 @@ inline std::string qtHeader(const View &view, Literal quote)
     out << R"cpp(
     void resizeEvent(QResizeEvent *event) override
     {
-        QWidget::resizeEvent(event);
+        QScrollArea::resizeEvent(event);
+        if (!widget())
+            return;
         const bool stacked = width() < stackWidth;
         for (auto *row : rows_) {
             row->setDirection(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
@@ -162,7 +165,22 @@ inline std::string qtHeader(const View &view, Literal quote)
             for (int i = 0; i < row->count(); ++i)
                 row->setStretch(i, stacked ? 0 : 1);
         }
-        layout()->activate();
+        content_->layout()->activate();
+        content_->setMinimumHeight(content_->layout()->sizeHint().height());
+        reveal(focusWidget());
+    }
+
+    void reveal(QWidget *field)
+    {
+        if (!field || !content_->isAncestorOf(field))
+            return;
+        ensureWidgetVisible(field, 0, 16);
+        // QLineEdit exposes a cursor rectangle. Include the caption above it.
+        if (qobject_cast<QLineEdit *>(field)) {
+            const int top = field->mapTo(content_, QPoint()).y() - 24;
+            if (verticalScrollBar()->value() > top)
+                verticalScrollBar()->setValue(top);
+        }
     }
 
     void apply(bool success)
@@ -176,6 +194,8 @@ inline std::string qtHeader(const View &view, Literal quote)
 
     bool eventFilter(QObject *object, QEvent *event) override
     {
+        if (event->type() == QEvent::FocusIn)
+            reveal(qobject_cast<QWidget *>(object));
         auto *button = qobject_cast<QPushButton *>(object);
         if (button && event->type() == QEvent::KeyPress) {
             auto *key = static_cast<QKeyEvent *>(event);
@@ -185,18 +205,30 @@ inline std::string qtHeader(const View &view, Literal quote)
                 return true;
             }
         }
-        return QWidget::eventFilter(object, event);
+        return QScrollArea::eventFilter(object, event);
     }
 
 public:
 )cpp";
     out << "    explicit " << adapter << "(" << view.model << " &model, QWidget *parent = nullptr)\n"
-        << "        : QWidget(parent), model_(model)\n    {\n"
+        << "        : QScrollArea(parent), model_(model)\n    {\n"
         << "        setWindowTitle(QString::fromUtf8(" << quote(title) << "));\n"
-        << R"cpp(        setProperty("pipeForm", true);
-        setAttribute(Qt::WA_StyledBackground);
-)cpp" << construct.str() << connect.str() << R"cpp(        refresh();
+        << R"cpp(        setFrameShape(QFrame::NoFrame);
+        setFocusPolicy(Qt::NoFocus);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        content_->setProperty("pipeForm", true);
+        content_->setAttribute(Qt::WA_StyledBackground);
+)cpp" << construct.str() << connect.str() << R"cpp(        setWidget(content_);
+        for (auto *child : content_->findChildren<QWidget *>())
+            child->installEventFilter(this);
+        refresh();
         setDark(false);
+    }
+
+    QSize sizeHint() const override
+    {
+        return QSize(540, content_->layout()->sizeHint().height());
     }
 
     void refresh()

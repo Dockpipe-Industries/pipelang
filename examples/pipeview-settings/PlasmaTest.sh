@@ -204,11 +204,11 @@ different empty.status saved.status
 # Resize only the private test client. KWin applies frame deltas so server
 # decorations do not affect the requested content size.
 resize_form() {
-    local target=$1 delta=$2 extra=$3 offset=$4 expected=$5
+    local target=$1 delta=$2 extra=$3 height=$4
     if [[ $backend == qt-x11 ]]; then
-        input windowsize --sync "$window" "$target" 648
+        input windowsize --sync "$window" "$target" "$height"
     else
-        local script="$PWD/resize-$target.js" handle
+        local script="$PWD/resize-$target-$height.js" handle
         cat > "$script" <<SCRIPT
 const client = workspace.activeClient;
 const frame = client.frameGeometry;
@@ -216,10 +216,10 @@ client.frameGeometry = {
     x: 100, y: 40, width: frame.width + ($delta), height: frame.height + $extra
 };
 SCRIPT
-        handle=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$script" "resize-$target")
+        handle=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$script" "resize-$target-$height")
         qdbus org.kde.KWin "/$handle" org.kde.kwin.Script.run
     fi
-    locate_save "$expected" "$offset"
+    sleep .3
 }
 
 narrow_capture() {
@@ -229,7 +229,8 @@ narrow_capture() {
 }
 
 click_row 1
-resize_form 360 -180 144 374 296
+resize_form 360 -180 144 648
+locate_save 296 374
 narrow_capture narrow
 focus_edge=33
 if [[ $backend == native ]]; then
@@ -250,7 +251,8 @@ click_row 6
 narrow_capture reset
 pixel reset 43 324 174EA6
 click_row 1
-resize_form 540 180 0 302 230
+resize_form 540 180 0 648
+locate_save 230 302
 capture wide
 pixel wide "$focus_edge" 115 174EA6
 pixel wide 289 252 174EA6
@@ -266,6 +268,60 @@ if [[ $backend != native ]]; then
     click_row 6
     capture jump
     pixel jump 33 115 174EA6
+fi
+# Use the same client origin as the wide window. Three lines fit at once.
+short_capture() {
+    sleep .25
+    screen
+    convert screen.xwd -crop "${2:-540}x216+$x+$y" +repage "$1.png"
+}
+
+click_row 1
+resize_form 540 0 -432 216
+short_capture first
+pixel first "$focus_edge" 115 174EA6
+input key BackSpace
+input key Tab Tab Tab Tab
+short_capture tabbed
+if [[ $backend == native ]]; then
+    pixel tabbed 27 180 174EA6
+else
+    pixel tabbed 33 180 162338
+fi
+input key Tab Tab
+short_capture last
+pixel last 365 36 DBEAFE
+input key Return
+short_capture jumped
+if [[ $backend == native ]]; then
+    pixel jumped 27 43 174EA6
+else
+    pixel jumped 33 35 174EA6
+fi
+input mousemove --window "$window" "$((x + 100))" "$((y + 120))"
+input click --repeat 10 --delay 45 5
+short_capture bottom
+pixel bottom 365 36 DBEAFE
+click_row 0 366
+input click --repeat 10 --delay 45 4
+short_capture top
+convert top.png -crop 180x24+40+104 rgb:recovered.text
+convert saved.png -crop 180x24+40+104 rgb:saved.text
+cmp saved.text recovered.text
+click_row 1
+input key shift+Tab
+short_capture backwards
+pixel backwards 365 36 DBEAFE
+# Reflow the two rows while the last link is focused. It must stay on screen.
+resize_form 360 -180 0 216
+short_capture stacked 360
+pixel stacked 222 36 DBEAFE
+input key Return
+short_capture stackedJump 360
+if [[ $backend == native ]]; then
+    pixel stackedJump 27 43 174EA6
+else
+    pixel stackedJump 33 35 174EA6
 fi
 input key Escape
 wait "$app"

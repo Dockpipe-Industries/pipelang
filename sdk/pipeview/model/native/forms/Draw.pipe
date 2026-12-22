@@ -34,6 +34,7 @@ extern C {
 
     void FormColors(Ptr<PipeViewForm> form, Ref<PipeViewPalette> palette);
     cint FormCount();
+    cint FormLines(cint width);
     cint FormKind(cint index);
     cint FormLine(cint index, cint width);
     cint FormLeft(cint index, cint width);
@@ -68,7 +69,7 @@ public Class Draw {
         Ptr<PipeViewForm> form,
         cint width,
         cint focus,
-        cint rowHeight) {
+        cint rowHeight, cint scroll, cint height) {
         PipeViewPalette palette = zeroed();
         FormColors(form, addressOf(palette));
         cint count = FormCount();
@@ -86,7 +87,7 @@ public Class Draw {
                 cint line = FormLine(row, width);
                 cint start = FormLeft(row, width);
                 cint end = FormRight(row, width);
-                float top = toFloat(line * rowHeight);
+                float top = toFloat(line * rowHeight) - toFloat(scroll);
                 float left = toFloat(start);
                 float span = toFloat(end) - left;
                 float y = top + 14.0;
@@ -167,6 +168,20 @@ public Class Draw {
                 }
                 cairo_restore(context);
                 row = row + 1;
+            }
+            cint lines = FormLines(width);
+            cint extent = lines * rowHeight;
+            // Edge marks show where more content is available.
+            cairo_set_source_rgb(context, palette.accent.red, palette.accent.green, palette.accent.blue);
+            if (scroll > 0) {
+                cairo_rectangle(context, 8.0, 2.0, toFloat(width) - 16.0, 2.0);
+                cairo_fill_preserve(context);
+                cairo_stroke(context);
+            }
+            if (scroll + height < extent) {
+                cairo_rectangle(context, 8.0, toFloat(height) - 4.0, toFloat(width) - 16.0, 2.0);
+                cairo_fill_preserve(context);
+                cairo_stroke(context);
             }
             cairo_surface_flush(surface);
             cairo_status_t drawn = cairo_status(context);

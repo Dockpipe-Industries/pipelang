@@ -273,6 +273,20 @@ selects control variants. The application supplies the view and typed model.
 See the [installed consumer](../../../examples/pipeview-settings) for input
 tests, package setup and the separate HTML backend.
 
+### Short form windows
+
+The Native host keeps the viewport height and vertical offset in
+`FormState`. It scrolls one line per wheel event. Focus traversal, links
+and window resizes bring the focused row into view. Scrolling or resizing
+cancels a pending press. A pointer release uses the same offset as drawing
+before revealing its target. Resizing preserves the requested height,
+including when rows stack.
+
+The Qt adapter is a QScrollArea. It lets Qt handle wheel and scrollbar
+input and reveals focused child widgets, including space for an editor
+caption. Neither host rebuilds the model or the control tree when scrolling.
+The HTML renderer relies on browser focus navigation and document scrolling.
+
 ### Shared form colors
 
 A component package can declare named styles before its components.

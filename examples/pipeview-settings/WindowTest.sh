@@ -265,6 +265,48 @@ different saved.status restored.status
 xdotool key shift+Tab space
 capture again
 cmp saved.status again.status
+short_capture() {
+    sleep .15
+    xwd -silent -id "$window" -out "$1.xwd"
+    tail -c $((540 * 216 * 4)) "$1.xwd" > "$1.pixels"
+}
+click_row 1
+xdotool windowsize --sync "$window" 540 216
+xdotool key BackSpace Tab Tab Tab Tab
+short_capture tabbed
+expect_pixel tabbed 27 180 "$accent"
+xdotool key Tab Tab
+short_capture last
+expect_pixel last 27 180 "$accent"
+expect_pixel last 365 36 "$soft"
+xdotool key Return
+short_capture first
+expect_pixel first 27 43 "$accent"
+xdotool click --repeat 8 --delay 30 5
+short_capture bottom
+expect_pixel bottom 365 36 "$soft"
+click_row 0 366
+xdotool click --repeat 8 --delay 30 4
+short_capture top
+dd if=saved.pixels of=saved.name bs=2160 skip=72 count=72 status=none
+dd if=top.pixels of=top.name bs=2160 skip=72 count=72 status=none
+cmp saved.name top.name
+click_row 1
+xdotool key shift+Tab
+short_capture backwards
+expect_pixel backwards 27 180 "$accent"
+expect_pixel backwards 365 36 "$soft"
+xdotool windowsize --sync "$window" 360 216
+sleep .2
+xwd -silent -id "$window" -out stacked.xwd
+tail -c $((360 * 216 * 4)) stacked.xwd > stacked.pixels
+expect_pixel stacked 222 36 "$soft" 360
+expect_pixel stacked 27 180 "$accent" 360
+xdotool key Return
+sleep .2
+xwd -silent -id "$window" -out stackedJump.xwd
+tail -c $((360 * 216 * 4)) stackedJump.xwd > stackedJump.pixels
+expect_pixel stackedJump 27 43 "$accent" 360
 xdotool key Escape
 wait "$process"
 trap - EXIT

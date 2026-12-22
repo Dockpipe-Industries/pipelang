@@ -13,6 +13,7 @@ extern C {
         SDL_WindowEvent window = 0;
         SDL_KeyboardEvent key = 0;
         SDL_MouseButtonEvent button = 0;
+        SDL_MouseWheelEvent wheel = 0;
         cchar characters[32] from text.text = 12;
     }
     layout SDL_WindowEvent(24, 4) {
@@ -27,6 +28,10 @@ extern C {
     layout SDL_Keysym(16, 4) {
         cint sym = 4;
         cushort mod = 8;
+    }
+    layout SDL_MouseWheelEvent(44, 4) {
+        cint y = 20;
+        cuint direction = 24;
     }
     layout SDL_MouseButtonEvent(28, 4) {
         byte button = 16;
@@ -44,6 +49,9 @@ extern C {
     constant SDL_EventType SDL_KEYDOWN;
     constant SDL_EventType SDL_TEXTINPUT;
     constant SDL_EventType SDL_MOUSEBUTTONDOWN;
+    constant SDL_EventType SDL_MOUSEWHEEL;
+    enum SDL_MouseWheelDirection;
+    constant SDL_MouseWheelDirection SDL_MOUSEWHEEL_FLIPPED;
     constant SDL_EventType SDL_MOUSEBUTTONUP;
     constant SDL_WindowEventID SDL_WINDOWEVENT_CLOSE;
     constant SDL_WindowEventID SDL_WINDOWEVENT_EXPOSED;
@@ -56,7 +64,7 @@ extern C {
     acquire SDL_DestroyWindow Ptr<SDL_Window> SDL_CreateWindow(CString title, cint x, cint y,
         cint width, cint height, cuint flags) succeeds != null;
     release void SDL_DestroyWindow(Ptr<SDL_Window> window);
-    void SDL_SetWindowSize(Ptr<SDL_Window> window, cint width, cint height);
+
     void SDL_StartTextInput();
     cint SDL_WaitEventTimeout(Ref<SDL_Event> event, cint timeout);
     acquire cairo_surface_destroy Ptr<cairo_surface_t> FormWindowSurface(Ptr<SDL_Window> window) succeeds != null;
@@ -67,10 +75,12 @@ extern C {
     cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
     cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
-    layout FormState(12, 4) {
+    layout FormState(20, 4) {
         cint focus = 0;
         cint pressed = 4;
         cint dark = 8;
+        cint height = 12;
+        cint scroll = 16;
     }
     constant cint FormTheme;
     constant cint FormBlur;
@@ -80,10 +90,12 @@ extern C {
     constant cint FormEdit;
     constant cint FormDown;
     constant cint FormUp;
+    constant cint FormResize;
+    constant cint FormWheel;
     cint form_input(culong owner, Ptr<PipeViewForm> form, Ref<FormState> state,
         cint action, culong symbol, cint shift, cint x, cint y, cint width, cint rowHeight);
     cint paint_form(culong owner, Ptr<cairo_surface_t> surface, Ptr<PipeViewForm> form,
-        cint width, cint focus, cint rowHeight);
+        cint width, cint focus, cint rowHeight, cint scroll, cint height);
 }
 
 public Class Wayland {
@@ -107,6 +119,7 @@ public Class Wayland {
             return 1;
         using (Ptr<SDL_Window> window = SDL_CreateWindow(asCString(title), 0, 0, width, height, toCUInt(toInt(SDL_WINDOW_RESIZABLE)))) {
             FormState state = zeroed();
+            state.height = height;
             state.focus = -1;
             state.pressed = -1;
             SDL_Event event = zeroed();
@@ -128,7 +141,7 @@ public Class Wayland {
                 }
                 if (repaint) {
                     using (Ptr<cairo_surface_t> surface = FormWindowSurface(window)) {
-                        cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight);
+                        cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight, state.scroll, height);
                         if (drawn != 0)
                             return 1;
                     } finally {
@@ -161,10 +174,8 @@ public Class Wayland {
                             state.pressed = -1;
                             width = event.window.data1;
                             height = event.window.data2;
-                            cint needed = FormLines(width);
-                            if (needed != lines && height < needed * rowHeight)
-                                SDL_SetWindowSize(window, width, needed * rowHeight);
-                            lines = needed;
+                            state.height = height;
+                            action = FormResize;
                             repaint = true;
                         }
                         if (detail == toInt(SDL_WINDOWEVENT_EXPOSED))
@@ -205,6 +216,11 @@ public Class Wayland {
                                 index = index + 1;
                             }
                         }
+                    } else if (kind == toInt(SDL_MOUSEWHEEL)) {
+                        action = FormWheel;
+                        y = event.wheel.y;
+                        if (toInt(event.wheel.direction) == toInt(SDL_MOUSEWHEEL_FLIPPED))
+                            y = y * (-1);
                     } else if ((kind == toInt(SDL_MOUSEBUTTONDOWN) || kind == toInt(SDL_MOUSEBUTTONUP)) &&
                         toInt(event.button.button) == SDL_BUTTON_LEFT) {
                         x = event.button.x;

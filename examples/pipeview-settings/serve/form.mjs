@@ -173,6 +173,25 @@ try {
     const link = page.getByRole("link", { name: "Back to display name" });
     assert.equal(await link.getAttribute("href"), "#name");
     assert.equal(await name.getAttribute("aria-describedby"), "status");
+    await page.setViewportSize({ width: 360, height: 216 });
+    async function expectVisibleFocus(control) {
+        await control.waitFor({ state: 'visible' });
+        const box = await control.boundingBox();
+        assert.ok(await control.evaluate(element => element.matches(':focus')));
+        // Browser scroll offsets are integral while line boxes can be fractional.
+        assert.ok(Math.round(box.y) >= 0 && Math.round(box.y + box.height) <= page.viewportSize().height);
+    }
+    await name.focus();
+    for (const control of [email, updates, compact, save, cancel, link]) {
+        await press('Tab');
+        await expectVisibleFocus(control);
+    }
+    await press('Shift+Tab');
+    await expectVisibleFocus(cancel);
+    await press('Tab');
+    await press('Enter');
+    await expectVisibleFocus(name);
+    console.log('Verified short-window traversal and jump');
     await cancel.focus();
     await press("Tab");
     assert.equal(await page.locator("a:focus").count(), 1);

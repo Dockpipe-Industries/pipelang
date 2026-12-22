@@ -52,8 +52,27 @@ void publish(const fs::path& root, int round) {
 }
 }
 
+// The coordinator must never observe a deliberately unreadable fixture.
+void probeEstatePermissions(const fs::path& estate) {
+    require(fs::create_directory(estate), "permission probe needs a fresh directory");
+    const auto denied = estate / "denied";
+    fs::create_directory(denied);
+    writeAllocatedFile(denied / "hidden", 1);
+    fs::permissions(denied, fs::perms::none);
+    try {
+        refuses([&] { allocatedEstate(estate, testLimit); }, "Permission denied");
+    } catch (...) {
+        fs::permissions(denied, fs::perms::owner_all);
+        throw;
+    }
+    fs::permissions(denied, fs::perms::owner_all);
+    fs::remove_all(denied);
+    atomicWrite(estate / "permission-refusal", "passed");
+}
+
 void probeEstate(const fs::path& output) {
-    fs::create_directories(output);
+    require(readFile(output / "permission-refusal", 64) == "passed",
+        "permission refusal must pass before the monitored scanner tests");
     const auto estate = output / "estate";
     fs::create_directory(estate);
     require(allocatedEstate(estate, testLimit) == 0, "empty estate allocation changed");
@@ -76,18 +95,6 @@ void probeEstate(const fs::path& output) {
     fs::create_directory_symlink(estate, redirected);
     refuses([&] { allocatedEstate(redirected, testLimit); }, "symlink redirection");
 
-    const auto denied = estate / "denied";
-    fs::create_directory(denied);
-    writeAllocatedFile(denied / "hidden", 1);
-    fs::permissions(denied, fs::perms::none);
-    try {
-        refuses([&] { allocatedEstate(estate, testLimit); }, "Permission denied");
-    } catch (...) {
-        fs::permissions(denied, fs::perms::owner_all);
-        throw;
-    }
-    fs::permissions(denied, fs::perms::owner_all);
-    fs::remove_all(denied);
     refuses([&] { allocatedEstate(output / "always-absent", testLimit); }, "remained unstable after 8");
 
     // Real rename/remove churn exercises iterator increment, not just lstat.

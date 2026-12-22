@@ -1,7 +1,7 @@
 # Rustls native TLS for PipeLang
 
 PipeLang can link rustls-ffi 0.15.7 with AWS-LC as an optional Linux x64
-provider for the installed `PipeLang.Tls` operations. Select its native
+or ARM64 provider for the installed `PipeLang.Tls` operations. Select its native
 dependency manifest at application build time. TCP handoff, credential
 packets, deadlines, cancellation and session ownership use the same source
 API as OpenSSL.
@@ -16,7 +16,13 @@ Server-only listeners present their identity and leave the peer fingerprint
 empty. Fingerprints and the bounded stream digest use the separately pinned
 PipeLang SHA-256 capability.
 
-## Build and install
+## Installed PipeLang applications
+
+Use the [native handoff](../../../workflows/tls.stream/README.md) with
+verified Rustls and crypto prefixes to prepare the binding without CMake.
+It preserves the immutable manifest and archive layout described below.
+
+## Standalone dependency and CMake package builds
 
 1. Build Rustls with [the DockPipe dependency workflow](../../../workflows/tls.build/config.yml).
    Supply `PIPELANG_TLS_SDK_PREFIX`, `PIPELANG_TLS_RUNNER_SHA256`,

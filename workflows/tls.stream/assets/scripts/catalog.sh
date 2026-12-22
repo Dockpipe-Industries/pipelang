@@ -6,14 +6,31 @@ umask 077
 peer=$1
 credentials=$2
 runner=$3
-archive=$4
 proof=$5
 archive_name=dockpipe-workflow-dockpipe-mcp-0.1.0.tar.gz
-archive_digest=60797faa4dd1e3b12636d4d50d4bf076a591521e6278ccca2455ffee8d963bc5
-[[ "${archive##*/}" == "$archive_name" ]]
-[[ "$runner" == /* && "$archive" == /* ]]
-printf '%s  %s\n' 91616ab3d23c1243d29a125989191530bf6e498f3b2a038d159d7b3d5acf4cad "$runner" |
-    sha256sum --check --status
+[[ "$runner" == /* && "$proof" == /* ]]
+
+if [[ $4 == --fixture ]]; then
+    # CI exercises the same peer and CLI contract with a disposable package.
+    # The historical replay below accepts only its original two pins.
+    case "$(uname -sm)" in
+        "Linux x86_64") platform=linux/amd64 ;;
+        "Linux aarch64") platform=linux/arm64 ;;
+        *) exit 2 ;;
+    esac
+    runner_digest=$(jq -er --arg platform "$platform" '.dockpipe.artifacts[$platform].executable_sha256' dockpipe.lock.json)
+    archive="$proof/$archive_name"
+    mkdir -p "$proof/workflows/dockpipe-mcp"
+    printf 'schema: 1\nkind: workflow\nname: dockpipe-mcp\nversion: 0.1.0\n' > "$proof/workflows/dockpipe-mcp/package.yml"
+    tar -C "$proof" -czf "$archive" workflows/dockpipe-mcp/package.yml
+    archive_digest=$(sha256sum < "$archive" | cut -d' ' -f1)
+else
+    archive=$4
+    [[ "${archive##*/}" == "$archive_name" && "$archive" == /* ]]
+    runner_digest=91616ab3d23c1243d29a125989191530bf6e498f3b2a038d159d7b3d5acf4cad
+    archive_digest=60797faa4dd1e3b12636d4d50d4bf076a591521e6278ccca2455ffee8d963bc5
+fi
+printf '%s  %s\n' "$runner_digest" "$runner" | sha256sum --check --status
 printf '%s  %s\n' "$archive_digest" "$archive" | sha256sum --check --status
 
 run_case() (

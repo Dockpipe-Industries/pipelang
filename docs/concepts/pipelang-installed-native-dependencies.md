@@ -209,6 +209,9 @@ directory between checks.
 
 ## Qualification
 
+See the [installed TLS handoff](../../workflows/tls.stream/README.md) for
+provider selection, verified inputs, relocation and execution evidence.
+
 On Linux x64 and ARM64, run `$DOCKPIPE_BIN --workflow-file workflows/tls.stream/installed.yml`
 with an installed SDK under `PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk`. Set
 `RUNNER_TEMP` to the absolute path of a fresh directory outside the checkout.

@@ -1,0 +1,62 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Qualification;
+
+import Example;
+import Sample;
+import PipeLang.Native;
+
+/// <summary>Exercise the installed launcher with a locked package and application-owned options.</summary>
+public Class Probe {
+    /// <summary>Check the locked API, literal arguments and environment before entering the sample.</summary>
+    /// <param name="args">Unmodified command line, including launcher-like options.</param>
+    /// <param name="token">Cooperative process shutdown.</param>
+    /// <returns>The application's status or the selected negative control.</returns>
+    public static async Task<Result<int,string>> Run(Array<string> args, CancellationToken token) {
+        if (Api.Version() != 1)
+            return Result<int,string>.Failure("wrong release");
+
+        if (args.Count == 1 && args.At(0) == "--workflow-arguments") {
+            var key = NativePacket(0, ByteBuffer.FromUtf8("DOCKPIPE_ARGS_JSON"));
+            var setting = await Native.CallAsync("environment_value", key, 4096, token);
+            if (setting.IsCancelled)
+                return Result<int,string>.Cancelled("cancelled");
+            if (!setting.IsSuccess || setting.Value.scalar != 1 ||
+                setting.Value.bytes.DecodeUtf8() != "[\"--version\"]")
+                return Result<int,string>.Failure("missing workflow arguments");
+
+            return Result<int,string>.Success(0);
+        }
+
+        if (args.Count == 7 && args.At(0) == "cert path" && args.At(1) == "key" &&
+            args.At(2) == "ca" && string.Utf8Length(args.At(3)) == 64 && args.At(4) == "8080" &&
+            args.At(5) == "--port" && args.At(6) == "0")
+            return Result<int,string>.Success(0);
+
+        var result = await Service.Run(args, token);
+        return result;
+    }
+
+    /// <summary>Observe printing, statuses, errors and flag preservation with both entry modes.</summary>
+    /// <param name="args">Literal control selection.</param>
+    /// <param name="token">The explicit body token.</param>
+    /// <returns>A signed value, failure or cancellation for the launcher to map.</returns>
+    public static Result<int,string> Status(Array<string> args, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,string>.Cancelled("unexpected cancellation");
+        if (args.Count == 4 && args.At(0) == "--cancel" && args.At(1) == "--cancel-body-on-readable-fd=9" &&
+            args.At(2) == "--byte-graph-bytes=1" && args.At(3) == "")
+            return Result<int,string>.Success(0);
+        if (args.Count != 1)
+            return Result<int,string>.Failure("wrong arguments");
+        if (args.At(0) == "failure")
+            return Result<int,string>.Failure("failed");
+        if (args.At(0) == "cancelled")
+            return Result<int,string>.Cancelled("cancelled");
+        if (args.At(0) == "invalid")
+            return Result<int,string>.Success(256);
+        if (args.At(0) == "status")
+            return Result<int,string>.Success(1);
+
+        return Result<int,string>.Success(42);
+    }
+}

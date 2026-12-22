@@ -1,0 +1,1 @@
+{"protocol":"pipelang.source-library.v1","name":"PipeLang.Applications","version":"0.1.0","source_root":"src","sources":[{"path":"ApplicationManifest.pipe","sha256":"e9716fab4e1accf1893a2992e6693ae439381083bffd9be0a963ff73f85e5e2a"},{"path":"ApplicationStage.pipe","sha256":"a7b1284d2ff69066c3083936e083770aa3b0ef6572546d9a66f67d39379a04ee"}]}

@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Applications;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+
+/// <summary>Declares an executable name and digest-pinned data paths relative to a locked project.</summary>
+public json(snake_case) Record ApplicationManifest {
+    public string Protocol;
+    public string Executable;
+    public List<LibrarySource> Assets;
+}

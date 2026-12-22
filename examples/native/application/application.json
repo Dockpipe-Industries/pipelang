@@ -1,0 +1,10 @@
+{
+  "protocol": "pipelang.application.v1",
+  "executable": "sample",
+  "assets": [
+    {
+      "path": "data/core-tools.v1.json",
+      "sha256": "f9914e04bc3e7d23c5b878d7aa944ca1dfb0f97ca4a1fcd942a243efdd9d08bb"
+    }
+  ]
+}

@@ -79,6 +79,9 @@ pipelang package install --offline
 grep -Fxq downloads=0 .pipelang/install.receipt
 cmp "$root/reviewed" pipelang.lock.json
 
+bash "$repo/workflows/release/assets/scripts/test-installed-application.sh" \
+    "$repo" "$root" "$sdk" "$digest" "${native[@]}"
+
 # Pin a different source SDK to this exact graph for an install-only consumer.
 source_digest=$(printf '%s' test-source-sdk | sha256sum | cut -d' ' -f1)
 jq --arg source "$source_digest" '.sdk_sha256 = $source | .sdk_imports = {libraries: ["PipeLang.Json"]}' \

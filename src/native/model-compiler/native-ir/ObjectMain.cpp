@@ -118,6 +118,7 @@ static int runCommand(int argc, char** argv)
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
+        const bool processEntry = arguments.flag("--process-entry");
         const bool linuxSharedRuntime = arguments.flag("--linux-shared-runtime");
         const bool runtime = arguments.flag("--runtime") || executable;
         const bool sourceTrace = arguments.flag("--source-trace");
@@ -155,6 +156,9 @@ static int runCommand(int argc, char** argv)
         const auto& target = models::native_ir::findTarget(targetName);
         arguments.finish();
         startup.finish();
+
+        tools::require(!processEntry || (executable && (targetName == "linux-x64" || targetName == "linux-arm64")),
+            "--process-entry requires a Linux x64 or ARM64 executable");
 
         if (owner) {
             tools::require(!projectRoot.empty() && !cInterop && requestedLlc.empty() && !runtime && !sourceTrace &&
@@ -369,7 +373,7 @@ static int runCommand(int argc, char** argv)
                     .requiresExportedModel = explicitObjectModel
                 });
             if (runtime)
-                return models::native_ir::lowerRuntimeProgram(checked, entry);
+                return models::native_ir::lowerRuntimeProgram(checked, entry, processEntry);
             return models::native_ir::lowerScalarProgram(checked, entry);
         }();
         const auto operations = models::native_ir::nativeOperations(lowered);

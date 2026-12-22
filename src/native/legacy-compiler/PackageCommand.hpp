@@ -19,9 +19,16 @@ public:
     /// Add resolved references to a project build without changing the lock.
     int restore(tools::Arguments& arguments, std::vector<std::string>& invocation);
 
+    /// Stage the private link output after a successful build while both leases are held.
+    int publishApplication() const;
+
 private:
     int projectLease = -1;
     int cacheLease = -1;
+    tools::fs::path linkDirectory;
+    tools::fs::path applicationOutput;
+    tools::fs::path applicationProject;
+    std::string applicationManifest;
 
     int run(const std::string& operation,
         const tools::fs::path& project,

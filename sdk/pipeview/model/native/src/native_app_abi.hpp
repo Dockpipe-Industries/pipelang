@@ -238,13 +238,14 @@ inline constexpr std::uint64_t processArgumentsCapability = std::uint64_t{1} << 
 inline constexpr std::uint64_t synchronousCancellationCapability = std::uint64_t{1} << 61;
 inline constexpr std::uint64_t portableBinary32PollCapability = std::uint64_t{1} << 60;
 inline constexpr std::uint64_t typedAsyncErrorCapability = std::uint64_t{1} << 59;
-static_assert(maximumArguments < 59);
+inline constexpr std::uint64_t processEntryCapability = std::uint64_t{1} << 58;
+static_assert(maximumArguments < 58);
 
 inline std::uint64_t cancellationArgumentMask(const AsyncFunction& function)
 {
     return function.cancellationArguments &
         ~(sourceTraceCapability | processArgumentsCapability | synchronousCancellationCapability |
-          portableBinary32PollCapability | typedAsyncErrorCapability);
+          portableBinary32PollCapability | typedAsyncErrorCapability | processEntryCapability);
 }
 
 inline bool hasTypedAsyncError(const AsyncFunction& function)

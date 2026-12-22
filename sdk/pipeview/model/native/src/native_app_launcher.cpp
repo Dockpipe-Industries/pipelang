@@ -18,11 +18,13 @@
 #include <vector>
 
 #ifdef __linux__
+#include <atomic>
 #include <cerrno>
 #include <condition_variable>
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
+#include <signal.h>
 #endif
 
 #ifdef _WIN32
@@ -38,6 +40,42 @@ namespace {
 using namespace pipelang::model;
 using namespace pipelang::native_app_v19;
 using Completion = Result<void>;
+
+#ifdef __linux__
+// Process lifetime storage remains valid even for a handler already in flight
+// during restoration. Only the watcher touches the cancellation source.
+std::atomic_flag shutdownRequested = ATOMIC_FLAG_INIT;
+
+extern "C" void requestShutdown(int) noexcept
+{
+    shutdownRequested.test_and_set(std::memory_order_relaxed);
+}
+
+class ShutdownHandler {
+public:
+    explicit ShutdownHandler(int signalNumber) : signalNumber_(signalNumber)
+    {
+        struct sigaction action{};
+        action.sa_handler = requestShutdown;
+        action.sa_flags = SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        if (sigaction(signalNumber_, &action, &previous_) != 0)
+            throw ExecutionFailure("unable to install process shutdown handler");
+    }
+
+    ShutdownHandler(const ShutdownHandler&) = delete;
+    ShutdownHandler& operator=(const ShutdownHandler&) = delete;
+
+    ~ShutdownHandler()
+    {
+        sigaction(signalNumber_, &previous_, nullptr);
+    }
+
+private:
+    int signalNumber_;
+    struct sigaction previous_{};
+};
+#endif
 
 enum class StartMode {
     Normal, Cancel, RequireSuspension, RequireTwoSuspensions, CancelAfterSuspension, CancelAfterSecond,
@@ -155,7 +193,17 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     std::mutex timerMutex;
     std::condition_variable_any timerCondition;
     std::jthread cancellationWatcher;
-    if (cancellationDelay.count() != 0) {
+    if ((entry.cancellationArguments & processEntryCapability) != 0) {
+        cancellationWatcher = std::jthread([&body](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                if (shutdownRequested.test(std::memory_order_relaxed)) {
+                    body->cancel();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        });
+    } else if (cancellationDelay.count() != 0) {
         cancellationWatcher = std::jthread([&](std::stop_token stop) {
             std::unique_lock lock(timerMutex);
             timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
@@ -248,6 +296,7 @@ void printSourceTrace(const SourceTrace& trace)
 int main(int argc, char** argv)
 {
     const auto& entry = pipelang_native_v19_entry;
+    const bool processEntry = (entry.cancellationArguments & processEntryCapability) != 0;
     const bool takesInteger = takesIntegerArgument(entry);
     const bool takesArguments = takesProcessArguments(entry);
     const bool hasSourceTrace = (entry.cancellationArguments & sourceTraceCapability) != 0;
@@ -381,6 +430,22 @@ int main(int argc, char** argv)
     if (showSourceTrace)
         trace.emplace();
     try {
+#ifdef __linux__
+        std::optional<ShutdownHandler> interrupt;
+        std::optional<ShutdownHandler> terminate;
+        if (processEntry) {
+            if (!takesArguments || entry.argumentCount != 2 || cancellationArgumentMask(entry) != 2 ||
+                entry.resultWords != resultHeaderWords + 1)
+                throw ExecutionFailure("invalid native process entry");
+
+            interrupt.emplace(SIGINT);
+            terminate.emplace(SIGTERM);
+        }
+#else
+        if (processEntry)
+            throw ExecutionFailure("native process entry requires Linux");
+#endif
+
         std::optional<HostedValue> arguments;
         if (takesArguments)
             arguments.emplace(processArguments(argc, argv));
@@ -389,6 +454,11 @@ int main(int argc, char** argv)
         const auto result = run(input, arguments ? &*arguments : nullptr, mode, hasValue ? &value : nullptr,
                                 trace ? &*trace : nullptr, bodyCancellationFd, cancellationDelay, taskOptions);
         if (result.is_success()) {
+            if (processEntry) {
+                if (value < 0 || value > 255)
+                    throw ExecutionFailure("process exit status must be between 0 and 255");
+                return static_cast<int>(value);
+            }
             if (hasValue)
                 std::cout << value << '\n';
             return 0;

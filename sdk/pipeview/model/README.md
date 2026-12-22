@@ -191,8 +191,16 @@ root Button with a nonempty label, explicit width and height of at least
 Unsupported views and backend names fail generation. Native emits drawing
 calls and input methods. HTML emits a semantic submit button. Neither links
 ForgePipe, GTK or Qt. Existing [Qt bindings](../../../docs/concepts/pipelang-qt-model-bindings.md)
-wrap a model manifest in a QObject. Selecting Qt for the same view declaration
-remains planned.
+wrap a model manifest in a QObject.
+
+For [flat settings forms](../../../examples/pipeview-settings/README.md),
+select `--view-backend qt` to generate a Qt 6 Widgets adapter. Construct
+the adapter with a model reference that outlives it and an optional parent.
+Use `refresh()` after external model edits and `setDark(bool)` for Filament.
+For a standalone Linux x64 window use `pipelang_add_desktop_form` with
+`BACKEND qt` or `BACKEND native` and the same MODEL, VIEW, NAMESPACE and
+CACHE arguments. Only Qt selection discovers Qt Widgets and D-Bus.
+The Qt form backend requires a Column and does not handle a root Button.
 
 For a single native button, compiling the generated ModelView.hpp once with
 `PIPELANG_NATIVE_BUTTON_MAIN` supplies an entry point and the C ABI in

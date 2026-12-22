@@ -28,7 +28,7 @@ for mutation in 'maxLength="129"' 'maxLength="abc"' 'extra="unexpected"'; do
         jq -e '.ok == false and (has("converted_source") | not)' >/dev/null
 done
 
-for backend in native html; do
+for backend in native qt html; do
     for format in pview pxml; do
         directory="$out/$backend-$format"
         # The authored fixtures import the opposite syntax. Also restore

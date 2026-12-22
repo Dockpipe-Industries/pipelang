@@ -16,26 +16,33 @@ cp "$(command -v kwin_wayland)" "$work/kwin_wayland"
 # Keep D-Bus activated services from holding CTest output pipes open.
 echo "Plasma evidence in $work"
 exec >session.log 2>&1
-exec xvfb-run -a -s "-screen 0 1360x900x24 -nolisten tcp" dbus-run-session -- bash -eu -o pipefail -s -- "$1" <<'SESSION'
+exec xvfb-run -a -s "-screen 0 1360x900x24 -nolisten tcp" dbus-run-session -- bash -eu -o pipefail -s -- "$1" "${2:-native}" <<'SESSION'
 outer=$DISPLAY
 printf '[KDE]\nAnimationDurationFactor=0\n' > "$XDG_CONFIG_HOME/kdeglobals"
-KWIN_COMPOSE=Q ./kwin_wayland --x11-display "$outer" --width 1200 --height 800 \
-    --no-lockscreen --socket wayland-test >kwin.log 2>&1 &
-kwin=$!
-unset DISPLAY
-export WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland
-for attempt in {1..100}; do
-    if [[ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]]; then
-        break
-    fi
-    sleep .1
-done
-wayland-info >protocols
-dbus-update-activation-environment WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
-plasmashell --no-respawn >shell.log 2>&1 &
-shell=$!
-trap 'kill "${app:-}" "$shell" "$kwin" 2>/dev/null || true' EXIT
-gdbus wait --session --timeout 12 org.kde.plasmashell
+backend=$2
+if [[ $backend == qt-x11 ]]; then
+    export XDG_SESSION_TYPE=x11 QT_QPA_PLATFORM=xcb
+    dbus-update-activation-environment DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+    trap 'kill "${app:-}" 2>/dev/null || true' EXIT
+else
+    KWIN_COMPOSE=Q ./kwin_wayland --x11-display "$outer" --width 1200 --height 800 \
+        --no-lockscreen --socket wayland-test >kwin.log 2>&1 &
+    kwin=$!
+    unset DISPLAY
+    export WAYLAND_DISPLAY=wayland-test QT_QPA_PLATFORM=wayland
+    for attempt in {1..100}; do
+        if [[ -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ]]; then
+            break
+        fi
+        sleep .1
+    done
+    wayland-info >protocols
+    dbus-update-activation-environment WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+    plasmashell --no-respawn >shell.log 2>&1 &
+    shell=$!
+    trap 'kill "${app:-}" "$shell" "$kwin" 2>/dev/null || true' EXIT
+    gdbus wait --session --timeout 12 org.kde.plasmashell
+fi
 /usr/lib/x86_64-linux-gnu/libexec/xdg-desktop-portal-kde >portal.log 2>&1 &
 gdbus wait --session --timeout 10 org.freedesktop.impl.portal.desktop.kde
 /usr/libexec/xdg-desktop-portal >desktop.log 2>&1 &
@@ -56,7 +63,7 @@ scheme() {
     exit 1
 }
 
-# Only the outer KWin window receives XTest events. The application has no X display.
+# On Wayland only the outer KWin window receives XTest events.
 input() {
     DISPLAY="$outer" xdotool "$@"
 }
@@ -71,7 +78,11 @@ if pgrep -x Xwayland; then
 fi
 WAYLAND_DEBUG=client "$1" 2>wayland.log &
 app=$!
-window=$(DISPLAY="$outer" xwininfo -root -tree | awk '/KDE Wayland Compositor/ {print $1}')
+if [[ $backend == qt-x11 ]]; then
+    window=$(timeout 8 xdotool search --onlyvisible --sync --name '^Profile settings$')
+else
+    window=$(DISPLAY="$outer" xwininfo -root -tree | awk '/KDE Wayland Compositor/ {print $1}')
+fi
 input windowfocus --sync "$window"
 for attempt in {1..40}; do
     kill -0 "$app"
@@ -86,8 +97,17 @@ for attempt in {1..40}; do
 done
 echo "Save bounds $bounds"
 cp "/proc/$app/maps" application.maps
-if grep -E "/lib(gtk|Qt[56])" application.maps; then
-    exit 1
+if [[ $backend == native ]]; then
+    if grep -E "/lib(gtk|Qt[56])" application.maps; then
+        exit 1
+    fi
+else
+    grep -q '/libQt6Widgets' application.maps
+    if [[ $backend == qt-x11 ]]; then
+        grep -q '/libqxcb.so' application.maps
+    else
+        grep -q '/libqwayland' application.maps
+    fi
 fi
 test "$width $height" = "476 48"
 x=$((left - 32))
@@ -138,14 +158,26 @@ different empty.status missing.status
 click_row 1
 input type --delay 55 'Lee Jones'
 capture draft
-pixel draft 27 115 174EA6
+if [[ $backend == native ]]; then
+    pixel draft 27 115 174EA6
+else
+    pixel draft 33 115 174EA6
+    # Move off the blinking text cursor before comparing the full draft.
+    input key Tab Tab Tab Tab Tab
+    capture draftStable
+fi
 scheme BreezeDark 1
 await_theme dark 162338
 pixel dark 470 400 A8CEFF
 scheme BreezeLight 2
 await_theme light FFFFFF
-cmp draft.fields light.fields
-input key Tab
+if [[ $backend == native ]]; then
+    cmp draft.fields light.fields
+    input key Tab
+else
+    cmp draftStable.fields light.fields
+    input key shift+Tab shift+Tab shift+Tab shift+Tab
+fi
 input type --delay 55 'lee'
 input key Tab space
 click_row 4
@@ -158,6 +190,9 @@ input type --delay 55 'example.org'
 input key Tab Tab Tab Return
 capture saved
 pixel saved 43 252 174EA6
+if [[ $backend != native ]]; then
+    pixel saved 43 324 174EA6
+fi
 different invalid.status saved.status
 different empty.status saved.status
 click_row 1
@@ -169,9 +204,17 @@ click_row 6
 capture restored
 cmp saved.fields restored.fields
 different saved.status restored.status
+if [[ $backend != native ]]; then
+    click_row 8
+    capture jump
+    pixel jump 33 115 174EA6
+fi
 input key Escape
 wait "$app"
 unset app
+if [[ $backend == qt-x11 ]]; then
+    exit 0
+fi
 kill -0 "$kwin" "$shell"
 if pgrep -x Xwayland; then
     exit 1

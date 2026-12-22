@@ -720,7 +720,7 @@ Json compile(const Json &request)
             return Parser::convertLibrary(request);
         members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components", "convert_to"});
         const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
-        if (backend != "forgepipe" && backend != "native" && backend != "html")
+        if (backend != "forgepipe" && backend != "native" && backend != "qt" && backend != "html")
             throw std::runtime_error("unknown view backend");
         const bool inspectStyle = request.contains("style_inspection");
         if (inspectStyle && text(request, "style_inspection") != styleDescriptorProtocol)
@@ -754,7 +754,7 @@ Json compile(const Json &request)
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
         if (request.contains("components") && backend == "forgepipe")
-            throw std::runtime_error("packaged components require a native or HTML view");
+            throw std::runtime_error("packaged components require a native, Qt or HTML view");
         const auto view = parser.parse(nameSpace, header, request);
         const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},

@@ -401,7 +401,7 @@ Json generateBindings(const fs::path& prefix, const fs::path& manifest, const st
                       const fs::path& output, bool styleInspection, const std::string& backend,
                       const fs::path& projectRoot, const fs::path& sourceRoot,
                       const fs::path& entry, const fs::path& sourceLibraries) {
-    require(backend == "forgepipe" || backend == "native" || backend == "html", "unknown view backend");
+    require(backend == "forgepipe" || backend == "native" || backend == "qt" || backend == "html", "unknown view backend");
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, viewTool,
         model, view, nameSpace, output, styleInspection, backend, {}, projectRoot, sourceRoot, entry,
         false, false, {}, {}, false, false, sourceLibraries);

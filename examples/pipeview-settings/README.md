@@ -1,7 +1,7 @@
 # Profile settings
 
 Choose [Settings.pview](Settings.pview) or [Settings.pxml](Settings.pxml)
-with the same [Settings.pipe](Settings.pipe) on both targets. The installed
+with the same [Settings.pipe](Settings.pipe) on Native, Qt and HTML. The installed
 SDK compiles either source ahead of time. Edit the display name, email
 address, email updates and compact layout. Save requires a nonempty name with
 no leading space and a single @ between two nonempty parts without spaces.
@@ -12,8 +12,8 @@ by its locked library name. The standalone resolvers accept a flat Column
 with up to 16 children. PipeKit supplies the labelled editors, actions,
 feedback and local jump. PipeView checks the model types and compiles
 the declarations. Keep setters limited to draft edits because the
-browser submits the whole draft and Native invokes setters as edits happen.
-Both paths accept up to 40 printable ASCII characters per editor. The HTML
+browser submits the whole draft and both desktop backends invoke setters as edits happen.
+All three accept up to 40 printable ASCII characters per editor. The HTML
 binding rejects unsupported encodings, duplicate or unknown fields and
 unknown actions.
 
@@ -24,7 +24,7 @@ for the Linux x64 SDK, link inputs, installed PipeServe.Host at ed6a05f9,
 TLS and test identities. Export SDK, SDK_SHA, LINK, LINK_SHA, PIPESERVE, TLS,
 TLS_SHA and LLC. Set SOURCE to this example and export OUT as a fresh absolute
 path outside the repository. Export PIPEKIT as a fresh writable copy of
-packages/PipeKit.Controls from PipeKit commit e9f1a1f, including tests.
+packages/PipeKit.Controls from PipeKit commit 61a6c60, including tests.
 Use the SDK identified by the project manifests. In the consumer workflow
 stage the descriptor, then run the rehearsal from the PipeLang root.
 
@@ -38,7 +38,7 @@ The rehearsal also compiles both same-format combinations and compares
 their generated bindings. It checks both library conversions and rejects
 changes to either restored file.
 
-The workflow compiles both views for Native and HTML, checks equivalent
+The workflow compiles both views for Native, Qt and HTML, checks equivalent
 outputs and exercises [conversion in both directions](../../docs/concepts/pipeview-native-xml.md#packaged-forms-and-conversion).
 Set `SETTINGS_VIEW_FORMAT=pxml` in the workflow environment to build the
 server from XML. Pass `-DSETTINGS_VIEW_FORMAT=pxml` to CMake for the same
@@ -58,6 +58,28 @@ When qualifying a new SDK, update the package's candidate manifest first.
 Review the generated manifests and locks under $OUT/desktop and $OUT/project
 before changing pins. The workflow stops at the first mismatch. Rerun with
 a fresh OUT after each reviewed change.
+
+## Qt on Linux x64
+
+Configure the same project with Qt 6.4 or later, Widgets, D-Bus and the
+platform plugins for Wayland and X11. Choose either source format.
+
+```sh
+cmake -S "$SOURCE" -B "$OUT/qt" -DCMAKE_PREFIX_PATH="$SDK" -DCMAKE_BUILD_TYPE=Release \
+    -DPIPEKIT_CACHE="$OUT/native-cache" -DSETTINGS_BACKEND=qt -DSETTINGS_VIEW_FORMAT=pxml
+cmake --build "$OUT/qt" -j1
+```
+
+The standalone Qt window uses the platform plugin for the session. Pass
+`--theme=light`, `--theme=dark` or `--theme=system` (default). System mode
+reads the XDG Settings portal and follows changes, using the Qt palette
+when there is no preference. The shared Filament colors come from the
+locked controls. No SDL, GTK or Cairo form host is needed.
+
+For input tests add `-DPIPEVIEW_TEST_PLASMA=ON` and use the isolated
+environment below. Run `ctest --test-dir "$OUT/qt" -R '^SettingsPlasma$'`
+and `ctest --test-dir "$OUT/qt" -R '^SettingsQtX11$'` in separate fresh
+containers. The latter uses the Qt xcb plugin directly on private Xvfb.
 
 ## Native on Linux x64
 

@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "compiler.hpp"
 #include "FormEmitter.hpp"
+#include "QtFormEmitter.hpp"
 #include <sstream>
 #include <stdexcept>
 #include <iomanip>
@@ -169,6 +170,8 @@ std::string emitHtmlSource(const View &view)
 
 std::string emitButton(const View &view, const std::string &backend, const Json &manifest)
 {
+    if (backend == "qt")
+        return forms::qtHeader(view, quote);
     if (view.root.kind == "Column")
         return forms::header(view, quote, backend == "native");
     const auto &button = view.root;

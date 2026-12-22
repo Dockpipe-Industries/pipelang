@@ -126,10 +126,10 @@ destination grammar apply. This preserves typed behavior and normalizes
 formatting. Comments and original whitespace are discarded. The compiler
 does not modify the input file.
 
-Packaged forms support Native and zero-JavaScript HTML. The ForgePipe
-profile retains its existing primitive views. Qt model bindings are separate
-from a general Qt view resolver. The settings package rehearsal compares
-both generated adapters, manifests and HTML PipeLang sources and tests
+Packaged forms support Native, Qt Widgets and zero-JavaScript HTML. The ForgePipe
+profile retains its existing primitive views. The Qt form resolver is separate
+from the QObject model bindings. The settings package rehearsal compares
+the generated adapters, manifests and HTML PipeLang sources and tests
 conversions and refusals. Add paired cases when extending either syntax.
 
 ## XML admission and diagnostics

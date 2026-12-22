@@ -750,7 +750,7 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
         generateBindings(prefix, manifest, hash, model, view, {}, form, "native_tooling", destination, false,
                          backend, settings, "src", "Settings.pipe", references);
     };
-    for (const std::string backend : {"native", "html"}) {
+    for (const std::string backend : {"native", "qt", "html"}) {
         const auto destination = output / ("settings-" + backend);
         resolveForm(backend, destination);
         if (backend == "native") {
@@ -763,6 +763,18 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     header.find("form->model.Save()") != std::string::npos &&
                     header.find("form->model.Cancel()") != std::string::npos,
                     "native form lost its checked model operations");
+        } else if (backend == "qt") {
+            const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
+            require(header.find("background:#070809") != std::string::npos &&
+                    header.find("color:#010203") != std::string::npos &&
+                    header.find("new QLineEdit") != std::string::npos &&
+                    header.find("new QCheckBox") != std::string::npos &&
+                    header.find("new QPushButton") != std::string::npos &&
+                    header.find("model_.SetName(text.toStdString())") != std::string::npos &&
+                    header.find("model_.SetUpdates(checked)") != std::string::npos &&
+                    header.find("model_.Save()") != std::string::npos &&
+                    header.find("model_.Cancel()") != std::string::npos,
+                    "Qt form lost its palettes, widgets or checked model operations");
         } else {
             const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
             require(projection.find("--light-text:#010203;") != std::string::npos &&
@@ -784,7 +796,7 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
         auto invalid = originalForm;
         invalid.replace(invalid.find(before), before.size(), after);
         atomicWrite(form, invalid);
-        for (const std::string backend : {"native", "html"})
+        for (const std::string backend : {"native", "qt", "html"})
             refuse([&] { resolveForm(backend, output / ("invalid-" + backend)); }, contract);
     };
     rejectEdit("destination: \"name\"", "destination: \"save\"", "jump to non-editor");

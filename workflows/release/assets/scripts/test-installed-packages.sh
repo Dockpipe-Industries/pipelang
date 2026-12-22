@@ -81,7 +81,8 @@ cmp "$root/reviewed" pipelang.lock.json
 
 # Pin a different source SDK to this exact graph for an install-only consumer.
 source_digest=$(printf '%s' test-source-sdk | sha256sum | cut -d' ' -f1)
-jq --arg source "$source_digest" '.sdk_sha256 = $source' "$root/manifest" > pipelang.json
+jq --arg source "$source_digest" '.sdk_sha256 = $source | .sdk_imports = {libraries: ["PipeLang.Json"]}' \
+    "$root/manifest" > pipelang.json
 jq --arg source "$source_digest" '.sdk_sha256 = $source' "$root/reviewed" > pipelang.lock.json
 reject pipelang package install --offline
 grep -Fq package.registry_or_sdk_mismatch "$root/rejected.log"
@@ -93,6 +94,15 @@ jq -n --arg host "$digest" --arg source "$source_digest" \
       source_sdk_sha256:$source, project_sha256:$project, lock_sha256:$lock}' > "$root/host"
 cp "$root/host" pipelang.host.json
 pipelang package install --offline
+
+# Only the compiler import follows the installed SDK. Both inputs retain the publisher identity.
+jq -e --arg host "$digest" '
+    [.libraries[] | select(.sdk_library == "PipeLang.Json")] ==
+    [{sdk_library: "PipeLang.Json", sdk_manifest_sha256: $host}]
+' .pipelang/references.json
+jq -se --arg source "$source_digest" 'length == 2 and all(.[]; .sdk_sha256 == $source)' \
+    pipelang.json pipelang.lock.json
+
 reject pipelang package update --origin "$origin"
 for field in host_sdk_sha256 source_sdk_sha256 project_sha256 lock_sha256; do
     jq --arg field "$field" '.[$field] = ("0" * 64)' "$root/host" > pipelang.host.json

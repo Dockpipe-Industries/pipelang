@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// <summary>Bind a qualified consumer SDK to one exact package manifest and lock for install only.</summary>
+public json(snake_case) Record InstallHost {
+    public string Protocol;
+    public string HostSdkSha256;
+    public string SourceSdkSha256;
+    public string ProjectSha256;
+    public string LockSha256;
+}

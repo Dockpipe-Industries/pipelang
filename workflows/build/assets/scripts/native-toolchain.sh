@@ -107,7 +107,7 @@ if [ "$native_objects" = ON ]; then
 fi
 unit build "$PIPELANG_CMAKE" --build "$build" --parallel 1
 set -- "$PIPELANG_CMAKE" --install "$build" --prefix "$proof/sdk"
-if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
+if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$native_objects" = ON ]; then
     # The install unit starts with a clean environment, independent of the coordinator.
     set -- /usr/bin/env PATH="$PATH" "$@"
 fi

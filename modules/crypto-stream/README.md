@@ -1,10 +1,16 @@
 # Optional PipeLang.Crypto stream package 0.1.0
 
-This independent Linux x86_64 package supplies the `PipeLang.Crypto` source
+This independent Linux x86_64 and AArch64 package supplies the `PipeLang.Crypto` source
 library and `PipeLang::CryptoStream` native adapter target. It consumes an
 explicitly provisioned maintained `sha2=0.10.9` stream ABI2 artifact from the
 existing crypto owner. It does not build or acquire that dependency. The original
 crypto ABI1, consumers, pins and core SDK installation remain separate.
+
+Use the Rust provider receipt for the build host. Linux x86_64 requires
+`x86_64-unknown-linux-gnu` and Linux AArch64 requires
+`aarch64-unknown-linux-gnu`. The installed native manifest identifies
+the corresponding PipeLang target. Verify each provider independently
+on its native runner before promoting it.
 
 The source interface is `Sha256Streams`. `BeginSha256(maximumBytes)` returns an
 opaque positive `int` owned by that provider instance. Maximum bytes may be zero

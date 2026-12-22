@@ -81,7 +81,11 @@ PackageSession::~PackageSession()
 int PackageSession::command(int argc, char** argv)
 {
     if (argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--help")) {
-        std::cout << "pipelang package add NAME@VERSION --publisher OWNER [--registry ID]\n"
+        std::cout << "pipelang package init NAME --author NAME --license ID --repository HTTPS_URL\n"
+                     "  [--version VERSION] [--description TEXT] [--homepage URL] [--registry ID]\n"
+                     "pipelang package describe  Refresh the current SDK source library descriptor.\n"
+                     "pipelang package bind-host  Bind the reviewed lock to this installed SDK.\n"
+                     "pipelang package add NAME[@VERSION] [--publisher OWNER] [--registry ID] [--bind-host]\n"
                      "pipelang package pack --publisher OWNER  Prepare an unsigned release locally.\n"
                      "pipelang package sign --publisher OWNER --key FILE\n"
                      "pipelang package init-registry --admin NEW_DIR --registry ID\n"
@@ -93,7 +97,7 @@ int PackageSession::command(int argc, char** argv)
                      "  --project-root DIR defaults to the current directory.\n"
                      "  pipelang.json declares exact versions. Review and commit pipelang.lock.json.\n"
                      "  --origin DIR selects a local registry instead of HTTPS.\n"
-                     "  Configure REGISTRY.pem and REGISTRY.floor before add or update.\n"
+                     "  Configure REGISTRY.pem and REGISTRY.floor for custom registries.\n"
                      "  Project builds restore pipelang.lock.json automatically.\n";
         return 0;
     }
@@ -130,9 +134,9 @@ int PackageSession::run(const std::string& operation,
 {
     const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
     const auto engine = model / "native-application/pipelang-packages";
-    require(fs::is_regular_file(engine), "package management requires a Linux x64 SDK with pipelang-packages");
+    require(fs::is_regular_file(engine), "package management requires a Linux SDK with pipelang-packages");
     regularFile(engine);
-    for (const auto* name : {"pipelang.json", "pipelang.lock.json"}) {
+    for (const auto* name : {"pipelang.json", "pipelang.lock.json", "pipelang.host.json"}) {
         const auto path = project / name;
         require(!fs::is_symlink(path), "package inputs cannot be symlinks: " + path.string());
         if (fs::exists(path))
@@ -141,7 +145,8 @@ int PackageSession::run(const std::string& operation,
     const auto manifest = model / "sdk-manifest.json";
     regularFile(manifest);
 
-    if (operation != "install" && operation != "update" && operation != "pack" && operation != "add") {
+    if (operation != "install" && operation != "update" && operation != "pack" &&
+        operation != "add" && operation != "init" && operation != "describe" && operation != "bind-host") {
         const auto input = arguments.optional("--admin");
         std::string admin = "-";
         if (!input.empty()) {
@@ -205,14 +210,26 @@ int PackageSession::run(const std::string& operation,
     std::string registry = "-";
     std::string identity = "-";
     std::string publisher = "-";
-    if (operation == "pack") {
+    std::vector<std::string> metadata;
+    if (operation == "init") {
+        registry = arguments.optional("--registry", "pipelang-production");
+        const auto repository = arguments.take("--repository");
+        metadata = {arguments.take("--author"), arguments.take("--license"), repository,
+            arguments.optional("--homepage", repository), arguments.optional("--description")};
+        const auto version = arguments.optional("--version", "0.1.0");
+        const auto names = arguments.rest();
+        require(names.size() == 1, "expected one library name");
+        identity = names.front() + "@" + version;
+    } else if (operation == "pack") {
         require(origin.empty(), "pack does not use a registry origin");
         publisher = arguments.take("--publisher");
     } else if (operation == "add") {
         registry = arguments.optional("--registry", "-");
-        publisher = arguments.take("--publisher");
+        publisher = arguments.optional("--publisher", "-");
+        if (arguments.flag("--bind-host"))
+            metadata.emplace_back("bind-host");
         const auto positional = arguments.rest();
-        require(positional.size() == 1, "expected one package NAME@VERSION");
+        require(positional.size() == 1, "expected one package NAME or NAME@VERSION");
         identity = positional.front();
     }
 
@@ -238,6 +255,7 @@ int PackageSession::run(const std::string& operation,
 #endif
     std::vector<std::string> command{engine.string(), operation, project.string(), manifest.string(),
         cache.string(), source, registry, identity, publisher};
+    command.insert(command.end(), metadata.begin(), metadata.end());
 #ifdef __linux__
     if (operation == "install") {
         // Address the parent-held lease across exec and every nested tool. The

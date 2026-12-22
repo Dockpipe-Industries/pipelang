@@ -7,7 +7,11 @@ public Class ReleaseMetadata {
     private const string Protocol = "pipelang.release-metadata.v1";
 
     /// <summary>Check the required package fields before encoding release metadata.</summary>
-    private static bool Valid(PackageMetadata metadata, string identity) {
+    /// <param name="metadata">Author-provided package details.</param>
+    /// <param name="identity">Exact package and version to publish.</param>
+    /// <returns>True when required fields and the release identity agree.</returns>
+    public static bool Valid(PackageMetadata metadata,
+        string identity) {
         if (metadata.Name + "@" + metadata.Version != identity ||
             metadata.Description == "" || metadata.License == "" ||
             metadata.Authors.Count == 0 || metadata.Authors.Count > 32 || metadata.Keywords.Count > 32 ||

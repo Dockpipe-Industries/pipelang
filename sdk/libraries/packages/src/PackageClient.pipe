@@ -1,6 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PipeLang.Packages;
 
+import PipeLang.Json;
+
 public Class PackageClient {
     /// <summary>Run an installed CLI request using the caller-selected SDK and private cache.</summary>
     /// <param name="args">Ordered arguments for this command.</param>
@@ -11,7 +13,9 @@ public Class PackageClient {
         CancellationToken token) {
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
-        if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install"))
+        if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
+            !(args.Count == 13 && args.At(0) == "init") &&
+            !(args.Count == 9 && args.At(0) == "add" && args.At(8) == "bind-host"))
             return Result<void,string>.Failure("package.invalid_request");
 
         string operation = args.At(0);
@@ -23,12 +27,33 @@ public Class PackageClient {
             (origin != "public-https" && origin != "-" && !string.StartsWith(origin, "/")))
             return Result<void,string>.Failure("package.invalid_location");
 
-        if (operation == "add") {
-            var updated = try ProjectManifest.Add(project, args.At(5), sdk, args.At(6), args.At(7), token);
-            return Update(project, updated, origin, true, network, token);
+        if (operation == "init") {
+            if (args.Count != 13)
+                return Result<void,string>.Failure("package.invalid_request");
+
+            return ProjectAuthoring.Initialize(args, sdk, token);
         }
 
-        var selection = try ProjectManifest.Read(project, sdk, token);
+        if (operation == "describe")
+            return ProjectAuthoring.Describe(project, token);
+
+        if (operation == "bind-host")
+            return ProjectAuthoring.BindHost(project, sdk, token);
+
+        string sourceSdk = sdk;
+        if (operation == "install" || operation == "add") {
+            if (try Storage.Exists(project, "pipelang.host.json", token)) {
+                if (operation == "add" && args.Count != 9)
+                    return Result<void,string>.Failure("package.host_selection_required: add with --bind-host");
+
+                sourceSdk = try InstallSourceSdk(project, sdk, token);
+            }
+        }
+
+        if (operation == "add")
+            return PackageSelection.Add(args, sdk, sourceSdk, network, token);
+
+        var selection = try ProjectManifest.Read(project, sourceSdk, token);
         if (operation == "pack")
             return Pack(project, selection, args.At(7), token);
         if (operation == "update")
@@ -59,6 +84,29 @@ public Class PackageClient {
         }
 
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
+    }
+
+    // The registry rows stay pinned to the publisher SDK. Only the SDK imports in
+    // compiler references use the explicitly qualified local host manifest.
+    private static Result<string,string> InstallSourceSdk(string project,
+        string sdk,
+        CancellationToken token) {
+        var bytes = try File.ReadBytes(project + "/pipelang.host.json", 4096, token);
+        var limits = new JsonReadLimits { inputBytes = 4096 };
+        var binding = try InstallHostJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (binding.Protocol != "pipelang.packages.host.v1" || binding.HostSdkSha256 != sdk ||
+            !Format.Hash(binding.SourceSdkSha256))
+            return Result<string,string>.Failure("package.host_sdk_mismatch");
+
+        if (!(try Storage.Exists(project, "pipelang.lock.json", token)) ||
+            !(try Storage.Exists(project, "pipelang.json", token)))
+            return Result<string,string>.Failure("package.host_requires_lock");
+
+        if (try Host.Digest(project + "/pipelang.json", token) != binding.ProjectSha256 ||
+            try Host.Digest(project + "/pipelang.lock.json", token) != binding.LockSha256)
+            return Result<string,string>.Failure("package.host_input_mismatch");
+
+        return Result<string,string>.Success(binding.SourceSdkSha256);
     }
 
     /// <summary>Generate the descriptor and signed payload from the selected package metadata.</summary>
@@ -117,10 +165,26 @@ public Class PackageClient {
         if (origin == "-")
             return Result<void,string>.Failure("package.update_requires_origin");
 
-        string configuration = try ProjectManifest.Configuration(selection);
         string releases = "";
         if (selection.Dependencies.Count != 0)
             releases = try Catalog.Read(project, selection.Registry, origin, network, token);
+
+        return Save(project, selection, releases, saveManifest, token);
+    }
+
+    /// <summary>Strictly resolve one authenticated snapshot with all publisher bindings present.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="selection">Complete project including approved publishers.</param>
+    /// <param name="releases">Authenticated catalog or empty for a dependency-free project.</param>
+    /// <param name="saveManifest">Whether the selection changed.</param>
+    /// <param name="token">Cancels verification and file replacement.</param>
+    /// <returns>Success, cancellation or a resolution or persistence error.</returns>
+    public static Result<void,string> Save(string project,
+        PackageManifest selection,
+        string releases,
+        bool saveManifest,
+        CancellationToken token) {
+        string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, releases);
         string graph = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
         if (try Storage.Exists(project, "pipelang.lock.json", token)) {

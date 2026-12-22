@@ -160,6 +160,11 @@ install(FILES compiler-profiles/gnu-conservative-gc.rsp
 install(DIRECTORY "${PIPELANG_MODEL_SOURCE_ROOT}/sdk/libraries/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/libraries"
     COMPONENT PipeLangSourceLibraries)
+install(FILES
+    "${PIPELANG_MODEL_SOURCE_ROOT}/tooling/packages/trust/pipelang-production.pem"
+    "${PIPELANG_MODEL_SOURCE_ROOT}/tooling/packages/trust/pipelang-staging.pem"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/trust"
+    COMPONENT PipeLangSourceLibraries)
 install(FILES "${PIPELANG_MODEL_SOURCE_ROOT}/LICENSE"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/licenses" RENAME LICENSE)
 if(EXISTS "${PIPELANG_MODEL_SOURCE_ROOT}/NOTICE")
@@ -223,7 +228,7 @@ install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
 # Bootstrap the self-hosted client against the installed SDK, then seal the
 # inventory again so consumers verify the actual packaged binary as well.
 if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND
-    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
     configure_file(cmake/InstallPackageClient.cmake.in
         "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")

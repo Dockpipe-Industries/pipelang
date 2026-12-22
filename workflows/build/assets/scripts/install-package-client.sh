@@ -3,6 +3,11 @@
 set -euo pipefail
 repo=$1
 sdk=$2
+case "$(uname -m)" in
+    x86_64) target=linux-x64 ;;
+    aarch64) target=linux-arm64 ;;
+    *) echo 'Unsupported Linux package client architecture' >&2; exit 1 ;;
+esac
 model="$sdk/share/pipelang-model"
 runtime="$model/native-application"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/pipelang-client.XXXXXXXX")
@@ -24,7 +29,7 @@ jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}]
     --resource-budget "$project/compiler-budget.json" \
     --entry PackageTool.App.Run --source-libraries "$stage/libraries.json" \
     --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
-    --target linux-x64 --profile release --llc "$(command -v llc)" --linker /usr/bin/ld \
+    --target "$target" --profile release --llc "$(command -v llc)" --linker /usr/bin/ld \
     --link-sdk "$stage/link" --link-sdk-sha256 "$(cat "$stage/link/link-sdk.sha256")" \
     --output "$stage/pipelang-packages"
 install -m 0755 "$stage/pipelang-packages" "$runtime/pipelang-packages"

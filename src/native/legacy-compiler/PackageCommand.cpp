@@ -229,6 +229,8 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
             "--stage requires a locked project");
         applicationProject = fs::absolute(root);
         physicalDirectory(applicationProject);
+        // Validate the caller's path before removing harmless dot components.
+        applicationProject = fs::canonical(applicationProject);
         require(arguments.optional("--pdb").empty(), "--stage owns the private debug symbol path");
         applicationOutput = fs::absolute(arguments.take("--output"));
         require(applicationOutput.has_filename(), "--stage requires a new output directory");

@@ -10,8 +10,23 @@ if(DEFINED ENV{PIPELANG_SQLITE_AMALGAMATION_ARCHIVE} AND NOT "$ENV{PIPELANG_SQLI
     endif()
     file(COPY_FILE "${source}" "${OUTPUT}")
 elseif("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
-    file(DOWNLOAD "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip"
-        "${OUTPUT}" EXPECTED_HASH "SHA256=${pin}" TLS_VERIFY ON TIMEOUT 90)
+    # Only accept the pinned bytes from the two official HTTPS endpoints.
+    foreach(host IN ITEMS sqlite.org www.sqlite.org sqlite.org)
+        file(DOWNLOAD "https://${host}/2026/sqlite-amalgamation-3540100.zip"
+            "${OUTPUT}" STATUS response TLS_VERIFY ON TIMEOUT 60
+            HTTPHEADER "User-Agent: PipeLang-SDK-qualification/1")
+        list(GET response 0 code)
+        if(code EQUAL 0)
+            file(SHA256 "${OUTPUT}" actual)
+            if(NOT actual STREQUAL pin)
+                message(FATAL_ERROR "SQLite archive checksum mismatch")
+            endif()
+            return()
+        endif()
+        message(STATUS "SQLite archive unavailable on ${host} (${response})")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 2)
+    endforeach()
+    message(FATAL_ERROR "Cannot acquire the pinned SQLite archive")
 else()
     message(STATUS "Optional installed SQLite check requires PIPELANG_SQLITE_AMALGAMATION_ARCHIVE")
 endif()

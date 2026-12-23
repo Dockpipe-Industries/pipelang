@@ -60,11 +60,8 @@ jobs:
         run: |
           [[ "$PRODUCER_RUN" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" |
-            jq -e --arg name "$EXPECTED_NAME" --arg run "$PRODUCER_RUN" --arg repo "$GITHUB_REPOSITORY_ID" '
-              (.expired == false) and (.name | startswith($name)) and
-              (.name | ltrimstr($name) | test("^[1-9][0-9]*$")) and
-              ((.workflow_run.id | tostring) == $run) and
-              ((.workflow_run.head_repository_id | tostring) == $repo)'
+            bash workflows/tls.stream/assets/scripts/verify-replay-artifact.sh \
+              "$EXPECTED_NAME" "$PRODUCER_RUN" "$GITHUB_REPOSITORY_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ inputs.archive-id }}

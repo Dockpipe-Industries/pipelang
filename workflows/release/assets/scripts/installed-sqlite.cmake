@@ -1,5 +1,11 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.21)
+if(CMAKE_HOST_WIN32)
+    # PowerShell supplies native drive paths. CMake re-parses generated
+    # source lists and would interpret components such as \\a as escapes.
+    file(TO_CMAKE_PATH "${WORK}" WORK)
+    file(TO_CMAKE_PATH "${SDK}" SDK)
+endif()
 file(SHA256 "${WORK}/sqlite.zip" digest)
 if(NOT digest STREQUAL "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9")
     message(FATAL_ERROR "SQLite archive changed after admission")
@@ -27,7 +33,7 @@ run("${SDK}/bin/pipelang-sdk-tool${suffix}" verify --prefix "${SDK}"
     --manifest "${SDK}/share/pipelang-model/sdk-manifest.json" --sha256 "${DIGEST}")
 run("${CMAKE_COMMAND}" -S "${module}" -B build ${tools} -DPIPELANG_SQLITE_OPTIMIZATION=O1
     "-DPIPELANG_SQLITE_MODEL_MANIFEST_SHA256=${DIGEST}"
-    "-DPIPELANG_SQLITE_SOURCE_DIRECTORY=${WORK}/source/sqlite-amalgamation-3540100")
+    "-DPIPELANG_SQLITE_SOURCE_DIRECTORY:PATH=${WORK}/source/sqlite-amalgamation-3540100")
 run("${CMAKE_COMMAND}" --build build --parallel 1)
 run("${CMAKE_COMMAND}" --install build --prefix "${WORK}/install")
 file(RENAME "${WORK}/install" "${WORK}/moved")

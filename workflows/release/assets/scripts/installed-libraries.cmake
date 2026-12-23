@@ -1,5 +1,11 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.21)
+if(CMAKE_HOST_WIN32)
+    # PowerShell supplies native drive paths. CMake re-parses generated
+    # source lists and would interpret components such as \\a as escapes.
+    file(TO_CMAKE_PATH "${WORK}" WORK)
+    file(TO_CMAKE_PATH "${SDK}" SDK)
+endif()
 foreach(input IN ITEMS SDK WORK CXX)
     if(NOT IS_ABSOLUTE "${${input}}")
         message(FATAL_ERROR "Select an absolute ${input}")

@@ -26,9 +26,12 @@ if [ "${PIPELANG_ISOLATE_APPLICATION:-0}" = 1 ]; then
     cmp examples/native/application/data/core-tools.v1.json "$PIPELANG_NATIVE_PACKAGE_PROOF/isolated-output"
 fi
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    # CI requires both receipts even when no explicit input was supplied.
     cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256"
-    cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
+    if [ -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+        cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred"
+    else
+        cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
+    fi
 fi
 if [ -n "${PIPELANG_DISK_SCRATCH:-}" ]; then
     printf 'Private measurement package: %s/package\n' "$PIPELANG_NATIVE_PACKAGE_PROOF"

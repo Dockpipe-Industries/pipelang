@@ -24,9 +24,14 @@ esac
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_PACKAGE_PROOF"
-    # Run the independent SDK checks even when the optional source is
-    # unavailable. The package job still fails before it can claim SQLite.
-    if ! "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.zip" \
+    # The pinned M6 workflow has no SQLite input channel. Its same-run SDK
+    # must pass the dependent ARM64 relocation job before staging (#350).
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] &&
+        [ "${GITHUB_REPOSITORY:-}" = Dockpipe-Industries/pipelang ] && [ "$(uname -sm)" = 'Darwin arm64' ] &&
+        [ -z "${PIPELANG_SQLITE_AMALGAMATION_ARCHIVE:-}" ]; then
+        printf 'SQLite qualification requires the separate macos-arm64 / SQLite relocation job.\n' \
+            > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred"
+    elif ! "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.zip" \
             -P "$platform_directory/sqlite-input.cmake"; then
         printf 'SQLite input qualification failed.\n' > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.failed"
     fi

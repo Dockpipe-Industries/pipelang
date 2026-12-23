@@ -59,7 +59,11 @@ code uses O1 and the maintained C amalgamation remains uninstrumented.
 check, without claiming a sanitizer run in that receipt. Its separately retained
 qualification proof supplies sanitizer evidence. The native package CI also builds the
 pinned amalgamation at O1 and runs the contract suite against the moved
-installation on each selected Linux, macOS and Windows runner. Reproduce
+installation for each selected Linux, macOS and Windows target. The M6
+runner cannot download the archive directly (#350). Its SDK must also pass
+the macOS ARM64 SQLite relocation job on a standard GitHub-hosted runner.
+That job verifies the same run's artifact ID and SHA-256, repeats containment
+and package validation and requires the SQLite receipt before staging. Reproduce
 with `PIPELANG_SQLITE_AMALGAMATION_ARCHIVE` pointing to the pinned zip and
 `workflows/release/config.yml`. Record each native result separately.
 

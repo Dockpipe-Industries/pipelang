@@ -14,6 +14,10 @@ reject() {
     fi
 }
 
+# Synthetic archive contents exercise the inventory only. Native execution
+# and binary architecture checks belong to the package and staging jobs.
+bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"
+
 export GITHUB_OUTPUT="$workspace/output"
 export GITHUB_STEP_SUMMARY="$workspace/summary"
 export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$workspace/sdk-proof"

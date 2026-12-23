@@ -26,7 +26,8 @@ set(runtime "${model}/native-application")
 set(tool "${sdk}/bin/pipelang-sdk-tool${suffix}")
 run_checked("${tool}" verify --prefix "${sdk}" --manifest "${manifest}" --sha256 "${expected}")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    # The package consumer already staged these inputs from this same SDK.
+    # Reuse the link SDK staged from this exact installation for the registry
+    # consumer. The CLI checks its manifest and each link input on every build.
     file(REAL_PATH "${work}/../package-consumer/link" link)
     file(SHA256 "${link}/link-sdk.json" link_digest)
     execute_process(COMMAND /usr/bin/uname -m OUTPUT_VARIABLE machine OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -87,7 +88,6 @@ function(record_consumer program)
     file(SHA256 "${program}" digest)
     get_filename_component(name "${program}" NAME)
     file(APPEND "${work}/qualified.sha256" "${digest}  ${name}\n")
-    file(REMOVE "${program}")
 endfunction()
 
 function(check_entry source entry)
@@ -98,8 +98,10 @@ function(check_entry source entry)
         RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT status STREQUAL "0" OR NOT output STREQUAL "0")
         message(FATAL_ERROR "${entry} failed (${status}): ${output}${errors}")
+    else()
+        record_consumer("${program}")
     endif()
-    record_consumer("${program}")
+    file(REMOVE "${program}")
 endfunction()
 check_entry(Entry.pipe CryptoProof.Entry.Run)
 check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run)
@@ -129,6 +131,7 @@ run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "-I${sdk}/include"
     -o "${work}/shutdown${suffix}" ${shutdown_options})
 run_checked("${work}/shutdown${suffix}" --crypto "${streams}" "${work}/ready")
 record_consumer("${streams}")
+file(REMOVE "${streams}")
 
 # Repin each deliberately malformed input so failures reach the intended check.
 file(COPY "${runtime}/libpipelang_sdk_crypto.a" DESTINATION "${work}")

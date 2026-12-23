@@ -291,10 +291,10 @@ void exercise(const std::string& app, bool interrupt)
 int main(int argc, char** argv)
 {
     try {
-#ifdef _WIN32
-        privateConsole();
-#endif
         if (argc == 4 && std::string(argv[1]) == "--crypto") {
+#ifdef _WIN32
+            privateConsole();
+#endif
             Child streams("streams", {argv[2], argv[3]});
             const auto deadline = Clock::now() + 5s;
             while (readBytes(argv[3]) != "ready") {
@@ -307,6 +307,9 @@ int main(int argc, char** argv)
         }
 
         check(argc == 3, "expected service and argument probe");
+#ifdef _WIN32
+        privateConsole();
+#endif
         checkRestoration(true);
         checkRestoration(false);
         Child arguments("argv", {argv[2], "", "café 雪", "a \"quote\" here", "--cancel"});

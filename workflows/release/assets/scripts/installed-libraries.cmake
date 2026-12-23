@@ -71,7 +71,9 @@ endfunction()
 file(MAKE_DIRECTORY "${WORK}/blocked")
 if(CMAKE_HOST_WIN32)
     # A junction is a reparse point and needs no symlink privilege.
-    run("$ENV{SystemRoot}/System32/cmd.exe" /d /c mklink /J redirected blocked)
+    run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+        -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_LIST_DIR}/test-junction.ps1")
 else()
     file(CREATE_LINK blocked "${WORK}/redirected" SYMBOLIC)
 endif()

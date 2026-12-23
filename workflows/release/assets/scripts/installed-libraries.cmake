@@ -47,6 +47,8 @@ elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "Select the absolute Linux llc executable")
     endif()
     set(emitter "${LLC}")
+    # Standalone runtime objects use absolute relocations on ELF.
+    set(runtime_link -no-pie)
 else()
     message(FATAL_ERROR "Unsupported installed consumer host")
 endif()
@@ -63,7 +65,7 @@ function(build_consumer name entry)
     set(object "${WORK}/${name}${extension}")
     run("${objectc}" --runtime --profile release --target host --llc "${emitter}"
         --entry "${entry}" ${ARGN} --output "${object}")
-    run("${CXX}" ${flags} "${object}" "${archive}" ${libraries} -o "${WORK}/${name}${suffix}")
+    run("${CXX}" ${flags} ${runtime_link} "${object}" "${archive}" ${libraries} -o "${WORK}/${name}${suffix}")
 endfunction()
 
 file(MAKE_DIRECTORY "${WORK}/blocked")

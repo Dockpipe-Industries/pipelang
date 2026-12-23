@@ -2,6 +2,7 @@
 cmake_minimum_required(VERSION 3.21.1)
 get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../../../.." REALPATH)
 file(REAL_PATH "${sdk}" sdk)
+file(TO_CMAKE_PATH "${compiler}" compiler)
 file(TO_CMAKE_PATH "${work}" work)
 if(EXISTS "${work}")
     message(FATAL_ERROR "Crypto qualification requires a fresh directory")

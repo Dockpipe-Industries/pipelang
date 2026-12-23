@@ -1,7 +1,7 @@
 # Checked synchronous C interop
 
 The installed `pipelang-objectc` supports a standalone, explicitly selected C
-interop profile on Linux x64. It compiles a public static synchronous PipeLang
+interop profile on matching Linux, Windows and macOS x64 and ARM64 hosts. It compiles a public static synchronous PipeLang
 entry into a relocatable object using a host C++20 compiler. The object calls C
 symbols using the header-checked ABI. The profile shares the ordinary source
 lexer, parser, expression syntax, and statement syntax where admitted.
@@ -11,6 +11,15 @@ lexer, parser, expression syntax, and statement syntax where admitted.
     --target linux-x64 --c-interop-cxx /usr/bin/c++ --c-interop-symbol x11_pointer_sample \
     --c-interop-include /absolute/path/to/headers --profile release --output pointer.o
 ```
+
+Select `--target host` for the running compiler's target. Use `.obj` for
+Windows and `.o` elsewhere. The compiler verifies the machine and
+relocatable object format before publication. Select a matching C++20
+toolchain with pthread support (LLVM-MinGW on Windows). The checked
+operation, optional module and borrowed identifier profiles remain Linux
+x64 only. The package workflow compiles and links the same C caller in
+debug and release and checks layout, signature and borrow failures.
+Only a successful native run qualifies a specific host.
 
 The optional include directory can be repeated. The selected native compiler
 and headers are build inputs. Supply headers and libraries from the same ABI
@@ -24,7 +33,9 @@ below. Debug and release both perform the same admission checks.
 The `extern C` block selects the headers and lists the C identifiers visible to
 the source. `opaque` admits an opaque pointer type such as `Ptr<Display>`.
 `layout` specifies C storage size and alignment and checks each selected
-field's exact type and offset. The current LP64 scalars are `cchar` (plain C char), `cshort` (signed 16-bit), `cint`, `cuint`,
+field's exact type and offset. C long and unsigned long use the host ABI (32 bits on Windows,
+64 bits on Linux and macOS). Fixed arrays of 64-bit C long words require
+LP64. The scalar types are `cchar` (plain C char), `cshort` (signed 16-bit), `cint`, `cuint`,
 `clong`, `culong`, `byte`, `float` (binary64), `float32` (binary32), and `bool` where the header exposes a compatible Boolean. `Ref<T>` is mutable C storage passed by pointer. Use
 `addressOf` to designate a declared record or initialized scalar local as
 an in/out argument. A scalar reference may be passed to a synchronous import

@@ -100,3 +100,5 @@ run("${WORK}/networking${suffix}" 0)
 run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" ${libraries}
     -o "${WORK}/tcp-probe${suffix}")
 run("${WORK}/tcp-probe${suffix}")
+
+include("${assets}/interop/verify.cmake")

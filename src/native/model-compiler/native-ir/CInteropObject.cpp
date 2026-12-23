@@ -63,13 +63,17 @@ std::string compileCInteropObject(const std::string& source,
     }
     tools::require(requiredSymbols.size() <= 256, "module preflight exceeds 256 symbols");
     const auto generated = generateCInterop(parseCInterop(source), entry, symbol, operation, module, requiredSymbols, hostedOwner, borrowed);
+    const auto& target = findTarget(hostTargetName());
     const auto compiler = tools::nativeExecutable(cxx);
+    tools::require(fs::is_regular_file(compiler), "C interop compiler is not a regular file");
     const ObjectStage stage(output);
     std::vector<std::string> arguments{
         compiler.string(), "-std=c++20", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
-        "-pthread", "-fPIC", debug ? "-O0" : "-O2", debug ? "-g1" : "-g0",
+        "-pthread", debug ? "-O0" : "-O2", debug ? "-g1" : "-g0",
         "-x", "c++", "-c", "-", "-o", stage.object().string()
     };
+    if (target.format != ObjectFormat::Coff)
+        arguments.emplace_back("-fPIC");
     tools::require(includes.size() <= 16, "C interop admits at most sixteen include directories");
     for (const fs::path directory : includes) {
         tools::require(directory.is_absolute() && fs::is_directory(directory),
@@ -82,8 +86,8 @@ std::string compileCInteropObject(const std::string& source,
     });
     tools::require(result.exit == 0, "C header or object compilation failed: " + result.diagnostic);
     const auto object = tools::readFile(stage.object(), 2U << 20);
-    tools::require(matchesObjectTarget(object, findTarget("linux-x64")),
-        "C compiler did not produce a Linux x64 relocatable object");
+    tools::require(matchesObjectTarget(object, target),
+        "C compiler did not produce a relocatable object for " + std::string(target.name));
     for (const auto& [path, snapshot] : companions)
         tools::require(tools::readFile(path, 64U << 10) == snapshot, "module preflight source changed during compilation");
     return object;

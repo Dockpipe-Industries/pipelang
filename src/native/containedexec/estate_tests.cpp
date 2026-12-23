@@ -95,7 +95,12 @@ void probeEstate(const fs::path& output) {
     fs::create_directory_symlink(estate, redirected);
     refuses([&] { allocatedEstate(redirected, testLimit); }, "symlink redirection");
 
+    // Even the fastest incomplete scan must yield between attempts. Check
+    // only the minimum wait, independent of scheduling delays on busy hosts.
+    const auto missingSince = std::chrono::steady_clock::now();
     refuses([&] { allocatedEstate(output / "always-absent", testLimit); }, "remained unstable after 8");
+    require(std::chrono::steady_clock::now() - missingSince >= std::chrono::milliseconds(28),
+        "missing estate exhausted the retry budget without spacing out scans");
 
     // Real rename/remove churn exercises iterator increment, not just lstat.
     // A continuously unscannable tree may fail closed; a successful sample must

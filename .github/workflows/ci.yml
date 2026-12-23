@@ -145,6 +145,21 @@ jobs:
           echo 'Native matrix skipped for a verified prose, CodeQL or manual SARIF pin change.' >> "$GITHUB_STEP_SUMMARY"
           echo 'skip_native=true' >> "$GITHUB_OUTPUT"
 
+      # Only package qualification uses this artifact. The source and SDK
+      # workflows neither consume it nor add it to their installation.
+      - name: Verify the upstream SQLite input for the macOS package check
+        if: steps.protection.outputs.skip_native != 'true' && steps.diff.outputs.skip_native != 'true'
+        run: cmake "-DOUTPUT=$RUNNER_TEMP/sqlite.zip" -P workflows/release/assets/scripts/sqlite-input.cmake
+      - name: Stage the exact SQLite amalgamation for this run
+        if: steps.protection.outputs.skip_native != 'true' && steps.diff.outputs.skip_native != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlite-amalgamation-3540100-${{ github.run_id }}
+          path: ${{ runner.temp }}/sqlite.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   linux-x64:
     needs: change-scope
     if: &run-native >-
@@ -258,7 +273,7 @@ jobs:
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') &&
       !(github.event_name == 'workflow_dispatch' && !inputs.dockpipe_m6 &&
       (inputs.compiler_performance || inputs.compiler_compare_go)) }}
-    uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@3a94712e3134e3394c80496d64d7f457bc9dd2d0
+    uses: Dockpipe-Industries/pipelang/.github/workflows/ci-posix.yml@e10600463d3fc70c9daaf5bc72d112d26ac43bcc
     with:
       runner: macos-26
       architecture: arm64

@@ -6,12 +6,15 @@ import PipeLang.Crypto.Comparison;
 
 /// <summary>Checks a packaged asset and two caller digests without starting a transport.</summary>
 public Class AssetCheck {
-    /// <summary>Hash a file in two chunks and check matching and different credentials.</summary>
+    /// <summary>Hash the asset in two chunks against its known answer.</summary>
     /// <param name="args">One absolute path to the independent three-byte fixture.</param>
     /// <param name="token">Cancels file or provider work.</param>
     /// <returns>Zero on success or a classified failure.</returns>
-    public static async Task<Result<int,string>> Run(Array<string> args, CancellationToken token) {
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
         var bytes = try File.ReadBytes(args.At(0), 1024, token);
+        if (bytes.Length != 3)
+            return Result<int,string>.Failure("asset.size");
+
         var stream = Sha256.Begin(3, token);
         if (!stream.IsSuccess)
             return Result<int,string>.Failure("asset.open");
@@ -24,9 +27,18 @@ public Class AssetCheck {
         if (Entry.Hex(actual.Value) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
             return Result<int,string>.Failure("asset.invalid");
 
-        var expected = Sha256.Hash(ByteBuffer.FromUtf8("caller"), token);
-        var presented = Sha256.Hash(ByteBuffer.FromUtf8("caller"), token);
-        var different = Sha256.Hash(ByteBuffer.FromUtf8("other"), token);
+        return Result<int,string>.Success(0);
+    }
+
+    /// <summary>Check matching and different credential digests through the installed provider.</summary>
+    /// <param name="token">Cancels hashing or comparison.</param>
+    /// <returns>Zero on success, cancellation or a provider failure.</returns>
+    public static async Task<Result<int,string>> Compare(CancellationToken token) {
+        var expected = await Sha256.HashAsync(ByteBuffer.FromUtf8("caller"), token);
+        var presented = await Sha256.HashAsync(ByteBuffer.FromUtf8("caller"), token);
+        var different = await Sha256.HashAsync(ByteBuffer.FromUtf8("other"), token);
+        if (expected.IsCancelled || presented.IsCancelled || different.IsCancelled)
+            return Result<int,string>.Cancelled("credential.cancelled");
         if (!expected.IsSuccess || !presented.IsSuccess || !different.IsSuccess)
             return Result<int,string>.Failure("credential.hash");
 

@@ -77,7 +77,7 @@ unit() {
 }
 
 # Record shell execution separately from the native unit receipt. These
-# records cover dispatched commands. They are not a descendant exec trace.
+# records cover dispatched commands and the native build recipes.
 provider_unit() (
     local name=$1
     shift
@@ -92,15 +92,20 @@ provider_unit() (
     [[ $1 == /bin/bash ]]
     shift
     unit "$name" "$shell" "$scripts/audit-binding.sh" "$trace" "$@"
-    test -s "$trace"
-    if grep -Ei '(^|[ /\\])(cmake|ctest|cpack)([0-9.-]*)(\.exe)?([[:space:]]|$)' "$trace"; then
+    grep -q '^Native provider PATH=' "$trace"
+    grep -q '^+ ' "$trace"
+    jq -e '.outcome == "completed" and (.descendants_removed or .sampled_descendants_removed)' \
+        "$proof/units/$name.json" >/dev/null
+    # Cargo may compile a dependency named cmake. Inspect executable paths
+    # and command positions, including nested shell dispatch and make output.
+    if grep -Ei '(^[+[:space:]]*|[/\\]|[;&|][[:space:]]*)(cmake|ctest|cpack)([0-9.-]*)(\.exe)?([[:space:]]|$)' "$trace"; then
         echo "Unexpected provider build tool in $trace" >&2
         exit 1
     fi
     jq -n --arg target "$target" --arg provider "$provider" --arg commands "$(digest "$trace")" \
         --arg receipt "$(digest "$proof/units/$name.json")" --arg compiler "$(digest "$cxx")" \
         --arg archiver "$(digest "$archiver")" \
-        '{target:$target,provider:$provider,scope:"shell-commands",commands_sha256:$commands,
+        '{target:$target,provider:$provider,scope:"restricted-path-and-build-commands",commands_sha256:$commands,
           receipt_sha256:$receipt,compiler_sha256:$compiler,archiver_sha256:$archiver}' \
         > "$proof/units/$name.audit.json"
 )

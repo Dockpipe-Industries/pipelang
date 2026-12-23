@@ -163,7 +163,9 @@ source builds. A missing toolchain or unsupported host fails that combination.
 
 Keep the unit receipts and audit scope with each result. Windows uses the
 installed Job Object coordinator. macOS records sampled descendants. The
-desktop command audits cover commands dispatched by the binding scripts.
-They do not establish complete descendant execution coverage. Full desktop
+desktop audits restrict the native producer PATH, reject reachable CMake,
+CTest and CPack tools and record the binding shell and native build recipes.
+They verify the containment receipt and seal the trace and selected tool
+digests. The receipts cannot attest to unobserved direct system calls. Full desktop
 qualification remains open pending native results and descendant evidence.
 Linux keeps its independent strace execution audits.

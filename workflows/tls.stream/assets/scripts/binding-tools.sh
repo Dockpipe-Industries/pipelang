@@ -55,12 +55,16 @@ binding_tools() {
 case "$(uname -s)" in
     MINGW*|MSYS*)
         jq() {
-            command jq -b "$@"
+            command "${PIPELANG_TLS_JQ:-jq}" -b "$@"
         }
         ;;
 esac
 
 if [[ $(uname -s) == Darwin ]]; then
+    jq() {
+        command "${PIPELANG_TLS_JQ:-jq}" "$@"
+    }
+
     # Apple ships shasum. Keep the producer inventory identical to GNU output.
     sha256sum() {
         if [[ $# == 0 ]]; then

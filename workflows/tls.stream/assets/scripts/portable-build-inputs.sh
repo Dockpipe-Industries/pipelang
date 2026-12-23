@@ -47,7 +47,8 @@ else
 fi
 
 if [[ "$provider" == openssl ]]; then
-    command -v make >/dev/null || unavailable 'GNU make is required by OpenSSL Configure'
+    make_tool=${PIPELANG_TLS_MAKE:-}
+    [[ -x "$make_tool" ]] || unavailable 'GNU make is required by OpenSSL Configure'
     command -v perl >/dev/null || unavailable 'Perl is required by OpenSSL Configure'
     (
         cd "$proof/source"
@@ -58,24 +59,25 @@ if [[ "$provider" == openssl ]]; then
         fi
         perl ./Configure "$configuration" no-asm no-shared no-pinshared no-dso no-sock no-quic \
             no-engine no-tests "--prefix=$proof/openssl" --libdir=lib
-        make -j1 build_libs
-        make -j1 install_dev
+        "$make_tool" -j1 build_libs
+        "$make_tool" -j1 install_dev
     )
     openssl_headers "$proof/openssl/include" > "$proof/openssl-headers.sha256"
     sha256sum "$proof/openssl/lib/libssl.a" "$proof/openssl/lib/libcrypto.a" > "$proof/openssl.sha256"
     exit 0
 fi
 
-command -v rustup >/dev/null || unavailable 'Rust 1.95.0 and rustup are required for the locked source build'
-cargo=$(rustup which --toolchain 1.95.0 cargo) || unavailable 'Cargo 1.95.0 is not installed'
-rustc=$(rustup which --toolchain 1.95.0 rustc) || unavailable 'Rust 1.95.0 is not installed'
+rustup_tool=${PIPELANG_TLS_RUSTUP:-}
+[[ -x "$rustup_tool" ]] || unavailable 'Rust 1.95.0 and rustup are required for the locked source build'
+cargo=$("$rustup_tool" which --toolchain 1.95.0 cargo | tr -d '\r') || unavailable 'Cargo 1.95.0 is not installed'
+rustc=$("$rustup_tool" which --toolchain 1.95.0 rustc | tr -d '\r') || unavailable 'Rust 1.95.0 is not installed'
 if [[ "$target" == windows-* ]]; then
     cargo=$(cygpath -u "$cargo")
     rustc=$(cygpath -u "$rustc")
 fi
 [[ $("$cargo" --version) == "cargo 1.95.0 "* && $("$rustc" --version) == "rustc 1.95.0 "* ]] ||
     unavailable 'the selected Cargo or Rust compiler has the wrong version'
-rustup target list --installed --toolchain 1.95.0 | grep -Fxq "$triple" ||
+"$rustup_tool" target list --installed --toolchain 1.95.0 | tr -d '\r' | grep -Fxq "$triple" ||
     unavailable "Rust standard library for $triple is not installed"
 cp -R modules/crypto "$proof/crypto-source"
 printf '%s  %s\n' \
@@ -90,7 +92,7 @@ crypto=(--manifest-path "$proof/crypto-source/Cargo.toml" --target "$triple")
 "$cargo" fetch --locked "${rustls[@]}"
 "$cargo" fetch --locked "${crypto[@]}"
 export CARGO_NET_OFFLINE=true
-options=(--release --frozen --offline --jobs 1)
+options=(--release --frozen --offline --jobs 1 --verbose)
 "$cargo" build "${rustls[@]}" "${options[@]}" --package rustls-ffi \
     --no-default-features --features aws-lc-rs,prefer-post-quantum
 "$cargo" build "${crypto[@]}" "${options[@]}"

@@ -24,10 +24,10 @@ case "$(uname -s)" in
     Darwin)
         export PATH=/usr/bin:/bin:/usr/sbin:/sbin
         ;;
-    MINGW*|MSYS*)
+    MINGW*|MSYS*|CLANGARM64*)
         export MSYS2_ARG_CONV_EXCL='/CN='
         compiler_bin=$(dirname "${PIPELANG_TRANSFER_CXX:?}")
-        system_bin=$(cygpath -u "${SYSTEMROOT:?}/System32")
+        system_bin=$(cygpath -u -S)
         export PATH="$compiler_bin:/usr/bin:/bin:$system_bin"
         ;;
     *) exit 2 ;;

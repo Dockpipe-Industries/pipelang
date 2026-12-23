@@ -22,6 +22,23 @@ prepare_fixture() {
     # The contained shell receives the verified archive paths as arguments.
     # shellcheck disable=SC2016
     unit extract "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2"' extract "$archive" "$proof/source"
+    # Git for Windows omits the pure Perl module required by IPC::Cmd.
+    # Preserve the MSYS Perl path semantics without changing the host.
+    if [[ $provider == openssl && $target == windows-* ]]; then
+        local locale="$proof/locale.tar.gz"
+        local locale_url=https://cpan.metacpan.org/authors/id/J/JE/JESSE/Locale-Maketext-Simple-0.21.tar.gz
+        local locale_sha256=b009ff51f4fb108d19961a523e99b4373ccf958d37ca35bf1583215908dca9a9
+        curl --disable --fail --silent --show-error --location --retry 3 --max-time 60 \
+            --max-filesize 1048576 --proto '=https' --output "$locale" "$locale_url"
+        if [[ $(digest "$locale") != "$locale_sha256" ]]; then
+            echo 'Perl Locale::Maketext::Simple checksum mismatch' >&2
+            exit 1
+        fi
+        mkdir "$proof/locale"
+        # shellcheck disable=SC2016
+        unit locale "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2" \
+            Locale-Maketext-Simple-0.21/lib/Locale/Maketext/Simple.pm' locale "$locale" "$proof/locale"
+    fi
     provider_unit prepare /bin/bash "$scripts/portable-build-inputs.sh" "$proof" "$target" "$provider"
     if [[ "$provider" == openssl ]]; then
         PIPELANG_TLS_OPENSSL_ROOT="$proof/openssl"

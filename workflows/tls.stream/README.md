@@ -159,7 +159,19 @@ pins OpenSSL 3.5.10 or rustls-ffi 0.15.7 by SHA-256. It builds static OpenSSL
 with Perl and make, or verifies both Cargo locks and builds offline after
 locked fetches using Rust 1.95.0, AWS-LC's cc builder and the matching
 Apple or Windows GNU LLVM target. Installed-prefix consumers skip those
-source builds. A missing toolchain or unsupported host fails that combination.
+source builds. The Windows OpenSSL fixture also verifies the SHA-256 of
+CPAN Locale::Maketext::Simple 0.21 and loads that module from the proof
+directory for Git Bash Perl. Each Windows run checks the native kernel,
+compiler and archiver machine types and the compiler triple. A missing
+toolchain or unsupported host fails that combination.
+
+To reproduce a desktop failure, select `desktop_replay` in **Native
+PipeLang** with the target, producer Actions run ID (`sdk_run`), artifact
+ID (`sdk_artifact`) and tarball digest (`sdk_sha256`). Copy the digest
+from the matching native restore step. The artifact container digest is a
+separate value. This diagnostic reruns application packaging and the two
+providers against that specific SDK. Record both revisions with the result.
+Use a full native run to qualify changes to the producer.
 
 Keep the unit receipts and audit scope with each result. Windows uses the
 installed Job Object coordinator. macOS records sampled descendants. The

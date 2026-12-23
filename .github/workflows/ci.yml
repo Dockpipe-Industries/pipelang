@@ -2,6 +2,20 @@ name: Native PipeLang
 on:
   workflow_dispatch:
     inputs:
+      desktop_replay:
+        description: Recheck only the installed consumers using a previous verified SDK
+        type: choice
+        options: [none, windows-arm64, windows-x64, macos-arm64, macos-x64]
+        default: none
+      sdk_run:
+        description: Native SDK producer Actions run ID for a replay
+        type: string
+      sdk_artifact:
+        description: SDK artifact ID for a replay
+        type: string
+      sdk_sha256:
+        description: Native SDK tarball SHA-256 from the producer for a replay
+        type: string
       portable_tls:
         description: Qualify both installed TLS providers on all four desktop targets
         type: boolean
@@ -158,7 +172,8 @@ jobs:
   linux-x64:
     needs: change-scope
     if: &run-native >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     uses: ./.github/workflows/ci-posix.yml
@@ -172,7 +187,7 @@ jobs:
     name: Upload PipeLang analyzer qualification
     needs: linux-x64
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.upload_analyzer_fixture &&
+      ${{ github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' && inputs.upload_analyzer_fixture &&
       github.ref_type == 'branch' && github.ref_protected }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -264,7 +279,8 @@ jobs:
     name: macos-arm64
     needs: change-scope
     if: >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') &&
       !(github.event_name == 'workflow_dispatch' && !inputs.dockpipe_m6 &&
@@ -329,7 +345,7 @@ jobs:
   macos-arm64-hosted-performance:
     needs: change-scope
     if: >-
-      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
       (inputs.compiler_performance || inputs.compiler_compare_go) }}
     uses: ./.github/workflows/ci-posix.yml
     with:
@@ -390,10 +406,22 @@ jobs:
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
 
+  # This manual diagnostic never satisfies the PR matrix or stages an SDK.
+  replay-desktop:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_replay != 'none'
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: >-
+        ${{ fromJSON('{"windows-x64":"windows-2022","windows-arm64":"windows-11-arm","macos-x64":"macos-26-intel","macos-arm64":"macos-26"}')[inputs.desktop_replay] }}
+      target: ${{ inputs.desktop_replay }}
+      producer-run: ${{ inputs.sdk_run || 'invalid' }}
+      archive-id: ${{ inputs.sdk_artifact }}
+      archive-sha256: ${{ inputs.sdk_sha256 }}
+
   tls-macos-arm64:
     needs: [change-scope, macos-arm64]
     if: &qualify-desktop-tls >-
-      ${{ !cancelled() && (inputs.portable_tls ||
+      ${{ !cancelled() && ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
       needs.change-scope.outputs.portable_tls == 'true') }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
@@ -438,7 +466,8 @@ jobs:
     if: >-
       ${{ success() && github.repository == 'Dockpipe-Industries/pipelang' &&
       (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
-      (github.event_name == 'workflow_dispatch' && !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
+      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
+      !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

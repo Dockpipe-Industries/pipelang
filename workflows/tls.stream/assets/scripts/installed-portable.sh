@@ -13,7 +13,7 @@ case "$(uname -s)" in
         native=$(cd "$native" && pwd -P)
         scratch=$(cd "$scratch" && pwd -P)
         ;;
-    MINGW*|MSYS*)
+    MINGW*|MSYS*|CLANGARM64*)
         native=$(cygpath -u "$native")
         scratch=$(cygpath -u "$scratch")
         suffix=.exe
@@ -21,6 +21,7 @@ case "$(uname -s)" in
         PIPELANG_TRANSFER_CXX=$(cygpath -u "$compiler")
         PIPELANG_TRANSFER_AR="$(dirname "$PIPELANG_TRANSFER_CXX")/llvm-ar.exe"
         export PIPELANG_TRANSFER_CXX PIPELANG_TRANSFER_AR
+        printf 'Selected %s and %s for %s\n' "$PIPELANG_TRANSFER_CXX" "$PIPELANG_TRANSFER_AR" "$target"
         ;;
     *) echo "Unsupported installed provider host for $target" >&2; exit 2 ;;
 esac

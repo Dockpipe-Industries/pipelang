@@ -31,6 +31,12 @@ and workflow executables by SHA-256 to independent test jobs and a
 package and relocation job. Each test job qualifies containment on its own
 runner. Windows also prepares its pinned compiler tools on each consumer
 runner. Each platform check requires its build, tests and package to succeed.
+The manual `desktop_replay` mode of Native PipeLang restores a selected
+same-repository SDK artifact to diagnose application and TLS failures on one
+host. Follow [the installed provider guide](../../../workflows/tls.stream/README.md)
+for inputs. This mode skips staging and publication. Keep the ordinary
+six-host matrix and independent provider results as the qualification gate.
+
 For every dev SDK, the package job verifies the producer SHA-256 on a separate
 runner, extracts and relocates the installed SDK and builds and runs the
 multi-file `tests/sdk-source-set-consumer` through the exact installed CMake

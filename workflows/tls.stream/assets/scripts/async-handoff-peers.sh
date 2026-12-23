@@ -7,7 +7,7 @@ scenario=$3
 # Only the legacy integer entry uses native CRT text line endings.
 expected=0
 case "$(uname -s)" in
-    MINGW*|MSYS*) expected=$'0\r' ;;
+    MINGW*|MSYS*|CLANGARM64*) expected=$'0\r' ;;
 esac
 cd "$credentials"
 printf %s "$scenario" > mode

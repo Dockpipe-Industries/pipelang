@@ -50,6 +50,9 @@ if [[ "$provider" == openssl ]]; then
     make_tool=${PIPELANG_TLS_MAKE:-}
     [[ -x "$make_tool" ]] || unavailable 'GNU make is required by OpenSSL Configure'
     command -v perl >/dev/null || unavailable 'Perl is required by OpenSSL Configure'
+    if [[ "$target" == windows-* ]]; then
+        export PERL5LIB="$proof/locale/lib"
+    fi
     (
         cd "$proof/source"
         # The selected compiler owns the target. Avoid architecture-specific

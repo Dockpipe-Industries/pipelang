@@ -114,7 +114,9 @@ static int runCommand(int argc, char** argv)
             !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
         const fs::path ownerContract = arguments.optional("--cpp-owner");
         const bool owner = !ownerContract.empty();
-        const fs::path requestedLlc = (cInterop || owner) ? arguments.optional("--llc") : arguments.take("--llc");
+        const fs::path clang = arguments.optional("--llvm-clang");
+        const fs::path requestedLlc = (cInterop || owner || !clang.empty())
+            ? arguments.optional("--llc") : arguments.take("--llc");
         const auto profile = arguments.optional("--profile", "debug");
         const auto numericEnvironments = arguments.repeated("--native-numeric-environment");
         const bool executable = arguments.flag("--executable");
@@ -157,8 +159,9 @@ static int runCommand(int argc, char** argv)
         arguments.finish();
         startup.finish();
 
-        tools::require(!processEntry || (executable && (targetName == "linux-x64" || targetName == "linux-arm64")),
-            "--process-entry requires a Linux x64 or ARM64 executable");
+        tools::require(clang.empty() || (clang.is_absolute() && requestedLlc.empty() && executable &&
+            !owner && !cInterop), "--llvm-clang requires an absolute executable path and replaces --llc for applications");
+        tools::require(!processEntry || executable, "--process-entry requires an executable");
 
         if (owner) {
             tools::require(!projectRoot.empty() && !cInterop && requestedLlc.empty() && !runtime && !sourceTrace &&
@@ -247,7 +250,7 @@ static int runCommand(int argc, char** argv)
             "active-host floating point requires a Linux x64 native runtime or hosted object or numeric export");
         tools::require(!numeric || (activeHostFloating && !runtime && hostSymbol.empty()),
             "--numeric-symbol requires a separate active-host numeric object");
-        tools::require(owner || requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");
+        tools::require(owner || !clang.empty() || requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");
         tools::require(modelFile.empty() || !hostSymbol.empty(), "--model requires --host-symbol");
         tools::require(modelExports.empty() || !modelFile.empty(), "--model-export requires --model");
         const bool explicitObjectModel = !modelExports.empty();
@@ -405,8 +408,16 @@ static int runCommand(int argc, char** argv)
         }
         const bool debug = profile == "debug";
         const auto llvmIr = models::native_ir::emitLlvmIr(lowered, sources, target, debug, sourceTrace, activeHostFloating);
-        const auto llc = tools::nativeExecutable(requestedLlc);
-        std::vector<std::string> codeGenerator{llc.string(), debug ? "-O0" : "-O2", "-filetype=obj", "-o", "-"};
+        std::vector<std::string> codeGenerator;
+        if (clang.empty()) {
+            codeGenerator = {tools::nativeExecutable(requestedLlc).string(), debug ? "-O0" : "-O2",
+                "-filetype=obj", "-o", "-"};
+        } else {
+            // LLVM-MinGW and Xcode ship Clang without a separate llc. Compile
+            // only the checked IR. ApplicationLink still owns the final link.
+            codeGenerator = {tools::nativeExecutable(clang).string(), "-target", std::string(target.runtimeTriple),
+                "-x", "ir", "-c", debug ? "-O0" : "-O2", "-", "-o", "-"};
+        }
         if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
             codeGenerator.push_back("-relocation-model=pic");
         // FastISel materializes packed receiver slot addresses and spills

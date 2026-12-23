@@ -13,6 +13,19 @@ public Class ProjectAuthoring {
     public static Result<void,string> Initialize(Array<string> args,
         string sdk,
         CancellationToken token) {
+        return InitializeWithFiles(args, sdk, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Initialize a library from its author-supplied metadata under the project lease.</summary>
+    /// <param name="args">Validated command shape including identity and publishing metadata.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="token">Cancels local preparation and file operations.</param>
+    /// <returns>Success, cancellation or an invalid input or filesystem error.</returns>
+    public static Result<void,string> InitializeWithFiles(Array<string> args,
+        string sdk,
+        IProjectFiles files,
+        CancellationToken token) {
         string project = args.At(1);
         string registry = args.At(5);
         string identity = args.At(6);
@@ -35,22 +48,19 @@ public Class ProjectAuthoring {
         Array<string> reserved = ["pipelang.json", "pipelang.lock.json", "pipelang.host.json",
             "library.json", "release", "release.json", "release.sig"];
         foreach (string file in reserved) {
-            if (try Storage.Exists(project, file, token))
+            if (try files.Exists(project, file, token))
                 return Result<void,string>.Failure("package.existing_input " + file);
         }
 
-        bool documented = try Storage.Exists(project, "README.md", token);
-        string directory = try Host.Execute("mkdir", ["-p", "--", project + "/src"], token);
-        string source = try Host.Execute("find", [project + "/src", "-maxdepth", "0", "-printf", "%y"], token);
-        if (source != "d")
-            return Result<void,string>.Failure("package.invalid_source_root");
+        bool documented = try files.Exists(project, "README.md", token);
+        try files.EnsureSource(project, token);
 
         if (!documented)
             try Host.Write(project + "/README.md", "# " + name + "\n\n" + description + "\n", token);
 
         var manifest = PackageManifest("pipelang.packages.v1", metadata, registry, sdk,
             List<string>.Empty(), List<PublisherBinding>.Empty(), null);
-        return PackageClient.Update(project, manifest, project, true, new OfflineTransport(), token);
+        return PackageClient.UpdateWithFiles(project, manifest, project, true, new OfflineTransport(), files, token);
     }
 
     /// <summary>Regenerate only an SDK library inventory from its existing identity and current sources.</summary>
@@ -87,12 +97,25 @@ public Class ProjectAuthoring {
     public static Result<void,string> BindHost(string project,
         string sdk,
         CancellationToken token) {
-        string manifest = try Host.Digest(project + "/pipelang.json", token);
-        string lockDigest = try Host.Digest(project + "/pipelang.lock.json", token);
+        return BindHostWithFiles(project, sdk, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Record an explicit host selection after checking the entire reviewed graph.</summary>
+    /// <param name="project">Directory containing an unchanged project and lock.</param>
+    /// <param name="sdk">Digest of the installed consumer SDK.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="token">Cancels validation and atomic publication.</param>
+    /// <returns>Success, cancellation or a lock or binding error.</returns>
+    public static Result<void,string> BindHostWithFiles(string project,
+        string sdk,
+        IProjectFiles files,
+        CancellationToken token) {
+        string manifest = try files.Digest(project + "/pipelang.json", token);
+        string lockDigest = try files.Digest(project + "/pipelang.lock.json", token);
         string graph = try ProjectLock.Read(project, token);
         var document = try ProjectLock.FromGraph(graph, token);
         var selection = try ProjectManifest.Read(project, document.SdkSha256, token);
-        string checked = try PackageClient.Locked(project, selection, token);
+        string checked = try PackageClient.LockedWithFiles(project, selection, files, token);
 
         var binding = InstallHost("pipelang.packages.host.v1", sdk, document.SdkSha256, manifest, lockDigest);
         var encoded = try InstallHostJsonCodec.EncodeOwned(binding, 4095, false, token);

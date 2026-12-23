@@ -2,6 +2,9 @@
 #pragma once
 
 #include "../support/support.hpp"
+#ifdef _WIN32
+#include "../support/WindowsProcessPlatform.hpp"
+#endif
 
 namespace pipelang::cli {
 
@@ -23,8 +26,13 @@ public:
     int publishApplication() const;
 
 private:
+#ifdef _WIN32
+    windows_process::Handle projectLease;
+    windows_process::Handle cacheLease;
+#else
     int projectLease = -1;
     int cacheLease = -1;
+#endif
     tools::fs::path linkDirectory;
     tools::fs::path applicationOutput;
     tools::fs::path applicationProject;

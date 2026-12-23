@@ -1,10 +1,11 @@
 # A relocatable native application
 
-Build on Linux x64 or ARM64 with a matching installed PipeLang SDK, the
+This example targets x64 and ARM64 on Linux, Windows and macOS. Use a
+matching installed PipeLang SDK. The Linux commands below use the
 corresponding static Linux link SDK, LLVM llc, GNU ld, jq and GNU coreutils.
 Use the [package client prerequisites](../../../tooling/packages/README.md).
 The default link includes the PipeLang runtime. The resulting program uses
-Linux sockets and /proc/self/exe. It needs no compiler, CMake, shell, registry,
+native sockets and finds assets relative to the running executable. It needs no compiler, CMake, shell, registry,
 SDK or build cache at runtime.
 
 ## Build and move the example
@@ -57,12 +58,37 @@ the 30-second deadline. It prints `closed` and exits zero. To exercise a
 blocked read, connect a silent peer to that port before interrupting.
 The CLI owns its syntax, version line, diagnostic and shutdown policy.
 
+## Windows and macOS
+
+The native SDK install builds the same package client and platform binding
+using the selected LLVM-MinGW or Xcode C++ toolchain. The installed client
+supports local SDK-only `init`, `update`, `bind-host`, and `install` on these
+hosts. Signed registry dependencies and operator commands still require
+[the full registry client](https://github.com/Dockpipe-Industries/pipelang/issues/332).
+No tool fetches another SDK during bootstrap.
+
+Run the repository's `workflows/build/config.yml` and `workflows/release/config.yml`
+with the pinned DockPipe CLI. The latter extracts the SDK, prepares a matching
+link SDK, and runs [the installed application proof](../../../workflows/release/assets/scripts/test-portable-application.cmake).
+It initializes the sample in a private workspace, uses the installed CLI to
+generate the lock and host binding, and tests clean, warm and offline builds.
+The example source and application descriptor are identical across hosts.
+
+For direct builds use the same project and SDK arguments as above. Select
+`--target windows-x64` or `--target windows-arm64`, `--llvm-clang` with the
+absolute LLVM-MinGW Clang path and `--linker` with its `ld.lld.exe`. On macOS
+select `macos-x64` or `macos-arm64`, Clang and ld, and pass
+`--macos-sysroot`, `--macos-sdk-version` and `--dsymutil` from the same Xcode
+installation. [Link SDK preparation](../../../sdk/pipeview/model/cmake/StageApplicationTools.cmake)
+shows the exact inputs and manifest commands. Keep the manifest digest
+from trusted preparation. The linker still validates the emitted object and
+all selected inputs. The compiler retains its existing `--llc` option.
+
 ## Process entry
 
 `--process-entry` selects a public static method taking
 `(Array<string>, CancellationToken)` and returning `Result<int,string>`
-or its async `Task` form. The compiler rejects other signatures and targets
-outside Linux x64 and ARM64. The argument array excludes argv[0] and preserves
+or its async `Task` form. The compiler rejects other signatures. The argument array excludes argv[0] and preserves
 every remaining argument, including empty values and launcher flags.
 The usual UTF-8, argument limits and `PIPELANG_APPLICATION_STEPS` apply.
 
@@ -72,7 +98,15 @@ Failures and unhandled cancellations retain their diagnostics and statuses
 1 and 2. Handle cancellation after cleanup to request a graceful zero.
 Without this option integer results still print and succeed with status 0.
 
-After launcher option validation, before converting argv or starting the
+On Windows the launcher reads UTF-16 argv and converts each argument to
+UTF-8. An attached console maps Ctrl+C and Ctrl+Break to the shutdown
+token. Inherited Ctrl+C suppression still applies. The scoped handler is
+removed on exit. Detached applications and Windows services have no console
+notification guarantee. There is no service control handler. Console close,
+logoff, forced termination and OS shutdown can end the process without
+cleanup. Replacing the console resets the OS handler table.
+
+On Linux and macOS, after launcher option validation, before converting argv or starting the
 entry, the launcher installs handlers for SIGINT then SIGTERM. Until each
 handler is installed the inherited disposition applies. Inherited signal
 masks are unchanged. A lock-free flag records even a request received before
@@ -95,6 +129,10 @@ the executable, any sibling runtime supplied by the linker and only declared
 assets into a sibling staging tree. With `--linux-shared-runtime` the matching
 link SDK and [host ABI prerequisites](../../../docs/concepts/pipelang-direct-native.md)
 still apply. OS libraries are host prerequisites.
+
+A Windows bundle appends `.exe` when needed. Debug PDB and dSYM outputs
+remain private to the build. Case aliases, trailing dots, device names,
+symbolic paths and Windows reparse points fail admission.
 
 The [v1 manifest](application.json) selects the executable's file name and
 up to 128 data paths, each with a lowercase SHA-256 of the source bytes.

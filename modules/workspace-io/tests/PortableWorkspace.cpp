@@ -85,10 +85,11 @@ void refused(Operation operation, const char* code)
     try {
         operation();
     } catch (const WorkspaceError& error) {
-        require(error.what() == std::string("workspace.") + code, "unexpected workspace error");
+        if (error.what() != std::string("workspace.") + code)
+            throw std::runtime_error(std::string("expected workspace.") + code + ", received " + error.what());
         return;
     }
-    throw std::runtime_error("workspace accepted forbidden operation");
+    throw std::runtime_error(std::string("workspace accepted operation requiring workspace.") + code);
 }
 
 void expect(ChangeFeed& feed, const std::string& path, const std::string& kind)
@@ -97,6 +98,29 @@ void expect(ChangeFeed& feed, const std::string& path, const std::string& kind)
     require(!batch.overflow && std::any_of(batch.events.begin(), batch.events.end(), [&](const auto& event) {
         return event.path == path && event.kind == kind;
     }), "change observation");
+}
+
+void createDirectoryBetweenPages(const fs::path& home)
+{
+#ifdef _WIN32
+    // Reproduce a same-tick mutation even on runners with precise timestamps.
+    const auto directory = CreateFileW(home.c_str(), FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    require(directory != INVALID_HANDLE_VALUE, "open directory for timestamp fixture");
+    std::unique_ptr<void, decltype(&CloseHandle)> held(directory, CloseHandle);
+    FILE_BASIC_INFO originalTimes{};
+    require(GetFileInformationByHandleEx(directory, FileBasicInfo, &originalTimes, sizeof(originalTimes)),
+        "read directory timestamps");
+#endif
+    require(fs::create_directory(home / "changes"), "create directory between pages");
+#ifdef _WIN32
+    FILE_BASIC_INFO restored{};
+    restored.LastWriteTime = originalTimes.LastWriteTime;
+    restored.ChangeTime = originalTimes.ChangeTime;
+    require(SetFileInformationByHandle(directory, FileBasicInfo, &restored, sizeof(restored)),
+        "restore directory timestamps");
+#endif
 }
 
 void exercise(const fs::path& home, const std::string& git)
@@ -131,7 +155,8 @@ void exercise(const fs::path& home, const std::string& git)
     require(!page.complete && page.entries.at(0).name == "A", "byte order");
     const auto last = pager.list("", page.nextAfter, 1);
     require(last.complete && last.entries.at(0).name == "東京.txt", "cursor");
-    fs::create_directory(home / "changes");
+
+    createDirectoryBetweenPages(home);
     refused([&] { pager.list("", page.nextAfter, 1); }, "stale_cursor");
     for (int iteration = 0; iteration < 16; ++iteration) {
         ChangeFeed feed(files);

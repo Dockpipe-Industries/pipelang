@@ -155,7 +155,8 @@ PackageSession::~PackageSession()
 int PackageSession::command(int argc, char** argv)
 {
     if (argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--help")) {
-        std::cout << "pipelang package init NAME --author NAME --license ID --repository HTTPS_URL\n"
+        std::cout << "pipelang package capabilities  Report installed operations and prerequisites as JSON.\n"
+                     "pipelang package init NAME --author NAME --license ID --repository HTTPS_URL\n"
                      "  [--version VERSION] [--description TEXT] [--homepage URL] [--registry ID]\n"
                      "pipelang package describe  Refresh the current SDK source library descriptor.\n"
                      "pipelang package bind-host  Bind the reviewed lock to this installed SDK.\n"
@@ -177,6 +178,17 @@ int PackageSession::command(int argc, char** argv)
     }
     const std::string operation = argv[2];
     Arguments arguments(argc, argv, 3);
+    if (operation == "capabilities") {
+        arguments.finish();
+        const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
+        const auto engine = nativeExecutable(model / "native-application/pipelang-packages");
+        regularFile(engine);
+        const auto result = runPackageEngine({packagePath(engine), operation, packagePath(model / "sdk-manifest.json")});
+        std::cout << result.output;
+        std::cerr << result.diagnostic;
+        return result.exit;
+    }
+
     const auto project = fs::canonical(arguments.optional("--project-root", "."));
     return run(operation, project, arguments, false);
 }
@@ -382,7 +394,7 @@ int PackageSession::run(const std::string& operation,
     }
 #endif
     const auto result = runPackageEngine(std::move(command));
-#ifdef __linux__
+#ifndef _WIN32
     if (operation == "install") {
         struct stat leased {};
         struct stat selected {};

@@ -5,6 +5,7 @@ import PipeLang.Applications;
 import PipeLang.Native;
 import PipeLang.Packages;
 
+/// <summary>Dispatch installed commands with the selected host's file and network providers.</summary>
 public Class App {
     /// <summary>Dispatch the installed package command through the registry network provider.</summary>
     /// <param name="args">Ordered arguments for this command.</param>
@@ -20,9 +21,17 @@ public Class App {
         if (!host.IsSuccess)
             return Result<void,string>.Failure("package.host_unavailable");
 
-        if (string.StartsWith(host.Value.bytes.DecodeUtf8(), "linux-"))
+        string target = host.Value.bytes.DecodeUtf8();
+        if (args.Count == 2 && args.At(0) == "capabilities")
+            return Capabilities.Report(target, args.At(1), token);
+
+        if (string.StartsWith(target, "linux-"))
             return PackageClient.Run(args, new RegistryNetwork(), token);
 
-        return PackageClient.RunWithFiles(args, new OfflineTransport(), new NativeProjectFiles(), true, token);
+        if (args.Count == 0 || (args.At(0) != "add" && args.At(0) != "init" &&
+            args.At(0) != "install" && args.At(0) != "update" && args.At(0) != "bind-host"))
+            return Result<void,string>.Failure("package.unsupported_host_operation");
+
+        return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
     }
 }

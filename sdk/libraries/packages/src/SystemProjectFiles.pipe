@@ -32,4 +32,80 @@ public Class SystemProjectFiles : IProjectFiles {
 
         return Result<void,string>.Success();
     }
+
+    /// <summary>Create or validate a directory under the lease.</summary>
+    /// <param name="path">Absolute directory path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> EnsureDirectory(string path,
+        CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-p", "-m", "700", path], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Publish a verified cache blob under the writer lease.</summary>
+    /// <param name="staged">Verified temporary blob.</param>
+    /// <param name="destination">New cache entry.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Promote(string staged,
+        string destination,
+        CancellationToken token) {
+        string published = try Host.Execute("mv", ["-T", staged, destination], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Measure the occupied cache bytes without following links.</summary>
+    /// <param name="path">Leased cache scope.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> Usage(string path,
+        CancellationToken token) {
+        string usage = try Host.Execute("du", ["-sb", path], token);
+        return Storage.Number(Format.Fields(usage, "\t").At(0));
+    }
+
+    /// <summary>Count files in a flat source tree, rejecting other entries.</summary>
+    /// <param name="path">Source directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> CountFiles(string path,
+        CancellationToken token) {
+        string members = try Host.Execute("find", [path, "-mindepth", "1", "-printf", "%y"], token);
+        for (int index = 0; index < string.Utf8Length(members); index = index + 1) {
+            if (string.ByteAtOr(members, index, -1) != 102)
+                return Result<int,string>.Failure("package.unexpected_entry");
+        }
+
+        return Result<int,string>.Success(string.Utf8Length(members));
+    }
+
+    /// <summary>Read Unix seconds for the catalog expiry check.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> UnixTime(CancellationToken token) {
+        return Catalog.Clock(token);
+    }
+
+    /// <summary>Verify the detached signature against the exact catalog snapshot.</summary>
+    /// <param name="key">Trusted registry public key.</param>
+    /// <param name="signature">Detached signature file.</param>
+    /// <param name="catalogCopy">Private catalog copy.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Verify(string key,
+        string signature,
+        string catalogCopy,
+        CancellationToken token) {
+        string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", key,
+            "-signature", signature, catalogCopy], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Locate the configured CA bundle for official downloads.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<string,string> CertificateBundle(CancellationToken token) {
+        return Result<string,string>.Success("/etc/ssl/certs/ca-certificates.crt");
+    }
 }

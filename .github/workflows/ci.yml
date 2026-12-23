@@ -105,7 +105,6 @@ jobs:
             exit 0
           fi
 
-
           case "$TARGET_BRANCH" in
             staging|master)
               echo 'Full native CI required for changes on staging and master.' >> "$GITHUB_STEP_SUMMARY"
@@ -336,7 +335,8 @@ jobs:
     needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64]
     if: >-
       ${{ success() && github.repository == 'Dockpipe-Industries/pipelang' &&
-      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

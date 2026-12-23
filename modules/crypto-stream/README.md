@@ -1,5 +1,25 @@
 # Optional PipeLang.Crypto stream package 0.1.0
 
+## Built-in standalone SDK provider
+
+The native SDK installs the standalone and comparison source libraries under
+`share/pipelang-model/native-application/crypto`. Use their descriptors with
+the pinned `PipeLang.Native` SDK library. Pass the adjacent `crypto.json` and
+its SHA-256 to `pipelang build --native-dependencies` and
+`--native-dependencies-sha256`. Verify the enclosing SDK manifest first.
+The provider receipt binds the native manifest to the target and the source
+inventory of TF-PSA-Crypto 1.1.2. The compiler checks each archive digest,
+object architecture and exported operation signature before use.
+
+Linux, macOS and Windows on x64 and ARM64 use the SDK's pinned SHA-256
+driver and `mbedtls_ct_memcmp`. There is no TLS or network prerequisite.
+The runtime ticket owns one provider context and releases it on finish,
+abort, cancellation, failed update or invocation cleanup. A process may
+hold 16 live contexts. Run the DockPipe release workflow for the installed
+known answers, comparison and refusal tests on the selected native host.
+
+## Independently provisioned Rust stream adapter
+
 This independent Linux x86_64 and AArch64 package supplies the `PipeLang.Crypto` source
 library and `PipeLang::CryptoStream` native adapter target. It consumes an
 explicitly provisioned maintained `sha2=0.10.9` stream ABI2 artifact from the

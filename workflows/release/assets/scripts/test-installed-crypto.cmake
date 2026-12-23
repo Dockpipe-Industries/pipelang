@@ -38,7 +38,10 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     else()
         message(FATAL_ERROR "Unsupported Linux architecture")
     endif()
-    set(application_tools --llc /usr/bin/llc --linker /usr/bin/ld --target "${application_target}"
+    if(NOT llc)
+        set(llc /usr/bin/llc)
+    endif()
+    set(application_tools --profile release --llc "${llc}" --linker /usr/bin/ld --target "${application_target}"
         --link-sdk "${work}/link" --link-sdk-sha256 "${link_digest}")
 else()
     include("${repo}/sdk/pipeview/model/cmake/StageApplicationTools.cmake")
@@ -70,7 +73,7 @@ foreach(library IN ITEMS standalone comparison)
     string(JSON references SET "${references}" libraries ${count} "${reference}")
 endforeach()
 file(WRITE "${work}/references.json" "${references}\n")
-file(COPY "${repo}/tests/crypto-standalone/Entry.pipe" "${repo}/tests/crypto-standalone/AssetCheck.pipe"
+file(COPY "${repo}/tests/crypto-standalone/Entry.pipe" "${repo}/tests/crypto-installed/AssetCheck.pipe"
     DESTINATION "${work}/consumer/src")
 configure_file("${repo}/tests/crypto-comparison/Entry.pipe" "${work}/consumer/src/Comparison.pipe" COPYONLY)
 file(WRITE "${work}/asset" "abc")
@@ -93,6 +96,7 @@ check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
 check_entry(Comparison.pipe ComparisonProof.Entry.Run)
 check_entry(Comparison.pipe ComparisonProof.Entry.Cancel --cancel-body-after-ms=100)
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run "${work}/asset")
+check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare)
 
 # Repin each deliberately malformed input so failures reach the intended check.
 file(COPY "${runtime}/libpipelang_sdk_crypto.a" DESTINATION "${work}")

@@ -3,6 +3,8 @@
 
 #ifdef _WIN32
 #error "ExclusiveOutputAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
+#elif defined(PIPELANG_FILE_STREAMS_SDK_CRYPTO)
+#error "ExclusiveOutputAdapter requires the separate CryptoStream package. Use FileAdapter for SDK-backed capture and digest."
 #else
 #include "LinuxFiles.hpp"
 #include <pipelang/crypto/StreamAdapter.hpp>

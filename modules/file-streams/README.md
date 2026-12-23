@@ -16,6 +16,9 @@ Capture and digest use held POSIX descriptors on Linux and macOS and relative
 handles on Windows. Use `C:/directory` syntax and forward slashes on Windows.
 Named streams, reparse points, trailing dots or spaces and embedded backslashes
 are rejected. The separate output adapters retain POSIX semantics.
+`ExclusiveOutputAdapter` requires the separate Linux CryptoStream package
+for its live writer digests. The SDK crypto profile supports capture and
+digest through `FileAdapter` and rejects the exclusive output header.
 
 Composition admits an absolute directory as a held directory-object
 capability. Callers select canonical relative paths and a bounded native

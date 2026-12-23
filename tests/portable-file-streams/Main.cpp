@@ -32,7 +32,9 @@ int main(int argc, char** argv)
             auto files = std::make_shared<Files>(std::string(prefix.begin(), prefix.end()),
                 pipelang::io::PathProfile{4096, 64, 4096});
             portable_io::source::Portable::Capture consumer(files);
-            const auto digest = consumer.Run({});
+            const auto invocation = consumer.Run({});
+            require(invocation.is_success(), "model execution");
+            const auto& digest = invocation.value();
             require(digest.is_success() && digest.value().byteCount == 131089 &&
                 digest.value().sha256 == "e3c33f1a7c00a23610a13fa6b862df2882931be5b0262aeada7a47e282f1c679",
                 "multi-buffer digest");

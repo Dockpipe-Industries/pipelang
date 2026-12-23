@@ -66,7 +66,7 @@ unit crypto-configure "$cmake" -S modules/crypto-stream -B "$proof/crypto-build"
     -DPIPELANG_CRYPTO_PROVIDER_HEADER_SHA256="$(digest "$provider/include/pipelang_crypto_stream.h")" \
     -DPIPELANG_CRYPTO_PROVIDER_RECEIPT="$proof/provider.json" \
     -DPIPELANG_CRYPTO_PROVIDER_RECEIPT_SHA256="$(digest "$proof/provider.json")"
-unit crypto-install "$cmake" --install "$proof/crypto"
+unit crypto-install "$cmake" --install "$proof/crypto-build"
 mv "$proof/crypto" "$proof/relocated-crypto"
 crypto="$proof/relocated-crypto"
 crypto_pin=$(digest "$crypto/share/pipelang-crypto-stream/sdk-manifest.json")

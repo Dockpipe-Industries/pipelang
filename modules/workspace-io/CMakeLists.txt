@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangWorkspaceIo VERSION 0.1.0 LANGUAGES CXX)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "PipeLangWorkspaceIo 0.1.0 supports Linux only")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$" OR
+    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+    message(FATAL_ERROR "Unsupported Workspace I/O target")
 endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -26,11 +27,23 @@ add_library(pipelang_workspace_io STATIC
     src/primitives/Hashing.cpp
     src/primitives/Uuid.cpp
     src/primitives/WorkspacePath.cpp
-    src/primitives/CooperativeLock.cpp
-    src/files/FileIo.cpp
+    src/files/DirectoryScan.cpp
     src/files/DirectoryPager.cpp
-    src/repositories/RepositoryInspector.cpp
-    src/changes/ChangeFeed.cpp)
+    src/repositories/RepositoryInspector.cpp)
+if(WIN32)
+    target_sources(pipelang_workspace_io PRIVATE src/files/WindowsFileIo.cpp)
+    target_link_libraries(pipelang_workspace_io PRIVATE ntdll bcrypt advapi32)
+else()
+    target_sources(pipelang_workspace_io PRIVATE src/primitives/CooperativeLock.cpp src/files/FileIo.cpp)
+endif()
+
+option(PIPELANG_WORKSPACE_SNAPSHOT "Exercise the portable change feed on Linux" OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT PIPELANG_WORKSPACE_SNAPSHOT)
+    target_sources(pipelang_workspace_io PRIVATE src/changes/ChangeFeed.cpp)
+else()
+    target_sources(pipelang_workspace_io PRIVATE src/changes/SnapshotChangeFeed.cpp)
+    target_compile_definitions(pipelang_workspace_io PUBLIC PIPELANG_WORKSPACE_SNAPSHOT)
+endif()
 add_library(PipeLang::WorkspaceIo ALIAS pipelang_workspace_io)
 set_target_properties(pipelang_workspace_io PROPERTIES EXPORT_NAME WorkspaceIo POSITION_INDEPENDENT_CODE ON)
 target_compile_features(pipelang_workspace_io PUBLIC cxx_std_20)
@@ -50,10 +63,22 @@ endif()
 option(PIPELANG_WORKSPACE_IO_TESTS "Build bounded native capability tests" ON)
 if(PIPELANG_WORKSPACE_IO_TESTS)
     enable_testing()
-    add_executable(workspace-io-contract tests/WorkspaceIoContract.cpp)
+    if(WIN32)
+        add_executable(workspace-io-contract tests/PortableWorkspace.cpp)
+    else()
+        add_executable(workspace-io-contract tests/WorkspaceIoContract.cpp)
+    endif()
     target_link_libraries(workspace-io-contract PRIVATE PipeLang::WorkspaceIo)
     target_compile_options(workspace-io-contract PRIVATE -Wall -Wextra -Werror)
-    add_test(NAME workspace-io-contract COMMAND workspace-io-contract)
+    if(WIN32)
+        if(NOT IS_ABSOLUTE "${PIPELANG_WORKSPACE_GIT}")
+            message(FATAL_ERROR "Select the absolute Git executable for workspace tests")
+        endif()
+        add_test(NAME workspace-io-contract COMMAND workspace-io-contract
+            "${CMAKE_CURRENT_BINARY_DIR}/private" "${PIPELANG_WORKSPACE_GIT}")
+    else()
+        add_test(NAME workspace-io-contract COMMAND workspace-io-contract)
+    endif()
     set_tests_properties(workspace-io-contract PROPERTIES TIMEOUT 30)
 endif()
 install(TARGETS pipelang_workspace_io EXPORT PipeLangWorkspaceIoTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

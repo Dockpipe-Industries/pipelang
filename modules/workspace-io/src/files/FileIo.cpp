@@ -238,7 +238,12 @@ std::string FileIo::resolve(const std::string& relative) const {
     }
     auto directory = openDirectory(parentOf(relative));
     auto name = nameOf(relative);
-    OwnedFd selected(::openat(directory.get(), name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+#ifdef __APPLE__
+    constexpr int inspect = O_EVTONLY;
+#else
+    constexpr int inspect = O_PATH;
+#endif
+    OwnedFd selected(::openat(directory.get(), name.c_str(), inspect | O_NOFOLLOW | O_CLOEXEC));
     struct stat info{};
     if (!selected || ::fstat(selected.get(), &info) != 0)
         openFailure();

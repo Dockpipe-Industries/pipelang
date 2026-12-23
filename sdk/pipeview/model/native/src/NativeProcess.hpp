@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,5 +37,17 @@ ProcessResult runProcess(std::string_view executable, std::span<const std::strin
                          std::string_view directory, std::int64_t timeoutMilliseconds,
                          std::int64_t stdoutLimit, std::int64_t stderrLimit,
                          const model::CancellationToken& cancellation);
+
+#ifdef _WIN32
+/// Launch with exactly the supplied environment and the caller's cancellation probe.
+ProcessResult runIsolatedProcess(std::string_view executable,
+    std::span<const std::string_view> arguments,
+    std::string_view directory,
+    std::span<const std::string_view> environment,
+    std::int64_t timeoutMilliseconds,
+    std::int64_t stdoutLimit,
+    std::int64_t stderrLimit,
+    const std::function<bool()>& cancelled);
+#endif
 
 }

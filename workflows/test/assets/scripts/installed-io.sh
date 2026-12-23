@@ -96,3 +96,14 @@ unit suite-configure "$cmake" -S tests/file-streams -B "$proof/suite" "${pins[@]
 unit suite-build "$cmake" --build "$proof/suite" --parallel 1
 unit suite-run "$proof/suite/file_streams_source_contracts" "$proof/suite-data"
 printf 'Native %s SDK %s CryptoStream %s FileStreams %s\n' "$triple" "$core" "$crypto_pin" "$file_pin"
+
+for mode in OFF ON; do
+    workspace="$proof/workspace-$mode"
+    unit "workspace-configure-$mode" "$cmake" -S modules/workspace-io -B "$workspace" \
+        -DCMAKE_PREFIX_PATH="$sdk" -DPIPELANG_WORKSPACE_SNAPSHOT="$mode" \
+        -DPIPELANG_WORKSPACE_CRYPTO_PREFIX="$provider" \
+        -DPIPELANG_WORKSPACE_CRYPTO_HEADER_SHA256="$(digest "$provider/include/pipelang_crypto.h")" \
+        -DPIPELANG_WORKSPACE_CRYPTO_LIBRARY_SHA256="$archive"
+    unit "workspace-build-$mode" "$cmake" --build "$workspace" --parallel 1
+    unit "workspace-run-$mode" "$workspace/workspace-io-contract"
+done

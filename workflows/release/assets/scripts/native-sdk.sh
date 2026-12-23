@@ -116,6 +116,12 @@ if [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
     unit relocated-application "$PIPELANG_CMAKE" "-Dsdk=$proof/relocated-sdk" "-Dwork=$proof/application" \
         "-Dcompiler=$PIPELANG_CXX" "-Dexpected=$expected" "-Dllc=${llc:-}" \
         -P "$platform_directory/test-portable-application.cmake"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        # Both consumers have completed. Keep their receipts and relocated
+        # application, but release the private static link inputs before the
+        # separate installed SDK suite builds its own test executables.
+        rm -r -- "$proof/package-consumer/link"
+    fi
 fi
 unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"

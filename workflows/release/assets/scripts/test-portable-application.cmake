@@ -22,7 +22,7 @@ set(manifest "${model}/sdk-manifest.json")
 if(CMAKE_HOST_WIN32)
     set(suffix .exe)
     set(native_options -static -lws2_32)
-    set(junction "$ENV{SystemRoot}/System32/cmd.exe")
+    set(powershell "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe")
 endif()
 
 function(run_checked)
@@ -33,13 +33,12 @@ function(run_checked)
     endif()
 endfunction()
 
-# cmd.exe parses forward slashes as switches even in absolute drive paths.
-# Keep both arguments separate so the path with spaces is quoted by CMake.
+# Use a filesystem operation with separate arguments. A command interpreter
+# would parse the path with spaces a second time.
 function(create_directory_redirect link destination)
     if(CMAKE_HOST_WIN32)
-        cmake_path(NATIVE_PATH link NORMALIZE native_link)
-        cmake_path(NATIVE_PATH destination NORMALIZE native_destination)
-        run_checked("${junction}" /d /c mklink /J "${native_link}" "${native_destination}")
+        run_checked("${powershell}" -NoProfile -NonInteractive -File
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/create-test-junction.ps1" -Link "${link}" -Destination "${destination}")
     else()
         file(CREATE_LINK "${destination}" "${link}" SYMBOLIC)
     endif()

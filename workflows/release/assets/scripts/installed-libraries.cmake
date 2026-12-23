@@ -84,3 +84,19 @@ set(private "-I${repo}/sdk/pipeview/model/native/src")
 run("${CXX}" ${flags} "${private}" "${repo}/workflows/native.debug/assets/PortableFileRuntime.cpp"
     "${archive}" ${libraries} -o "${WORK}/file-probe${suffix}")
 run("${WORK}/file-probe${suffix}")
+
+set(tcp "${repo}/workflows/test/assets/tcp")
+file(MAKE_DIRECTORY "${WORK}/network/src")
+file(COPY "${tcp}/ByteLifetime.pipe" DESTINATION "${WORK}/network/src")
+string(JSON references SET
+    [[{"protocol":"pipelang.source-library-references.v1","libraries":[{"sdk_library":"PipeLang.Networking"}]}]]
+    libraries 0 sdk_manifest_sha256 "\"${DIGEST}\"")
+file(WRITE "${WORK}/libraries.json" "${references}")
+build_consumer(networking NativeProof.ByteLifetime.Entry.Run
+    --project-root "${WORK}/network" --project-entry ByteLifetime.pipe
+    --source-libraries "${WORK}/libraries.json" --sdk-prefix "${SDK}"
+    --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${DIGEST}")
+run("${WORK}/networking${suffix}" 0)
+run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" ${libraries}
+    -o "${WORK}/tcp-probe${suffix}")
+run("${WORK}/tcp-probe${suffix}")

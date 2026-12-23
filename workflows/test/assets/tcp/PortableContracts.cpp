@@ -1,7 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeTcp.hpp"
 #include <pipelang/native/SocketPlatform.hpp>
-#include <array>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 
@@ -33,17 +33,27 @@ int main()
     const auto listener = checked(tcp, {TcpOperation::Listen, localhost, 0, 0, deadline, {}}, "listen");
     const auto client = checked(tcp, {TcpOperation::Connect, localhost, listener.port, 0, deadline, {}}, "connect");
     const auto peer = checked(tcp, {TcpOperation::Accept, listener.handle, 0, 0, deadline, {}}, "accept");
-    std::array<std::uint8_t, 4> data{0, 13, 128, 255};
-    std::array<std::uint8_t, 4> received{};
+    constexpr auto length = maximumTcpChunk + 17;
+    std::vector<std::uint8_t> data(length);
+    std::vector<std::uint8_t> received(length);
+    for (std::size_t index = 0; index < data.size(); ++index)
+        data[index] = static_cast<std::uint8_t>(index);
+
+    // Drain each accepted prefix before sending more. This also works with
+    // a socket buffer smaller than the SDK's maximum transfer.
     std::int64_t sent = 0;
-    while (sent < 4) {
-        sent += checked(tcp, {TcpOperation::Write, client.handle, 4 - sent, sent, deadline, data}, "write").count;
-    }
     std::int64_t consumed = 0;
-    while (consumed < 4) {
-        const auto result = checked(tcp, {TcpOperation::Read, peer.handle, 4 - consumed, 0, deadline, {},
-            [&](std::size_t size) { return std::span(received).subspan(consumed, size); }}, "read");
-        consumed += result.count;
+    while (sent < length) {
+        const auto write = checked(tcp, {TcpOperation::Write, client.handle, length - sent,
+            sent, deadline, data}, "write");
+        check(write.count > 0 && write.count <= maximumTcpChunk, "bounded partial write");
+        sent += write.count;
+        while (consumed < sent) {
+            const auto read = checked(tcp, {TcpOperation::Read, peer.handle, length - consumed, 0, deadline, {},
+                [&](std::size_t size) { return std::span(received).subspan(consumed, size); }}, "read");
+            check(read.count > 0 && read.count <= sent - consumed, "partial read progress");
+            consumed += read.count;
+        }
     }
     check(data == received, "bytes");
     CancellationSource cancelled;
@@ -60,8 +70,15 @@ int main()
           transferred == deadline, "handoff");
     check(pipelang::sockets::closeStream(descriptor) == 0, "handoff close");
     check(tcp.takeConnectedStream(client.handle, descriptor, transferred) == TcpOutcome::InvalidHandle, "stale ticket");
+    std::uint8_t last{};
+    const auto end = tcp.invoke({TcpOperation::Read, peer.handle, 1, 0, deadline, {},
+        [&](std::size_t) { return std::span(&last, 1); }}, {});
+    check(end.outcome == TcpOutcome::EndOfStream && end.count == 0, "handoff EOF");
     checked(tcp, {TcpOperation::Close, peer.handle, 0, 0, 0, {}}, "close peer");
     checked(tcp, {TcpOperation::Close, listener.handle, 0, 0, 0, {}}, "close listener");
+    const auto rebound = checked(tcp, {TcpOperation::Listen, localhost, listener.port, 0, deadline, {}}, "reuse port");
+    check(rebound.port == listener.port, "same endpoint");
+    checked(tcp, {TcpOperation::Close, rebound.handle, 0, 0, 0, {}}, "close restarted listener");
     check(checked(tcp, {TcpOperation::OpenCount, 0, 0, 0, 0, {}}, "count").count == 0, "no leaked sockets");
     std::puts("TCP loopback, cancellation, timeout and handoff passed");
 }

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeDependencySet.hpp"
+#include "CoffImport.hpp"
 #include "../NativeDependencySignature.hpp"
 
 #include <algorithm>
@@ -150,6 +151,7 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
     bool hasCoffIndex = false;
     std::map<std::string, std::size_t, std::less<>> exports;
     std::set<std::size_t> exportMembers;
+    std::set<std::size_t> coffMembers;
     while (!archive.empty()) {
         require(archive.size() >= headerSize && archive.substr(58, 2) == "`\n", invalidArchive);
         const auto paddedName = archive.substr(0, 16);
@@ -179,7 +181,7 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
             : memberName == "/" || memberName == "/SYM64/";
         if (memberName == "/" && target.format == ObjectFormat::Coff && hasIndex) {
             require(!hasObject && !hasCoffIndex, invalidArchive);
-            verifyCoffIndex(member, exports, exportMembers, name);
+            verifyCoffIndex(member, exports, coffMembers, name);
             hasCoffIndex = true;
         } else if (symbolTable) {
             require(!hasIndex && !hasObject, invalidArchive);
@@ -187,7 +189,13 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
             for (const auto& entry : exports)
                 exportMembers.insert(entry.second);
             hasIndex = true;
+        } else if (matchesNamedCoffImport(member, target)) {
+            // The secondary index includes imports. Only ordinary objects
+            // below can satisfy the operation and ABI marker offsets.
+            require(hasIndex, invalidArchive);
+            coffMembers.erase(offset);
         } else if (darwin || memberName != "//") {
+            coffMembers.erase(offset);
             exportMembers.erase(offset);
             require(matchesObjectTarget(member, target), "native dependency archive " + name +
                     " contains an object that does not match " + std::string(target.name));
@@ -201,7 +209,7 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
     }
 
     require(hasObject, "native dependency archive has no object members: " + name);
-    require(hasIndex && exportMembers.empty(), "invalid native dependency archive index: " + name);
+    require(hasIndex && exportMembers.empty() && coffMembers.empty(), "invalid native dependency archive index: " + name);
 }
 
 }

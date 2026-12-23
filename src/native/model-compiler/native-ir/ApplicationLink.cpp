@@ -604,12 +604,34 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     }
     appendInputs(inputs.termination);
 
+    // A large provider can cause ld or dsymutil to repeat the same
+    // diagnostic for hundreds of members. Keep the normal process bounds
+    // and report a small prefix if the tool cannot finish within them.
+    const auto runTool = [&](const std::vector<std::string>& arguments) {
+        if (!mac || !dependencies)
+            return process(arguments);
+
+        const auto log = stage.path / "tool.log";
+        try {
+            return process(arguments, {}, std::chrono::seconds(45), 1U << 20, 65536, {}, log);
+        } catch (const std::runtime_error& error) {
+            std::ifstream stream(log, std::ios::binary);
+            std::array<char, 1024> prefix{};
+            stream.read(prefix.data(), prefix.size());
+            const auto tool = fs::path(arguments.front()).filename().string();
+            auto message = tool + ": " + error.what();
+            if (stream.gcount() > 0)
+                message += ": " + std::string(prefix.data(), static_cast<std::size_t>(stream.gcount()));
+            throw std::runtime_error(message);
+        }
+    };
+
     const auto result = [&] {
         // This command-line driver owns the process cwd. Restore it before
         // verifying relative source paths or publishing outputs.
         const LinkDirectory directory(stage.path);
         const profiling::Span phase(profiling::Phase::Linking);
-        return process(command);
+        return runTool(command);
     }();
     if (result.exit != 0) {
         auto message = "native executable link failed for " + std::string(target_.name) +
@@ -629,7 +651,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {
         const auto symbols = profiling::measure(profiling::Phase::DebugSymbols, [&] {
-            return process({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
+            return runTool({mac_.dsymutil.string(), "--oso-prepend-path", stage.path.string(),
                             executable.string(), "--out", dsym.string()});
         });
         require(symbols.exit == 0 && symbols.diagnostic.empty(),

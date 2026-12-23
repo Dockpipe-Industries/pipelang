@@ -55,6 +55,7 @@ if [[ "${1:-}" != --inside ]]; then
         PIPELANG_TLS_PROVIDER="$provider" \
         PIPELANG_TLS_RUSTLS_LINKER="${PIPELANG_TLS_RUSTLS_LINKER:-}" \
         PIPELANG_TLS_RUSTLS_LINKER_SHA256="${PIPELANG_TLS_RUSTLS_LINKER_SHA256:-}" \
+        PIPELANG_TLS_OPENSSL_HEADERS_SHA256="${PIPELANG_TLS_OPENSSL_HEADERS_SHA256:-}" \
         PIPELANG_TLS_OPENSSL_ROOT="${PIPELANG_TLS_OPENSSL_ROOT:-}" \
         PIPELANG_TLS_OPENSSL_SSL_SHA256="${PIPELANG_TLS_OPENSSL_SSL_SHA256:-}" \
         PIPELANG_TLS_OPENSSL_CRYPTO_SHA256="${PIPELANG_TLS_OPENSSL_CRYPTO_SHA256:-}" \
@@ -63,6 +64,7 @@ if [[ "${1:-}" != --inside ]]; then
         PIPELANG_TLS_RUSTLS_SUMS_SHA256="${PIPELANG_TLS_RUSTLS_SUMS_SHA256:-}" \
         PIPELANG_TLS_CRYPTO_SUMS_SHA256="${PIPELANG_TLS_CRYPTO_SUMS_SHA256:-}" \
         PIPELANG_TLS_LLC="$PIPELANG_TLS_LLC" PIPELANG_TLS_STREAM_PROOF="$proof" \
+        PIPELANG_TLS_CATALOG_FIXTURE_CLI="${PIPELANG_TLS_CATALOG_FIXTURE_CLI:-}" \
         PIPELANG_TLS_MCP_ARCHIVE="${PIPELANG_TLS_MCP_ARCHIVE:-}" PIPELANG_TLS_MCP_CLI="${PIPELANG_TLS_MCP_CLI:-}" /bin/bash "$0" --inside
 fi
 
@@ -75,11 +77,12 @@ unit() {
 }
 
 # Compute the SHA-256 digest using the available platform utility.
-digest() { sha256sum "$1" | cut -d ' ' -f 1; }
-inventory_pin() {
-    local prefix="$1" relative="$2"
-    awk -v entry="$relative" '$2 == entry {print $1}' "$prefix/SHA256SUMS"
+digest() {
+    sha256sum < "$1" | cut -d ' ' -f 1
 }
+
+source workflows/tls.stream/assets/scripts/provider-unit.sh
+
 unit verify-sdk "$tool" verify --prefix "$sdk" --manifest "$manifest" --sha256 "$PIPELANG_TLS_SDK_SHA256"
 unit credentials /bin/bash "$assets/scripts/create-credentials.sh" "$proof/credentials"
 credentials="$proof/credentials"
@@ -93,7 +96,7 @@ unit witness-completed /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror \
     "-I$sdk/include" -c "$assets/handoff/CompletedResourceReply.cpp" -o "$proof/completed-witness.o"
 mkdir -p "$proof/provider" "$proof/project/src"
 if [[ "$provider" == openssl ]]; then
-    source "$assets/scripts/openssl-transfer.sh"
+    source workflows/tls.stream/assets/scripts/openssl-transfer.sh
     stage_openssl_transfer
     if [[ "$target" == linux-x64 ]]; then
         unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
@@ -102,31 +105,22 @@ if [[ "$provider" == openssl ]]; then
         unit check-ipv4-contract "$proof/resolve-ipv4"
     fi
     provider_manifest="$proof/openssl-native.json"
+    inputs=("$PIPELANG_TLS_OPENSSL_ROOT" "$PIPELANG_TLS_OPENSSL_SSL_SHA256" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
+        "$(digest "$proof/tls-build/headers.sha256")")
 else
-    rustls="$PIPELANG_TLS_RUSTLS_PREFIX"
-    crypto="$PIPELANG_TLS_CRYPTO_PREFIX"
-    test "$(digest "$rustls/SHA256SUMS")" == "$PIPELANG_TLS_RUSTLS_SUMS_SHA256"
-    test "$(digest "$crypto/SHA256SUMS")" == "$PIPELANG_TLS_CRYPTO_SUMS_SHA256"
-    unit verify-rustls /usr/bin/env -C "$rustls" /usr/bin/sha256sum --check --strict SHA256SUMS
-    unit verify-crypto /usr/bin/env -C "$crypto" /usr/bin/sha256sum --check --strict SHA256SUMS
-    unit configure /usr/bin/cmake -S "$PWD/modules/tls/rustls/native-binding" -B "$proof/tls-build" \
-        "-DCMAKE_PREFIX_PATH=$sdk" "-DCMAKE_INSTALL_PREFIX=$proof/tls-sdk" \
-        "-DPIPELANG_TLS_RUSTLS_PREFIX=$rustls" "-DPIPELANG_TLS_CRYPTO_PREFIX=$crypto" \
-        "-DPIPELANG_TLS_RUSTLS_HEADER_SHA256=$(inventory_pin "$rustls" include/rustls.h)" \
-        "-DPIPELANG_TLS_RUSTLS_ARCHIVE_SHA256=$(inventory_pin "$rustls" lib/librustls_ffi.a)" \
-        "-DPIPELANG_TLS_CRYPTO_HEADER_SHA256=$(inventory_pin "$crypto" include/pipelang_crypto.h)" \
-        "-DPIPELANG_TLS_CRYPTO_STREAM_HEADER_SHA256=$(inventory_pin "$crypto" include/pipelang_crypto_stream.h)" \
-        "-DPIPELANG_TLS_CRYPTO_ARCHIVE_SHA256=$(inventory_pin "$crypto" lib/libpipelang_crypto.a)"
-    unit build /usr/bin/cmake --build "$proof/tls-build" --parallel 1
-    unit install /usr/bin/cmake --install "$proof/tls-build"
+    inputs=("$PIPELANG_TLS_RUSTLS_PREFIX" "$PIPELANG_TLS_RUSTLS_SUMS_SHA256"
+        "$PIPELANG_TLS_CRYPTO_PREFIX" "$PIPELANG_TLS_CRYPTO_SUMS_SHA256")
+    provider_unit stage-rustls /bin/bash "$assets/scripts/build-binding.sh" "$sdk" "$proof" "$target" rustls "${inputs[@]}"
     installed="$proof/tls-sdk/lib/pipelang/tls-rustls"
-    unit stage-rustls /usr/bin/cp "$installed/"*.a "$proof/provider/"
     provider_manifest="$installed/native-$(digest "$installed/native.json").json"
 fi
 
+unit binding-refusals /bin/bash "$assets/scripts/check-binding-refusals.sh" \
+    "$sdk" "$proof" "$target" "$provider" "${inputs[@]}"
+
 digest_witness_flags=()
 if [[ "$provider" == rustls ]]; then
-    digest_witness_flags=(-DPIPELANG_TLS_TEST_RUSTLS "-I$crypto/include")
+    digest_witness_flags=(-DPIPELANG_TLS_TEST_RUSTLS "-I$proof/tls-build/include")
 fi
 unit witness-digest /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
     "${digest_witness_flags[@]}" -c "$assets/handoff/DigestAdmission.cpp" -o "$proof/digest-witness.o"
@@ -213,14 +207,23 @@ if [[ "$provider" == rustls ]]; then
     unit scenario-digest-admission /bin/bash "$assets/scripts/handoff-peers.sh" "$proof/peers" "$credentials" digest-admission
 fi
 
+# Link the actual replay peer against a relocated production manifest without
+# any test-only witness operations. Both providers must support this consumer.
+mkdir -p "$proof/catalog-project/src"
+cp "$assets/catalog/CatalogPeer.pipe" "$proof/catalog-project/src/Entry.pipe"
+catalog_dependency="$proof/provider/catalog-native.json"
+cp "$provider_manifest" "$catalog_dependency"
+compile catalog-compile "$proof/catalog-project" NativeProof.HttpsCatalog.CatalogPeer.Run "$proof/catalog-peer" \
+    "$catalog_dependency"
+
+if [[ -n "$PIPELANG_TLS_CATALOG_FIXTURE_CLI" ]]; then
+    unit catalog-fixture /bin/bash "$assets/scripts/catalog.sh" "$proof/catalog-peer" "$credentials" \
+        "$PIPELANG_TLS_CATALOG_FIXTURE_CLI" --fixture "$proof/catalog-fixture"
+fi
+
 if [[ -n "$PIPELANG_TLS_MCP_ARCHIVE" ]]; then
+    [[ "$PIPELANG_TLS_MCP_ARCHIVE" == /* ]]
     : "${PIPELANG_TLS_MCP_CLI:?Select the pinned MCP replay DockPipe CLI}"
-    mkdir -p "$proof/catalog-project/src"
-    cp "$assets/catalog/CatalogPeer.pipe" "$proof/catalog-project/src/Entry.pipe"
-    catalog_dependency="$proof/provider/catalog-native.json"
-    jq '.archives |= map(select(.path != "libwitness.a"))' "$dependency" > "$catalog_dependency"
-    compile catalog-compile "$proof/catalog-project" NativeProof.HttpsCatalog.CatalogPeer.Run "$proof/catalog-peer" \
-        "$catalog_dependency"
     unit catalog /bin/bash "$assets/scripts/catalog.sh" "$proof/catalog-peer" "$credentials" \
         "$PIPELANG_TLS_MCP_CLI" "$PIPELANG_TLS_MCP_ARCHIVE" "$proof/catalog"
 fi

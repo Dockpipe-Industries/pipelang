@@ -240,6 +240,14 @@ jobs:
         run: |
           sudo apt-get install --yes --no-install-recommends llvm jq
           "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
+      - name: Exercise installed Rustls and crypto on Linux
+        if: runner.os == 'Linux' && matrix.shard == 'libraries-core'
+        timeout-minutes: 18
+        env:
+          PIPELANG_TLS_PROVIDER: rustls
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
       - name: Verify editor requests against the installed SDK
         if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler-models'
         env:

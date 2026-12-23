@@ -128,9 +128,10 @@ Build the static provider from the pinned upstream archive through
 loading and OpenSSL socket BIOs for the static PipeLang executable, whose
 owned TCP transport provides I/O. Build the SDK through
 `workflows/build/config.yml` and run `workflows/tls.stream/handoff.config.yml`
-with the installed SDK manifest and provider pins below. The workflow builds
-the optional TLS package and admits its native and support archives using
-the ordinary `pipelang build` dependency manifest.
+with the installed SDK manifest and provider pins. The
+[native handoff](../../../workflows/tls.stream/README.md) builds the binding
+directly on Linux x64 and ARM64. The installed compiler admits the native
+and support archives using its ordinary dependency manifest.
 
 The Linux x64 source fixture uses two ordinary PipeLang processes and one
 reusable 16 KiB binary pattern. It verifies hybrid negotiation and both peer

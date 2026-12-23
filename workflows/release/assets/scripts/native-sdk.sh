@@ -24,7 +24,12 @@ esac
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_PACKAGE_PROOF"
-    "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.zip" -P "$platform_directory/sqlite-input.cmake"
+    # Run the independent SDK checks even when the optional source is
+    # unavailable. The package job still fails before it can claim SQLite.
+    if ! "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.zip" \
+            -P "$platform_directory/sqlite-input.cmake"; then
+        printf 'SQLite input qualification failed.\n' > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.failed"
+    fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
@@ -116,6 +121,10 @@ if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-o
     fi
     unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
         "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+fi
+if [ -f "$proof/sqlite.failed" ]; then
+    cat "$proof/sqlite.failed" >&2
+    exit 1
 fi
 if [ -f "$proof/sqlite.zip" ]; then
     unit installed-sqlite "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \

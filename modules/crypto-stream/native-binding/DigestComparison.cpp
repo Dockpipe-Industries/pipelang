@@ -1,6 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include <pipelang/native/dependency_v1.h>
+#ifdef PIPELANG_SDK_CRYPTO
+#include <mbedtls/constant_time.h>
+#else
 #include <openssl/crypto.h>
+#endif
 
 #include <cstddef>
 
@@ -23,7 +27,11 @@ PIPELANG_DEFINE_DEPENDENCY_V1(digest_equal_256)
 
     const auto* left = request->bytes;
     const auto* right = left + digestBytes;
+#ifdef PIPELANG_SDK_CRYPTO
+    const bool equal = mbedtls_ct_memcmp(left, right, digestBytes) == 0;
+#else
     const bool equal = CRYPTO_memcmp(left, right, digestBytes) == 0;
+#endif
     if (request->cancelled(request->cancellation_context)) {
         *reply = {PIPELANG_DEPENDENCY_CANCELLED_V1, 0, 0};
         return;

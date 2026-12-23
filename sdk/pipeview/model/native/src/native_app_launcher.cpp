@@ -5,6 +5,7 @@
 #include <pipelang/model/extended_collections.hpp>
 #include <pipelang/model/native_host_value.hpp>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -18,13 +19,11 @@
 #include <vector>
 
 #ifdef __linux__
-#include <atomic>
 #include <cerrno>
 #include <condition_variable>
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
-#include <signal.h>
 #endif
 
 #ifdef _WIN32
@@ -33,6 +32,10 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <signal.h>
 #endif
 
 namespace {
@@ -41,14 +44,52 @@ using namespace pipelang::model;
 using namespace pipelang::native_app_v19;
 using Completion = Result<void>;
 
-#ifdef __linux__
 // Process lifetime storage remains valid even for a handler already in flight
 // during restoration. Only the watcher touches the cancellation source.
-std::atomic_flag shutdownRequested = ATOMIC_FLAG_INIT;
+static_assert(std::atomic<bool>::is_always_lock_free);
+std::atomic<bool> shutdownRequested{false};
+
+#ifdef _WIN32
+BOOL WINAPI requestShutdown(DWORD event) noexcept
+{
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        return FALSE;
+
+    shutdownRequested.store(true, std::memory_order_relaxed);
+    return TRUE;
+}
+
+class ConsoleShutdownHandler {
+public:
+    ConsoleShutdownHandler()
+    {
+        // A detached process receives no console events. Do not attach it to
+        // another console or claim to handle service control messages.
+        if (GetConsoleCP() == 0)
+            return;
+
+        if (!SetConsoleCtrlHandler(requestShutdown, TRUE))
+            throw ExecutionFailure("unable to install console shutdown handler");
+        installed_ = true;
+    }
+
+    ConsoleShutdownHandler(const ConsoleShutdownHandler&) = delete;
+    ConsoleShutdownHandler& operator=(const ConsoleShutdownHandler&) = delete;
+
+    ~ConsoleShutdownHandler()
+    {
+        if (installed_)
+            SetConsoleCtrlHandler(requestShutdown, FALSE);
+    }
+
+private:
+    bool installed_ = false;
+};
+#else
 
 extern "C" void requestShutdown(int) noexcept
 {
-    shutdownRequested.test_and_set(std::memory_order_relaxed);
+    shutdownRequested.store(true, std::memory_order_relaxed);
 }
 
 class ShutdownHandler {
@@ -76,6 +117,37 @@ private:
     struct sigaction previous_{};
 };
 #endif
+
+// Keep the token alive until the watcher has stopped, including on exceptions.
+// The process handler never enters the task runtime or waits for cleanup.
+class ShutdownWatcher {
+public:
+    explicit ShutdownWatcher(const CancellationSource& body)
+        : worker_([this, &body] {
+            while (!finished_.load(std::memory_order_relaxed)) {
+                if (shutdownRequested.load(std::memory_order_relaxed)) {
+                    body.cancel();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        })
+    {
+    }
+
+    ShutdownWatcher(const ShutdownWatcher&) = delete;
+    ShutdownWatcher& operator=(const ShutdownWatcher&) = delete;
+
+    ~ShutdownWatcher()
+    {
+        finished_.store(true, std::memory_order_relaxed);
+        worker_.join();
+    }
+
+private:
+    std::atomic<bool> finished_{false};
+    std::thread worker_;
+};
 
 enum class StartMode {
     Normal, Cancel, RequireSuspension, RequireTwoSuspensions, CancelAfterSuspension, CancelAfterSecond,
@@ -189,28 +261,22 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     if ((bodyCancellationFd || cancellationDelay.count() != 0) && !body)
         throw ExecutionFailure("native launcher entry has no explicit body cancellation token");
 
+    std::optional<ShutdownWatcher> shutdownWatcher;
+    if ((entry.cancellationArguments & processEntryCapability) != 0)
+        shutdownWatcher.emplace(*body);
+
 #ifdef __linux__
     std::mutex timerMutex;
     std::condition_variable_any timerCondition;
     std::jthread cancellationWatcher;
-    if ((entry.cancellationArguments & processEntryCapability) != 0) {
-        cancellationWatcher = std::jthread([&body](std::stop_token stop) {
-            while (!stop.stop_requested()) {
-                if (shutdownRequested.test(std::memory_order_relaxed)) {
-                    body->cancel();
-                    return;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-        });
-    } else if (cancellationDelay.count() != 0) {
+    if (!shutdownWatcher && cancellationDelay.count() != 0) {
         cancellationWatcher = std::jthread([&](std::stop_token stop) {
             std::unique_lock lock(timerMutex);
             timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
             if (!stop.stop_requested())
                 body->cancel();
         });
-    } else if (bodyCancellationFd) {
+    } else if (!shutdownWatcher && bodyCancellationFd) {
         cancellationWatcher = std::jthread([fd = *bodyCancellationFd, &body](std::stop_token stop) {
             pollfd trigger{fd, POLLIN, 0};
             while (!stop.stop_requested()) {
@@ -430,21 +496,27 @@ int main(int argc, char** argv)
     if (showSourceTrace)
         trace.emplace();
     try {
-#ifdef __linux__
+#ifdef _WIN32
+        std::optional<ConsoleShutdownHandler> console;
+#else
         std::optional<ShutdownHandler> interrupt;
         std::optional<ShutdownHandler> terminate;
+#endif
         if (processEntry) {
             if (!takesArguments || entry.argumentCount != 2 || cancellationArgumentMask(entry) != 2 ||
                 entry.resultWords != resultHeaderWords + 1)
                 throw ExecutionFailure("invalid native process entry");
 
+            shutdownRequested.store(false, std::memory_order_relaxed);
+#ifdef _WIN32
+            console.emplace();
+            if (_fileno(stderr) >= 0 && _setmode(_fileno(stderr), _O_BINARY) == -1)
+                throw ExecutionFailure("unable to select binary standard error");
+#else
             interrupt.emplace(SIGINT);
             terminate.emplace(SIGTERM);
-        }
-#else
-        if (processEntry)
-            throw ExecutionFailure("native process entry requires Linux");
 #endif
+        }
 
         std::optional<HostedValue> arguments;
         if (takesArguments)

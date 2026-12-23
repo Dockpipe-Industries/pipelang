@@ -4,6 +4,9 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#ifdef PIPELANG_APPLICATION_PROVIDER
+#include "sha256_digest.hpp"
+#endif
 #ifdef __linux__
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -250,6 +253,32 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_stat)
         return static_cast<int64_t>(fs::file_size(path));
     });
 }
+
+#ifdef PIPELANG_APPLICATION_PROVIDER
+/// Hash the admitted file through the SDK's pinned streaming digest provider.
+PIPELANG_DEFINE_DEPENDENCY_V1(physical_sha256)
+{
+    *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
+    try {
+        if (cancelled(*request, *reply) || !request->size || request->size >= 4096 ||
+            request->output_capacity < 64)
+            return;
+
+        const auto path = decodePath({reinterpret_cast<const char*>(request->bytes), request->size});
+        directories(path.parent_path());
+        requirePath(physicalKind(path) == fs::file_type::regular && fs::file_size(path) <= (256U << 20));
+        std::ifstream input(path, std::ios::binary);
+        const auto digest = pipelang::hash::sha256(input, path);
+        if (cancelled(*request, *reply))
+            return;
+
+        std::memcpy(request->output, digest.data(), digest.size());
+        *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, 0, digest.size()};
+    } catch (...) {
+        // Preserve the failure outcome on invalid paths or digest input errors.
+    }
+}
+#endif
 
 /// Copy a regular file to a new destination and refuse to overwrite existing data.
 PIPELANG_DEFINE_DEPENDENCY_V1(copy_exclusive)

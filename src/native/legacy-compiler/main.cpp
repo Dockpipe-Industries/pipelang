@@ -63,8 +63,9 @@ static int runCommand(int argc, char** argv) {
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
-                         "  --process-entry enables Linux process cancellation and integer exit status.\n"
-                         "  --stage FILE stages a locked Linux project and its declared assets in a new --output directory.\n"
+                         "  --llvm-clang FILE selects Clang for LLVM IR emission in place of --llc.\n"
+                         "  --process-entry enables cooperative process cancellation and integer exit status.\n"
+                         "  --stage FILE stages a locked project and its declared assets in a new --output directory.\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif
         return status;

@@ -11,6 +11,24 @@ public Class PackageClient {
     public static Result<void,string> Run(Array<string> args,
         IRegistryTransport network,
         CancellationToken token) {
+        return RunWithFiles(args, network, new SystemProjectFiles(), false, token);
+    }
+
+    /// <summary>Run an installed CLI request using the caller-selected SDK and private cache.</summary>
+    /// <param name="args">Ordered arguments for this command.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="localOnly">Reject operations requiring registry support on this host.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> RunWithFiles(Array<string> args,
+        IRegistryTransport network,
+        IProjectFiles files,
+        bool localOnly,
+        CancellationToken token) {
+        if (localOnly && args.Count > 0 && args.At(0) != "init" && args.At(0) != "update" &&
+            args.At(0) != "install" && args.At(0) != "bind-host")
+            return Result<void,string>.Failure("package.unsupported_host_operation");
+
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
         if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
@@ -20,33 +38,33 @@ public Class PackageClient {
 
         string operation = args.At(0);
         string project = args.At(1);
-        string sdk = try Host.Digest(args.At(2), token);
+        string sdk = try files.Digest(args.At(2), token);
         string cache = args.At(3);
         string origin = args.At(4);
-        if (!string.StartsWith(project, "/") || !string.StartsWith(cache, "/") ||
-            (origin != "public-https" && origin != "-" && !string.StartsWith(origin, "/")))
+        if (!Absolute(project) || !Absolute(cache) ||
+            (origin != "public-https" && origin != "-" && !Absolute(origin)))
             return Result<void,string>.Failure("package.invalid_location");
 
         if (operation == "init") {
             if (args.Count != 13)
                 return Result<void,string>.Failure("package.invalid_request");
 
-            return ProjectAuthoring.Initialize(args, sdk, token);
+            return ProjectAuthoring.InitializeWithFiles(args, sdk, files, token);
         }
 
         if (operation == "describe")
             return ProjectAuthoring.Describe(project, token);
 
         if (operation == "bind-host")
-            return ProjectAuthoring.BindHost(project, sdk, token);
+            return ProjectAuthoring.BindHostWithFiles(project, sdk, files, token);
 
         string sourceSdk = sdk;
         if (operation == "install" || operation == "add") {
-            if (try Storage.Exists(project, "pipelang.host.json", token)) {
+            if (try files.Exists(project, "pipelang.host.json", token)) {
                 if (operation == "add" && args.Count != 9)
                     return Result<void,string>.Failure("package.host_selection_required: add with --bind-host");
 
-                sourceSdk = try InstallSourceSdk(project, sdk, token);
+                sourceSdk = try InstallSourceSdk(project, sdk, files, token);
             }
         }
 
@@ -54,10 +72,13 @@ public Class PackageClient {
             return PackageSelection.Add(args, sdk, sourceSdk, network, token);
 
         var selection = try ProjectManifest.Read(project, sourceSdk, token);
+        if (localOnly && selection.Dependencies.Count != 0)
+            return Result<void,string>.Failure("package.registry_unsupported_on_host");
+
         if (operation == "pack")
             return Pack(project, selection, args.At(7), token);
         if (operation == "update")
-            return Update(project, selection, origin, false, network, token);
+            return UpdateWithFiles(project, selection, origin, false, network, files, token);
         if (operation != "install")
             return Result<void,string>.Failure("package.invalid_operation");
 
@@ -67,14 +88,14 @@ public Class PackageClient {
                 references.Add(LibraryReference(null, null, null, name, sdk));
         }
         if (selection.Dependencies.Count == 0) {
-            if (try Storage.Exists(project, "pipelang.lock.json", token)) {
-                var checked = try Locked(project, selection, token);
+            if (try files.Exists(project, "pipelang.lock.json", token)) {
+                var checked = try LockedWithFiles(project, selection, files, token);
             }
 
             return LibraryMetadata.Publish(project + "/.pipelang/references.json", references, token);
         }
 
-        string pinned = try Locked(project, selection, token);
+        string pinned = try LockedWithFiles(project, selection, files, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
         if (args.Count == 9) {
             if (!string.StartsWith(args.At(8), "/proc/"))
@@ -85,10 +106,20 @@ public Class PackageClient {
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);
     }
 
+    private static bool Absolute(string path) {
+        if (string.StartsWith(path, "/"))
+            return true;
+
+        int drive = string.ByteAtOr(path, 0, -1);
+        bool letter = (drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122);
+        return letter && string.ByteAtOr(path, 1, -1) == 58 && string.ByteAtOr(path, 2, -1) == 47;
+    }
+
     // The registry rows stay pinned to the publisher SDK. Only the SDK imports in
     // compiler references use the explicitly qualified local host manifest.
     private static Result<string,string> InstallSourceSdk(string project,
         string sdk,
+        IProjectFiles files,
         CancellationToken token) {
         var bytes = try File.ReadBytes(project + "/pipelang.host.json", 4096, token);
         var limits = new JsonReadLimits { inputBytes = 4096 };
@@ -97,12 +128,12 @@ public Class PackageClient {
             !Format.Hash(binding.SourceSdkSha256))
             return Result<string,string>.Failure("package.host_sdk_mismatch");
 
-        if (!(try Storage.Exists(project, "pipelang.lock.json", token)) ||
-            !(try Storage.Exists(project, "pipelang.json", token)))
+        if (!(try files.Exists(project, "pipelang.lock.json", token)) ||
+            !(try files.Exists(project, "pipelang.json", token)))
             return Result<string,string>.Failure("package.host_requires_lock");
 
-        if (try Host.Digest(project + "/pipelang.json", token) != binding.ProjectSha256 ||
-            try Host.Digest(project + "/pipelang.lock.json", token) != binding.LockSha256)
+        if (try files.Digest(project + "/pipelang.json", token) != binding.ProjectSha256 ||
+            try files.Digest(project + "/pipelang.lock.json", token) != binding.LockSha256)
             return Result<string,string>.Failure("package.host_input_mismatch");
 
         return Result<string,string>.Success(binding.SourceSdkSha256);
@@ -136,7 +167,21 @@ public Class PackageClient {
     public static Result<string,string> Locked(string project,
         PackageManifest selection,
         CancellationToken token) {
-        if (!(try Storage.Exists(project, "pipelang.lock.json", token)))
+        return LockedWithFiles(project, selection,
+            new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Resolve only against the reviewed lock, including offline builds.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>A verified graph or a stale lock error.</returns>
+    public static Result<string,string> LockedWithFiles(string project,
+        PackageManifest selection,
+        IProjectFiles files,
+        CancellationToken token) {
+        if (!(try files.Exists(project, "pipelang.lock.json", token)))
             return Result<string,string>.Failure("package.missing_lock: run pipelang package update");
 
         string pinned = try ProjectLock.Read(project, token);
@@ -161,6 +206,25 @@ public Class PackageClient {
         bool saveManifest,
         IRegistryTransport network,
         CancellationToken token) {
+        return UpdateWithFiles(project, selection, origin, saveManifest, network,
+            new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Resolve and encode before writing either file. Never change a pinned release in place.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="saveManifest">Whether to persist the changed project dependencies.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> UpdateWithFiles(string project,
+        PackageManifest selection,
+        string origin,
+        bool saveManifest,
+        IRegistryTransport network,
+        IProjectFiles files,
+        CancellationToken token) {
         if (origin == "-")
             return Result<void,string>.Failure("package.update_requires_origin");
 
@@ -168,7 +232,7 @@ public Class PackageClient {
         if (selection.Dependencies.Count != 0)
             releases = try Catalog.Read(project, selection.Registry, origin, network, token);
 
-        return Save(project, selection, releases, saveManifest, token);
+        return SaveWithFiles(project, selection, releases, saveManifest, files, token);
     }
 
     /// <summary>Strictly resolve one authenticated snapshot with all publisher bindings present.</summary>
@@ -183,10 +247,28 @@ public Class PackageClient {
         string releases,
         bool saveManifest,
         CancellationToken token) {
+        return SaveWithFiles(project, selection, releases, saveManifest,
+            new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Strictly resolve one authenticated snapshot with all publisher bindings present.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="selection">Complete project including approved publishers.</param>
+    /// <param name="releases">Authenticated catalog or empty for a dependency-free project.</param>
+    /// <param name="saveManifest">Whether the selection changed.</param>
+    /// <param name="files">File operations for the leased project.</param>
+    /// <param name="token">Cancels verification and file replacement.</param>
+    /// <returns>Success, cancellation or a resolution or persistence error.</returns>
+    public static Result<void,string> SaveWithFiles(string project,
+        PackageManifest selection,
+        string releases,
+        bool saveManifest,
+        IProjectFiles files,
+        CancellationToken token) {
         string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, releases);
         string graph = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
-        if (try Storage.Exists(project, "pipelang.lock.json", token)) {
+        if (try files.Exists(project, "pipelang.lock.json", token)) {
             string previous = try ProjectLock.Read(project, token);
             try Resolver.CheckUpdate(previous, graph, token);
         }

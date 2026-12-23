@@ -1,0 +1,35 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Use the host utilities of the Linux registry client.</summary>
+public Class SystemProjectFiles : IProjectFiles {
+    /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
+    /// <param name="path">Absolute path to a regular input.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>The lowercase digest or a read failure.</returns>
+    public Result<string,string> Digest(string path, CancellationToken token) {
+        return Host.Digest(path, token);
+    }
+
+    /// <summary>Distinguish a missing input from an unsafe file.</summary>
+    /// <param name="directory">Leased project directory.</param>
+    /// <param name="name">Literal member name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>True for a regular file, false for absence or a failure for an unsafe input.</returns>
+    public Result<bool,string> Exists(string directory, string name, CancellationToken token) {
+        return Storage.Exists(directory, name, token);
+    }
+
+    /// <summary>Create or validate the physical source directory.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>Success for a directory or a failure for a link or conflicting file.</returns>
+    public Result<void,string> EnsureSource(string project, CancellationToken token) {
+        string directory = try Host.Execute("mkdir", ["-p", "--", project + "/src"], token);
+        string source = try Host.Execute("find", [project + "/src", "-maxdepth", "0", "-printf", "%y"], token);
+        if (source != "d")
+            return Result<void,string>.Failure("package.invalid_source_root");
+
+        return Result<void,string>.Success();
+    }
+}

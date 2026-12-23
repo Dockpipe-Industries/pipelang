@@ -47,6 +47,7 @@ jobs:
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
+      portable_application: ${{ steps.diff.outputs.portable_application }}
     steps:
       - name: Check pull request target protection
         if: >-
@@ -103,6 +104,12 @@ jobs:
               "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
             printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- sdk/libraries/applications \
+              sdk/pipeview/model/native/src/native_app_launcher.cpp modules/tls workflows/tls.stream \
+              workflows/release/assets/application; then
+            echo 'portable_application=true' >> "$GITHUB_OUTPUT"
           fi
 
           case "$TARGET_BRANCH" in
@@ -295,7 +302,8 @@ jobs:
     needs: change-scope
     if: >-
       ${{ !cancelled() &&
-      (github.base_ref == 'staging' || github.base_ref == 'master' ||
+      ((github.base_ref == 'dev' && needs.change-scope.outputs.portable_application == 'true') ||
+      github.base_ref == 'staging' || github.base_ref == 'master' ||
       github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/master' ||
       github.event.merge_group.base_ref == 'refs/heads/staging' ||
       github.event.merge_group.base_ref == 'refs/heads/master') &&

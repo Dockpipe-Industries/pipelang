@@ -24,7 +24,7 @@ public Class ApplicationStage {
         string parent,
         string name,
         CancellationToken token) {
-        if (!Format.Safe(name) || !Format.Safe(descriptor))
+        if (!PortableName(name) || !PortableName(descriptor))
             return Result<void,string>.Failure("application.invalid_name");
 
         string path = project + "/" + descriptor;
@@ -37,8 +37,8 @@ public Class ApplicationStage {
         var bytes = try File.ReadBytes(path, 65536, token);
         var limits = new JsonReadLimits { inputBytes = 65536 };
         var manifest = try ApplicationManifestJsonCodec.DecodeOwned(bytes, limits, true, token);
-        if (manifest.Protocol != "pipelang.application.v1" || !Format.Safe(manifest.Executable) ||
-            manifest.Executable == Receipt || manifest.Assets.Count > 128)
+        if (manifest.Protocol != "pipelang.application.v1" || !PortableName(manifest.Executable) ||
+            Format.Fold(manifest.Executable) == "sha256sums" || manifest.Assets.Count > 128)
             return Result<void,string>.Failure("application.invalid_manifest");
 
         var scratch = Native.Call("scratch_tree", NativePacket(0, ByteBuffer.FromUtf8(parent)), 4096, token);
@@ -81,6 +81,25 @@ public Class ApplicationStage {
         CancellationToken token) {
         try CreateDirectory(directory, token);
 
+        var host = Native.Call("host_target", NativePacket(0, ByteBuffer.Empty()), 64, token);
+        if (host.IsCancelled)
+            return Result<void,string>.Cancelled("application.cancelled");
+        if (!host.IsSuccess)
+            return Result<void,string>.Failure("application.unknown_target");
+
+        string platform = host.Value.bytes.DecodeUtf8();
+        bool windows = string.StartsWith(platform, "windows-");
+        string program = "program";
+        string executableName = manifest.Executable;
+        if (windows) {
+            program = "program.exe";
+            int length = string.Utf8Length(executableName);
+            if (length < 4 || string.Utf8Slice(Format.Fold(executableName), length - 4, 4) != ".exe")
+                executableName = executableName + ".exe";
+        }
+        if (!PortableName(executableName))
+            return Result<void,string>.Failure("application.invalid_name");
+
         // Only the compiler writes here. Include the linker's runtime companions
         // without coupling application manifests to an SDK-specific soname.
         var listing = Native.Call("physical_files", NativePacket(0, ByteBuffer.FromUtf8(linked)), 4096, token);
@@ -90,25 +109,39 @@ public Class ApplicationStage {
             return Result<void,string>.Failure("application.invalid_link_output");
 
         string receipt = "";
+        string occupied = "\nsha256sums\n";
+        bool found = false;
         foreach (string file in Format.Fields(listing.Value.bytes.DecodeUtf8(), "\n")) {
-            if (file != "") {
-                if (!Format.Safe(file))
+            // Debug symbols remain in the private tree. They are not runtime dependencies.
+            bool symbols = (windows && file == "program.pdb") ||
+                (string.StartsWith(platform, "macos-") && string.StartsWith(file, "program.dSYM/"));
+            if (file != "" && !symbols) {
+                if (!PortableName(file))
                     return Result<void,string>.Failure("application.invalid_link_output");
 
                 string target = file;
-                if (file == "program")
-                    target = manifest.Executable;
+                if (file == program) {
+                    target = executableName;
+                    found = true;
+                }
+                string folded = Format.Fold(target);
+                if (string.Utf8IndexOf(occupied, "\n" + folded + "\n", 0) >= 0)
+                    return Result<void,string>.Failure("application.invalid_link_output");
+                occupied = occupied + folded + "\n";
                 receipt = receipt + (try Copy(linked + "/" + file, directory, target, "", token));
             }
         }
+        if (!found)
+            return Result<void,string>.Failure("application.invalid_link_output");
 
-        string binary = directory + "/" + manifest.Executable;
+        string binary = directory + "/" + executableName;
         var executable = Native.Call("executable_target", NativePacket(0, ByteBuffer.FromUtf8(binary)), 0, token);
         if (executable.IsCancelled)
             return Result<void,string>.Cancelled("application.cancelled");
         if (!executable.IsSuccess)
             return Result<void,string>.Failure("application.invalid_executable");
 
+        var folders = List<string>.Empty();
         foreach (LibrarySource asset in manifest.Assets) {
             if (!Format.Hash(asset.Sha256) || string.Utf8Length(asset.Path) > 256)
                 return Result<void,string>.Failure("application.invalid_asset");
@@ -117,14 +150,32 @@ public Class ApplicationStage {
             if (components.Count > 16)
                 return Result<void,string>.Failure("application.invalid_asset");
 
-            string folder = directory;
+            string relative = "";
             for (int index = 0; index < components.Count; index = index + 1) {
                 string part = components.At(index);
-                if (!Format.Safe(part) || (index == 0 && part == Receipt))
+                if (!PortableName(part) || (index == 0 && Format.Fold(part) == "sha256sums"))
                     return Result<void,string>.Failure("application.invalid_asset");
-                if (index + 1 < components.Count) {
-                    folder = folder + "/" + part;
-                    try CreateDirectory(folder, token);
+
+                if (index != 0)
+                    relative = relative + "/";
+                relative = relative + part;
+                string key = Format.Fold(relative);
+                if (string.Utf8IndexOf(occupied, "\n" + key + "\n", 0) >= 0)
+                    return Result<void,string>.Failure("application.copy_failed " + asset.Path);
+
+                bool existing = false;
+                foreach (string previous in folders) {
+                    if (Format.Fold(previous) == key) {
+                        if (previous != relative || index + 1 == components.Count)
+                            return Result<void,string>.Failure("application.invalid_asset");
+                        existing = true;
+                    }
+                }
+                if (index + 1 == components.Count) {
+                    occupied = occupied + key + "\n";
+                } else if (!existing) {
+                    folders.Add(relative);
+                    try CreateDirectory(directory + "/" + relative, token);
                 }
             }
 
@@ -133,6 +184,23 @@ public Class ApplicationStage {
         }
 
         return Host.Write(directory + "/" + Receipt, receipt, token);
+    }
+
+    // Apply the same component rules before copying on case-sensitive hosts.
+    private static bool PortableName(string name) {
+        if (!Format.Safe(name) || string.ByteAtOr(name, string.Utf8Length(name) - 1, -1) == 46)
+            return false;
+
+        string stem = Format.Fields(Format.Fold(name), ".").At(0);
+        if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
+            return false;
+
+        if (string.Utf8Length(stem) == 4 && (string.StartsWith(stem, "com") || string.StartsWith(stem, "lpt"))) {
+            int digit = string.ByteAtOr(stem, 3, -1);
+            if (digit >= 49 && digit <= 57)
+                return false;
+        }
+        return true;
     }
 
     private static Result<void,string> CreateDirectory(string path, CancellationToken token) {
@@ -159,7 +227,14 @@ public Class ApplicationStage {
         if (!copied.IsSuccess)
             return Result<string,string>.Failure("application.copy_failed " + path);
 
-        string digest = try Host.Digest(destination, token);
+        var input = NativePacket(0, ByteBuffer.FromUtf8(destination));
+        var hashed = Native.Call("physical_sha256", input, 64, token);
+        if (hashed.IsCancelled)
+            return Result<string,string>.Cancelled("application.cancelled");
+        if (!hashed.IsSuccess)
+            return Result<string,string>.Failure("application.digest_failed " + path);
+
+        string digest = hashed.Value.bytes.DecodeUtf8();
         if (expected != "" && digest != expected)
             return Result<string,string>.Failure("application.digest_mismatch " + path);
 

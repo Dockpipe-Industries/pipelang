@@ -143,7 +143,7 @@ pipelang package install --cache "$root/new-cache" --origin "$origin"
 
 # Resolve a direct dependency whose imported library is only present transitively.
 printf '%s' team > "$registry/admin/Other.owner"
-printf 'module Other;\npublic Class OtherApi {}\n' > "$registry/source/src/Api.pipe"
+cp "$repo/workflows/release/assets/packages/Other.pipe" "$registry/source/src/Api.pipe"
 "$root/operator" pack "$registry/source" Other@1.0.0 team "$digest" Example@1.0.1
 openssl dgst -sha256 -sign "$registry/admin/publisher.key" \
     -out "$registry/source/release.sig" "$registry/source/release"
@@ -161,6 +161,9 @@ jq -e --arg digest "$digest" '.libraries[0] == {sdk_library: "PipeLang.Json", sd
 "${build[@]}" --offline --cache "$root/transitive-cache" --output "$root/transitive" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest"
 "$root/transitive"
+
+bash "$repo/workflows/release/assets/scripts/test-local-packages.sh" \
+    "$repo" "$root" "$sdk" "$digest" "${native[@]}"
 
 # A fresh author supplies intent only. No JSON, keys or digests are required.
 mkdir "$root/new-library"

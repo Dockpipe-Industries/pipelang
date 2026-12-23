@@ -25,6 +25,8 @@ public:
 private:
     int projectLease = -1;
     int cacheLease = -1;
+    bool local = false;
+    tools::fs::path pendingRestore;
     tools::fs::path linkDirectory;
     tools::fs::path applicationOutput;
     tools::fs::path applicationProject;

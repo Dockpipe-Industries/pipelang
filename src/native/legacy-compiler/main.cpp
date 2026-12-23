@@ -65,6 +65,7 @@ static int runCommand(int argc, char** argv) {
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
                          "  --process-entry enables Linux process cancellation and integer exit status.\n"
                          "  --stage FILE stages a locked Linux project and its declared assets in a new --output directory.\n"
+                         "  --local uses pipelang.local.json for one managed build. Write --output under .pipelang/local/bin/.\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif
         return status;

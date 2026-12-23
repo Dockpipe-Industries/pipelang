@@ -13,7 +13,9 @@ public Class PackageClient {
         CancellationToken token) {
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
-        if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
+        bool local = args.Count == 10 && args.At(0) == "install" &&
+            string.StartsWith(args.At(9), "pending.") && Format.Safe(args.At(9));
+        if (!local && args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
             !(args.Count == 13 && args.At(0) == "init") &&
             !(args.Count == 9 && args.At(0) == "add" && args.At(8) == "bind-host"))
             return Result<void,string>.Failure("package.invalid_request");
@@ -66,7 +68,7 @@ public Class PackageClient {
             foreach (string name in selection.SdkImports.Value.Libraries)
                 references.Add(LibraryReference(null, null, null, name, sdk));
         }
-        if (selection.Dependencies.Count == 0) {
+        if (!local && selection.Dependencies.Count == 0) {
             if (try Storage.Exists(project, "pipelang.lock.json", token)) {
                 var checked = try Locked(project, selection, token);
             }
@@ -76,10 +78,17 @@ public Class PackageClient {
 
         string pinned = try Locked(project, selection, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
-        if (args.Count == 9) {
+        if (args.Count == 9 || local) {
             if (!string.StartsWith(args.At(8), "/proc/"))
                 return Result<void,string>.Failure("package.invalid_location");
-            return store.InstallLeased(args.At(8) + "/" + selection.Registry, pinned, project, references, token);
+
+            string leased = args.At(8) + "/" + selection.Registry;
+            if (local) {
+                string destination = project + "/.pipelang/local/" + args.At(9);
+                return store.InstallLocal(leased, pinned, project, destination, references, sdk, token);
+            }
+
+            return store.InstallLeased(leased, pinned, project, references, token);
         }
 
         return store.InstallTo(pinned, project, project + "/.pipelang", references, token);

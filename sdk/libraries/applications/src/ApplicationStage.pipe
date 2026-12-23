@@ -120,7 +120,7 @@ public Class ApplicationStage {
             string folder = directory;
             for (int index = 0; index < components.Count; index = index + 1) {
                 string part = components.At(index);
-                if (!Format.Safe(part) || (index == 0 && part == Receipt))
+                if (!Format.Safe(part) || part == "pipelang.local.json" || (index == 0 && part == Receipt))
                     return Result<void,string>.Failure("application.invalid_asset");
                 if (index + 1 < components.Count) {
                     folder = folder + "/" + part;

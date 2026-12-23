@@ -57,6 +57,38 @@ public Class Cache {
         string destination,
         List<LibraryReference> references,
         CancellationToken token) {
+        return Restore(graph, project, destination, references, List<LocalSnapshot>.Empty(), token);
+    }
+
+    /// <summary>Keep development snapshots private and restore every other row under the cache lease.</summary>
+    /// <param name="leased">Registry directory under the launcher's open cache handle.</param>
+    /// <param name="graph">Validated locked closure in dependency order.</param>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="destination">Pending restore directory, published by the launcher on success.</param>
+    /// <param name="references">SDK imports pinned to the approved host.</param>
+    /// <param name="sdk">Host SDK manifest digest for the receipt.</param>
+    /// <param name="token">Cancellation requested before publication.</param>
+    public Result<void,string> InstallLocal(string leased,
+        string graph,
+        string project,
+        string destination,
+        List<LibraryReference> references,
+        string sdk,
+        CancellationToken token) {
+        var receipt = try LocalRestore.Prepare(project, destination, graph, sdk, token);
+        scope = leased;
+        var result = Restore(graph, project, destination, references, receipt.Overrides, token);
+        scope = referenceRoot;
+
+        return result;
+    }
+
+    private Result<void,string> Restore(string graph,
+        string project,
+        string destination,
+        List<LibraryReference> references,
+        List<LocalSnapshot> snapshots,
+        CancellationToken token) {
         string created = try Host.Execute("mkdir", ["-p", "-m", "700", scope + "/blobs", scope + "/sources-v1"], token);
         var rows = Format.Fields(graph, "\n");
         string registry = Format.Fields(rows.At(0), " ").At(1);
@@ -64,8 +96,18 @@ public Class Cache {
 
         for (int index = 1; index < rows.Count - 1; index = index + 1) {
             var row = Format.Fields(rows.At(index), " ");
-            string root = try Materialize(row, registry, trust, token);
-            references.Add(LibraryReference(root, "library.json", row.At(3), null, null));
+            string root = "";
+            string digest = row.At(3);
+            foreach (LocalSnapshot replacement in snapshots) {
+                if (replacement.Identity == row.At(0)) {
+                    root = project + "/.pipelang/local/restore/sources/" + Format.Fields(replacement.Identity, "@").At(0);
+                    digest = replacement.LocalDescriptorSha256;
+                }
+            }
+
+            if (root == "")
+                root = try Materialize(row, registry, trust, token);
+            references.Add(LibraryReference(root, "library.json", digest, null, null));
         }
 
         string receipt = "downloads=" + string.FromInt(downloads) + "\nbytes=" + string.FromInt(fetched) + "\n";
@@ -83,22 +125,8 @@ public Class Cache {
         if (files.Count > 128)
             return Result<string,string>.Failure("package.source_count");
 
+        string canonical = try LibraryMetadata.Descriptor(row.At(0), row.At(5), token);
         string directory = try Host.Execute("mkdir", ["-p", root + "/src"], token);
-        string seen = "\n";
-        string previousName = "";
-
-        for (int index = 0; index < files.Count; index = index + 1) {
-            var file = Format.Fields(files.At(index), ":");
-            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
-                return Result<string,string>.Failure("package.unsafe_inventory");
-            if (!Inventory.Before(previousName, file.At(0)))
-                return Result<string,string>.Failure("package.unsorted_inventory");
-            previousName = file.At(0);
-            string folded = Format.Fold(file.At(0));
-            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
-                return Result<string,string>.Failure("package.duplicate_source");
-            seen = seen + folded + "\n";
-        }
 
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
@@ -141,7 +169,6 @@ public Class Cache {
         }
 
         string descriptor = root + "/library.json";
-        string canonical = try LibraryMetadata.Descriptor(row.At(0), row.At(5), token);
         if (!(try Storage.Exists(root, "library.json", token))) {
             try Storage.Reserve(scope, string.Utf8Length(canonical) + 4096, token);
             try Host.Write(descriptor, canonical, token);

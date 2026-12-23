@@ -2,6 +2,8 @@
 module PackageTool;
 
 import PipeLang.Applications;
+import PipeLang.Json;
+import PipeLang.Native;
 import PipeLang.Packages;
 
 public Class App {
@@ -12,6 +14,43 @@ public Class App {
         if (args.Count == 6 && args.At(0) == "stage")
             return ApplicationStage.Publish(args.At(1), args.At(2), args.At(3), args.At(4), args.At(5), token);
 
-        return PackageClient.Run(args, new RegistryNetwork(), token);
+        if (args.Count != 10 || args.At(0) != "install")
+            return PackageClient.Run(args, new RegistryNetwork(), token);
+
+        try RequireDevelopmentHost(token);
+        try PackageClient.Run(args, new RegistryNetwork(), token);
+        return ReportLocal(args.At(1) + "/.pipelang/local/" + args.At(9), token);
+    }
+
+    /// <summary>Fail closed if CI is present or the launcher cannot inspect the environment.</summary>
+    private static Result<void,string> RequireDevelopmentHost(CancellationToken token) {
+        Array<string> markers = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "TF_BUILD", "BUILD_BUILDID", "JENKINS_URL"];
+        foreach (string marker in markers) {
+            var present = Native.Call("environment_value", NativePacket(0, ByteBuffer.FromUtf8(marker)),
+                4096, token);
+            if (present.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!present.IsSuccess || present.Value.scalar != 0)
+                return Result<void,string>.Failure("package.local_forbidden_in_ci " + marker);
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Report the actual snapshot before the launcher publishes it. Never reread editable inputs.</summary>
+    private static Result<void,string> ReportLocal(string directory, CancellationToken token) {
+        var bytes = try File.ReadBytes(directory + "/install.receipt.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var receipt = try LocalReceiptJsonCodec.DecodeOwned(bytes, limits, true, token);
+        foreach (LocalSnapshot item in receipt.Overrides) {
+            string message = "Local package " + item.Identity + " from " + item.Path + "\n";
+            var written = Native.Call("write_stderr", NativePacket(0, ByteBuffer.FromUtf8(message)), 0, token);
+            if (written.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!written.IsSuccess)
+                return Result<void,string>.Failure("package.local_report_failed");
+        }
+
+        return Result<void,string>.Success();
     }
 }

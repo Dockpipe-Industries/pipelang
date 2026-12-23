@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageProbe;
+
+import PipeLang.Packages;
+
+public Class Cancel {
+    /// <summary>Exercise the installed library with cancellation during a private source copy.</summary>
+    /// <param name="args">Directory of the admitted test project.</param>
+    /// <param name="token">Signalled by the test after snapshot preparation begins.</param>
+    /// <returns>Zero when restore propagates cancellation and leaves references unpublished.</returns>
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Count != 1)
+            return Result<int,string>.Failure("missing project");
+
+        string project = args.At(0);
+        string graph = try ProjectLock.Read(project, token);
+        var document = try ProjectLock.FromGraph(graph, token);
+        var manifest = try ProjectManifest.Read(project, document.SdkSha256, token);
+        string checked = try PackageClient.Locked(project, manifest, token);
+        string directory = project + "/.pipelang/local/cancel";
+        var store = new Cache(directory, "-", new OfflineTransport());
+        var result = store.InstallLocal(directory, checked, project, directory,
+            List<LibraryReference>.Empty(), manifest.SdkSha256, token);
+        if (!result.IsCancelled)
+            return Result<int,string>.Failure("expected cancellation");
+
+        return Result<int,string>.Success(0);
+    }
+}

@@ -70,7 +70,7 @@ reject_stage application.copy_failed
 unlink data
 mv "$work/data" data
 
-for path in ../escape /etc/hosts data//bad SHA256SUMS; do
+for path in ../escape /etc/hosts data//bad SHA256SUMS pipelang.local.json data/pipelang.local.json; do
     jq --arg path "$path" '.assets[0].path = $path' "$example/application.json" > application.json
     reject_stage application.invalid_asset
 done

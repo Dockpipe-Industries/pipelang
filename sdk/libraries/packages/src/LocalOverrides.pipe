@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// <summary>One intentional substitution for a reviewed name, version and owner.</summary>
+public Record LocalSelection {
+    public string Identity;
+    public string Publisher;
+    public string Path;
+}
+
+/// <summary>Project-local input read only during an explicitly requested development restore.</summary>
+public json(snake_case) Record LocalOverrides {
+    public string Protocol;
+    public List<LocalSelection> Overrides;
+}

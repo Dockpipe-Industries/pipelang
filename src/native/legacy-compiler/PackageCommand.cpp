@@ -5,6 +5,7 @@
 #include <iostream>
 
 #ifdef __linux__
+#include <cstdio>
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/file.h>
@@ -36,6 +37,22 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
 }
 
 #ifdef __linux__
+// Local restores share the project lease. Only a complete snapshot may replace
+// the prior one, and the compiler always sees the stable directory name.
+void publishRestore(const fs::path& pending)
+{
+    const auto current = pending.parent_path() / "restore";
+    if (!fs::exists(fs::symlink_status(current))) {
+        fs::rename(pending, current);
+        return;
+    }
+
+    require(fs::is_directory(fs::symlink_status(current)), "invalid local restore directory");
+    regularFile(current / "install.receipt.json");
+    require(renameat2(AT_FDCWD, pending.c_str(), AT_FDCWD, current.c_str(), RENAME_EXCHANGE) == 0,
+        "cannot exchange local restore directories");
+}
+
 int lease(const fs::path& directory)
 {
     // Each directory is selected independently by the caller. Lock the same
@@ -71,6 +88,10 @@ int lease(const fs::path& directory)
 PackageSession::~PackageSession()
 {
 #ifdef __linux__
+    if (!pendingRestore.empty()) {
+        std::error_code ignored;
+        fs::remove_all(pendingRestore, ignored);
+    }
     if (!linkDirectory.empty()) {
         std::error_code ignored;
         fs::remove_all(linkDirectory, ignored);
@@ -97,7 +118,8 @@ int PackageSession::command(int argc, char** argv)
                      "pipelang package publish --admin DIR --registry ID --primary DIR --mirror DIR --identity NAME@VERSION [--mode publish|stage|withdraw]\n"
                      "pipelang package upload --admin DIR --registry ID --origin DIR --account ID --previous SHA256|- --profile FILE [--bucket NAME]\n"
                      "pipelang package update\n"
-                     "pipelang package install [--offline] [--cache DIR]\n"
+                     "pipelang package install [--offline] [--cache DIR] [--local]\n"
+                     "  --local explicitly selects pipelang.local.json for this install only.\n"
                      "  --project-root DIR defaults to the current directory.\n"
                      "  pipelang.json declares exact versions. Review and commit pipelang.lock.json.\n"
                      "  --origin DIR selects a local registry instead of HTTPS.\n"
@@ -107,6 +129,8 @@ int PackageSession::command(int argc, char** argv)
     }
     const std::string operation = argv[2];
     Arguments arguments(argc, argv, 3);
+    local = arguments.flag("--local");
+    require(!local || operation == "install", "--local is only allowed for install or managed build");
     const auto project = fs::canonical(arguments.optional("--project-root", "."));
     return run(operation, project, arguments, false);
 }
@@ -114,7 +138,11 @@ int PackageSession::command(int argc, char** argv)
 int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation)
 {
     const fs::path root = arguments.optional("--project-root");
+    local = arguments.flag("--local");
     applicationManifest = arguments.optional("--stage");
+    require(!local || applicationManifest.empty(), "--local cannot be used with --stage");
+    require(!local || (!root.empty() && fs::is_regular_file(root / "pipelang.json")),
+        "--local requires a package-managed --project-root");
     if (!applicationManifest.empty()) {
 #ifdef __linux__
         require(!root.empty() && fs::is_regular_file(root / "pipelang.lock.json"),
@@ -144,9 +172,20 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
     require(fs::exists(project / "pipelang.json"), "pipelang.lock.json requires pipelang.json");
     require(arguments.optional("--source-libraries").empty(),
         "a package-managed build cannot override --source-libraries");
+    auto references = project / ".pipelang/references.json";
+    if (local) {
+        const auto directory = project / ".pipelang/local/bin";
+        const auto output = fs::absolute(arguments.take("--output")).lexically_normal();
+        require(output.parent_path() == directory && output.has_filename(),
+            "--local requires --output " + directory.string() + "/NAME");
+        require(arguments.optional("--pdb").empty(), "--local does not support a separate --pdb output");
+        invocation.insert(invocation.end(), {"--output", output.string()});
+        references = project / ".pipelang/local/restore/references.json";
+    }
+
     const int status = run("install", project, arguments, true);
     if (status == 0)
-        invocation.insert(invocation.end(), {"--source-libraries", (project / ".pipelang/references.json").string()});
+        invocation.insert(invocation.end(), {"--source-libraries", references.string()});
     return status;
 }
 
@@ -282,15 +321,19 @@ int PackageSession::run(const std::string& operation,
 
 #ifdef __linux__
     projectLease = lease(project);
+    const auto state = project / ".pipelang";
+    fs::create_directory(state);
+    require(!fs::is_symlink(state), "package state must be a project directory");
     if (operation == "install") {
+        const auto selected = fs::weakly_canonical(cache);
+        const auto relative = selected.lexically_relative(state / "local");
+        require(selected != state && !relative.empty() && *relative.begin() == "..",
+            "package cache cannot overlap local development state");
         if (fs::create_directories(cache))
             fs::permissions(cache, fs::perms::owner_all);
         require(fs::canonical(cache) != project, "choose a separate package cache directory");
         cacheLease = lease(cache);
     }
-    const auto state = project / ".pipelang";
-    fs::create_directory(state);
-    require(!fs::is_symlink(state), "package state must be a project directory");
 #endif
     std::vector<std::string> command{engine.string(), operation, project.string(), manifest.string(),
         cache.string(), source, registry, identity, publisher};
@@ -300,6 +343,18 @@ int PackageSession::run(const std::string& operation,
         // Address the parent-held lease across exec and every nested tool. The
         // persistent compiler references must still use the user's cache path.
         command.push_back("/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(cacheLease));
+        if (local) {
+            const auto directory = state / "local";
+            for (const auto& path : {directory, directory / "bin"}) {
+                fs::create_directory(path);
+                require(fs::is_directory(fs::symlink_status(path)), "invalid local package directory");
+            }
+
+            auto temporary = (directory / "pending.XXXXXX").string();
+            require(mkdtemp(temporary.data()) != nullptr, "cannot reserve local restore directory");
+            pendingRestore = temporary;
+            command.push_back(pendingRestore.filename().string());
+        }
     }
 #endif
     const auto result = runPackageEngine(std::move(command));
@@ -310,6 +365,11 @@ int PackageSession::run(const std::string& operation,
         require(fstat(cacheLease, &leased) == 0 && stat(cache.c_str(), &selected) == 0 &&
                 leased.st_dev == selected.st_dev && leased.st_ino == selected.st_ino,
             "package cache directory changed during install");
+        if (local && result.exit == 0) {
+            publishRestore(pendingRestore);
+            std::cerr << "Local development packages active for this command. See "
+                      << (state / "local/restore/install.receipt.json") << '\n';
+        }
     }
 #endif
     std::cout << result.output;

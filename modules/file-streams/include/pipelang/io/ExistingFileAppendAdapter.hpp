@@ -213,9 +213,9 @@ private:
     static State describe(const struct stat& value) {
         Identity identity;
         identity.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        identity.revision = std::to_string(value.st_size) + ":" + std::to_string(value.st_mtim.tv_sec) + ":" +
-            std::to_string(value.st_mtim.tv_nsec) + ":" + std::to_string(value.st_ctim.tv_sec) + ":" +
-            std::to_string(value.st_ctim.tv_nsec);
+        identity.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
+            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
+            std::to_string(detail::changed(value).tv_nsec);
         identity.linkCount = value.st_nlink;
 
         State result;

@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Portable;
+import PipeLang.IO;
+import PipeLang.Crypto;
+
+/// <summary>Consumes the installed stream descriptor through its generated service interface.</summary>
+public model Class Capture {
+    private FileStreams files;
+
+    /// <summary>Borrows a stream service from the fixture.</summary>
+    /// <param name="files">A service rooted at the private test directory.</param>
+    public Capture(FileStreams files) {
+        this.files = files;
+    }
+
+    /// <summary>Digests two complete 64 KiB chunks and seventeen trailing bytes.</summary>
+    /// <param name="token">Cancels a bounded read or hash.</param>
+    /// <returns>The digest of 131089 ASCII x bytes, cancellation or the original I/O failure.</returns>
+    public Result<FileDigest,IoFailure> Run(CancellationToken token) {
+        return files.DigestFile("résumé file", 131089, token);
+    }
+}

@@ -1,7 +1,12 @@
 # PipeLang file streams
 
-This optional package selects Linux x86-64 and exact installed PipeLang Model
-and CryptoStream SDK manifests. It ships the PipeLang.IO Source descriptor and
+This optional package requires matching installed PipeLang Model and CryptoStream
+manifests. Capture and digest use the held POSIX directory backend on Linux
+and macOS, or relative Windows handles on a local drive. On Windows use
+`C:/directory` syntax and forward slashes. Named streams, reparse points,
+trailing dots or spaces and embedded backslashes are rejected. The separate
+output adapters retain POSIX semantics. Windows and macOS installs depend
+on qualification of the corresponding CryptoStream packages (#340). It ships the PipeLang.IO Source descriptor and
 a C++ adapter for the generated interface. It does not bundle another hash
 implementation or modify either dependency SDK.
 

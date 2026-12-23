@@ -1,0 +1,8 @@
+name: pipelang-installed-io
+description: Qualify relocated file streams with the native Linux crypto fixture.
+docker_preflight: false
+steps:
+  - id: installed-io
+    kind: host
+    cwd: repo
+    cmd: bash workflows/test/assets/scripts/installed-io.sh

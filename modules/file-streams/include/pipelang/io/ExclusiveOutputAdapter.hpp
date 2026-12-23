@@ -440,9 +440,9 @@ private:
     static Identity identity(const struct stat& value) {
         Identity result;
         result.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        result.revision = std::to_string(value.st_size) + ":" + std::to_string(value.st_mtim.tv_sec) + ":" +
-            std::to_string(value.st_mtim.tv_nsec) + ":" + std::to_string(value.st_ctim.tv_sec) + ":" +
-            std::to_string(value.st_ctim.tv_nsec);
+        result.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
+            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
+            std::to_string(detail::changed(value).tv_nsec);
         result.linkCount = value.st_nlink;
         return result;
     }

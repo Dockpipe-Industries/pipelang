@@ -175,9 +175,9 @@ private:
             return false;
 
         const auto objectId = std::to_string(actual.st_dev) + ":" + std::to_string(actual.st_ino);
-        const auto revision = std::to_string(actual.st_size) + ":" + std::to_string(actual.st_mtim.tv_sec) + ":" +
-            std::to_string(actual.st_mtim.tv_nsec) + ":" + std::to_string(actual.st_ctim.tv_sec) + ":" +
-            std::to_string(actual.st_ctim.tv_nsec);
+        const auto revision = std::to_string(actual.st_size) + ":" + std::to_string(detail::modified(actual).tv_sec) + ":" +
+            std::to_string(detail::modified(actual).tv_nsec) + ":" + std::to_string(detail::changed(actual).tv_sec) + ":" +
+            std::to_string(detail::changed(actual).tv_nsec);
         return objectId == expected.objectId && revision == expected.revision;
     }
 
@@ -190,8 +190,8 @@ private:
         // Rename can advance ctime. The held inode, size and mtime must still
         // match, and the name must resolve to the currently observed revision.
         if (!privateRegular(named) || !privateRegular(opened) || !detail::sameObject(before, opened) ||
-                before.st_size != opened.st_size || before.st_mtim.tv_sec != opened.st_mtim.tv_sec ||
-                before.st_mtim.tv_nsec != opened.st_mtim.tv_nsec || !detail::sameRevision(named, opened))
+                before.st_size != opened.st_size || detail::modified(before).tv_sec != detail::modified(opened).tv_sec ||
+                detail::modified(before).tv_nsec != detail::modified(opened).tv_nsec || !detail::sameRevision(named, opened))
             throw detail::Error("io.replacement_destination_changed");
     }
 

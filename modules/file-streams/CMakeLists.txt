@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangFileStreams VERSION 0.1.0 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    message(FATAL_ERROR "PipeLangFileStreams 0.1.0 selects Linux x86_64 only")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$" OR
+    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+    message(FATAL_ERROR "Unsupported FileStreams platform")
 endif()
 
 include(GNUInstallDirs)
@@ -43,6 +44,9 @@ target_include_directories(pipelang_file_streams INTERFACE
 # One existing dependency target owns its archive/provider globals. This package
 # neither re-exports a second provider archive nor builds a replacement hash.
 target_link_libraries(pipelang_file_streams INTERFACE PipeLang::CryptoStream)
+if(WIN32)
+    target_link_libraries(pipelang_file_streams INTERFACE ntdll)
+endif()
 
 set(package_share "${CMAKE_INSTALL_DATADIR}/pipelang-file-streams")
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/library/library.json" file_library_sha256)

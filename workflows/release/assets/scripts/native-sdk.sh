@@ -92,6 +92,10 @@ unit independent-archive-reader "$PIPELANG_CMAKE" -E tar tf "$proof/package/pipe
 package_manifest="$proof/package/sdk-package.json"
 package_hash=$(sha256sum "$package_manifest" | cut -d' ' -f1)
 unit extract "$tool" sdk-extract --manifest "$package_manifest" --sha256 "$package_hash" --output "$proof/relocated-sdk"
+if [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    unit relocated-crypto "$PIPELANG_CMAKE" "-Dsdk=$proof/relocated-sdk" "-Dexpected=$expected" \
+        "-Dcompiler=$PIPELANG_CXX" "-Dwork=$proof/crypto" -P "$platform_directory/test-installed-crypto.cmake"
+fi
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
     llc=/usr/bin/llc

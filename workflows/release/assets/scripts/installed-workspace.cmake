@@ -60,4 +60,10 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B stale-consumer ${se
 if(status EQUAL 0 OR NOT diagnostic MATCHES "Dependency manifest differs")
     message(FATAL_ERROR "Installed streams did not reject a stale SDK: ${diagnostic}")
 endif()
+# Keep both installed packages and their identities. Generated models,
+# object files and the two consumer builds are private to this check.
+list(APPEND probes workspace-consumer/installed-consumer workspace-consumer/portable-workspace
+    stream-consumer/portable-file-streams)
+set(consumer_builds "${WORK}/workspace-build" "${WORK}/streams-build"
+    "${WORK}/workspace-consumer" "${WORK}/stream-consumer" "${WORK}/stale-consumer")
 message(STATUS "Relocated workspace and streams passed for SDK ${DIGEST}, FileStreams ${streams_pin}")

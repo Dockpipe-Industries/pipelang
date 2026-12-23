@@ -18,7 +18,7 @@ set(runtime "${model}/native-application")
 set(archive "${runtime}/libpipelang_native_app_runtime.a")
 set(manifest "${model}/sdk-manifest.json")
 file(SHA256 "${manifest}" actual)
-if(NOT actual STREQUAL DIGEST OR EXISTS "${WORK}")
+if(NOT actual STREQUAL DIGEST OR EXISTS "${WORK}" OR IS_SYMLINK "${WORK}")
     message(FATAL_ERROR "Require the selected relocated SDK and a fresh proof directory")
 endif()
 file(MAKE_DIRECTORY "${WORK}")
@@ -117,9 +117,23 @@ run("${WORK}/tcp-probe${suffix}")
 
 include("${assets}/interop/verify.cmake")
 
+set(consumer_builds "")
+set(probes files file-probe networking tcp-probe interop/debug interop/release)
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")
     include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")
 else()
     message(STATUS "SDK crypto unavailable. Installed workspace and stream qualification pending #340.")
+endif()
+
+# Each linked probe embeds a copy of the runtime. Keep the tested identities
+# with the unit logs and release the disposable executables after success.
+file(WRITE "${WORK}/qualified.sha256" "${DIGEST}  sdk-manifest.json\n")
+foreach(program IN LISTS probes)
+    file(SHA256 "${WORK}/${program}${suffix}" digest)
+    file(APPEND "${WORK}/qualified.sha256" "${digest}  ${program}${suffix}\n")
+    file(REMOVE "${WORK}/${program}${suffix}")
+endforeach()
+if(consumer_builds)
+    file(REMOVE_RECURSE ${consumer_builds})
 endif()

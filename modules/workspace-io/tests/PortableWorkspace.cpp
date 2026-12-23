@@ -98,7 +98,11 @@ void exercise(const fs::path& home, const std::string& git)
 #else
     fs::create_symlink(input, home / "redirect");
     refused([&] { files.read("redirect"); }, "not_regular");
+    refused([&] { (void)files.resolve("redirect"); }, "invalid_path");
+    require(files.resolve("東京.txt") == utf8(input), "resolve a regular file");
     require(::mkfifo((home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    refused([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    require(::chmod((home / "fifo").c_str(), 0000) == 0, "deny FIFO read access");
     refused([&] { (void)files.resolve("fifo"); }, "invalid_path");
     fs::remove(home / "fifo");
 #endif

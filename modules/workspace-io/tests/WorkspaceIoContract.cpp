@@ -82,8 +82,11 @@ void filesAndPaging(Fixture& fixture) {
     rejected([&] { (void)files.read("file-link"); }, "not_regular");
     fs::create_hard_link(fixture.home / "documents/a.md", fixture.base / "external-link");
     rejected([&] { (void)files.read("documents/a.md"); }, "not_regular");
+    rejected([&] { (void)files.resolve("documents/a.md"); }, "not_regular");
     fs::remove(fixture.base / "external-link");
     require(::mkfifo((fixture.home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    rejected([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    require(::chmod((fixture.home / "fifo").c_str(), 0000) == 0, "deny FIFO read access");
     rejected([&] { (void)files.resolve("fifo"); }, "invalid_path");
     rejected([&] { (void)files.read("fifo"); }, "not_regular");
     files.writeNew("documents/b.md", bytes("beta"));

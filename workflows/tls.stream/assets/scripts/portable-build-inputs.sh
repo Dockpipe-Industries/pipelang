@@ -84,7 +84,7 @@ printf '%s  %s\n' \
     > "$proof/locks.sha256"
 sha256sum --check "$proof/locks.sha256"
 export RUSTC="$rustc" CARGO_HOME="$proof/cargo" CARGO_TARGET_DIR="$proof/target"
-export AWS_LC_SYS_STATIC=1 AWS_LC_SYS_CMAKE_BUILDER=0 SOURCE_DATE_EPOCH=0
+export AWS_LC_SYS_STATIC=1 AWS_LC_SYS_USE_SYSTEM=0 AWS_LC_SYS_CMAKE_BUILDER=0 SOURCE_DATE_EPOCH=0
 rustls=(--manifest-path "$proof/source/Cargo.toml" --target "$triple")
 crypto=(--manifest-path "$proof/crypto-source/Cargo.toml" --target "$triple")
 "$cargo" fetch --locked "${rustls[@]}"

@@ -38,16 +38,79 @@ stage() {
         --output "$destination"
 }
 
-# A correctly pinned dependency for a different architecture cannot publish.
+refuse() {
+    local name=$1 selected=$2 expected=$3
+    local output="$proof/$name-rejection"
+    if stage "$selected" "$proof/rejected" > "$output" 2>&1; then
+        echo "Unexpectedly staged the $name provider" >&2
+        exit 1
+    fi
+    if ! grep -F "$expected" "$output"; then
+        cat "$output" >&2
+        exit 1
+    fi
+    test ! -e "$proof/rejected"
+}
+
+# Pin every negative fixture. A stale digest must not mask a target, ABI,
+# export or object validation error.
 wrong="$proof/provider/other-architecture.json"
 jq '.target |= (if endswith("-x64") then sub("-x64$"; "-arm64") else sub("-arm64$"; "-x64") end)' \
     "$dependency" > "$wrong"
-if stage "$wrong" "$proof/rejected" > "$proof/target-rejection" 2>&1; then
-    echo 'Admitted the wrong native provider target' >&2
-    exit 1
-fi
-grep -F 'native dependency manifest target mismatch' "$proof/target-rejection"
-test ! -e "$proof/rejected"
+refuse target "$wrong" 'native dependency manifest target mismatch'
+
+abi="$proof/provider/other-abi.json"
+jq '.abi = "pipelang.native-dependency.v2"' "$dependency" > "$abi"
+refuse abi "$abi" 'native dependency ABI signature mismatch'
+
+exports="$proof/provider/missing-export.json"
+jq '.archives[0].operations += ["tls_missing_export"]' "$dependency" > "$exports"
+refuse export "$exports" 'missing native dependency export in'
+
+# Rebuild only the first archive from a private copy of the binding object.
+# Keep its symbol table and all signatures. Change the machine field of the
+# ELF, Mach-O or COFF header without changing the declared native target.
+target=$(jq -er .target "$dependency")
+binding_tools "$target"
+case "$target" in
+    linux-x64)
+        offset=18
+        other_machine='\267\000'
+        ;;
+    linux-arm64)
+        offset=18
+        other_machine='\076\000'
+        ;;
+    macos-x64)
+        offset=4
+        other_machine='\014\000\000\001'
+        ;;
+    macos-arm64)
+        offset=4
+        other_machine='\007\000\000\001'
+        ;;
+    windows-x64)
+        offset=0
+        other_machine='\144\252'
+        ;;
+    windows-arm64)
+        offset=0
+        other_machine='\144\206'
+        ;;
+    *) exit 2 ;;
+esac
+object="$proof/other-machine.o"
+mkdir "$proof/rejection"
+archive="$proof/rejection/other-machine.a"
+cp "$proof/tls-build/Dependency.o" "$object"
+printf '%b' "$other_machine" | dd of="$object" bs=1 seek="$offset" conv=notrunc
+"$archiver" rcs "$archive" "$object"
+other_digest=$(sha256sum - < "$archive" | cut -d' ' -f1)
+other="$proof/rejection/other-machine.json"
+jq --arg digest "$other_digest" '.archives = [.archives[0]] | .archives[0].path = "other-machine.a" | .archives[0].sha256 = $digest' \
+    "$dependency" > "$other"
+refuse object "$other" "contains an object that does not match $target"
+
 stage "$dependency" "$proof/staged"
 mv "$proof/staged" "$proof/relocated"
 (cd "$proof/relocated" && sha256sum --check --strict SHA256SUMS)

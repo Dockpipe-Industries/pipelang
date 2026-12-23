@@ -44,7 +44,8 @@ elif [[ "$scenario" == *-cancel ]]; then
 fi
 
 : > async-server.stdout
-"$application" 0 "${cancel[@]}" > async-server.stdout 2> async-server.stderr &
+# macOS ships Bash 3.2, where an empty array is unset under nounset.
+"$application" 0 ${cancel[@]+"${cancel[@]}"} > async-server.stdout 2> async-server.stderr &
 server=$!
 server_line() {
     local number=$1

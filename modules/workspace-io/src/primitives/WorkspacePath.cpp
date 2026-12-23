@@ -4,6 +4,9 @@
 #include <pipelang/model/byte_buffer.hpp>
 #include <fcntl.h>
 #include <algorithm>
+#ifdef _WIN32
+#include <array>
+#endif
 
 namespace pipelang::workspace {
 void WorkspacePath::validateText(const std::string& text) {
@@ -55,7 +58,31 @@ Metadata WorkspacePath::metadata(Descriptor file)
 }
 
 #ifdef _WIN32
-OwnedFd WorkspacePath::openAbsoluteDirectory(const std::string& absolute)
+OwnedFd WorkspacePath::openWorkspaceChild(Descriptor parent, const std::string& name, ACCESS_MASK access)
+{
+    auto child = OwnedFd::open(parent, name, access);
+    if (!child)
+        return child;
+
+    // Resolve the long name from the very handle we will use. NTFS short
+    // names can designate repository metadata under a different spelling.
+    std::array<wchar_t, 8194> buffer{};
+    const auto size = GetFinalPathNameByHandleW(child.get(), buffer.data(), buffer.size(),
+        FILE_NAME_NORMALIZED | VOLUME_NAME_NONE);
+    if (!size || size >= buffer.size())
+        throw WorkspaceError("invalid_path");
+    const std::wstring_view path(buffer.data(), size);
+    const auto separator = path.rfind(L'\\');
+    if (separator == std::wstring_view::npos)
+        throw WorkspaceError("invalid_path");
+    const auto leaf = path.substr(separator + 1);
+    if (leaf.empty() || (leaf.size() == 4 && CompareStringOrdinal(leaf.data(), 4, L".git", 4, TRUE) == CSTR_EQUAL))
+        throw WorkspaceError("invalid_path");
+    return child;
+}
+
+OwnedFd WorkspacePath::openAbsoluteDirectory(const std::string& absolute,
+    std::vector<OwnedFd>* retainedParents)
 {
     auto path = absolute;
     std::replace(path.begin(), path.end(), '\\', '/');
@@ -63,21 +90,29 @@ OwnedFd WorkspacePath::openAbsoluteDirectory(const std::string& absolute)
         throw WorkspaceError("invalid_root");
     validateText(path);
 
-    auto directory = OwnedFd::open(nullptr, path.substr(0, 3), FILE_TRAVERSE);
+    constexpr ACCESS_MASK finalAccess = FILE_TRAVERSE | FILE_LIST_DIRECTORY | READ_CONTROL;
+    const auto rootAccess = path.size() == 3 ? finalAccess : FILE_TRAVERSE;
+    auto directory = OwnedFd::open(nullptr, path.substr(0, 3), rootAccess);
     Metadata volume;
     if (!directory || !volume.load(directory.get()) || !volume.directory)
         throw WorkspaceError("invalid_root");
+
+    ULONG sharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    if (!retainedParents)
+        sharing |= FILE_SHARE_DELETE;
 
     std::size_t position = 3;
     while (position < path.size()) {
         auto end = path.find('/', position);
         const auto name = path.substr(position, end - position);
         const auto access = end == std::string::npos || end + 1 == path.size()
-            ? FILE_TRAVERSE | FILE_LIST_DIRECTORY | READ_CONTROL : FILE_TRAVERSE;
-        auto next = OwnedFd::open(directory.get(), name, access);
+            ? finalAccess : FILE_TRAVERSE;
+        auto next = OwnedFd::open(directory.get(), name, access, false, sharing);
         Metadata info;
         if (!next || !info.load(next.get()) || !info.directory || info.st_dev != volume.st_dev)
             throw WorkspaceError("invalid_root");
+        if (retainedParents)
+            retainedParents->push_back(std::move(directory));
         directory = std::move(next);
         if (end == std::string::npos)
             break;

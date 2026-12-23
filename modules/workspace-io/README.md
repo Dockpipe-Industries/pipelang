@@ -28,7 +28,10 @@ register fresh watches. The same event, byte and wait limits apply on all hosts.
 Windows accepts local drive paths. The root must be owned by the current user
 with a private DACL allowing only that user, SYSTEM and administrators.
 Relative opens use held parents and reject named streams, reparse points and
-trailing dots or spaces. Directory cursors use exact UTF-8 byte order even
+trailing dots or spaces. Each opened workspace child is checked against its
+resolved long name to exclude repository metadata through short aliases.
+Git inspection holds the checkout, the common directory and their ancestors
+without delete sharing until the queries finish. Directory cursors use exact UTF-8 byte order even
 when the volume folds case. Supply an absolute Git executable on Windows.
 Only reads, resolution, paging, Git inspection and change observation are
 supported there. Publication and directory creation report

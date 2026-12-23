@@ -98,7 +98,8 @@ public:
     static WindowsEntry open(HANDLE parent,
         std::string_view name,
         ACCESS_MASK access,
-        bool asynchronous = false)
+        bool asynchronous = false,
+        ULONG sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
     {
         WindowsEntry result;
         if (!parent && (!drivePath(name) || name.size() != 3))
@@ -129,7 +130,7 @@ public:
         HANDLE opened = nullptr;
         const ULONG options = FILE_OPEN_REPARSE_POINT | (asynchronous ? 0 : FILE_SYNCHRONOUS_IO_NONALERT);
         const auto code = NtCreateFile(&opened, access | SYNCHRONIZE | FILE_READ_ATTRIBUTES, &attributes,
-            &status, nullptr, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &status, nullptr, FILE_ATTRIBUTE_NORMAL, sharing,
             FILE_OPEN, options, nullptr, 0);
         if (code >= 0)
             result.handle_ = opened;

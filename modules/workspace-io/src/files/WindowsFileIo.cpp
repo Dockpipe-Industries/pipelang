@@ -83,7 +83,7 @@ OwnedFd FileIo::openDirectory(const std::string& relative) const
         throw WorkspaceError("root_changed");
     for (const auto& component : components) {
         checkCancellation(cancelled_);
-        auto child = OwnedFd::open(directory.get(), component, FILE_LIST_DIRECTORY | FILE_TRAVERSE);
+        auto child = WorkspacePath::openWorkspaceChild(directory.get(), component, FILE_LIST_DIRECTORY | FILE_TRAVERSE);
         Metadata info;
         if (!child || !info.load(child.get()) || !info.directory || info.st_dev != rootIdentity_.st_dev)
             throw WorkspaceError("invalid_path");
@@ -96,7 +96,7 @@ FileData FileIo::read(const std::string& relative) const
 {
     const auto name = WorkspacePath::components(relative).back();
     auto parent = openDirectory(parentOf(relative));
-    auto file = OwnedFd::open(parent.get(), name, FILE_READ_DATA | READ_CONTROL);
+    auto file = WorkspacePath::openWorkspaceChild(parent.get(), name, FILE_READ_DATA | READ_CONTROL);
     Metadata before;
     if (!file || !before.load(file.get()) || before.directory || before.st_nlink != 1 ||
         before.st_dev != rootIdentity_.st_dev || !admittedOwner(file.get(), false))
@@ -120,7 +120,7 @@ FileData FileIo::read(const std::string& relative) const
     }
 
     auto currentParent = openDirectory(parentOf(relative));
-    auto current = OwnedFd::open(currentParent.get(), name, READ_CONTROL);
+    auto current = WorkspacePath::openWorkspaceChild(currentParent.get(), name, READ_CONTROL);
     Metadata after;
     if (data.bytes.size() != static_cast<std::size_t>(before.st_size) ||
         !after.load(file.get()) || before != after || !current || !after.load(current.get()) ||
@@ -139,7 +139,7 @@ std::string FileIo::resolve(const std::string& relative) const
     }
     const auto name = WorkspacePath::components(relative).back();
     auto parent = openDirectory(parentOf(relative));
-    auto file = OwnedFd::open(parent.get(), name, READ_CONTROL);
+    auto file = WorkspacePath::openWorkspaceChild(parent.get(), name, READ_CONTROL);
     Metadata info;
     if (!file || !info.load(file.get()) || info.st_dev != rootIdentity_.st_dev)
         throw WorkspaceError("invalid_path");

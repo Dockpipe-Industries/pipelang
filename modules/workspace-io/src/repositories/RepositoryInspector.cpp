@@ -209,7 +209,14 @@ RepositoryData RepositoryInspector::inspect(const std::string& alias) const {
     auto found = admitted_.find(alias);
     if (found == admitted_.end())
         throw WorkspaceError("repository_not_admitted");
+#ifdef _WIN32
+    // CreateProcessW takes a path. Keep the checkout and every ancestor
+    // bound to the same name until all three Git queries have exited.
+    std::vector<OwnedFd> retainedParents;
+    auto directory = WorkspacePath::openAbsoluteDirectory(found->second, &retainedParents);
+#else
     auto directory = WorkspacePath::openAbsoluteDirectory(found->second);
+#endif
     const auto checkout = WorkspacePath::metadata(directory.get());
     auto deadline = std::chrono::steady_clock::now() + budget_;
     auto root = runGit(directory.get(), executable_, {"rev-parse", "--path-format=absolute", "--show-toplevel"}, cancelled_, deadline);
@@ -221,7 +228,11 @@ RepositoryData RepositoryInspector::inspect(const std::string& alias) const {
     auto common = runGit(directory.get(), executable_, {"rev-parse", "--path-format=absolute", "--git-common-dir"}, cancelled_, deadline);
     if (common.exit != 0)
         throw WorkspaceError("repository_process_failure");
+#ifdef _WIN32
+    auto commonDirectory = WorkspacePath::openAbsoluteDirectory(line(common.output), &retainedParents);
+#else
     auto commonDirectory = WorkspacePath::openAbsoluteDirectory(line(common.output));
+#endif
     const auto commonInfo = WorkspacePath::metadata(commonDirectory.get());
     auto remote = runGit(directory.get(), executable_, {"config", "--null", "--get-all", "remote.origin.url"}, cancelled_, deadline);
     if (remote.exit != 0 && remote.exit != 1)

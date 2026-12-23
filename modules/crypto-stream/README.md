@@ -202,7 +202,7 @@ authorization. The fixed-size comparison uses OpenSSL CRYPTO_memcmp. This
 guarantee applies only to that comparison, not parsing or hashing.
 
 Use DockPipe with `--workflow-file workflows/crypto.comparison/config.yml`
-on Linux x64. Select the installed SDK, containment runner, LLVM compiler and
+on Linux x64 or ARM64. Select the installed SDK, containment runner, LLVM compiler and
 link SDK with the same `PIPELANG_CRYPTO_*` inputs as the standalone workflow.
 Set `PIPELANG_CRYPTO_LINKER` to the absolute linker path. Supply a fresh
 absolute `PIPELANG_COMPARISON_PROOF` outside the source tree, a static

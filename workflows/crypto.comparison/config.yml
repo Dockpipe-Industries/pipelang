@@ -1,5 +1,5 @@
 name: pipelang-crypto-comparison
-description: Qualify the optional digest comparison library on Linux x64
+description: Qualify the optional digest comparison library on Linux x64 and ARM64
 docker_preflight: false
 steps:
   - id: comparison

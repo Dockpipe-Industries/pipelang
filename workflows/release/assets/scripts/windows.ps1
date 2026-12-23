@@ -30,6 +30,8 @@ if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-ap
     Invoke-Unit 'relocated-application' $tools.cmake @("-Dsdk=$relocated", "-Dwork=$proof/application",
         "-Dcompiler=$($tools.cxx)", "-Dexpected=$expected", '-P',
         (Join-Path $PSScriptRoot 'test-portable-application.cmake'))
+    Invoke-Unit 'relocated-crypto' $tools.cmake @("-Dsdk=$relocated", "-Dexpected=$expected",
+        "-Dcompiler=$($tools.cxx)", "-Dwork=$proof/crypto", '-P', (Join-Path $PSScriptRoot 'test-installed-crypto.cmake'))
 }
 Invoke-Unit 'relocated-sdk-consumer' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'consumer'))
 $legacy = Join-Path $relocated 'bin/pipelang-native.exe'

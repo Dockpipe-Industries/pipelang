@@ -3,6 +3,12 @@
 set -euo pipefail
 export LC_ALL=C
 
+case "$(uname -sm)" in
+    'Linux x86_64') target=linux-x64 ;;
+    'Linux aarch64') target=linux-arm64 ;;
+    *) echo 'Standalone OpenSSL qualification requires native Linux' >&2; exit 1 ;;
+esac
+
 sdk=${PIPELANG_CRYPTO_SDK_PREFIX:?}
 runner="$sdk/bin/pipelang-contained"
 proof=${PIPELANG_COMPARISON_PROOF:?}
@@ -56,10 +62,10 @@ test "$(digest "$proof/headers.sha256")" = "$PIPELANG_COMPARISON_INCLUDE_SHA256"
 /usr/bin/nm -u "$proof/comparison.o" | grep -E ' U CRYPTO_memcmp$'
 /usr/bin/ar rcs "$proof/install/lib/libcomparison.a" "$proof/comparison.o"
 cp -R modules/crypto-stream/comparison "$proof/install/share/"
-jq -n --arg binding "$(digest "$proof/install/lib/libcomparison.a")" \
+jq -n --arg target "$target" --arg binding "$(digest "$proof/install/lib/libcomparison.a")" \
     --arg crypto "$PIPELANG_COMPARISON_ARCHIVE_SHA256" '{
         abi: "pipelang.native-dependency.v1",
-        target: "linux-x64",
+        target: $target,
         archives: [
             {path: "libcomparison.a", sha256: $binding, operations: ["digest_equal_256"]},
             {path: "libcrypto.a", sha256: $crypto, operations: []}
@@ -91,7 +97,7 @@ for entry in Run Cancel; do
     /usr/bin/env PATH=/no-compiler "$sdk/bin/pipelang" build \
         --project-root "$proof/consumer" --project-entry Entry.pipe \
         --source-libraries "$proof/libraries.json" --entry "ComparisonProof.Entry.$entry" --profile release \
-        --target linux-x64 --llc "$PIPELANG_CRYPTO_LLC" --linker "$PIPELANG_CRYPTO_LINKER" \
+        --target "$target" --llc "$PIPELANG_CRYPTO_LLC" --linker "$PIPELANG_CRYPTO_LINKER" \
         --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$PIPELANG_CRYPTO_SDK_SHA256" \
         --link-sdk "$PIPELANG_CRYPTO_LINK_SDK" --link-sdk-sha256 "$PIPELANG_CRYPTO_LINK_SDK_SHA256" \
         --native-dependencies "$dependencies" --native-dependencies-sha256 "$(digest "$dependencies")" \

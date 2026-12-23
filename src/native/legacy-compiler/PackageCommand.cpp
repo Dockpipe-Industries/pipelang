@@ -92,6 +92,33 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
 }
 
 #ifdef _WIN32
+// Create the cache privately from the first open. Keep a non-delete-sharing
+// directory handle as well as the cooperating writers' exclusive file lease.
+void openCache(const fs::path& directory, windows_process::Handle& handle)
+{
+    require(directory.has_filename(), "expected a dedicated package cache directory");
+    const auto parent = directory.parent_path();
+    fs::create_directories(parent);
+    physicalDirectory(parent);
+
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr),
+        "cannot initialize private package cache permissions");
+    const std::unique_ptr<void, decltype(&LocalFree)> owner(descriptor, LocalFree);
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    require(CreateDirectoryW(directory.c_str(), &attributes) || GetLastError() == ERROR_ALREADY_EXISTS,
+        "cannot create private package cache");
+
+    *handle.address() = CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    BY_HANDLE_FILE_INFORMATION info{};
+    require(handle.get() != INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle.get(), &info) &&
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT),
+        "expected a physical package cache");
+}
+
 void lease(const fs::path& directory, windows_process::Handle& handle)
 {
     physicalDirectory(directory);
@@ -365,7 +392,7 @@ int PackageSession::run(const std::string& operation,
 #endif
     if (operation == "install") {
 #ifdef _WIN32
-        fs::create_directories(cache);
+        openCache(cache, cacheDirectory);
 #else
         if (fs::create_directories(cache))
             fs::permissions(cache, fs::perms::owner_all);

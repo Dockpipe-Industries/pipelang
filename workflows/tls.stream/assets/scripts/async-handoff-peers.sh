@@ -4,13 +4,18 @@ set -euo pipefail
 application=$1
 credentials=$2
 scenario=$3
+# Only the legacy integer entry uses native CRT text line endings.
+expected=0
+case "$(uname -s)" in
+    MINGW*|MSYS*) expected=$'0\r' ;;
+esac
 cd "$credentials"
 printf %s "$scenario" > mode
 
 if [[ "$scenario" == mismatch || "$scenario" == malformed ]]; then
     # The only output must be the final result. A readiness line is a failure.
     output=$("$application" 0)
-    test "$output" = 0
+    test "$output" = "$expected"
     exit 0
 fi
 
@@ -95,7 +100,7 @@ case "$scenario" in
     handshake-timeout)
         exec 8<>"/dev/tcp/127.0.0.1/$port"
         read_status=0
-        IFS= read -r -t 4 -n 1 byte <&8 || read_status=$?
+        IFS= read -r -t 4 -n 1 _ <&8 || read_status=$?
         if [[ "$read_status" != 1 ]]; then
             echo 'Stalled handshake peer received unexpected data' >&2
             exit 1
@@ -108,7 +113,7 @@ case "$scenario" in
             -verify_ip 127.0.0.1 -verify_return_error -quiet </dev/null > async-client.stdout 2> async-client.stderr || true
         ;;
     exchange|read-timeout|close-timeout)
-        test "$("$application" "$port")" = 0
+        test "$("$application" "$port")" = "$expected"
         ;;
     read-cancel)
         "$application" "$port" > async-client.stdout 2> async-client.stderr &
@@ -120,7 +125,7 @@ case "$scenario" in
             exit 1
         fi
         client=''
-        test "$(cat async-client.stdout)" = 0
+        test "$(cat async-client.stdout)" = "$expected"
         ;;
     *) exit 2 ;;
 esac
@@ -130,5 +135,5 @@ if ! wait "$server"; then
     exit 1
 fi
 server=''
-test "$(tail -n 1 async-server.stdout)" = 0
+test "$(tail -n 1 async-server.stdout)" = "$expected"
 printf '%s\n' "Installed async source TLS scenario passed ($scenario)"

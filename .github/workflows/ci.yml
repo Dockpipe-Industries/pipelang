@@ -2,6 +2,10 @@ name: Native PipeLang
 on:
   workflow_dispatch:
     inputs:
+      portable_tls:
+        description: Qualify both installed TLS providers on all four desktop targets
+        type: boolean
+        default: false
       dockpipe_m6:
         description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
         type: boolean
@@ -47,6 +51,7 @@ jobs:
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
+      portable_tls: ${{ steps.diff.outputs.portable_tls }}
     steps:
       - name: Check pull request target protection
         if: >-
@@ -103,6 +108,11 @@ jobs:
               "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
             printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- modules/tls workflows/tls.stream \
+              .github/workflows/ci-portable-tls.yml; then
+            echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
           fi
 
           case "$TARGET_BRANCH" in
@@ -379,6 +389,48 @@ jobs:
           NATIVE_RESULT: ${{ needs.windows-arm64.result == 'success' && needs.windows-x64.result || needs.windows-arm64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
+
+  tls-macos-arm64:
+    needs: [change-scope, macos-arm64]
+    if: &qualify-desktop-tls >-
+      ${{ !cancelled() && (inputs.portable_tls ||
+      needs.change-scope.outputs.portable_tls == 'true') }}
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: macos-26
+      target: macos-arm64
+      archive-id: ${{ needs.macos-arm64.outputs.archive-id }}
+      archive-sha256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
+
+  tls-macos-x64:
+    needs: [change-scope, macos-x64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: macos-26-intel
+      target: macos-x64
+      archive-id: ${{ needs.macos-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.macos-x64.outputs.archive-sha256 }}
+
+  tls-windows-arm64:
+    needs: [change-scope, windows-arm64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: windows-11-arm
+      target: windows-arm64
+      archive-id: ${{ needs.windows-arm64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-arm64.outputs.archive-sha256 }}
+
+  tls-windows-x64:
+    needs: [change-scope, windows-x64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: windows-2022
+      target: windows-x64
+      archive-id: ${{ needs.windows-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}
 
   stage-dev-sdk:
     name: Verify qualified dev SDK archives

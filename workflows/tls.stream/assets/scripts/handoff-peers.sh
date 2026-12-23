@@ -3,6 +3,11 @@
 set -euo pipefail
 application=$1
 credentials=$2
+# Only the legacy integer entry uses native CRT text line endings.
+expected=0
+case "$(uname -s)" in
+    MINGW*|MSYS*) expected=$'0\r' ;;
+esac
 cd "$credentials"
 printf %s "${3:-exact}" > mode
 
@@ -30,7 +35,7 @@ if [[ "${4:-}" == external-server ]]; then
     done
     test "$port" -le 65535
     output=$("$application" "$port")
-    test "$output" = 0
+    test "$output" = "$expected"
     wait "$server"
     server=""
     exit 0
@@ -62,7 +67,7 @@ case "${3:-exact}" in
         fi
         wait "$server"
         server=""
-        test "$(tail -n 1 server.stdout)" = 0
+        test "$(tail -n 1 server.stdout)" = "$expected"
         exit 0
         ;;
 esac
@@ -71,8 +76,8 @@ if [[ "${3:-exact}" == cancel || "${3:-exact}" == cancel-upgrade || "${3:-exact}
 else
     output=$("$application" "$port")
 fi
-test "$output" = 0
+test "$output" = "$expected"
 wait "$server"
 server=''
-test "$(tail -n 1 server.stdout)" = 0
+test "$(tail -n 1 server.stdout)" = "$expected"
 printf '%s\n' 'Installed source TLS peers completed the scenario'

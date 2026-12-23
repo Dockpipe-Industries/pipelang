@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-# Build the selected Linux binding in a fresh proof. The caller verifies the
+# Build the selected native binding in a fresh proof. The caller verifies the
 # installed SDK and owns containment. Never search the host for a provider.
 set -euo pipefail
 export LC_ALL=C
@@ -14,19 +14,11 @@ build="$proof/tls-build"
 output="$proof/provider"
 tls=modules/tls
 [[ "$sdk" == /* && "$proof" == /* ]]
-machine=$(/usr/bin/c++ -dumpmachine)
-case "$(uname -sm):$target" in
-    "Linux x86_64:linux-x64")
-        [[ "$machine" == x86_64-*linux* ]]
-        ;;
-    "Linux aarch64:linux-arm64")
-        [[ "$machine" == aarch64-*linux* ]]
-        ;;
-    *)
-        echo "Unexpected native TLS target: $target" >&2
-        exit 2
-        ;;
-esac
+source workflows/tls.stream/assets/scripts/binding-tools.sh
+if ! binding_tools "$target"; then
+    echo "Unexpected native TLS target: $target. Check host architecture and compiler selection." >&2
+    exit 2
+fi
 
 mkdir "$build" "$proof/tls-sdk"
 mkdir "$build/include" "$proof/tls-sdk/lib"
@@ -70,7 +62,7 @@ flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror
     "-I$build/include" "-I$sdk/include")
 compile() {
     local source=$1 object=$2
-    /usr/bin/c++ "${flags[@]}" -c "$source" -o "$build/$object.o"
+    "$cxx" "${flags[@]}" -c "$source" -o "$build/$object.o"
 }
 
 # The binding is first in both link orders and alone owns the TLS operations.
@@ -99,6 +91,10 @@ case "$provider" in
     openssl)
         openssl=$1
         [[ "$openssl" == /* ]]
+        if [[ "$target" != linux-* && -z "${4:-}" ]]; then
+            echo "Missing OpenSSL header inventory digest for $target" >&2
+            exit 2
+        fi
         cp "$openssl/lib/libssl.a" "$openssl/lib/libcrypto.a" "$output/"
         verify "$output/libssl.a" "$2"
         verify "$output/libcrypto.a" "$3"
@@ -115,7 +111,8 @@ case "$provider" in
 
         # The transfer adapter must use the same admitted headers and archive.
         mkdir "$build/lib"
-        ln "$output/libcrypto.a" "$build/lib/libcrypto.a"
+        cp "$output/libcrypto.a" "$build/lib/libcrypto.a"
+        verify "$build/lib/libcrypto.a" "$3"
         ;;
     rustls)
         rustls=$1
@@ -146,9 +143,9 @@ if [[ "$provider" == openssl ]]; then
     compile "$tls/openssl/src/TlsStream.cpp" TlsStream
     compile "$tls/openssl/src/Credentials.cpp" Credentials
     lib="$proof/tls-sdk/lib"
-    /usr/bin/ar rcs "$lib/libpipelang_tls.a" "$build/Credentials.o" "$build/TlsStream.o"
-    /usr/bin/ar rcs "$lib/libpipelang_tls_native.a" "$build/Dependency.o"
-    /usr/bin/ar rcs "$lib/libpipelang_tls_byte_streams.a" "$build/TlsByteStream.o"
+    "$archiver" rcs "$lib/libpipelang_tls.a" "$build/Credentials.o" "$build/TlsStream.o"
+    "$archiver" rcs "$lib/libpipelang_tls_native.a" "$build/Dependency.o"
+    "$archiver" rcs "$lib/libpipelang_tls_byte_streams.a" "$build/TlsByteStream.o"
     cp "$lib/"*.a "$output/"
     cp "$build/streams.a" "$output/libpipelang_byte_streams.a"
     verify "$output/libpipelang_byte_streams.a" "$stream_pin"
@@ -160,7 +157,7 @@ if [[ "$provider" == openssl ]]; then
 else
     compile "$tls/rustls/native-binding/TlsStream.cpp" TlsStream
     compile "$tls/rustls/native-binding/RustlsConfig.cpp" RustlsConfig
-    /usr/bin/ar rcs "$build/binding.a" "$build/Dependency.o" "$build/TlsByteStream.o" \
+    "$archiver" rcs "$build/binding.a" "$build/Dependency.o" "$build/TlsByteStream.o" \
         "$build/RustlsConfig.o" "$build/TlsStream.o"
 
     # Publish the complete immutable set and its current selection together.
@@ -177,5 +174,6 @@ else
     done
     write_manifest "$stage" "${archives[@]}" > "$stage/native.json"
     cp "$stage/native.json" "$stage/native-$(digest "$stage/native.json").json"
-    mv -T "$stage" "$proof/tls-sdk/lib/pipelang/tls-rustls"
+    test ! -e "$proof/tls-sdk/lib/pipelang/tls-rustls"
+    mv "$stage" "$proof/tls-sdk/lib/pipelang/tls-rustls"
 fi

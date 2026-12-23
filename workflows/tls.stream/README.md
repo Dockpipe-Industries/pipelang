@@ -1,4 +1,4 @@
-# Installed TLS handoff on Linux
+# Installed TLS handoff
 
 Run from the PipeLang source revision that supplies the provider bindings.
 Select native Linux x64 or ARM64. The workflow compiles only the selected
@@ -118,3 +118,52 @@ Both CI lanes relocate the prefixes and run the MCP catalog peer with the
 locked DockPipe CLI and a disposable workflow archive. They check installation,
 untrusted CA refusal and a same-size checksum mismatch. This exercises the
 catalog protocol only. Full MCP tool discovery belongs to the MCP replay.
+
+## Desktop qualification for #339
+
+Use a native host and an installed SDK with the locked application client
+from #338 and #332. Set `PIPELANG_TLS_TARGET` to exactly one of
+`macos-x64`, `macos-arm64`, `windows-x64` or `windows-arm64`. Each provider
+and architecture has its own result. A cross-build, Rosetta session or
+successful SDK package does not qualify a combination.
+
+Select the same SDK prefix, SDK manifest digest, runner digest, provider
+prefixes and pins shown above. OpenSSL requires its header inventory digest
+on every desktop target. Omit the Linux llc and Rustls linker variables.
+Use Xcode Command Line Tools on macOS and Git Bash with the matching
+checksum-locked LLVM-MinGW on Windows. On Windows set
+`PIPELANG_TRANSFER_CXX` and `PIPELANG_TRANSFER_AR` to absolute Git Bash
+paths for the selected target compiler and llvm-ar. Both hosts need jq,
+tar and the OpenSSL command line for fixture certificates. Use Bash paths
+for the SDK, proof and dependencies. Run from the binding revision.
+
+```sh
+export PIPELANG_TLS_TARGET=macos-arm64
+export PIPELANG_TLS_STREAM_PROOF="$work/$PIPELANG_TLS_TARGET-$PIPELANG_TLS_PROVIDER"
+"$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/handoff.config.yml
+```
+
+The production OpenSSL manifest still selects six archives in `provider/`.
+The transfer manifest also selects the three transfer adapters. Rustls
+retains `tls-sdk/lib/pipelang/tls-rustls/native.json`, its immutable
+digest-named alias and the four matching archives. The staged application
+uses only production operations. Test-only witness operations belong to
+separate manifests. The application runs from a moved directory and checks
+credential admission and cleanup. The peer runs cover mutual authentication,
+invalid clients, timeouts, cancellation and subsequent reuse.
+
+For the native CI fixture, dispatch **Native PipeLang** with
+`portable_tls=true`. Each job restores its own verified SDK archive, then
+runs `workflows/tls.stream/installed.yml`. The [fixture](assets/scripts/portable-fixture.sh)
+pins OpenSSL 3.5.10 or rustls-ffi 0.15.7 by SHA-256. It builds static OpenSSL
+with Perl and make, or verifies both Cargo locks and builds offline after
+locked fetches using Rust 1.95.0, AWS-LC's cc builder and the matching
+Apple or Windows GNU LLVM target. Installed-prefix consumers skip those
+source builds. A missing toolchain or unsupported host fails that combination.
+
+Keep the unit receipts and audit scope with each result. Windows uses the
+installed Job Object coordinator. macOS records sampled descendants. The
+desktop command audits cover commands dispatched by the binding scripts.
+They do not establish complete descendant execution coverage. Full desktop
+qualification remains open pending native results and descendant evidence.
+Linux keeps its independent strace execution audits.

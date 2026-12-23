@@ -33,10 +33,15 @@ case "$provider" in
         mkdir "$inputs/lib"
         cp "$1/lib/libssl.a" "$1/lib/libcrypto.a" "$inputs/lib/"
         cp -R "$1/include" "$inputs/"
+
         printf '\n' >> "$inputs/include/openssl/ssl.h"
-        reject headers 'TLS input digest mismatch:' "$target" "$inputs" "$2" "$3" "$4"
+        reject headers "TLS input digest mismatch: $proof/reject-headers/tls-build/headers.sha256" \
+            "$target" "$inputs" "$2" "$3" "$4"
+
+        cp "$1/include/openssl/ssl.h" "$inputs/include/openssl/ssl.h"
         printf '\n' >> "$inputs/lib/libssl.a"
-        reject archive 'TLS input digest mismatch:' "$target" "$inputs" "$2" "$3" "$4"
+        reject archive "TLS input digest mismatch: $proof/reject-archive/provider/libssl.a" \
+            "$target" "$inputs" "$2" "$3" "$4"
         ;;
     rustls)
         cp -R "$1" "$inputs/rustls"

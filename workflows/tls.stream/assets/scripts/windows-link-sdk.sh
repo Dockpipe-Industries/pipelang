@@ -17,7 +17,8 @@ mkdir "$link" "$link/link"
 cp "$runtime/libpipelang_native_app_runtime.a" "$link/link/"
 for name in crt2.o crtbegin.o crtend.o libc++.a libmingw32.a libunwind.a libmoldname.a \
     libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a libuser32.a \
-    libkernel32.a libws2_32.a libntdll.a libcrypt32.a libbcrypt.a; do
+    libkernel32.a libws2_32.a libntdll.a libcrypt32.a libbcrypt.a \
+    libuserenv.a libsynchronization.a libbcryptprimitives.a; do
     source_path=$("$cxx" "-print-file-name=$name" | tr -d '\r')
     [[ "$source_path" != "$name" && -f "$source_path" ]]
     cp "$source_path" "$link/link/$name"

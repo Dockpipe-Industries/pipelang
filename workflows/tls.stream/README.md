@@ -133,7 +133,15 @@ on every desktop target. Omit the Linux llc and Rustls linker variables.
 Use Xcode Command Line Tools on macOS and Git Bash with the matching
 checksum-locked LLVM-MinGW on Windows. On Windows set
 `PIPELANG_TRANSFER_CXX` and `PIPELANG_TRANSFER_AR` to absolute Git Bash
-paths for the selected target compiler and llvm-ar. Both hosts need jq,
+paths for the selected target compiler and llvm-ar. The Windows link SDK includes
+the UCRT import libraries for user profiles, synchronization and process
+randomness. The object compiler checks the machine of each named COFF
+import and empty split-debug companion. Only object members may supply
+the dependency operations and their ABI markers.
+
+On macOS, build all static inputs for macOS 11.0 to match the application
+runtime. The linker resolves Security, CoreFoundation and SystemConfiguration
+from the selected Apple SDK and discards unused libraries. Both hosts need jq,
 tar and the OpenSSL command line for fixture certificates. Use Bash paths
 for the SDK, proof and dependencies. Run from the binding revision.
 

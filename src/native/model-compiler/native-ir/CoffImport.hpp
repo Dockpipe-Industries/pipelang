@@ -45,4 +45,21 @@ constexpr bool matchesNamedCoffImport(std::string_view member, const Target& tar
         library.front() != '.' && library.find_first_not_of(filenameCharacters) == std::string_view::npos;
 }
 
+// The Windows Rust standard library includes empty split-DWARF companions.
+// Require the exact COFF shape, including a zero-symbol table at offset 20
+// followed by a four-byte empty string table. No code or sections are allowed.
+constexpr bool matchesEmptyCoffDebugMember(std::string_view name, std::string_view member,
+    const Target& target)
+{
+    if (target.format != ObjectFormat::Coff || !name.ends_with(".dwo") || member.size() != 24)
+        return false;
+
+    const auto machine = target.architecture == Architecture::Arm64 ? "\x64\xaa" : "\x64\x86";
+    constexpr std::string_view emptyTables{
+        "\0\0\0\0\0\0"
+        "\x14\0\0\0\0\0\0\0"
+        "\0\0\0\0\4\0\0\0", 22};
+    return member.starts_with(machine) && member.substr(2) == emptyTables;
+}
+
 }

@@ -50,7 +50,10 @@ if [[ "$provider" == openssl ]]; then
     [[ -x "$make_tool" ]] || unavailable 'GNU make is required by OpenSSL Configure'
     command -v perl >/dev/null || unavailable 'Perl is required by OpenSSL Configure'
     if [[ "$target" == windows-* ]]; then
-        export PERL5LIB="$proof/perl/lib"
+        # Native make converts an absolute MSYS path to a drive-letter path.
+        # MSYS Perl would then split that path at the colon. Both Configure
+        # and the make recipes run from the verified source directory.
+        export PERL5LIB=../perl/lib
     fi
     (
         cd "$proof/source"

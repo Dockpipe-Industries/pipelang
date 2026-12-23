@@ -37,7 +37,8 @@ function(stage_application_tools sdk compiler link)
         file(COPY "${runtime}" DESTINATION "${link}/link")
         foreach(input IN ITEMS crt2.o crtbegin.o crtend.o libc++.a libmingw32.a libunwind.a
                 libmoldname.a libmingwex.a libmsvcrt.a libpthread.a libadvapi32.a libshell32.a
-                libuser32.a libkernel32.a libws2_32.a libntdll.a libcrypt32.a libbcrypt.a)
+                libuser32.a libkernel32.a libws2_32.a libntdll.a libcrypt32.a libbcrypt.a
+                libuserenv.a libsynchronization.a libbcryptprimitives.a)
             application_tool_output(source "${compiler}" "-print-file-name=${input}")
             if(NOT IS_ABSOLUTE "${source}" OR NOT EXISTS "${source}")
                 message(FATAL_ERROR "Missing ${target} native link input ${input}")

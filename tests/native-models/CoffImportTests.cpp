@@ -48,4 +48,13 @@ static_assert(!matchesNamedCoffImport(missingTerminator, windowsX64));
 static_assert(!matchesNamedCoffImport(path, windowsX64));
 static_assert(importedOperation.size() == 20 + 45);
 static_assert(!matchesNamedCoffImport(importedOperation, windowsX64));
+
+constexpr auto emptyDebug =
+    "\x64\xaa\0\0\0\0\0\0"
+    "\x14\0\0\0\0\0\0\0"
+    "\0\0\0\0\4\0\0\0"sv;
+static_assert(matchesEmptyCoffDebugMember("crate.rcgu.dwo", emptyDebug, windowsArm));
+static_assert(!matchesEmptyCoffDebugMember("crate.rcgu.dwo", emptyDebug, windowsX64));
+static_assert(!matchesEmptyCoffDebugMember("crate.rcgu.o", emptyDebug, windowsArm));
+static_assert(!matchesEmptyCoffDebugMember("crate.rcgu.dwo", emptyDebug.substr(0, 20), windowsArm));
 }

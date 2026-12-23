@@ -468,7 +468,8 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
         details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
     if (target_.format == ObjectFormat::Coff) {
         // Old SDKs remain usable when a program does not need these imports.
-        for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a", "libbcrypt.a"}) {
+        for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a", "libbcrypt.a",
+                                    "libuserenv.a", "libsynchronization.a", "libbcryptprimitives.a"}) {
             if (files.contains(std::string("link/") + library))
                 details.windowsSystemLibraries.emplace_back(library);
         }
@@ -579,6 +580,13 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         }
         appendInputs(inputs.libraries);
         command.insert(command.end(), {"-lc++", "-lSystem"});
+        if (dependencies) {
+            // The installed Rustls archives include Apple trust-store support.
+            // Resolve frameworks against the selected sysroot and retain only
+            // those referenced by this application.
+            command.insert(command.end(), {"-dead_strip_dylibs", "-framework", "Security",
+                "-framework", "CoreFoundation", "-framework", "SystemConfiguration"});
+        }
     } else {
         command.push_back(objectName);
         command.push_back("--start-group");

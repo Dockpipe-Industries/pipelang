@@ -15,17 +15,27 @@ public Class Https {
         string roots,
         Array<string> options,
         CancellationToken token) {
+        string directory = try DesktopTools.WorkingDirectory(token);
+        string program = "/usr/bin/env";
         Array<string> prefix = ["-i", "/usr/bin/curl", "--disable", "--silent", "--globoff",
             "--proto", "=https", "--http1.1", "--noproxy", "*", "--connect-timeout", "8",
             "--max-time", "15", "--max-filesize", "1048576", "--cacert", roots,
             "--capath", "/dev/null", "--write-out", "%{stderr}%{http_code} %{time_connect}", "--url", url];
+        if (directory != "/") {
+            program = DesktopTools.Curl(directory);
+            prefix = ["--disable", "--silent", "--globoff", "--proto", "=https", "--http1.1",
+                "--noproxy", "*", "--connect-timeout", "8", "--max-time", "15", "--max-filesize",
+                "1048576", "--cacert", roots, "--write-out", "%{stderr}%{http_code} %{time_connect}",
+                "--url", url];
+        }
+
         var args = Array<string>.Create(prefix.Count + options.Count, "");
         for (int index = 0; index < prefix.Count; index = index + 1)
             args.Set(index, prefix.At(index));
         for (int index = 0; index < options.Count; index = index + 1)
             args.Set(prefix.Count + index, options.At(index));
 
-        var response = Process.Run("/usr/bin/env", args, "/", 16000, 1048576, 64, token);
+        var response = Process.Run(program, args, directory, 16000, 1048576, 64, token);
         if (response.outcome == ProcessOutcome.Cancelled)
             return Result<ByteBuffer,string>.Cancelled("package.cancelled");
         if (response.outcome != ProcessOutcome.Exited || response.cleanupError != 0 ||

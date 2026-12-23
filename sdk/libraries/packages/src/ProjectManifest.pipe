@@ -58,6 +58,25 @@ public Class ProjectManifest {
         string identity,
         string publisher,
         CancellationToken token) {
+        return AddWithFiles(project, registry, sdk, identity, publisher, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Select a new exact dependency without changing any existing publisher binding.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="publisher">Authorized publisher identifier.</param>
+    /// <param name="files">Host operations for the leased project and cache.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>The updated selection before persistence.</returns>
+    public static Result<PackageManifest,string> AddWithFiles(string project,
+        string registry,
+        string sdk,
+        string identity,
+        string publisher,
+        IProjectFiles files,
+        CancellationToken token) {
         if (!Format.Identity(identity) || !Format.Safe(publisher))
             return Result<PackageManifest,string>.Failure("expected NAME@VERSION and --publisher OWNER");
 
@@ -67,7 +86,7 @@ public Class ProjectManifest {
         bool bound = false;
         SdkImports? imports = null;
         PackageMetadata? metadata = null;
-        if (try Storage.Exists(project, "pipelang.json", token)) {
+        if (try files.Exists(project, "pipelang.json", token)) {
             var previous = try Read(project, sdk, token);
             if (registry != "-" && previous.Registry != registry)
                 return Result<PackageManifest,string>.Failure("package.wrong_registry");

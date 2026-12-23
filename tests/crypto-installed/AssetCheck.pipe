@@ -16,12 +16,16 @@ public Class AssetCheck {
             return Result<int,string>.Failure("asset.size");
 
         var stream = Sha256.Begin(3, token);
+        if (stream.IsCancelled)
+            return Result<int,string>.Cancelled("asset.cancelled");
         if (!stream.IsSuccess)
             return Result<int,string>.Failure("asset.open");
 
         var first = stream.Value.Update(bytes.Slice(0, 1), token);
         var last = stream.Value.Update(bytes.Slice(1, 2), token);
         var actual = stream.Value.Finish(token);
+        if (first.IsCancelled || last.IsCancelled || actual.IsCancelled)
+            return Result<int,string>.Cancelled("asset.cancelled");
         if (!first.IsSuccess || !last.IsSuccess || !actual.IsSuccess)
             return Result<int,string>.Failure("asset.read");
         if (Entry.Hex(actual.Value) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

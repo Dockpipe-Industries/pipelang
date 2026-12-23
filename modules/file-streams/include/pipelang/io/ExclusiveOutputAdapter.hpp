@@ -1,6 +1,9 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#ifdef _WIN32
+#error "ExclusiveOutputAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
+#else
 #include "LinuxFiles.hpp"
 #include <pipelang/crypto/StreamAdapter.hpp>
 #include <pipelang/model/byte_buffer.hpp>
@@ -449,3 +452,4 @@ private:
 };
 
 } // namespace pipelang::io
+#endif

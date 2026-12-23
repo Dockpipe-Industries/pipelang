@@ -1,6 +1,6 @@
 @PACKAGE_INIT@
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "@CMAKE_SYSTEM_NAME@" OR
-    NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "@CMAKE_SYSTEM_PROCESSOR@")
+    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "@compatible_processors@")
     message(FATAL_ERROR "Workspace I/O requires the selected platform and architecture")
 endif()
 set(_PipeLangWorkspaceIo_PREFIX "${PACKAGE_PREFIX_DIR}")

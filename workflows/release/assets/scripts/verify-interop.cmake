@@ -1,8 +1,9 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set(source_directory "${CMAKE_CURRENT_LIST_DIR}/../interop")
 set(fixture "${WORK}/interop")
-file(COPY "${CMAKE_CURRENT_LIST_DIR}/Packet.pipe" "${CMAKE_CURRENT_LIST_DIR}/Packet.h"
-    "${CMAKE_CURRENT_LIST_DIR}/Consumer.c" DESTINATION "${fixture}")
-file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/Packet.h" pin)
+file(COPY "${source_directory}/Packet.pipe" "${source_directory}/Packet.h"
+    "${source_directory}/Consumer.c" DESTINATION "${fixture}")
+file(SHA256 "${source_directory}/Packet.h" pin)
 file(SHA256 "${fixture}/Packet.h" selected)
 if(NOT selected STREQUAL pin)
     message(FATAL_ERROR "C header changed during staging")

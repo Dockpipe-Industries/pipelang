@@ -39,7 +39,8 @@ endfunction()
 
 run("${SDK}/bin/pipelang-sdk-tool${suffix}" verify --prefix "${SDK}"
     --manifest "${SDK}/share/pipelang-model/sdk-manifest.json" --sha256 "${DIGEST}")
-run("${CMAKE_COMMAND}" -S "${module}" -B build ${tools} -DPIPELANG_SQLITE_OPTIMIZATION=O1
+run("${CMAKE_COMMAND}" -S "${module}" -B build ${tools}
+    -DCMAKE_INSTALL_LIBDIR=lib -DPIPELANG_SQLITE_OPTIMIZATION=O1
     "-DPIPELANG_SQLITE_MODEL_MANIFEST_SHA256=${DIGEST}"
     "-DPIPELANG_SQLITE_SOURCE_DIRECTORY:PATH=${WORK}/source/sqlite-amalgamation-3540100")
 run("${CMAKE_COMMAND}" --build build --parallel 1)

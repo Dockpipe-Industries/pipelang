@@ -115,10 +115,20 @@ run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" $
     -o "${WORK}/tcp-probe${suffix}")
 run("${WORK}/tcp-probe${suffix}")
 
-include("${assets}/interop/verify.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/verify-interop.cmake")
 
 set(consumer_builds "")
 set(probes files file-probe networking tcp-probe interop/debug interop/release)
+if(CMAKE_HOST_WIN32)
+    # This boundary uses the installed handle API independently of the
+    # optional SDK crypto provider used by the full workspace consumer.
+    set(workspace "${repo}/modules/workspace-io")
+    run("${CXX}" ${flags} "-I${workspace}/include" "-I${workspace}/include/pipelang/workspace/primitives"
+        "${workspace}/src/primitives/WorkspacePath.cpp" "${workspace}/tests/WindowsPathContract.cpp"
+        "${archive}" ${libraries} -o "${WORK}/workspace-paths${suffix}")
+    run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent")
+    list(APPEND probes workspace-paths)
+endif()
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")
     include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")

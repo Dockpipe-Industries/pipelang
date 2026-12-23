@@ -1,6 +1,9 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#ifdef _WIN32
+#error "AtomicReplacementAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
+#else
 #include "LinuxFiles.hpp"
 
 #include <memory>
@@ -211,3 +214,4 @@ private:
 };
 
 } // namespace pipelang::io
+#endif

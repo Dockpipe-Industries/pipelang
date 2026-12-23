@@ -1,8 +1,16 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangFileStreams VERSION 0.1.0 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$" OR
-    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64|ARM64)$")
+set(x64_processors "^(x86_64|amd64|AMD64)$")
+set(arm64_processors "^(aarch64|arm64|ARM64)$")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "${x64_processors}")
+    set(compatible_processors "${x64_processors}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "${arm64_processors}")
+    set(compatible_processors "${arm64_processors}")
+else()
+    message(FATAL_ERROR "Unsupported FileStreams architecture")
+endif()
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
     message(FATAL_ERROR "Unsupported FileStreams platform")
 endif()
 

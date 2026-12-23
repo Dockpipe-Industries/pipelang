@@ -165,7 +165,8 @@ file(READ "${example}/${asset}" data)
 expect_exit("${app}" 0 "sample 1.0\n" "" --version)
 expect_exit("${app}" 2 "" "usage: sample --version | --show | --port PORT\n" --bad)
 expect_exit("${app}" 0 "${data}" "" --show)
-run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "${assets}/Shutdown.cpp"
+run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "-I${sdk}/include"
+    "${assets}/Shutdown.cpp"
     -o "${work}/shutdown${suffix}" ${native_options})
 run_checked("${work}/shutdown${suffix}" "${app}" "${work}/arguments${suffix}")
 message(STATUS "Native process entry, cancellation and staged application passed on ${installed_target} (${expected})")

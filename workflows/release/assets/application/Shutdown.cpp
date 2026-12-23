@@ -13,6 +13,8 @@
 #include <unistd.h>
 #endif
 
+#include "../../../../sdk/pipeview/model/native/src/ProcessShutdown.hpp"
+
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -37,15 +39,83 @@ std::string readBytes(const std::string& path)
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
+// Run in the fixture's private console or signal context. The observer is
+// registered before the launcher and must become active again on unwinding.
+std::atomic<bool> restored{false};
+
+#ifdef _WIN32
+BOOL WINAPI handleEvent(DWORD event)
+{
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        return FALSE;
+
+    restored.store(true, std::memory_order_relaxed);
+    return TRUE;
+}
+#else
+extern "C" void observeRestoration(int)
+{
+    restored.store(true, std::memory_order_relaxed);
+}
+#endif
+
+struct StartupFailure {};
+
+void checkRestoration(bool interrupt)
+{
+    using namespace pipelang::native_app_v19;
+    restored.store(false, std::memory_order_relaxed);
+    shutdownRequested.store(false, std::memory_order_relaxed);
+#ifdef _WIN32
+    const auto event = interrupt ? CTRL_C_EVENT : CTRL_BREAK_EVENT;
+    const auto notify = [event] {
+        check(GenerateConsoleCtrlEvent(event, 0), "cannot test console handler restoration");
+    };
+#else
+    const auto signal = interrupt ? SIGINT : SIGTERM;
+    struct sigaction observer{};
+    struct sigaction previous{};
+    observer.sa_handler = observeRestoration;
+    sigemptyset(&observer.sa_mask);
+    check(sigaction(signal, &observer, &previous) == 0, "cannot install signal observer");
+    const auto notify = [signal] {
+        check(raise(signal) == 0, "cannot test signal handler restoration");
+    };
+#endif
+    const auto waitForEvent = [](const std::atomic<bool>& flag) {
+        const auto deadline = Clock::now() + 5s;
+        while (!flag.load(std::memory_order_relaxed)) {
+            check(Clock::now() < deadline, "unexpected shutdown handler after registration or restoration");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    try {
+#ifdef _WIN32
+        ConsoleShutdownHandler handler;
+#else
+        ShutdownHandler handler(signal);
+#endif
+        notify();
+        waitForEvent(shutdownRequested);
+        check(!restored.load(std::memory_order_relaxed), "shutdown leaked to previous handler");
+        throw StartupFailure{};
+    } catch (const StartupFailure&) {
+        // Exercise the same scoped cleanup as an argument conversion failure.
+    }
+
+    shutdownRequested.store(false, std::memory_order_relaxed);
+    notify();
+    waitForEvent(restored);
+    check(!shutdownRequested.load(std::memory_order_relaxed), "launcher retained shutdown handler");
+#ifndef _WIN32
+    check(sigaction(signal, &previous, nullptr) == 0, "cannot restore test signal disposition");
+#endif
+}
+
 #ifdef _WIN32
 using pipelang::windows_process::Handle;
 using pipelang::windows_process::quoted;
 using pipelang::windows_process::wide;
-
-BOOL WINAPI handleEvent(DWORD event)
-{
-    return event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT;
-}
 
 void privateConsole()
 {
@@ -226,6 +296,8 @@ int main(int argc, char** argv)
 #ifdef _WIN32
         privateConsole();
 #endif
+        checkRestoration(true);
+        checkRestoration(false);
         Child arguments("argv", {argv[2], "", "café 雪", "a \"quote\" here", "--cancel"});
         arguments.expect(0, "", "");
         exercise(argv[1], true);

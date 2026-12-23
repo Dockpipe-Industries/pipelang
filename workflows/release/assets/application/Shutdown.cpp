@@ -114,7 +114,6 @@ void checkRestoration(bool interrupt)
 
 #ifdef _WIN32
 using pipelang::windows_process::Handle;
-using pipelang::windows_process::quoted;
 using pipelang::windows_process::wide;
 
 void privateConsole()
@@ -152,7 +151,7 @@ public:
         for (const auto& argument : arguments) {
             if (!command.empty())
                 command += L' ';
-            command += quoted(argument);
+            command += pipelang::windows_process::quoted(argument);
         }
         PROCESS_INFORMATION child{};
         check(CreateProcessW(wide(arguments.front()).c_str(), command.data(), nullptr, nullptr,

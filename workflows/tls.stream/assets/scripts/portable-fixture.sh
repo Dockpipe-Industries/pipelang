@@ -2,21 +2,30 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 # CI fixture acquisition is separate from the pinned installed-prefix path.
 # shellcheck disable=SC2154
-# Git Bash provides MSYS Perl without all of IPC::Cmd's pure Perl
-# dependencies. Extract only the required libraries into this proof.
-fixture_perl_library() {
-    local name=$1 distribution=$2 path=$3 checksum=$4
-    local url="https://cpan.metacpan.org/authors/id/$distribution.tar.gz"
-    local archive="$proof/$name.tar.gz"
-    curl --disable --fail --silent --show-error --location --retry 3 --max-time 60 \
-        --max-filesize 1048576 --proto '=https' --output "$archive" "$url"
+# Git Bash ships MSYS Perl with only part of the core library. Use a single
+# pinned source distribution for the missing pure Perl modules. Keep the
+# interpreter and all architecture-specific extensions on the native host.
+fixture_perl_libraries() {
+    local archive="$proof/perl.tar.gz"
+    local url=https://cpan.metacpan.org/authors/id/L/LE/LEONT/perl-5.44.0.tar.gz
+    local checksum=3b855066b92491cb40e86affb1ca57d1a388aa43e51b91c7806a32c2f65f96c3
+    curl --disable --fail --silent --show-error --location --retry 3 --max-time 120 \
+        --max-filesize 33554432 --proto '=https' --output "$archive" "$url"
     if [[ $(digest "$archive") != "$checksum" ]]; then
-        echo "Perl dependency checksum mismatch: $name" >&2
+        echo 'Perl source distribution checksum mismatch' >&2
         exit 1
     fi
+
+    local name
+    local libraries=()
+    for name in Locale-Maketext-Simple ExtUtils-MakeMaker Pod-Usage Pod-Simple \
+        Pod-Escapes podlators Text-Tabs Text-ParseWords; do
+        libraries+=("perl-5.44.0/cpan/$name/lib")
+    done
+    mkdir -p "$proof/perl/lib"
     # shellcheck disable=SC2016
-    unit "$name" "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2" "$3"' \
-        "$name" "$archive" "$proof/perl" "${distribution##*/}/lib$path"
+    unit perl "$shell" -c 'tar -xf "$1" --strip-components=4 -C "$2" "${@:3}"' \
+        perl "$archive" "$proof/perl/lib" "${libraries[@]}"
 }
 
 prepare_fixture() {
@@ -40,11 +49,7 @@ prepare_fixture() {
     # shellcheck disable=SC2016
     unit extract "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2"' extract "$archive" "$proof/source"
     if [[ $provider == openssl && $target == windows-* ]]; then
-        mkdir "$proof/perl"
-        fixture_perl_library locale J/JE/JESSE/Locale-Maketext-Simple-0.21 /Locale/Maketext/Simple.pm \
-            b009ff51f4fb108d19961a523e99b4373ccf958d37ca35bf1583215908dca9a9
-        fixture_perl_library makemaker B/BI/BINGOS/ExtUtils-MakeMaker-7.78 '' \
-            43b33c20f8d82dba7cc48f8cd702f8fc9811e9d07880886dfd31b7077bd4a3a6
+        fixture_perl_libraries
     fi
     provider_unit prepare /bin/bash "$scripts/portable-build-inputs.sh" "$proof" "$target" "$provider"
     if [[ "$provider" == openssl ]]; then

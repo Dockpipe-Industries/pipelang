@@ -49,7 +49,7 @@ void ChangeFeed::refresh() const
         auto& previous = watch->second;
         auto emit = [&](const std::string& name, const char* kind) {
             if (pending_.size() >= 512)
-                throw WorkspaceError("watch_limit");
+                throw WorkspaceError("watch_queue_full");
             auto path = directory.empty() ? name : directory + "/" + name;
             pending_.push_back({std::move(path), kind});
         };
@@ -76,10 +76,11 @@ void ChangeFeed::refresh() const
             // Never return a partial delta after losing a directory or its baseline.
             pending_.clear();
             overflow_ = true;
-            if (std::string_view(error.what()) == "workspace.watch_limit")
-                ++watch;
-            else
-                watch = watches_.erase(watch);
+            // An oversized directory must continue reporting overflow until
+            // it fits. A lost delta instead needs a new baseline on watch().
+            if (std::string_view(error.what()) != "workspace.watch_limit")
+                watches_.erase(watch);
+            return;
         }
     }
 }

@@ -126,6 +126,30 @@ void filesAndPaging(Fixture& fixture) {
 }
 void watcher(Fixture& fixture) {
     FileIo files(fixture.home.string());
+#ifdef PIPELANG_WORKSPACE_SNAPSHOT
+    // Both snapshots fit. The 260 deletes plus 260 creates do not fit the queue.
+    files.makeDirectory("rotation");
+    const auto rotation = fixture.home / "rotation";
+    for (int i = 0; i < 260; ++i)
+        externalWrite(rotation / ("before-" + std::to_string(i)), "x");
+
+    ChangeFeed snapshots(files);
+    snapshots.watch("rotation");
+    for (int i = 0; i < 260; ++i) {
+        const auto suffix = std::to_string(i);
+        fs::rename(rotation / ("before-" + suffix), rotation / ("after-" + suffix));
+    }
+    const auto lost = snapshots.changes(256, 0);
+    require(lost.overflow && lost.events.empty(), "discard the incomplete delta");
+    snapshots.watch("rotation");
+    const auto fresh = snapshots.changes(256, 0);
+    require(!fresh.overflow && fresh.events.empty(), "watch establishes a fresh baseline after overflow");
+    externalWrite(rotation / "next", "x");
+    const auto next = snapshots.changes(1, 0);
+    require(!next.overflow && next.events.size() == 1 && next.events.front().path == "rotation/next",
+        "normal delivery resumes after rescan");
+#endif
+
     files.makeDirectory("watch");
     ChangeFeed feed(files);
     feed.watch("watch");
@@ -169,7 +193,7 @@ void repository(Fixture& fixture, const std::string& executable) {
     require(std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(500), "bounded repository timeout");
     std::atomic<bool> cancel{false};
     RepositoryInspector cancelled({{"checkout", checkout.string()}}, [&] { return cancel.load(); }, executable);
-    std::thread trigger([&] {
+    std::jthread trigger([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         cancel = true;
     });

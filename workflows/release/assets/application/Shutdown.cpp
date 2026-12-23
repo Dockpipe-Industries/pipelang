@@ -180,16 +180,20 @@ private:
 
 void exercise(const std::string& app, bool interrupt)
 {
-    Child listener("listener", {app, "--port", "0"});
+    // Give each event its own log. A previous run's final line can be
+    // visible to the parent before a forked child redirects its output.
+    const std::string prefix = interrupt ? "interrupt-" : "terminate-";
+    Child listener(prefix + "listener", {app, "--port", "0"});
     const auto ready = listener.waitFor("\n");
     const auto port = ready.substr(0, ready.size() - 1);
-    check(std::stoi(port) > 0, "invalid listener port");
-    Child duplicate("duplicate", {app, "--port", port});
+    check(!port.empty() && port.size() <= 5 && port.find_first_not_of("0123456789") == std::string::npos &&
+        std::stoi(port) > 0 && std::stoi(port) <= 65535, "invalid listener port");
+    Child duplicate(prefix + "duplicate", {app, "--port", port});
     duplicate.expect(1, "", "cannot listen\n");
     listener.notify(interrupt);
     listener.expect(0, ready + "closed\n", "");
 
-    Child reader("reader", {app, "--port", port});
+    Child reader(prefix + "reader", {app, "--port", port});
     check(reader.waitFor("\n") == ready, "listener port changed");
     const auto peer = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in endpoint{};
@@ -208,7 +212,7 @@ void exercise(const std::string& app, bool interrupt)
     close(peer);
 #endif
 
-    Child reused("reused", {app, "--port", port});
+    Child reused(prefix + "reused", {app, "--port", port});
     check(reused.waitFor("\n") == ready, "port reuse failed");
     reused.notify(interrupt);
     reused.expect(0, ready + "closed\n", "");

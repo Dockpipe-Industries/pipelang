@@ -79,7 +79,8 @@ if(CMAKE_HOST_WIN32)
     # A junction is a reparse point and needs no symlink privilege.
     run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
         -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
-        -File "${CMAKE_CURRENT_LIST_DIR}/test-junction.ps1")
+        -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
+        -Link "${WORK}/redirected" -Destination "${WORK}/blocked")
 else()
     file(CREATE_LINK blocked "${WORK}/redirected" SYMBOLIC)
 endif()

@@ -34,6 +34,15 @@ public Class AssetCheck {
         return Result<int,string>.Success(0);
     }
 
+    /// <summary>Signal readiness and check stream cancellation and resource recovery on shutdown.</summary>
+    /// <param name="args">Absolute path to the private readiness marker.</param>
+    /// <param name="token">Cancelled by a console event or process signal.</param>
+    /// <returns>Zero only when cancelled updates and finishes release their provider tickets.</returns>
+    public static Result<int,string> CancelStreams(Array<string> args, CancellationToken token) {
+        try File.WriteBytesAtomic(args.At(0), ByteBuffer.FromUtf8("ready"), 5, token);
+        return Entry.Cancel(token);
+    }
+
     /// <summary>Check matching and different credential digests through the installed provider.</summary>
     /// <param name="token">Cancels hashing or comparison.</param>
     /// <returns>Zero on success, cancellation or a provider failure.</returns>

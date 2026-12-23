@@ -74,7 +74,8 @@ foreach(library IN ITEMS standalone comparison)
     string(JSON references SET "${references}" libraries ${count} "${reference}")
 endforeach()
 file(WRITE "${work}/references.json" "${references}\n")
-file(COPY "${repo}/tests/crypto-standalone/Entry.pipe" "${repo}/tests/crypto-installed/AssetCheck.pipe"
+file(COPY "${repo}/tests/crypto-standalone/Entry.pipe" "${repo}/tests/crypto-standalone/AsyncHash.pipe"
+    "${repo}/tests/crypto-installed/AssetCheck.pipe"
     DESTINATION "${work}/consumer/src")
 configure_file("${repo}/tests/crypto-comparison/Entry.pipe" "${work}/consumer/src/Comparison.pipe" COPYONLY)
 file(WRITE "${work}/asset" "abc")
@@ -93,11 +94,32 @@ function(check_entry source entry)
     endif()
 endfunction()
 check_entry(Entry.pipe CryptoProof.Entry.Run)
-check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel --cancel-body-after-suspension)
 check_entry(Comparison.pipe ComparisonProof.Entry.Run)
-check_entry(Comparison.pipe ComparisonProof.Entry.Cancel --cancel-body-after-ms=100)
+check_entry(Comparison.pipe ComparisonProof.Entry.Cancel --cancel-body-after-suspension)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    # The synchronous stream has no suspension point. Only the Linux launcher
+    # exposes timed body cancellation in addition to the portable checks.
+    check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
+endif()
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run "${work}/asset")
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare)
+
+# Exercise synchronous ticket cancellation on all hosts with an actual shutdown
+# notification. The shared driver isolates the Windows console and signals only
+# its own child on POSIX. This branch never creates a listener.
+set(streams "${work}/streams${suffix}")
+run_checked(${build} --project-entry AssetCheck.pipe --entry CryptoProof.AssetCheck.CancelStreams
+    --process-entry --native-dependencies "${runtime}/crypto.json"
+    --native-dependencies-sha256 "${pin}" --output "${streams}")
+if(CMAKE_HOST_WIN32)
+    set(shutdown_options -static -lws2_32)
+endif()
+run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "-I${sdk}/include"
+    "${repo}/workflows/release/assets/application/Shutdown.cpp"
+    -o "${work}/shutdown${suffix}" ${shutdown_options})
+run_checked("${work}/shutdown${suffix}" --crypto "${streams}" "${work}/ready")
 
 # Repin each deliberately malformed input so failures reach the intended check.
 file(COPY "${runtime}/libpipelang_sdk_crypto.a" DESTINATION "${work}")

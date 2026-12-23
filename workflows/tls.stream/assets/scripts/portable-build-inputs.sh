@@ -43,7 +43,6 @@ if [[ "$target" == windows-* ]]; then
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER="$CC"
 else
     export CC=/usr/bin/clang AR=/usr/bin/ar RANLIB=/usr/bin/ranlib
-    export MACOSX_DEPLOYMENT_TARGET=11.0
 fi
 
 if [[ "$provider" == openssl ]]; then
@@ -51,7 +50,7 @@ if [[ "$provider" == openssl ]]; then
     [[ -x "$make_tool" ]] || unavailable 'GNU make is required by OpenSSL Configure'
     command -v perl >/dev/null || unavailable 'Perl is required by OpenSSL Configure'
     if [[ "$target" == windows-* ]]; then
-        export PERL5LIB="$proof/locale/lib"
+        export PERL5LIB="$proof/perl/lib"
     fi
     (
         cd "$proof/source"
@@ -92,8 +91,20 @@ export RUSTC="$rustc" CARGO_HOME="$proof/cargo" CARGO_TARGET_DIR="$proof/target"
 export AWS_LC_SYS_STATIC=1 AWS_LC_SYS_USE_SYSTEM=0 AWS_LC_SYS_CMAKE_BUILDER=0 SOURCE_DATE_EPOCH=0
 rustls=(--manifest-path "$proof/source/Cargo.toml" --target "$triple")
 crypto=(--manifest-path "$proof/crypto-source/Cargo.toml" --target "$triple")
-"$cargo" fetch --locked "${rustls[@]}"
-"$cargo" fetch --locked "${crypto[@]}"
+# Build scripts and procedural macros run on the compiler host, which on
+# Windows uses MSVC even when the library target uses LLVM-MinGW.
+host_triple=$("$rustc" -vV | tr -d '\r' | sed -n 's/^host: //p')
+expected_host=$triple
+if [[ "$target" == windows-* ]]; then
+    expected_host="${architecture}-pc-windows-msvc"
+fi
+[[ "$host_triple" == "$expected_host" ]] || unavailable "expected native Rust host $expected_host, got $host_triple"
+fetch_options=(--locked)
+if [[ "$host_triple" != "$triple" ]]; then
+    fetch_options+=(--target "$host_triple")
+fi
+"$cargo" fetch "${fetch_options[@]}" "${rustls[@]}"
+"$cargo" fetch "${fetch_options[@]}" "${crypto[@]}"
 export CARGO_NET_OFFLINE=true
 options=(--release --frozen --offline --jobs 1 --verbose)
 "$cargo" build "${rustls[@]}" "${options[@]}" --package rustls-ffi \

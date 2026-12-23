@@ -2,6 +2,23 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 # CI fixture acquisition is separate from the pinned installed-prefix path.
 # shellcheck disable=SC2154
+# Git Bash provides MSYS Perl without all of IPC::Cmd's pure Perl
+# dependencies. Extract only the required libraries into this proof.
+fixture_perl_library() {
+    local name=$1 distribution=$2 path=$3 checksum=$4
+    local url="https://cpan.metacpan.org/authors/id/$distribution.tar.gz"
+    local archive="$proof/$name.tar.gz"
+    curl --disable --fail --silent --show-error --location --retry 3 --max-time 60 \
+        --max-filesize 1048576 --proto '=https' --output "$archive" "$url"
+    if [[ $(digest "$archive") != "$checksum" ]]; then
+        echo "Perl dependency checksum mismatch: $name" >&2
+        exit 1
+    fi
+    # shellcheck disable=SC2016
+    unit "$name" "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2" "$3"' \
+        "$name" "$archive" "$proof/perl" "${distribution##*/}/lib$path"
+}
+
 prepare_fixture() {
     local url archive checksum
     if [[ $provider == openssl ]]; then
@@ -22,22 +39,12 @@ prepare_fixture() {
     # The contained shell receives the verified archive paths as arguments.
     # shellcheck disable=SC2016
     unit extract "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2"' extract "$archive" "$proof/source"
-    # Git for Windows omits the pure Perl module required by IPC::Cmd.
-    # Preserve the MSYS Perl path semantics without changing the host.
     if [[ $provider == openssl && $target == windows-* ]]; then
-        local locale="$proof/locale.tar.gz"
-        local locale_url=https://cpan.metacpan.org/authors/id/J/JE/JESSE/Locale-Maketext-Simple-0.21.tar.gz
-        local locale_sha256=b009ff51f4fb108d19961a523e99b4373ccf958d37ca35bf1583215908dca9a9
-        curl --disable --fail --silent --show-error --location --retry 3 --max-time 60 \
-            --max-filesize 1048576 --proto '=https' --output "$locale" "$locale_url"
-        if [[ $(digest "$locale") != "$locale_sha256" ]]; then
-            echo 'Perl Locale::Maketext::Simple checksum mismatch' >&2
-            exit 1
-        fi
-        mkdir "$proof/locale"
-        # shellcheck disable=SC2016
-        unit locale "$shell" -c 'tar -xf "$1" --strip-components=1 -C "$2" \
-            Locale-Maketext-Simple-0.21/lib/Locale/Maketext/Simple.pm' locale "$locale" "$proof/locale"
+        mkdir "$proof/perl"
+        fixture_perl_library locale J/JE/JESSE/Locale-Maketext-Simple-0.21 /Locale/Maketext/Simple.pm \
+            b009ff51f4fb108d19961a523e99b4373ccf958d37ca35bf1583215908dca9a9
+        fixture_perl_library makemaker B/BI/BINGOS/ExtUtils-MakeMaker-7.78 '' \
+            43b33c20f8d82dba7cc48f8cd702f8fc9811e9d07880886dfd31b7077bd4a3a6
     fi
     provider_unit prepare /bin/bash "$scripts/portable-build-inputs.sh" "$proof" "$target" "$provider"
     if [[ "$provider" == openssl ]]; then

@@ -34,6 +34,9 @@ binding_tools() {
             esac
             ;;
         Darwin)
+            # Keep the provider, binding and witness objects at the same
+            # deployment level as the installed macOS link SDK.
+            export MACOSX_DEPLOYMENT_TARGET=11.0
             cxx=/usr/bin/clang++
             archiver=/usr/bin/ar
             if [[ $(/usr/sbin/sysctl -in sysctl.proc_translated) == 1 ]]; then

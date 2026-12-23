@@ -35,11 +35,25 @@ verify() {
     fi
 }
 
+# Hash the original inventory before parsing. Normalize only its record
+# terminators, never the contents of the headers or archives being checked.
+check_inventory() (
+    cd "$1" || exit 1
+    sed $'s/\r$//' SHA256SUMS | sha256sum --check --strict -
+)
+
 # Admit a private copy of exactly the files that will be consumed. A valid
 # inventory with a missing or duplicated required entry is insufficient.
 copy_pinned() {
     local prefix=$1 relative=$2 destination=$3 pin
-    pin=$(awk -v entry="$relative" '$2 == entry {print $1}' "$prefix/SHA256SUMS")
+    # GNU checksum records use a space for text or '*' for binary files.
+    # Compare the full path so neither whitespace nor a prefix can alias it.
+    pin=$(awk -v entry="$relative" '
+        { sub(/\r$/, "") }
+        substr($0, 65, 2) ~ /^ [ *]$/ && substr($0, 67) == entry {
+            print substr($0, 1, 64)
+        }
+    ' "$prefix/SHA256SUMS")
     [[ "$pin" =~ ^[a-f0-9]{64}$ ]] || {
         echo "Missing or ambiguous TLS input: $relative" >&2
         exit 1
@@ -76,8 +90,8 @@ write_manifest() {
                 abi: "pipelang.native-dependency.v1",
                 target: $target,
                 nonblocking_operations: ["tls_abort"],
-                archives: (split("\n") | map(select(length > 0) | split("  ") |
-                    {path: .[1], sha256: .[0], operations: []}))
+                archives: (split("\n") | map(select(length > 0) | sub("\r$"; "") |
+                    {path: .[66:], sha256: .[:64], operations: []}))
             }
             | .archives[0].operations = [
                 "tls_prepare_server", "tls_connect", "tls_accept", "tls_read",
@@ -120,8 +134,8 @@ case "$provider" in
         [[ "$rustls" == /* && "$crypto" == /* ]]
         verify "$rustls/SHA256SUMS" "$2"
         verify "$crypto/SHA256SUMS" "$4"
-        (cd "$rustls" && sha256sum --check --strict SHA256SUMS)
-        (cd "$crypto" && sha256sum --check --strict SHA256SUMS)
+        check_inventory "$rustls"
+        check_inventory "$crypto"
 
         copy_pinned "$rustls" include/rustls.h "$build/include/rustls.h"
         copy_pinned "$rustls" lib/librustls_ffi.a "$build/rustls.a"

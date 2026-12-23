@@ -160,8 +160,10 @@ with Perl and make, or verifies both Cargo locks and builds offline after
 locked fetches using Rust 1.95.0, AWS-LC's cc builder and the matching
 Apple or Windows GNU LLVM target. Installed-prefix consumers skip those
 source builds. The Windows OpenSSL fixture also verifies the SHA-256 of
-CPAN Locale::Maketext::Simple 0.21 and loads that module from the proof
-directory for Git Bash Perl. Each Windows run checks the native kernel,
+CPAN Locale::Maketext::Simple 0.21 and ExtUtils::MakeMaker 7.78 and loads
+those libraries from the proof directory for Git Bash Perl. Cargo fetches
+locked inputs for both the host build scripts and the library target before
+going offline. Each Windows run checks the native kernel,
 compiler and archiver machine types and the compiler triple. A missing
 toolchain or unsupported host fails that combination.
 

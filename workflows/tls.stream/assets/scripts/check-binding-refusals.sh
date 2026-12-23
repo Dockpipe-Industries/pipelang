@@ -49,10 +49,16 @@ case "$provider" in
         cp -R "$3" "$inputs/crypto"
         reject inventory 'TLS input digest mismatch:' "$target" "$inputs/rustls" "$4" "$inputs/crypto" "$2"
 
-        grep -v '  include/rustls.h$' "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
+        awk '{ sub(/\r$/, "") } substr($0, 67) != "include/rustls.h"' \
+            "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
         incomplete=$(sha256sum - < "$inputs/rustls/SHA256SUMS" | cut -d' ' -f1)
         reject missing 'Missing or ambiguous TLS input: include/rustls.h' "$target" \
             "$inputs/rustls" "$incomplete" "$inputs/crypto" "$4"
+
+        cat "$1/SHA256SUMS" "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
+        duplicated=$(sha256sum - < "$inputs/rustls/SHA256SUMS" | cut -d' ' -f1)
+        reject duplicate 'Missing or ambiguous TLS input: include/rustls.h' "$target" \
+            "$inputs/rustls" "$duplicated" "$inputs/crypto" "$4"
         cp "$1/SHA256SUMS" "$inputs/rustls/SHA256SUMS"
 
         printf '\n' >> "$inputs/crypto/include/pipelang_crypto_stream.h"

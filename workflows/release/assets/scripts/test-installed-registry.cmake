@@ -139,7 +139,13 @@ function(check_registry)
     run_checked("${cli}" build --project-root "${consumer}" --cache "${cache}" --offline
         --project-entry Consumer.pipe --entry Consumer.Program.Run ${application_tools}
         --output "${work}/consumer${suffix}")
-    run_checked("${work}/consumer${suffix}")
+    # Ordinary integer entries print their result and exit successfully.
+    # CMake normalizes Windows CRLF to LF in captured text.
+    execute_process(COMMAND "${work}/consumer${suffix}" WORKING_DIRECTORY "${work}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 10)
+    if(NOT status STREQUAL "0" OR NOT output STREQUAL "0\n" OR NOT errors STREQUAL "")
+        message(FATAL_ERROR "Unexpected installed package result (${status}): ${output}${errors}")
+    endif()
     check_cache_lease()
     file(APPEND "${cache}/local/blobs/${blob}" "changed")
     expect_package_failure("package.corrupt_blob" ${install} --offline)

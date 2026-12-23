@@ -326,17 +326,8 @@ jobs:
           containment="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec"
           "$containment/pipelang-containment-probe" --suite "$containment/pipelang-contained" \
             "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
-      - name: Fetch the pinned SQLite input for macOS qualification
-        if: runner.os == 'macOS' && (github.event_name == 'pull_request' || github.event_name == 'push')
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sqlite-amalgamation-3540100-${{ github.run_id }}
-          path: ${{ runner.temp }}/sqlite-input
       - name: Package and test relocation through DockPipe
         env:
-          PIPELANG_SQLITE_AMALGAMATION_ARCHIVE: >-
-            ${{ runner.os == 'macOS' && (github.event_name == 'pull_request' || github.event_name == 'push')
-                && format('{0}/sqlite-input/sqlite.zip', runner.temp) || '' }}
           SHARED_RUNTIME: ${{ inputs.shared-runtime }}
           PIPELANG_ISOLATE_APPLICATION: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: |

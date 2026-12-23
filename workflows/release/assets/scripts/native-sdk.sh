@@ -24,6 +24,17 @@ esac
 build=${PIPELANG_NATIVE_BUILD_DIRECTORY:-$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build}
 if [ "${1:-}" != --inside ]; then
     mkdir "$PIPELANG_NATIVE_PACKAGE_PROOF"
+    # The pinned M6 workflow has no SQLite input channel. Its same-run SDK
+    # must pass the dependent ARM64 relocation job before staging (#350).
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] &&
+        [ "${GITHUB_REPOSITORY:-}" = Dockpipe-Industries/pipelang ] && [ "$(uname -sm)" = 'Darwin arm64' ] &&
+        [ -z "${PIPELANG_SQLITE_AMALGAMATION_ARCHIVE:-}" ]; then
+        printf 'SQLite qualification requires the separate macos-arm64 / SQLite relocation job.\n' \
+            > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred"
+    elif ! "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.zip" \
+            -P "$platform_directory/sqlite-input.cmake"; then
+        printf 'SQLite input qualification failed.\n' > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.failed"
+    fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
@@ -108,6 +119,22 @@ unit relocated-scalar-run "$proof/scalars/generated/test"
 unit relocated-extended "$build/sdk-tools/pipelang-extended-tests" "$PWD" "$proof/relocated-sdk" "$proof/extended"
 unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/relocated-sdk" \
     --manifest "$proof/relocated-sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$expected"
+if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    library_llc=/usr/bin/llc
+    if [ -n "${PIPELANG_NATIVE_TOOL_PATH:-}" ] && [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        library_llc=$(command -v llc)
+    fi
+    unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
+        "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+fi
+if [ -f "$proof/sqlite.failed" ]; then
+    cat "$proof/sqlite.failed" >&2
+    exit 1
+fi
+if [ -f "$proof/sqlite.zip" ]; then
+    unit installed-sqlite "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
+        "-DWORK=$proof" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-sqlite.cmake"
+fi
 for trace in "$proof"/units/*.exec; do
     test -f "$trace" || continue
     audit_name=$(basename "$trace" .exec)

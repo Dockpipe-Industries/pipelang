@@ -248,22 +248,24 @@ ManagedProcesses::ManagedProcesses() = default;
 ManagedProcesses::~ManagedProcesses() = default;
 
 /// Run the child under a deadline and drain both bounded output streams.
-ProcessResult runProcess(std::string_view executable,
+static ProcessResult runChild(std::string_view executable,
     std::span<const std::string_view> arguments,
     std::string_view directory,
     std::int64_t timeoutMilliseconds,
     std::int64_t stdoutLimit,
     std::int64_t stderrLimit,
-    const model::CancellationToken& cancellation)
+    const std::function<bool()>& cancelled,
+    std::span<const std::string_view> environment,
+    bool inherit)
 {
     ProcessResult result;
     Launch launch;
     if (!validLimit(stdoutLimit) || !validLimit(stderrLimit) || !validDuration(timeoutMilliseconds) ||
-        !launch.prepare(executable, arguments, directory, {})) {
+        !launch.prepare(executable, arguments, directory, environment)) {
         result.outcome = ProcessOutcome::InvalidRequest;
         return result;
     }
-    if (cancellation.is_cancelled()) {
+    if (cancelled && cancelled()) {
         result.outcome = ProcessOutcome::Cancelled;
         return result;
     }
@@ -271,12 +273,12 @@ ProcessResult runProcess(std::string_view executable,
     Child child;
     child.output.limit = stdoutLimit;
     child.diagnostic.limit = stderrLimit;
-    result.systemError = child.start(launch, true);
+    result.systemError = child.start(launch, inherit);
     if (result.systemError)
         return result;
     result.outcome = ProcessOutcome::Failed;
     for (;;) {
-        if (cancellation.is_cancelled()) {
+        if (cancelled && cancelled()) {
             result.outcome = ProcessOutcome::Cancelled;
             break;
         }
@@ -303,6 +305,31 @@ ProcessResult runProcess(std::string_view executable,
     result.standardOutput = std::move(child.output.data);
     result.standardError = std::move(child.diagnostic.data);
     return result;
+}
+
+ProcessResult runProcess(std::string_view executable,
+    std::span<const std::string_view> arguments,
+    std::string_view directory,
+    std::int64_t timeoutMilliseconds,
+    std::int64_t stdoutLimit,
+    std::int64_t stderrLimit,
+    const model::CancellationToken& cancellation)
+{
+    return runChild(executable, arguments, directory, timeoutMilliseconds, stdoutLimit, stderrLimit,
+        [&] { return cancellation.is_cancelled(); }, {}, true);
+}
+
+ProcessResult runIsolatedProcess(std::string_view executable,
+    std::span<const std::string_view> arguments,
+    std::string_view directory,
+    std::span<const std::string_view> environment,
+    std::int64_t timeoutMilliseconds,
+    std::int64_t stdoutLimit,
+    std::int64_t stderrLimit,
+    const std::function<bool()>& cancelled)
+{
+    return runChild(executable, arguments, directory, timeoutMilliseconds, stdoutLimit, stderrLimit,
+        cancelled, environment, false);
 }
 
 /// Start a managed child and retain its process and pipe handles.

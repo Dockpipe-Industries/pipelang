@@ -2,6 +2,10 @@
 #include "NativeFileInput.hpp"
 #include "NativeFileOutput.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <array>
 #include <filesystem>
 #include <iostream>
@@ -40,6 +44,22 @@ int main()
             check(result.value().at(index) == bytes[index], "binary round trip");
         check(fs::create_directory("file-contract/blocked"), "create directory");
         check(writeFileBytesAtomic("file-contract/blocked", bytes, 3, {}).is_failure(), "reject directory");
+#ifdef _WIN32
+        const auto native = fs::path(u8"file-contract/résumé.json");
+        HANDLE held = CreateFileW(native.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(held != INVALID_HANDLE_VALUE, "deny delete sharing");
+        const auto failed = writeFileBytesAtomic(path, {}, 0, {});
+        check(CloseHandle(held), "release destination");
+        check(failed.is_failure() && failed.error() == "file.publish_failed", "blocked publication");
+        const auto preserved = readFileBytes(path, 3, {});
+        check(preserved.is_success() && preserved.value().length() == 3, "locked file preserved");
+        for (std::size_t index = 0; index < bytes.size(); ++index)
+            check(preserved.value().at(index) == bytes[index], "locked file bytes");
+
+        check(readFileBytes(path + ":stream", 3, {}).error() == "file.invalid_path", "reject named stream");
+        check(fs::remove(native), "release all file handles");
+#endif
         for (const auto& entry : fs::directory_iterator("file-contract"))
             check(!entry.path().filename().u8string().starts_with(u8".pipelang-output-"), "staging cleanup");
         std::cout << "File contract passed\n";

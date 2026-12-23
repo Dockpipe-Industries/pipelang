@@ -938,11 +938,13 @@ limit return `file.input_limit` with no partial value. An EOF probe detects
 growth beyond the limit.
 
 The caller supplies the path. Relative paths resolve from the process working
-directory. The POSIX implementation accepts regular files, refuses a symbolic
-link in the final path component, and otherwise uses the process's filesystem
-permissions and ordinary parent-directory resolution. Other failures are
+directory. POSIX opens regular files without following a final symbolic link.
+Windows converts UTF-8 to a full drive path and opens the final component with
+`FILE_FLAG_OPEN_REPARSE_POINT`. It checks the opened handle for a disk file
+and rejects directories and reparse points. Neither operation confines parent
+directory resolution to a held root. Other failures are
 `file.invalid_path`, `file.invalid_limit`, `file.open_failed`, `file.stat_failed`,
-`file.not_regular`, and `file.read_failed`. Windows returns `file.unsupported`.
+`file.not_regular`, and `file.read_failed`.
 
 The read checks the explicit token and the active task's cancellation.
 Cancellation observed at the read boundary returns
@@ -961,8 +963,8 @@ A direct-native application can call `File.WriteBytesAtomic(path, bytes, maximum
 It returns `Result<void,string>`. The operation borrows the input `ByteBuffer`
 for the duration of the synchronous call. The caller keeps ownership, and
 the runtime neither mutates nor retains it. The inclusive byte limit ranges
-from zero through the 1 MiB SDK ceiling. POSIX implements publication, and
-Windows reports `file.unsupported` for a valid request.
+from zero through the 1 MiB SDK ceiling. On Windows, use a drive path or a
+relative path that resolves to one. UNC paths and named streams are rejected.
 
 Relative paths resolve from the process working directory. The caller must
 select an existing parent directory and control who can modify its entries.
@@ -971,10 +973,14 @@ must have a final name. Empty paths, NUL bytes, trailing slashes, final dot
 components, and names beginning with the reserved `.pipelang-output-` prefix
 are invalid.
 
-The runtime creates an exclusive staging file in the destination directory
-with mode 0600 subject to umask, writes all bytes, and closes it. A same-directory
-rename is the commit point. It creates the selected entry or replaces an
-existing non-directory entry with a new file and its metadata. If the final
+The runtime creates an exclusive staging file in the destination directory.
+POSIX uses mode 0600 subject to umask and closes the file before rename.
+Windows flushes the staged bytes and renames the open handle using
+`FileRenameInfo` with replacement enabled. Windows sharing rules can prevent
+replacement.
+
+A same-directory rename is the commit point. It creates the selected entry or replaces an
+existing non-directory entry with a new file and its metadata. On POSIX, if the final
 entry is a symbolic link, publication replaces the link itself. Concurrent
 publications to the same path leave the last committed file. Atomic visibility
 depends on the filesystem's rename semantics. The call provides no crash

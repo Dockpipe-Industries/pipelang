@@ -11,17 +11,19 @@ namespace pipelang::workspace {
 class FileIo final {
     std::string home_;
     OwnedFd root_;
-    struct stat rootIdentity_{};
+    Metadata rootIdentity_{};
     Cancellation cancelled_;
-    mutable std::timed_mutex mutation_;
     void verifyRoot() const;
+#ifndef _WIN32
+    mutable std::timed_mutex mutation_;
     FileData readAt(int directory, const std::string& name, struct stat* identity = nullptr) const;
     void publish(const std::string& path, const std::vector<std::uint8_t>& bytes,
                  const std::string* expectedHash) const;
+#endif
 public:
     explicit FileIo(std::string home, Cancellation cancelled = {});
     const Cancellation& cancellation() const { return cancelled_; }
-    int rootDescriptor() const { return root_.get(); }
+    Descriptor rootDescriptor() const { return root_.get(); }
     OwnedFd openDirectory(const std::string& relative) const;
     FileData read(const std::string& relative) const;
     void writeNew(const std::string& relative, const std::vector<std::uint8_t>& bytes) const;

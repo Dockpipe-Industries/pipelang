@@ -13,10 +13,12 @@ method. These return
 the same `TcpResult` on the source owner thread after the SDK worker
 finishes the bounded wait. The SDK
 implements IPv4 TCP on Linux, macOS and Windows. Other native hosts
-return `Unsupported`. The full installed consumer workflow targets Linux x64.
-The portable tests cover loopback, cancellation, timeouts, cleanup and
-socket handoff on macOS ARM64 and Windows x64. A successful handoff alone
-does not establish TLS provider support.
+return `Unsupported`. The dedicated full TCP suite targets Linux x64.
+The package workflow also builds the async loopback consumer using the
+relocated SDK on Linux, Windows and macOS, on x64 and ARM64. It checks
+partial transfers, deadlines, cancellation, socket handoff, EOF, cleanup
+and rebinding after the client closes first. These checks run independently
+of TLS. A host is qualified only by a successful native package run.
 
 ## Endpoints, deadlines and I/O
 

@@ -1,30 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "DirectoryPager.hpp"
+#include "DirectoryScan.hpp"
 #include "../primitives/Hashing.hpp"
-#include "../primitives/WorkspacePath.hpp"
-#include <dirent.h>
-#include <fcntl.h>
 #include <algorithm>
-#include <cerrno>
-#include <chrono>
-#include <memory>
 
 namespace pipelang::workspace {
-namespace {
-std::string stamp(const struct stat& info) {
-    return Hashing::text(WorkspacePath::identity(info) + ":" + std::to_string(info.st_mtim.tv_sec) + ":" +
-                         std::to_string(info.st_mtim.tv_nsec) + ":" + std::to_string(info.st_ctim.tv_sec) + ":" +
-                         std::to_string(info.st_ctim.tv_nsec));
-}
-}
 DirectoryPage DirectoryPager::list(const std::string& relative, const std::string& after, std::int64_t limit) const {
     if (limit < 1 || limit > 150 || after.size() > 322)
         throw WorkspaceError("limit");
     auto directory = files_.openDirectory(relative);
-    struct stat before{};
-    if (::fstat(directory.get(), &before) != 0)
-        throw WorkspaceError("io_failure");
-    auto revision = stamp(before);
+    auto before = WorkspacePath::metadata(directory.get());
+    auto revision = Hashing::text(WorkspacePath::identity(before) + ":" + WorkspacePath::revision(before));
     std::string previous;
     if (!after.empty()) {
         if (after.size() < 66 || after.substr(0, 65) != revision + "|")
@@ -33,50 +19,19 @@ DirectoryPage DirectoryPager::list(const std::string& relative, const std::strin
         if (WorkspacePath::components(previous).size() != 1)
             throw WorkspaceError("invalid_cursor");
     }
-    int duplicate = ::fcntl(directory.get(), F_DUPFD_CLOEXEC, 3);
-    if (duplicate < 0)
-        throw WorkspaceError("io_failure");
-    DIR* stream = ::fdopendir(duplicate);
-    if (!stream) {
-        ::close(duplicate);
-        throw WorkspaceError("io_failure");
-    }
-    auto closeDirectory = [](DIR* value) { ::closedir(value); };
-    std::unique_ptr<DIR, decltype(closeDirectory)> owner(stream, closeDirectory);
+
     std::vector<DirectoryEntry> entries;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-    std::size_t scanned = 0;
-    std::size_t pathBytes = 0;
-    for (;;) {
-        checkCancellation(files_.cancellation());
-        errno = 0;
-        auto* entry = ::readdir(stream);
-        if (!entry) {
-            if (errno != 0)
-                throw WorkspaceError("io_failure");
-            break;
-        }
-        std::string name(entry->d_name);
-        if (name == "." || name == "..")
-            continue;
-        if (++scanned > 10000 || std::chrono::steady_clock::now() >= deadline)
-            throw WorkspaceError("directory_limit");
-        try {
-            WorkspacePath::components(name);
-        } catch (const WorkspaceError&) {
-            continue;
-        }
+    auto select = [&](const std::string& name, const Metadata& info) {
         if (name <= previous)
-            continue;
-        struct stat info{};
-        if (::fstatat(directory.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
-            throw WorkspaceError("changed");
-        if ((!S_ISDIR(info.st_mode) && !S_ISREG(info.st_mode)) || info.st_dev != before.st_dev)
-            continue;
+            return;
         DirectoryEntry selected;
         selected.name = name;
         selected.path = relative.empty() ? name : relative + "/" + name;
+#ifdef _WIN32
+        selected.directory = info.directory;
+#else
         selected.directory = S_ISDIR(info.st_mode);
+#endif
         selected.identity = WorkspacePath::identity(info);
         entries.push_back(std::move(selected));
         std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
@@ -84,10 +39,14 @@ DirectoryPage DirectoryPager::list(const std::string& relative, const std::strin
         });
         if (entries.size() > static_cast<std::size_t>(limit) + 1)
             entries.pop_back();
-    }
-    struct stat afterInfo{};
-    if (::fstat(directory.get(), &afterInfo) != 0 || stamp(afterInfo) != revision)
+    };
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    scanDirectory(directory.get(), before, files_.cancellation(), select, deadline);
+    auto current = files_.openDirectory(relative);
+    if (!WorkspacePath::unchanged(before, WorkspacePath::metadata(current.get())))
         throw WorkspaceError("stale_cursor");
+
+    std::size_t pathBytes = 0;
     DirectoryPage result;
     result.complete = entries.size() <= static_cast<std::size_t>(limit);
     if (!result.complete)

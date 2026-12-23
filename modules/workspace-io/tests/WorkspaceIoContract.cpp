@@ -46,7 +46,7 @@ public:
         char* result = ::mkdtemp(pattern);
         if (!result)
             throw std::runtime_error("fixture root");
-        base = result;
+        base = fs::canonical(result);
         home = base / "home";
         fs::create_directory(home);
         ::chmod(home.c_str(), 0700);
@@ -82,8 +82,12 @@ void filesAndPaging(Fixture& fixture) {
     rejected([&] { (void)files.read("file-link"); }, "not_regular");
     fs::create_hard_link(fixture.home / "documents/a.md", fixture.base / "external-link");
     rejected([&] { (void)files.read("documents/a.md"); }, "not_regular");
+    rejected([&] { (void)files.resolve("documents/a.md"); }, "not_regular");
     fs::remove(fixture.base / "external-link");
-    ::mkfifo((fixture.home / "fifo").c_str(), 0600);
+    require(::mkfifo((fixture.home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    rejected([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    require(::chmod((fixture.home / "fifo").c_str(), 0000) == 0, "deny FIFO read access");
+    rejected([&] { (void)files.resolve("fifo"); }, "invalid_path");
     rejected([&] { (void)files.read("fifo"); }, "not_regular");
     files.writeNew("documents/b.md", bytes("beta"));
     DirectoryPager pager(files);
@@ -126,6 +130,30 @@ void filesAndPaging(Fixture& fixture) {
 }
 void watcher(Fixture& fixture) {
     FileIo files(fixture.home.string());
+#ifdef PIPELANG_WORKSPACE_SNAPSHOT
+    // Both snapshots fit. The 260 deletes plus 260 creates do not fit the queue.
+    files.makeDirectory("rotation");
+    const auto rotation = fixture.home / "rotation";
+    for (int i = 0; i < 260; ++i)
+        externalWrite(rotation / ("before-" + std::to_string(i)), "x");
+
+    ChangeFeed snapshots(files);
+    snapshots.watch("rotation");
+    for (int i = 0; i < 260; ++i) {
+        const auto suffix = std::to_string(i);
+        fs::rename(rotation / ("before-" + suffix), rotation / ("after-" + suffix));
+    }
+    const auto lost = snapshots.changes(256, 0);
+    require(lost.overflow && lost.events.empty(), "discard the incomplete delta");
+    snapshots.watch("rotation");
+    const auto fresh = snapshots.changes(256, 0);
+    require(!fresh.overflow && fresh.events.empty(), "watch establishes a fresh baseline after overflow");
+    externalWrite(rotation / "next", "x");
+    const auto next = snapshots.changes(1, 0);
+    require(!next.overflow && next.events.size() == 1 && next.events.front().path == "rotation/next",
+        "normal delivery resumes after rescan");
+#endif
+
     files.makeDirectory("watch");
     ChangeFeed feed(files);
     feed.watch("watch");
@@ -137,7 +165,7 @@ void watcher(Fixture& fixture) {
     for (const auto& event : changes.events)
         observed = observed || (event.path == "watch/note.md" && event.kind == "created");
     require(observed, "direct editor atomic-save event");
-    for (int i = 0; i < 350; ++i)
+    for (int i = 0; i < 550; ++i)
         externalWrite(fixture.home / ("watch/burst-" + std::to_string(i)), "x");
     auto burst = feed.changes(256, 0);
     require(burst.overflow && burst.events.size() <= 256, "bounded native queue overflow requests rescan");
@@ -152,7 +180,7 @@ void watcher(Fixture& fixture) {
     fs::remove(fixture.home);
     fs::rename(fixture.base / "home-moved", fixture.home);
 }
-void repository(Fixture& fixture) {
+void repository(Fixture& fixture, const std::string& executable) {
     auto checkout = fixture.base / "checkout";
     fs::create_directories(checkout / ".git/objects");
     fs::create_directories(checkout / ".git/refs/heads");
@@ -163,14 +191,18 @@ void repository(Fixture& fixture) {
     require(signals.alias == "checkout" && !signals.checkoutIdentity.empty() && !signals.commonIdentity.empty(), "read-only repository signals");
     require(signals.origin == "https://fixture-user:fixture-secret@example.invalid/team/repo.git", "raw origin signal retained for caller redaction");
     rejected([&] { (void)inspector.inspect("not-admitted"); }, "repository_not_admitted");
-    RepositoryInspector slow({{"checkout", checkout.string()}}, {}, "/proc/self/exe", std::chrono::milliseconds(50));
+    RepositoryInspector slow({{"checkout", checkout.string()}}, {}, executable, std::chrono::milliseconds(50));
     auto begin = std::chrono::steady_clock::now();
     rejected([&] { (void)slow.inspect("checkout"); }, "repository_timeout");
     require(std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(500), "bounded repository timeout");
     std::atomic<bool> cancel{false};
-    RepositoryInspector cancelled({{"checkout", checkout.string()}}, [&] { return cancel.load(); }, "/proc/self/exe");
-    std::jthread trigger([&] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); cancel = true; });
+    RepositoryInspector cancelled({{"checkout", checkout.string()}}, [&] { return cancel.load(); }, executable);
+    std::jthread trigger([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        cancel = true;
+    });
     rejected([&] { (void)cancelled.inspect("checkout"); }, "cancelled");
+    trigger.join();
     int status = 0;
     require(::waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD, "repository children reaped");
 }
@@ -187,7 +219,7 @@ int main(int argc, char** argv) {
         Fixture fixture;
         filesAndPaging(fixture);
         watcher(fixture);
-        repository(fixture);
+        repository(fixture, fs::canonical(argv[0]).string());
         ::chmod(fixture.home.c_str(), 0755);
         rejected([&] { FileIo insecure(fixture.home.string()); }, "insecure_root");
         std::cout << "workspace-io contracts passed checks=" << checks << '\n';

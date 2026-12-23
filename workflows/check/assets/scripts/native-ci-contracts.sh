@@ -105,6 +105,30 @@ GITHUB_EVENT_NAME=push reject bash "$scripts/native-evidence.sh" lookup "$core"
 echo 'Prior run provenance checks passed'
 
 cd "$workspace"
+
+# The ARM64 SQLite job must restore the precise bundle from its native
+# producer. A stale digest must fail before any SDK file is extracted.
+(
+    bundle="$scripts/../../../build/assets/scripts/ci-sdk-bundle.sh"
+    export RUNNER_TEMP="$workspace/bundle"
+    export PIPELANG_CI_SDK_ARCHIVE="$RUNNER_TEMP/native-sdk.tar.gz"
+    export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$RUNNER_TEMP/restored"
+    mkdir -p "$RUNNER_TEMP/source/sdk"
+    printf 'producer input\n' > "$RUNNER_TEMP/source/sdk/fixture"
+    tar -czf "$PIPELANG_CI_SDK_ARCHIVE" -C "$RUNNER_TEMP/source" sdk
+    export PIPELANG_CI_SDK_SHA256
+    PIPELANG_CI_SDK_SHA256=$(sha256sum < "$RUNNER_TEMP/source/sdk/fixture" | cut -d' ' -f1)
+    reject sh "$bundle" restore
+    grep -Fq 'Native SDK archive checksum differs' "$workspace/unexpected.log"
+    test ! -e "$PIPELANG_NATIVE_TOOLCHAIN_PROOF"
+
+    PIPELANG_CI_SDK_SHA256=$(sha256sum < "$PIPELANG_CI_SDK_ARCHIVE" | cut -d' ' -f1)
+    sh "$bundle" restore
+    cmp "$RUNNER_TEMP/source/sdk/fixture" "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk/fixture"
+    test ! -e "$PIPELANG_CI_SDK_ARCHIVE"
+)
+echo 'Same-run SDK restore and mismatch refusal passed'
+
 mkdir build restore
 for root in build restore; do
     printf '%s\n' json_sample > "$root/json-contracts.txt"

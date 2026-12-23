@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#ifdef _WIN32
+#include <pipelang/native/WindowsEntry.hpp>
+namespace pipelang::workspace {
+using OwnedFd = native_files::WindowsEntry;
+using Metadata = native_files::WindowsMetadata;
+using Descriptor = HANDLE;
+}
+#else
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
 namespace pipelang::workspace {
+using Metadata = struct stat;
+using Descriptor = int;
 class OwnedFd final {
     int descriptor_ = -1;
 public:
@@ -28,3 +39,4 @@ public:
     explicit operator bool() const { return descriptor_ >= 0; }
 };
 }
+#endif

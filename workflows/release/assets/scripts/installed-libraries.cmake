@@ -1,0 +1,151 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.21)
+if(CMAKE_HOST_WIN32)
+    # PowerShell supplies native drive paths. CMake re-parses generated
+    # source lists and would interpret components such as \\a as escapes.
+    file(TO_CMAKE_PATH "${WORK}" WORK)
+    file(TO_CMAKE_PATH "${SDK}" SDK)
+endif()
+foreach(input IN ITEMS SDK WORK CXX)
+    if(NOT IS_ABSOLUTE "${${input}}")
+        message(FATAL_ERROR "Select an absolute ${input}")
+    endif()
+endforeach()
+set(assets "${CMAKE_CURRENT_LIST_DIR}/..")
+get_filename_component(repo "${assets}/../../.." ABSOLUTE)
+set(model "${SDK}/share/pipelang-model")
+set(runtime "${model}/native-application")
+set(archive "${runtime}/libpipelang_native_app_runtime.a")
+set(manifest "${model}/sdk-manifest.json")
+file(SHA256 "${manifest}" actual)
+if(NOT actual STREQUAL DIGEST OR EXISTS "${WORK}" OR IS_SYMLINK "${WORK}")
+    message(FATAL_ERROR "Require the selected relocated SDK and a fresh proof directory")
+endif()
+file(MAKE_DIRECTORY "${WORK}")
+
+function(run)
+    execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${WORK}" TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
+endfunction()
+
+set(flags -std=c++20 -Wall -Wextra -Werror "-I${SDK}/include")
+set(extension .o)
+set(libraries -pthread)
+if(CMAKE_HOST_WIN32)
+    set(suffix .exe)
+    set(extension .obj)
+    list(APPEND flags -static)
+    set(libraries -lws2_32 -lshell32 -ladvapi32 -lntdll -lbcrypt -lcrypt32)
+    if(ARCH STREQUAL "aarch64")
+        set(triple aarch64-w64-windows-gnu)
+    elseif(ARCH STREQUAL "x86_64")
+        set(triple x86_64-w64-windows-gnu)
+    else()
+        message(FATAL_ERROR "Unsupported Windows architecture")
+    endif()
+elseif(CMAKE_HOST_APPLE)
+    cmake_host_system_information(RESULT host_arch QUERY OS_PLATFORM)
+    if(NOT host_arch MATCHES "^(arm64|x86_64)$")
+        message(FATAL_ERROR "Unsupported Darwin architecture")
+    endif()
+    set(triple "${host_arch}-apple-macosx11.0.0")
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    if(NOT IS_ABSOLUTE "${LLC}" OR NOT EXISTS "${LLC}")
+        message(FATAL_ERROR "Select the absolute Linux llc executable")
+    endif()
+    set(emitter "${LLC}")
+    # Standalone runtime objects use absolute relocations on ELF.
+    set(runtime_link -no-pie)
+else()
+    message(FATAL_ERROR "Unsupported installed consumer host")
+endif()
+set(objectc "${runtime}/pipelang-objectc${suffix}")
+run("${SDK}/bin/pipelang-sdk-tool${suffix}" verify --prefix "${SDK}" --manifest "${manifest}" --sha256 "${DIGEST}")
+if(DEFINED triple)
+    file(TO_CMAKE_PATH "${CXX}" clang)
+    set(emitter "${WORK}/clang-object-driver${suffix}")
+    run("${CXX}" ${flags} "-DPARITY_CLANG=\"${clang}\"" "-DPARITY_TRIPLE=\"${triple}\""
+        "${assets}/ClangObjectDriver.cpp" -o "${emitter}")
+endif()
+
+function(build_consumer name entry)
+    set(object "${WORK}/${name}${extension}")
+    run("${objectc}" --runtime --profile release --target host --llc "${emitter}"
+        --entry "${entry}" ${ARGN} --output "${object}")
+    run("${CXX}" ${flags} ${runtime_link} "${object}" "${archive}" ${libraries} -o "${WORK}/${name}${suffix}")
+endfunction()
+
+file(MAKE_DIRECTORY "${WORK}/blocked")
+if(CMAKE_HOST_WIN32)
+    # A junction is a reparse point and needs no symlink privilege.
+    run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+        -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+        -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
+        -Link "${WORK}/redirected" -Destination "${WORK}/blocked")
+else()
+    file(CREATE_LINK blocked "${WORK}/redirected" SYMBOLIC)
+endif()
+file(COPY "${assets}/BoundedFiles.pipe" DESTINATION "${WORK}")
+build_consumer(files Portable.Files.Entry.Run --source "${WORK}/BoundedFiles.pipe")
+run("${WORK}/files${suffix}" "résumé file" blocked)
+file(READ "${WORK}/résumé file" content)
+file(GLOB stage "${WORK}/.pipelang-output-*")
+if(NOT content STREQUAL "pipe" OR stage)
+    message(FATAL_ERROR "File contents or staging cleanup failed")
+endif()
+# Private declarations for fault and cancellation probes only. All runtime
+# definitions come from the verified installed archive.
+set(private "-I${repo}/sdk/pipeview/model/native/src")
+run("${CXX}" ${flags} "${private}" "${repo}/workflows/native.debug/assets/PortableFileRuntime.cpp"
+    "${archive}" ${libraries} -o "${WORK}/file-probe${suffix}")
+run("${WORK}/file-probe${suffix}")
+
+set(tcp "${repo}/workflows/test/assets/tcp")
+file(MAKE_DIRECTORY "${WORK}/network/src")
+file(COPY "${tcp}/ByteLifetime.pipe" DESTINATION "${WORK}/network/src")
+string(JSON references SET
+    [[{"protocol":"pipelang.source-library-references.v1","libraries":[{"sdk_library":"PipeLang.Networking"}]}]]
+    libraries 0 sdk_manifest_sha256 "\"${DIGEST}\"")
+file(WRITE "${WORK}/libraries.json" "${references}")
+build_consumer(networking NativeProof.ByteLifetime.Entry.Run
+    --project-root "${WORK}/network" --project-entry ByteLifetime.pipe
+    --source-libraries "${WORK}/libraries.json" --sdk-prefix "${SDK}"
+    --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${DIGEST}")
+run("${WORK}/networking${suffix}" 0)
+run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" ${libraries}
+    -o "${WORK}/tcp-probe${suffix}")
+run("${WORK}/tcp-probe${suffix}")
+
+include("${CMAKE_CURRENT_LIST_DIR}/verify-interop.cmake")
+
+set(consumer_builds "")
+set(probes files file-probe networking tcp-probe interop/debug interop/release)
+if(CMAKE_HOST_WIN32)
+    # This boundary uses the installed handle API independently of the
+    # optional SDK crypto provider used by the full workspace consumer.
+    set(workspace "${repo}/modules/workspace-io")
+    run("${CXX}" ${flags} "-I${workspace}/include" "-I${workspace}/include/pipelang/workspace/primitives"
+        "-I${workspace}/include/pipelang/workspace/repositories"
+        "${workspace}/src/primitives/WorkspacePath.cpp" "${workspace}/src/repositories/RepositoryInspector.cpp"
+        "${workspace}/tests/WindowsPathContract.cpp"
+        "${archive}" ${libraries} -o "${WORK}/workspace-paths${suffix}")
+    run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent" "${GIT}")
+    list(APPEND probes workspace-paths)
+endif()
+if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
+        EXISTS "${runtime}/crypto/receipt.json")
+    include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")
+else()
+    message(STATUS "SDK crypto unavailable. Installed workspace and stream qualification pending #340.")
+endif()
+
+# Each linked probe embeds a copy of the runtime. Keep the tested identities
+# with the unit logs and release the disposable executables after success.
+file(WRITE "${WORK}/qualified.sha256" "${DIGEST}  sdk-manifest.json\n")
+foreach(program IN LISTS probes)
+    file(SHA256 "${WORK}/${program}${suffix}" digest)
+    file(APPEND "${WORK}/qualified.sha256" "${digest}  ${program}${suffix}\n")
+    file(REMOVE "${WORK}/${program}${suffix}")
+endforeach()
+if(consumer_builds)
+    file(REMOVE_RECURSE ${consumer_builds})
+endif()

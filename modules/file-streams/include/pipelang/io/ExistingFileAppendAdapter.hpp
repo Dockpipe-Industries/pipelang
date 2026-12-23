@@ -1,6 +1,9 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#ifdef _WIN32
+#error "ExistingFileAppendAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
+#else
 #include "LinuxFiles.hpp"
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/result.hpp>
@@ -213,9 +216,9 @@ private:
     static State describe(const struct stat& value) {
         Identity identity;
         identity.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        identity.revision = std::to_string(value.st_size) + ":" + std::to_string(value.st_mtim.tv_sec) + ":" +
-            std::to_string(value.st_mtim.tv_nsec) + ":" + std::to_string(value.st_ctim.tv_sec) + ":" +
-            std::to_string(value.st_ctim.tv_nsec);
+        identity.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
+            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
+            std::to_string(detail::changed(value).tv_nsec);
         identity.linkCount = value.st_nlink;
 
         State result;
@@ -232,3 +235,4 @@ private:
 };
 
 } // namespace pipelang::io
+#endif

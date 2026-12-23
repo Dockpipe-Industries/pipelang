@@ -238,9 +238,9 @@ std::string FileIo::resolve(const std::string& relative) const {
     }
     auto directory = openDirectory(parentOf(relative));
     auto name = nameOf(relative);
-    OwnedFd selected(::openat(directory.get(), name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    // Resolve only observes the leaf. Opening a FIFO could wake a waiting writer.
     struct stat info{};
-    if (!selected || ::fstat(selected.get(), &info) != 0)
+    if (::fstatat(directory.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0)
         openFailure();
     if (S_ISLNK(info.st_mode) || (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode)) || info.st_dev != rootIdentity_.st_dev)
         throw WorkspaceError("invalid_path");

@@ -214,13 +214,16 @@ static int runCommand(int argc, char** argv)
             requirePublicSymbol(cInteropSymbol, "--c-interop-symbol");
             if (!operation.empty())
                 tools::require(models::validNativeOperation(operation), "invalid native dependency operation");
-            tools::require(targetName == "linux-x64" && models::native_ir::hostTargetName() == "linux-x64" &&
-                !sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
+            tools::require(targetName == models::native_ir::hostTargetName(),
+                "C interop requires the native host target");
+            tools::require(targetName == "linux-x64" || (operation.empty() && module.empty() && !borrowed.enabled),
+                "C interop operation, module and borrowed identifier profiles require Linux x64");
+            tools::require(!sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
                 modelExports.empty() && !runtime && !sourceTrace && requestedLlc.empty() &&
                 numericSymbols.empty() && numericEnvironments.empty() && hostSymbol.empty() &&
                 hostConstructor.empty() && hostComposition.empty() && hostMethods.empty() &&
                 !exposeSnapshot && !allowMultipleTasks && !exposeObjectReferences,
-                "C interop requires a standalone source and host Linux x64 relocatable object");
+                "C interop requires a standalone source and a host relocatable object");
             tools::require(fs::weakly_canonical(sourceFile) != fs::weakly_canonical(output),
                 "C interop output cannot overwrite the source");
             auto& fragment = standalone.emplace_back();

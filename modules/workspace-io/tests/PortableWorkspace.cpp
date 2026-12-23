@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <pipelang/workspace/WorkspaceIo.hpp>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <pipelang/workspace/primitives/WorkspacePath.hpp>
+#ifdef _WIN32
+#include <aclapi.h>
+#else
+#include <sys/stat.h>
+#endif
+
+namespace fs = std::filesystem;
+using namespace pipelang::workspace;
+
+namespace {
+void require(bool condition, const char* message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+std::string utf8(const fs::path& path)
+{
+    const auto value = path.generic_u8string();
+    return {value.begin(), value.end()};
+}
+
+void writeFile(const fs::path& path, const std::string& content)
+{
+    std::ofstream output(path, std::ios::binary);
+    output << content;
+    output.close();
+    require(output.good(), "write fixture");
+}
+
+void makePrivate(const fs::path& path)
+{
+    require(fs::create_directory(path), "fresh private directory");
+#ifdef _WIN32
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    require(GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
+        &owner, nullptr, nullptr, nullptr, &raw) == ERROR_SUCCESS, "owner");
+    std::unique_ptr<void, decltype(&LocalFree)> security(raw, LocalFree);
+    EXPLICIT_ACCESSW rule{};
+    rule.grfAccessPermissions = FILE_ALL_ACCESS;
+    rule.grfAccessMode = SET_ACCESS;
+    rule.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    BuildTrusteeWithSidW(&rule.Trustee, owner);
+    PACL acl = nullptr;
+    require(SetEntriesInAclW(1, &rule, nullptr, &acl) == ERROR_SUCCESS, "private access");
+    std::unique_ptr<void, decltype(&LocalFree)> permissions(acl, LocalFree);
+    require(SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT,
+        PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS, "set private access");
+#else
+    require(chmod(path.c_str(), 0700) == 0, "private mode");
+#endif
+}
+
+template<class Operation>
+void refused(Operation operation, const char* code)
+{
+    try {
+        operation();
+    } catch (const WorkspaceError& error) {
+        require(error.what() == std::string("workspace.") + code, "unexpected workspace error");
+        return;
+    }
+    throw std::runtime_error("workspace accepted forbidden operation");
+}
+
+void expect(ChangeFeed& feed, const std::string& path, const std::string& kind)
+{
+    auto batch = feed.changes(32, 200);
+    require(!batch.overflow && std::any_of(batch.events.begin(), batch.events.end(), [&](const auto& event) {
+        return event.path == path && event.kind == kind;
+    }), "change observation");
+}
+
+void exercise(const fs::path& home, const std::string& git)
+{
+    bool cancelled = false;
+    FileIo files(utf8(home), [&] { return cancelled; });
+    const auto input = home / u8"東京.txt";
+    writeFile(input, "abc");
+    writeFile(home / "A", "first");
+    require(files.read("東京.txt").hash == Hashing::text("abc"), "Unicode read");
+    refused([&] { files.read(".GiT/config"); }, "invalid_path");
+    fs::create_hard_link(input, home / "alias");
+    refused([&] { files.read("alias"); }, "not_regular");
+    fs::remove(home / "alias");
+#ifdef _WIN32
+    refused([&] { files.read("A:extra"); }, "invalid_path");
+    refused([&] { files.makeDirectory("child"); }, "unsupported");
+#else
+    fs::create_symlink(input, home / "redirect");
+    refused([&] { files.read("redirect"); }, "not_regular");
+    refused([&] { (void)files.resolve("redirect"); }, "invalid_path");
+    require(files.resolve("東京.txt") == utf8(input), "resolve a regular file");
+    require(::mkfifo((home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    refused([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    require(::chmod((home / "fifo").c_str(), 0000) == 0, "deny FIFO read access");
+    refused([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    fs::remove(home / "fifo");
+#endif
+
+    DirectoryPager pager(files);
+    auto page = pager.list("", "", 1);
+    require(!page.complete && page.entries.at(0).name == "A", "byte order");
+    const auto last = pager.list("", page.nextAfter, 1);
+    require(last.complete && last.entries.at(0).name == "東京.txt", "cursor");
+    fs::create_directory(home / "changes");
+    refused([&] { pager.list("", page.nextAfter, 1); }, "stale_cursor");
+    for (int iteration = 0; iteration < 16; ++iteration) {
+        ChangeFeed feed(files);
+        feed.watch("changes");
+        cancelled = true;
+        refused([&] { feed.changes(1, 100); }, "cancelled");
+        cancelled = false;
+    }
+
+    ChangeFeed feed(files);
+    feed.watch("changes");
+    const auto original = home / "changes" / u8"東京";
+    writeFile(original, "one");
+    expect(feed, "changes/東京", "created");
+    writeFile(original, "second");
+    expect(feed, "changes/東京", "modified");
+    const auto renamed = home / "changes" / "New";
+    fs::rename(original, renamed);
+    expect(feed, "changes/New", "created");
+    fs::remove(renamed);
+    expect(feed, "changes/New", "deleted");
+    fs::remove(home / "changes");
+    require(feed.changes(16, 200).overflow, "removed watch requires rescan");
+
+    fs::create_directories(home / ".git/objects");
+    fs::create_directories(home / ".git/refs/heads");
+    writeFile(home / ".git/HEAD", "ref: refs/heads/main\n");
+    writeFile(home / ".git/config", "[core]\nrepositoryformatversion=0\n[remote \"origin\"]\nurl=local\n");
+    RepositoryInspector repos({{"fixture", utf8(home)}}, {}, git);
+    require(repos.inspect("fixture").origin == "local", "read-only Git signals");
+    refused([&] { repos.inspect("other"); }, "repository_not_admitted");
+}
+}
+
+int main(int argc, char** argv)
+{
+    try {
+        require(argc == 3 || argc == 4, "expected a fresh root, absolute Git executable and optional redirected root");
+        if (argc == 4) {
+            refused([&] {
+                WorkspacePath::openAbsoluteDirectory(utf8(fs::path(argv[3])));
+            }, "invalid_root");
+        }
+        auto path = fs::path(argv[1]);
+        makePrivate(path);
+        exercise(fs::canonical(path), argv[2]);
+        fs::remove_all(path);
+        std::cout << "Installed workspace contracts passed\n";
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

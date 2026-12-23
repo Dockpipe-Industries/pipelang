@@ -148,6 +148,8 @@ install(DIRECTORY native/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 install(FILES native/include/pipelang/native/dependency_v1.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native"
     COMPONENT PipeLangNativeExecutable)
+install(FILES native/src/NativeProcess.hpp native/src/NativeDependencyResources.hpp
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native/detail")
 install(FILES native/src/task_scope.cpp native/src/object_domain.cpp
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-runtime"
     COMPONENT PipeLangNativeRuntimeSources)
@@ -205,6 +207,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelConfig.cmake"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelCompileResources.cmake"
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangCompilerProfiles)
+install(FILES cmake/PipeLangInstalledCrypto.cmake DESTINATION "${model_cmake_directory}")
 install(FILES cmake/PipeLangNativeExecutable.cmake
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangNativeExecutable)

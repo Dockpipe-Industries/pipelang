@@ -33,6 +33,18 @@ function(run_checked)
     endif()
 endfunction()
 
+# cmd.exe parses forward slashes as switches even in absolute drive paths.
+# Keep both arguments separate so the path with spaces is quoted by CMake.
+function(create_directory_redirect link destination)
+    if(CMAKE_HOST_WIN32)
+        cmake_path(NATIVE_PATH link NORMALIZE native_link)
+        cmake_path(NATIVE_PATH destination NORMALIZE native_destination)
+        run_checked("${junction}" /d /c mklink /J "${native_link}" "${native_destination}")
+    else()
+        file(CREATE_LINK "${destination}" "${link}" SYMBOLIC)
+    endif()
+endfunction()
+
 function(expect_exit program code out err)
     # Read raw files so CRLF conversion cannot hide an output mismatch.
     execute_process(COMMAND "${program}" ${ARGN} WORKING_DIRECTORY "${work}/away"
@@ -133,11 +145,7 @@ file(WRITE "${project}/application.json" "${collision}")
 refuse("application.invalid_asset" "${rejected}")
 file(WRITE "${project}/application.json" "${descriptor}")
 file(RENAME "${project}/data" "${work}/data")
-if(CMAKE_HOST_WIN32)
-    run_checked("${junction}" /d /c mklink /J "${project}/data" "${work}/data")
-else()
-    file(CREATE_LINK "${work}/data" "${project}/data" SYMBOLIC)
-endif()
+create_directory_redirect("${project}/data" "${work}/data")
 refuse("application.copy_failed" "${rejected}")
 # A well-formed manifest pinned for the wrong architecture must fail before publication.
 string(REPLACE "-arm64" "-x64" other "${application_target}")

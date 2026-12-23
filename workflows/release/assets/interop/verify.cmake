@@ -11,11 +11,15 @@ endif()
 set(common --entry Portable.Reader.Run --c-interop-symbol portable_read --c-interop-include "${fixture}")
 set(source "${fixture}/Packet.pipe")
 run("${CXX}" -x c -std=c11 -Wall -Wextra -Werror -c "${fixture}/Consumer.c" -o "${fixture}/caller${extension}")
+if(CMAKE_HOST_WIN32)
+    # Both the generated owner guard and the C caller use the MinGW pthread ABI.
+    set(thread_library -lwinpthread)
+endif()
 foreach(profile IN ITEMS debug release)
     set(object "${fixture}/${profile}${extension}")
     run("${objectc}" ${common} --source "${source}" --target host --profile "${profile}"
         --c-interop-cxx "${CXX}" --output "${object}")
-    run("${CXX}" ${flags} "${fixture}/caller${extension}" "${object}" ${libraries}
+    run("${CXX}" ${flags} "${fixture}/caller${extension}" "${object}" ${thread_library} ${libraries}
         -o "${fixture}/${profile}${suffix}")
     run("${fixture}/${profile}${suffix}")
 endforeach()

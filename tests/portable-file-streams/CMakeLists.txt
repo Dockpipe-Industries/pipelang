@@ -1,9 +1,14 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PortableFileStreams LANGUAGES CXX)
 find_package(PipeLangFileStreams 0.1.0 EXACT CONFIG REQUIRED)
+if(PipeLangFileStreams_SDK_CRYPTO)
+    set(entry Entry.pipe)
+else()
+    set(entry CryptoEntry.pipe)
+endif()
 pipelang_add_model(portable_model
     PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}"
-    ENTRY Entry.pipe
+    ENTRY "${entry}"
     NAMESPACE portable_io
     SOURCE_LIBRARIES "${PIPELANG_TEST_REFERENCES}"
     COMPILATION COMPILED

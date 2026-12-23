@@ -207,6 +207,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelConfig.cmake"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelCompileResources.cmake"
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangCompilerProfiles)
+install(FILES cmake/PipeLangInstalledCrypto.cmake DESTINATION "${model_cmake_directory}")
 install(FILES cmake/PipeLangNativeExecutable.cmake
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangNativeExecutable)

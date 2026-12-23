@@ -2,7 +2,11 @@
 #pragma once
 
 #include "LinuxFiles.hpp"
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+#include "SdkDigest.hpp"
+#else
 #include <pipelang/crypto/StreamAdapter.hpp>
+#endif
 #include <pipelang/model/byte_buffer.hpp>
 #include <algorithm>
 #include <cstring>
@@ -14,7 +18,7 @@ namespace pipelang::io {
 // Generated record/interface parameters avoid coupling this optional adapter to
 // one consumer namespace. Crypto is the selected package's real adapter/service.
 template<class Contract, class Captured, class Digest, class Identity, class Failure,
-         class Effect, class CryptoContract, class CryptoFailure, class CryptoDigest>
+         class Effect, class CryptoContract = void, class CryptoFailure = void, class CryptoDigest = void>
 class FileAdapter final : public Contract {
     template<class Value>
     using Result = pipelang::model::Result<Value, Failure>;
@@ -22,7 +26,11 @@ class FileAdapter final : public Contract {
 
     using Token = pipelang::model::CancellationToken;
     using Bytes = pipelang::model::ByteBuffer;
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+    using Crypto = detail::SdkDigest;
+#else
     using Crypto = pipelang::crypto::StreamAdapter<CryptoContract, CryptoFailure, CryptoDigest>;
+#endif
     using Reservation = detail::Reservation;
 
     struct Snapshot {

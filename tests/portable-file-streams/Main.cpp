@@ -8,10 +8,15 @@
 
 namespace fs = std::filesystem;
 namespace api = portable_io::source::PipeLang::IO;
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+using Files = pipelang::io::FileAdapter<api::FileStreams, api::CapturedFile, api::FileDigest,
+    api::FileIdentity, api::IoFailure, api::OutputEffect>;
+#else
 namespace crypto = portable_io::source::PipeLang::Crypto;
 using Files = pipelang::io::FileAdapter<api::FileStreams, api::CapturedFile, api::FileDigest,
     api::FileIdentity, api::IoFailure, api::OutputEffect, crypto::Sha256Streams,
     crypto::CryptoFailure, crypto::Sha256Digest>;
+#endif
 
 void require(bool condition, const char* message)
 {

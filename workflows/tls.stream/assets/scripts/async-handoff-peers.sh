@@ -4,18 +4,13 @@ set -euo pipefail
 application=$1
 credentials=$2
 scenario=$3
-# Only the legacy integer entry uses native CRT text line endings.
-expected=0
-case "$(uname -s)" in
-    MINGW*|MSYS*|CLANGARM64*) expected=$'0\r' ;;
-esac
+source workflows/tls.stream/assets/scripts/peer-result.sh
 cd "$credentials"
 printf %s "$scenario" > mode
 
 if [[ "$scenario" == mismatch || "$scenario" == malformed ]]; then
     # The only output must be the final result. A readiness line is a failure.
-    output=$("$application" 0)
-    test "$output" = "$expected"
+    run_peer_result "$application" 0
     exit 0
 fi
 
@@ -114,7 +109,7 @@ case "$scenario" in
             -verify_ip 127.0.0.1 -verify_return_error -quiet </dev/null > async-client.stdout 2> async-client.stderr || true
         ;;
     exchange|read-timeout|close-timeout)
-        test "$("$application" "$port")" = "$expected"
+        run_peer_result "$application" "$port"
         ;;
     read-cancel)
         "$application" "$port" > async-client.stdout 2> async-client.stderr &
@@ -126,7 +121,7 @@ case "$scenario" in
             exit 1
         fi
         client=''
-        test "$(cat async-client.stdout)" = "$expected"
+        check_peer_result < async-client.stdout
         ;;
     *) exit 2 ;;
 esac
@@ -136,5 +131,5 @@ if ! wait "$server"; then
     exit 1
 fi
 server=''
-test "$(tail -n 1 async-server.stdout)" = "$expected"
+tail -n 1 async-server.stdout | check_peer_result
 printf '%s\n' "Installed async source TLS scenario passed ($scenario)"

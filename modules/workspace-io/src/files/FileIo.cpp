@@ -239,7 +239,8 @@ std::string FileIo::resolve(const std::string& relative) const {
     auto directory = openDirectory(parentOf(relative));
     auto name = nameOf(relative);
 #ifdef __APPLE__
-    constexpr int inspect = O_EVTONLY;
+    // Opening a FIFO must not wait for a writer before the type check.
+    constexpr int inspect = O_EVTONLY | O_NONBLOCK;
 #else
     constexpr int inspect = O_PATH;
 #endif

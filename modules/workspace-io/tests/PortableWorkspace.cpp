@@ -98,6 +98,9 @@ void exercise(const fs::path& home, const std::string& git)
 #else
     fs::create_symlink(input, home / "redirect");
     refused([&] { files.read("redirect"); }, "not_regular");
+    require(::mkfifo((home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    refused([&] { (void)files.resolve("fifo"); }, "invalid_path");
+    fs::remove(home / "fifo");
 #endif
 
     DirectoryPager pager(files);

@@ -83,7 +83,8 @@ void filesAndPaging(Fixture& fixture) {
     fs::create_hard_link(fixture.home / "documents/a.md", fixture.base / "external-link");
     rejected([&] { (void)files.read("documents/a.md"); }, "not_regular");
     fs::remove(fixture.base / "external-link");
-    ::mkfifo((fixture.home / "fifo").c_str(), 0600);
+    require(::mkfifo((fixture.home / "fifo").c_str(), 0600) == 0, "create FIFO without a writer");
+    rejected([&] { (void)files.resolve("fifo"); }, "invalid_path");
     rejected([&] { (void)files.read("fifo"); }, "not_regular");
     files.writeNew("documents/b.md", bytes("beta"));
     DirectoryPager pager(files);

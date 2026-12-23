@@ -26,11 +26,9 @@ set(runtime "${model}/native-application")
 set(tool "${sdk}/bin/pipelang-sdk-tool${suffix}")
 run_checked("${tool}" verify --prefix "${sdk}" --manifest "${manifest}" --sha256 "${expected}")
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    file(WRITE "${work}/compiler" "${compiler}\n")
-    run_checked(/bin/bash "${repo}/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh"
-        "${runtime}/pipelang-objectc" "${runtime}/libpipelang_native_app_runtime.a"
-        "${work}/link" "${work}/compiler" "${tool}")
-    file(SHA256 "${work}/link/link-sdk.json" link_digest)
+    # The package consumer already staged these inputs from this same SDK.
+    file(REAL_PATH "${work}/../package-consumer/link" link)
+    file(SHA256 "${link}/link-sdk.json" link_digest)
     execute_process(COMMAND /usr/bin/uname -m OUTPUT_VARIABLE machine OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(machine STREQUAL "aarch64")
         set(application_target linux-arm64)
@@ -39,11 +37,11 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     else()
         message(FATAL_ERROR "Unsupported Linux architecture")
     endif()
-    if(NOT llc)
-        set(llc /usr/bin/llc)
+    if(NOT IS_ABSOLUTE "${llc}" OR NOT EXISTS "${llc}")
+        message(FATAL_ERROR "Select the qualified LLVM compiler for the installed SDK")
     endif()
     set(application_tools --profile release --llc "${llc}" --linker /usr/bin/ld --target "${application_target}"
-        --link-sdk "${work}/link" --link-sdk-sha256 "${link_digest}")
+        --link-sdk "${link}" --link-sdk-sha256 "${link_digest}")
 else()
     include("${repo}/sdk/pipeview/model/cmake/StageApplicationTools.cmake")
     stage_application_tools("${sdk}" "${compiler}" "${work}/link")
@@ -83,6 +81,15 @@ file(WRITE "${work}/asset" "abc")
 set(build "${sdk}/bin/pipelang${suffix}" build --project-root "${work}/consumer"
     --source-libraries "${work}/references.json" --sdk-prefix "${sdk}" --sdk-manifest "${manifest}"
     --sdk-manifest-sha256 "${expected}" ${application_tools})
+
+# Retain each tested identity without keeping multiple copies of the static runtime.
+function(record_consumer program)
+    file(SHA256 "${program}" digest)
+    get_filename_component(name "${program}" NAME)
+    file(APPEND "${work}/qualified.sha256" "${digest}  ${name}\n")
+    file(REMOVE "${program}")
+endfunction()
+
 function(check_entry source entry)
     set(program "${work}/${entry}${suffix}")
     run_checked(${build} --project-entry "${source}" --entry "${entry}" --output "${program}"
@@ -92,6 +99,7 @@ function(check_entry source entry)
     if(NOT status STREQUAL "0" OR NOT output STREQUAL "0")
         message(FATAL_ERROR "${entry} failed (${status}): ${output}${errors}")
     endif()
+    record_consumer("${program}")
 endfunction()
 check_entry(Entry.pipe CryptoProof.Entry.Run)
 check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run)
@@ -120,6 +128,7 @@ run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "-I${sdk}/include"
     "${repo}/workflows/release/assets/application/Shutdown.cpp"
     -o "${work}/shutdown${suffix}" ${shutdown_options})
 run_checked("${work}/shutdown${suffix}" --crypto "${streams}" "${work}/ready")
+record_consumer("${streams}")
 
 # Repin each deliberately malformed input so failures reach the intended check.
 file(COPY "${runtime}/libpipelang_sdk_crypto.a" DESTINATION "${work}")

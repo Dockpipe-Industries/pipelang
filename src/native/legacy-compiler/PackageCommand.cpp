@@ -242,7 +242,8 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
     }
     if (root.empty())
         return 0;
-    invocation.insert(invocation.end(), {"--project-root", root.string()});
+    const auto& compilerRoot = applicationProject.empty() ? root : applicationProject;
+    invocation.insert(invocation.end(), {"--project-root", compilerRoot.string()});
     if (!fs::exists(fs::symlink_status(root / "pipelang.json")) &&
         !fs::exists(fs::symlink_status(root / "pipelang.lock.json")))
         return 0;

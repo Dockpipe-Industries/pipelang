@@ -4,13 +4,14 @@ module ButtonDemo;
 /// <summary>Tracks the six most recent page loads in each session, newest first.</summary>
 public Class SaveForms {
     private const int Window = 6;
+    private const int LastIdentifier = 9223372036854775806;
 
     /// <summary>Older snapshots have no outstanding forms.</summary>
     public static pure bool Valid(StoredSettings stored) {
         if (!stored.LatestForm.HasValue)
             return !stored.Used.HasValue;
         return stored.Used.HasValue && stored.Used.Value.Count > 0 && stored.Used.Value.Count <= Window
-            && stored.LatestForm.Value >= stored.Used.Value.Count && stored.LatestForm.Value < 9223372036854775807;
+            && stored.LatestForm.Value >= stored.Used.Value.Count && stored.LatestForm.Value <= LastIdentifier;
     }
 
     /// <summary>Start each sequence independently without exposing any portion of the session cookie.</summary>
@@ -38,6 +39,8 @@ public Class SaveForms {
         var used = List<bool>.Empty();
         used.Add(false);
         if (stored.LatestForm.HasValue) {
+            if (stored.LatestForm.Value >= LastIdentifier)
+                return Result<StoredSettings,string>.Failure("form identifiers exhausted");
             stored.LatestForm = stored.LatestForm.Value + 1;
             var previous = stored.Used.Value;
             for (int index = 0; index < previous.Count && used.Count < Window; index = index + 1)

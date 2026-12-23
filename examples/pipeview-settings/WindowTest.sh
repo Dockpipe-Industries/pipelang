@@ -97,7 +97,7 @@ expect_pixel() {
     actual=$(od -An -tx4 -N4 -j "$(((y * ${5:-540} + x) * 4))" "$frame.pixels" | tr -d ' ')
     if [[ ${actual: -6} != "$expected" ]]; then
         echo "$theme $frame ($x,$y) expected $expected, got $actual" >&2
-        exit 1
+        return 1
     fi
 }
 
@@ -158,6 +158,14 @@ click_row 4
 capture missing
 different empty.status missing.status
 click_row 1
+capture before_caps
+xdotool key Caps_Lock a Caps_Lock
+capture caps
+xdotool key BackSpace shift+a
+capture shifted
+cmp caps.fields shifted.fields
+different caps.fields before_caps.fields
+xdotool key BackSpace
 xdotool type --delay 35 'Lee Jones'
 # No input or expose request between the write and the new pixels.
 capture draft

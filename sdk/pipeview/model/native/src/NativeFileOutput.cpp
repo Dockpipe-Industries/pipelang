@@ -22,11 +22,16 @@ constexpr std::string_view stagingPrefix = ".pipelang-output-";
 #ifndef _WIN32
 bool syncDescriptor(int descriptor)
 {
-    while (::fsync(descriptor) != 0) {
-        if (errno != EINTR)
-            return false;
-    }
-    return true;
+    int status;
+    do {
+#ifdef __APPLE__
+        // Durable writes must fail if the device cannot flush its write cache.
+        status = ::fcntl(descriptor, F_FULLFSYNC);
+#else
+        status = ::fsync(descriptor);
+#endif
+    } while (status != 0 && errno == EINTR);
+    return status == 0;
 }
 
 class OutputDirectory {

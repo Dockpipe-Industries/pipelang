@@ -18,6 +18,7 @@ assert.ok(!existsSync(portFile), 'Use a fresh test directory');
 const store = join(directory, 'sessions.json');
 
 let listener;
+let completion;
 let browser;
 
 async function verifyRoutes(origin, context) {
@@ -184,7 +185,9 @@ function prepareFullStore() {
     const models = Object.values(document.models);
     assert.equal(models.length, 2);
     const now = unixSeconds();
-    const deadline = now + 8;
+    // Allow five seconds each for readiness, the renewal GET and the invalid
+    // POST, plus time to replace the two browser contexts on a busy worker.
+    const deadline = now + 25;
     for (const model of models) {
         assert.ok(model.expires_at > now && model.expires_at <= now + 1801);
         model.expires_at = deadline;
@@ -229,19 +232,28 @@ async function visitProfile(origin, name, saves, click) {
 
 async function startServer() {
     listener = launch();
+    completion = once(listener, 'exit').then(
+        ([code, signal]) => ({ code, signal }),
+        error => ({ error })
+    );
     for (let attempt = 0; attempt < 100 && !existsSync(portFile); attempt++) {
-        assert.equal(listener.exitCode, null, 'PipeServe exited before readiness');
-        await delay(50);
+        const stopped = await Promise.race([completion, delay(50)]);
+        if (stopped)
+            throw stopped.error ?? new Error(`PipeServe exited before readiness (${stopped.signal ?? stopped.code})`);
     }
+    assert.ok(existsSync(portFile), 'PipeServe did not become ready within five seconds');
     const port = Number(readFileSync(portFile, 'utf8'));
     assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
     return 'https://127.0.0.1:' + port;
 }
 
 async function stopServer() {
-    const stopped = once(listener, 'exit');
-    listener.kill();
-    await stopped;
+    const requested = listener.kill();
+    const stopped = await completion;
+    listener = undefined;
+    if (stopped.error)
+        throw stopped.error;
+    assert.ok(requested, `PipeServe exited before shutdown (${stopped.signal ?? stopped.code})`);
     unlinkSync(portFile);
 }
 
@@ -382,6 +394,7 @@ try {
 
     const deadline = prepareFullStore();
     origin = await startServer();
+    assert.ok(deadline - unixSeconds() > 15, 'insufficient time left to renew the active session');
     assert.equal(Object.keys(readModels()).length, 256);
     dark = await resume(dark);
     const cookies = await light.context.cookies();
@@ -394,6 +407,7 @@ try {
     });
     assert.equal(invalid.status(), 400);
     await invalid.dispose();
+    assert.ok(unixSeconds() < deadline, 'session setup exceeded the expiry test budget');
     const before = Object.values(readModels());
     assert.equal(before.find(model => model.saves === light.saves).expires_at, deadline);
     assert.ok(before.find(model => model.saves === dark.saves).expires_at > deadline);
@@ -468,6 +482,26 @@ try {
     await activate(recovered, 'pointer', 'dark', dark.saves + 4);
     await verifyRetry(origin, recovery, pending);
     console.log('Independent tabs committed out of order, failed write left the form usable');
+
+    await stopServer();
+    const previousStore = readFileSync(store, 'utf8');
+    const exhausted = JSON.parse(previousStore);
+    const sessionKey = Object.keys(exhausted.models).find(key => key.endsWith(':' + dark.cookie.value));
+    // Keep the 64-bit identifier exact across JSON serialization.
+    exhausted.models[sessionKey].latest_form = JSON.rawJSON('9223372036854775806');
+    exhausted.models[sessionKey].used = [false];
+    const snapshot = JSON.stringify(exhausted);
+    writeFileSync(store, snapshot);
+    origin = await startServer();
+    const atLimit = await createContext('dark', { cookies: savedCookies, origins: [] });
+    const refused = await atLimit.request.get(origin, { timeout: 5000 });
+    assert.equal(refused.status(), 500);
+    await refused.dispose();
+    assert.ok(readFileSync(store, 'utf8') === snapshot, 'exhausted identifier changed the snapshot');
+    await stopServer();
+    writeFileSync(store, previousStore);
+    origin = await startServer();
+    console.log('Exhausted form sequence refused without changing the snapshot');
 
     await browser.close();
     browser = undefined;

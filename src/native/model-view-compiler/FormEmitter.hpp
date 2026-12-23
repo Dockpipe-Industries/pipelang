@@ -547,10 +547,18 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         "@container (width < " + std::to_string(plan.stackWidth) + "px){.pv-row{grid-auto-flow:row;}}";
     out << "    /// <summary>Responsive grid rules for the generated controls.</summary>\n"
         << "    public static pure string Layout() => " << literal(css) << ";\n\n";
-    std::string alphabet;
-    for (char c = 32; c < 127; ++c)
-        alphabet.push_back(c);
-    out << "    private const string Printable = " << literal(alphabet) << ";\n"
+    // One action, all checked toggles and up to three wire bytes per text byte.
+    size_t maximumBodyBytes = std::string("action=").size();
+    size_t longestAction = 0;
+    for (const auto &node : controls) {
+        if (node.kind == "Button")
+            longestAction = std::max(longestAction, node.identity.size());
+        else if (node.kind == "TextField")
+            maximumBodyBytes += node.identity.size() + 2 + 3 * node.maxLength;
+        else if (node.kind == "Toggle")
+            maximumBodyBytes += node.identity.size() + 3;
+    }
+    out << "    private const int MaximumBodyBytes = " << maximumBodyBytes + longestAction << ";\n"
         << R"pipe(
     private static pure string Escape(string text) {
         string result = "";
@@ -585,7 +593,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
     private static Dictionary<string,string> Fields(ByteBuffer body) {
         var fields = Dictionary<string,string>.Empty();
         var invalid = Dictionary<string,string>.Empty();
-        if (body.Length > 4096)
+        if (body.Length > MaximumBodyBytes)
             return invalid;
         for (int offset = 0; offset < body.Length; offset = offset + 1) {
             if (body.At(offset) < 32u || body.At(offset) > 126u)
@@ -602,31 +610,35 @@ inline std::string html(const View &view, Literal literal, Literal escape)
             string name = string.Utf8Slice(text, start, equals - start);
             if (fields.ContainsKey(name))
                 return invalid;
-            string value = "";
+            var value = ByteBuffer.Empty();
             int index = equals + 1;
             while (index < body.Length && body.At(index) != 38u) {
-                string character = string.Utf8Slice(text, index, 1);
-                if (character == "%") {
+                var character = body.At(index);
+                if (character == 37u) {
                     if (index + 2 >= body.Length)
                         return invalid;
                     int high = Hex(string.Utf8Slice(text, index + 1, 1));
                     int low = Hex(string.Utf8Slice(text, index + 2, 1));
                     int code = high * 16 + low;
-                    if (high < 0 || low < 0 || code < 32 || code > 126)
+                    if (high < 0 || low < 0 || code < 32 || code == 127)
                         return invalid;
-                    character = string.Utf8Slice(Printable, code - 32, 1);
+                    character = uint32.FromInt(code);
                     index = index + 2;
-                } else if (character == "+") {
-                    character = " ";
+                } else if (character == 43u) {
+                    character = 32u;
                 }
-                if (string.Utf8Length(value) >= 128)
+                if (value.Length >= 128)
                     return invalid;
-                value = value + character;
+                value.Add(character);
                 index = index + 1;
             }
             if (index == body.Length - 1)
                 return invalid;
-            fields.Add(name, value);
+            try {
+                fields.Add(name, value.DecodeUtf8());
+            } catch (Error error) {
+                return invalid;
+            }
             start = index + 1;
         }
         return fields;

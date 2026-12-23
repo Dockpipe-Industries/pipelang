@@ -90,7 +90,10 @@ try {
         'name=Lee&email=a%40b&updates=0&action=save',
         'name=Lee&email=a%40b&action=save&action=cancel',
         'name=Lee&email=a%40b&extra=1&action=save',
-        'name=Lee%ZZ&email=a%40b&action=save'
+        'name=Lee%ZZ&email=a%40b&action=save',
+        'name=Lee%C3&email=a%40b&action=save',
+        'name=Lee%FF&email=a%40b&action=save',
+        'name=Lee%7F&email=a%40b&action=save'
     ]) {
         const response = await context.request.post(origin, {
             headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
@@ -105,7 +108,7 @@ try {
     assert.equal(await page.locator("input:focus").getAttribute("id"), "name");
     const outline = await name.evaluate(element => getComputedStyle(element).outlineColor);
     assert.equal(outline, colorScheme === "dark" ? "rgb(168, 206, 255)" : "rgb(23, 78, 166)");
-    const displayName = 'Lee & "<A>"';
+    const displayName = 'José & "<A>"';
     await page.keyboard.type(displayName);
     for (const width of [360, 800]) {
         await page.setViewportSize({ width, height: 800 });

@@ -17,6 +17,7 @@ struct Failure {
     std::string message;
     std::size_t start;
     std::size_t end;
+    std::string code = "PMV1001";
 };
 bool safeName(const std::string &name)
 {
@@ -95,6 +96,8 @@ public:
         if (format != "pxml" && format != "pview")
             throw std::runtime_error("expected a .pxml or .pview component library");
         auto result = format == "pxml" ? XmlViewParser(source).library() : pipelang::native::lex(source);
+        if (result.failure && format == "pxml")
+            throw Failure{result.failure->message, result.failure->start, result.failure->end, result.failure->code};
         if (result.failure)
             throw Failure{result.failure->message, result.failure->start, result.failure->end};
         return std::move(result.tokens);
@@ -787,7 +790,7 @@ Json compile(const Json &request)
                 {"start", failure.start}, {"end", failure.end}}})}};
     } catch (const Failure &failure) {
         return {{"protocol", "pipelang.native-model-view.v1"}, {"ok", false},
-            {"diagnostics", Json::array({{{"code", "PMV1001"}, {"message", failure.message},
+            {"diagnostics", Json::array({{{"code", failure.code}, {"message", failure.message},
                 {"start", failure.start}, {"end", failure.end}}})}};
     }
 }

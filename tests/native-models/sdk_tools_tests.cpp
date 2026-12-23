@@ -692,10 +692,22 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     atomicWrite(buttonSource, R"(view Action(model: FixtureModel) {
         Button(id: "discard", label: "A & <B>", width: 120, height: 40, enabled: bind model.Draft.Enabled, clicked: model.Cancel);
     })");
+    const auto fixture = source / "tests/native-model-views/FixtureModel.pipe";
+    for (const std::string backend : {"native", "html"}) {
+        refuse([&] {
+            generateBindings(prefix, manifest, hash, model, view, fixture, buttonSource,
+                "native_tooling", output / ("parameterized-" + backend), false, backend);
+        }, "parameterized button model", "requires a zero-argument constructor for FixtureModel");
+    }
+    const auto buttonModel = output / "FixtureModel.pipe";
+    auto standalone = readFile(fixture, 65536);
+    const auto constructor = standalone.find("public FixtureModel(Values initial)");
+    standalone.erase(constructor, standalone.find('}', constructor) + 1 - constructor);
+    atomicWrite(buttonModel, standalone);
     const auto resolve = [&](const std::string& backend) {
         const auto destination = output / ("action-" + backend);
         generateBindings(prefix, manifest, hash, model, view,
-            source / "tests/native-model-views/FixtureModel.pipe", buttonSource,
+            buttonModel, buttonSource,
             "native_tooling", destination, false, backend);
         return readFile(destination / "ModelView.hpp", 1U << 20);
     };
@@ -854,7 +866,7 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     refuse([&] { resolve("unknown"); }, "invalid backend", "unknown view backend");
     refuse([&] {
         generateBindings(prefix, manifest, hash, model, view,
-            source / "tests/native-model-views/FixtureModel.pipe",
+            buttonModel,
             source / "tests/native-model-views/Fixture.pview", "native_tooling",
             output / "unsupported-layout", false, "native");
     }, "unsupported sensitive form controls", "labelled synchronous form controls");

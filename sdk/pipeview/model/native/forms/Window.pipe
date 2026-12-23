@@ -6,7 +6,9 @@ extern C {
     include "cairo/cairo-xlib.h";
     include "X11/XKBlib.h";
     include "X11/keysym.h";
+    include "X11/Xutil.h";
 
+    opaque XComposeStatus;
     opaque Visual;
     opaque cairo_surface_t;
     layout FormState(20, 4) {
@@ -95,6 +97,8 @@ extern C {
     cint g_main_context_iteration(Ptr<GMainContext>? context, cint block);
     cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
     cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
+    cint XLookupString(Ref<XKeyEvent> key, Ref<cchar> buffer, cint capacity,
+        Ref<culong> symbol, Ptr<XComposeStatus>? compose);
     culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
     culong pthread_self();
     cint FormLines(cint width);
@@ -243,9 +247,18 @@ public Class WindowHost {
                             action = FormSpace;
                         } else {
                             action = FormEdit;
-                            symbol = XLookupKeysym(addressOf(event.xkey), shift);
-                            if (key == XK_BackSpace)
+                            if (key == XK_BackSpace) {
                                 symbol = toCULong(toCUInt(8));
+                            } else {
+                                FixedArray<cchar, 16> text = zeroed();
+                                cint count = XLookupString(addressOf(event.xkey), addressOf(text), text.Length,
+                                    addressOf(key), null);
+                                if (count == 1) {
+                                    cint character = toInt(text.At(0));
+                                    if (character >= 32 && character <= 126)
+                                        symbol = toCULong(toCUInt(character));
+                                }
+                            }
                         }
                     }
                 } else if (event.type == ButtonPress &&

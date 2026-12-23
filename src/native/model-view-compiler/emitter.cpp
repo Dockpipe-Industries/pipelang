@@ -170,6 +170,13 @@ std::string emitHtmlSource(const View &view)
 
 std::string emitButton(const View &view, const std::string &backend, const Json &manifest)
 {
+    // These hosts construct the selected model themselves. ForgePipe receives
+    // its model from the caller and can use constructor arguments.
+    for (const auto &model : manifest.at("classes")) {
+        if (model.at("name") == view.model && !model.at("constructor").at("parameters").empty())
+            throw std::runtime_error(backend + " host requires a zero-argument constructor for " + view.model);
+    }
+
     if (backend == "qt")
         return forms::qtHeader(view, quote);
     if (view.root.kind == "Column" || view.root.kind == "Row")

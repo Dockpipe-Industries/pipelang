@@ -22,6 +22,8 @@ for format in pview pxml; do
     }' > "$out/library-$format.json"
     "$compiler" < "$out/library-$format.json" | jq -ej 'select(.ok) | .converted_source' > "$out/Controls.$other"
 done
+jq '.source = "<Library>"' "$out/library-pxml.json" | "$compiler" | \
+    jq -e '.ok == false and .diagnostics[0].code == "PMV3001"' >/dev/null
 for mutation in 'maxLength="129"' 'maxLength="abc"' 'extra="unexpected"'; do
     jq --arg replacement "$mutation" '.source |= (split("maxLength=\"40\"") | join($replacement))' \
         "$out/library-pxml.json" | "$compiler" | \
@@ -95,6 +97,23 @@ for backend in native qt html; do
     echo "Verified $backend settings parity and bidirectional conversion"
 done
 cmp html-pview/ModelView.pipe html-pxml/ModelView.pipe
+
+# Eleven fully escaped fields exceed the former 4096-byte request limit.
+# Each '@' costs three bytes on the wire. Include separators, names and action.
+{
+    echo 'use Kit from "PipeKit.Controls/Forms/Controls.pxml";'
+    echo 'view SettingsView(model: Settings) { Column(id: "profile") {'
+    for index in {0..10}; do
+        printf 'Kit.Field(id: "f%d", caption: "Name", text: bind model.Name, edit: model.SetName, feedback: "status");\n' "$index"
+    done
+    echo 'Kit.Feedback(id: "status", message: bind model.Message);'
+    echo 'Button(id: "save", label: "Save", clicked: model.Save); } }'
+} > "$out/large.pview"
+jq --rawfile source "$out/large.pview" '
+    del(.convert_to) | .source = $source |
+    .components[] |= gsub("maxLength=\"40\""; "maxLength=\"128\"")
+' "$out/html-pview/request.json" | "$compiler" | \
+    jq -e '.ok and (.pipe_source | contains("MaximumBodyBytes = 4280;"))' >/dev/null
 
 # The target host needs only the generated bundle and its renderer libraries.
 # Exercise the SDK export without relying on a desktop or a target toolchain.

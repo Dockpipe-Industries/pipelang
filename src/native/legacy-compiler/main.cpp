@@ -18,7 +18,8 @@ int runInstalledTool(int argc, char** argv, bool bindings)
     require(backend == "native", "unsupported executable build backend '" + backend +
         "'; use pipelang-modelc for C++ model generation");
     const fs::path installPath(PIPELANG_NATIVE_OBJECT_COMPILER_RELATIVE_PATH);
-    require(!installPath.empty(), "this PipeLang SDK does not include the native executable compiler");
+    if (!bindings)
+        require(!installPath.empty(), "this PipeLang SDK does not include the native executable compiler");
 
     const auto compiler = (executablePath().parent_path() /
         (bindings ? fs::path("pipelang-sdk-tool") : installPath)).lexically_normal();

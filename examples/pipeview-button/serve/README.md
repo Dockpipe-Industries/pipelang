@@ -134,11 +134,23 @@ cancellation. Speculative browser connections count toward the limit.
 For the automated test, leave the server stopped. Set `TEST` to the fresh
 directory above, `CERT` and `KEY` to the absolute client PEM paths and
 `PLAYWRIGHT` to the absolute Playwright index.mjs path. Run with Node 24
-and headless Chromium installed.
+and headless Chromium installed. From the repository root, use absolute paths
+and run the driver as a DockPipe host step in the private test directory.
 
 ```sh
-env -u DISPLAY -u WAYLAND_DISPLAY NODE_EXTRA_CA_CERTS="$TEST/ca.crt" \
-    node "$SOURCE/serve/live.mjs" "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
+export SOURCE OUT TEST CERT KEY PLAYWRIGHT
+cat > "$TEST/browser.yml" <<'YAML'
+name: button-browser
+docker_preflight: false
+steps:
+  - id: browser
+    kind: host
+    cwd: repo
+    cmd: >-
+      env -u DISPLAY -u WAYLAND_DISPLAY NODE_EXTRA_CA_CERTS="$TEST/ca.crt"
+      node "$SOURCE/serve/live.mjs" "$OUT/button-serve" "$TEST" "$CERT" "$KEY" "$PLAYWRIGHT"
+YAML
+"$DOCKPIPE_BIN" --workflow-file "$TEST/browser.yml"
 ```
 
 The driver opens two isolated Chromium contexts with the same client

@@ -1,6 +1,10 @@
 #pragma once
 
+#if __has_include(<SDL.h>)
+#include <SDL.h>
+#else
 #include <SDL2/SDL.h>
+#endif
 #include "Window.h"
 
 // The SDL surface is borrowed until the next window resize or destruction.

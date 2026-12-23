@@ -97,6 +97,10 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     cmp "$application/relocated/SHA256SUMS" "$application/published/SHA256SUMS"
     (cd "$application/published" && sha256sum --check --strict SHA256SUMS)
 fi
+if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
+        "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+fi
 unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-materializer "$build/legacy-compiler/pipelang-materialize-tests" "$proof/materializer" "$proof/relocated-sdk/bin/pipelang-native"

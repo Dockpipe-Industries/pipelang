@@ -64,8 +64,10 @@ idempotent for admitted directories; errors after creating a prefix also report
 unknown effect. Resolved paths are verified at the call, not a retained pathname
 lease against later external changes.
 
-SHA256 uses the separately pinned maintained PipeLang Crypto ABI1, not a custom
-implementation. UUIDv4 entropy comes from getrandom on Linux, arc4random_buf on macOS and BCryptGenRandom on Windows.
+For SDKs containing #340, select `PIPELANG_WORKSPACE_SDK_CRYPTO=ON` and pin
+`PIPELANG_CORE_MANIFEST_SHA256` when building the package and consuming it.
+This uses the verified SDK's SHA-256 dependency operation. Linux also supports
+the separately pinned optional Crypto ABI 1 provider. UUIDv4 entropy comes from getrandom on Linux, arc4random_buf on macOS and BCryptGenRandom on Windows.
 
 ## Bounds
 

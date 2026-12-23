@@ -1,14 +1,21 @@
 # PipeLang file streams
 
-This optional package requires matching installed PipeLang Model and CryptoStream
-manifests. Capture and digest use the held POSIX directory backend on Linux
-and macOS, or relative Windows handles on a local drive. On Windows use
-`C:/directory` syntax and forward slashes. Named streams, reparse points,
-trailing dots or spaces and embedded backslashes are rejected. The separate
-output adapters retain POSIX semantics. Windows and macOS installs depend
-on qualification of the corresponding CryptoStream packages (#340). It ships the PipeLang.IO Source descriptor and
-a C++ adapter for the generated interface. It does not bundle another hash
-implementation or modify either dependency SDK.
+The package ships the PipeLang.IO source descriptor and a C++ adapter for the
+generated interface. Select one installed provider at configuration.
+
+- For SDKs containing #340, set `PIPELANG_FILE_STREAMS_SDK_CRYPTO=ON` and
+  supply `PIPELANG_CORE_MANIFEST_SHA256`. The package verifies the SDK,
+  target, receipt and native archive. Its adapter uses the dependency v1
+  SHA-256 operations and keeps provider tickets private.
+- For the optional Linux CryptoStream provider, pin both the core and
+  `PIPELANG_CRYPTO_STREAM_MANIFEST_SHA256` and supply both installed prefixes.
+
+Consumers must also pin `PIPELANG_FILE_STREAMS_MANIFEST_SHA256` after installation.
+The provider choice is fixed in the package. There is no runtime fallback.
+Capture and digest use held POSIX descriptors on Linux and macOS and relative
+handles on Windows. Use `C:/directory` syntax and forward slashes on Windows.
+Named streams, reparse points, trailing dots or spaces and embedded backslashes
+are rejected. The separate output adapters retain POSIX semantics.
 
 Composition admits an absolute directory as a held directory-object
 capability. Callers select canonical relative paths and a bounded native

@@ -45,6 +45,7 @@ Invoke-Unit 'relocated-sdk-verify' (Join-Path $relocated 'bin/pipelang-sdk-tool.
 if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
     Invoke-Unit 'installed-libraries' $tools.cmake @("-DSDK=$relocated", "-DDIGEST=$expected",
         "-DWORK=$proof/libraries", "-DCXX=$($tools.cxx)", "-DARCH=$script:CompilerArchitecture",
+        "-DNINJA=$($tools.ninja)", "-DRC=$($tools.rc)", "-DGIT=$env:ProgramFiles/Git/cmd/git.exe",
         '-P', (Join-Path $PSScriptRoot 'installed-libraries.cmake'))
 }
 if (Test-Path -LiteralPath (Join-Path $proof 'sqlite.zip')) {

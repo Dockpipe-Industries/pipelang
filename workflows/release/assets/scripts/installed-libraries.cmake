@@ -109,3 +109,10 @@ run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" $
 run("${WORK}/tcp-probe${suffix}")
 
 include("${assets}/interop/verify.cmake")
+
+if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
+        EXISTS "${runtime}/crypto/receipt.json")
+    include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")
+else()
+    message(STATUS "SDK crypto unavailable. Installed workspace and stream qualification pending #340.")
+endif()

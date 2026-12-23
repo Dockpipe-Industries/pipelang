@@ -1,5 +1,5 @@
 name: pipelang-installed-io
-description: Qualify relocated file streams with the native Linux crypto fixture.
+description: Qualify file streams and workspace I/O with the native Linux crypto fixture.
 docker_preflight: false
 steps:
   - id: installed-io

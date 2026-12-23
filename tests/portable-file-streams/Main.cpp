@@ -27,7 +27,7 @@ void require(bool condition, const char* message)
 int main(int argc, char** argv)
 {
     try {
-        require(argc == 2, "select a new private directory");
+        require(argc == 2 || argc == 3, "select a new private directory and optional redirected root");
         const auto root = fs::path(argv[1]);
         require(root.is_absolute() && fs::create_directory(root), "fixture root");
         const auto input = root / u8"résumé file";
@@ -70,6 +70,12 @@ int main(int argc, char** argv)
             fs::rename(root, root.string() + "-moved");
             fs::create_directory(root);
             require(files->DigestFile("original", 131089, {}).is_failure(), "replaced root");
+        }
+        if (argc == 3) {
+            const auto redirected = fs::path(argv[2]).generic_u8string();
+            Files rejected(std::string(redirected.begin(), redirected.end()),
+                pipelang::io::PathProfile{4096, 64, 4096});
+            require(rejected.DigestFile("readable", 3, {}).is_failure(), "redirected root");
         }
         const auto& usage = pipelang::io::detail::budget;
         require(usage.descriptors == 0 && usage.operations == 0 && usage.snapshots == 0 &&

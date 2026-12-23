@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <pipelang/workspace/primitives/WorkspacePath.hpp>
 #ifdef _WIN32
 #include <aclapi.h>
 #else
@@ -142,7 +143,12 @@ void exercise(const fs::path& home, const std::string& git)
 int main(int argc, char** argv)
 {
     try {
-        require(argc == 3, "expected a fresh root and absolute Git executable");
+        require(argc == 3 || argc == 4, "expected a fresh root, absolute Git executable and optional redirected root");
+        if (argc == 4) {
+            refused([&] {
+                WorkspacePath::openAbsoluteDirectory(utf8(fs::path(argv[3])));
+            }, "invalid_root");
+        }
         auto path = fs::path(argv[1]);
         makePrivate(path);
         exercise(fs::canonical(path), argv[2]);

@@ -27,7 +27,14 @@ set(prefix "${WORK}/workspace-moved/lib/cmake/PipeLangWorkspaceIo")
 run("${CMAKE_COMMAND}" -S "${source}" -B workspace-consumer ${settings} "-DPipeLangWorkspaceIo_DIR=${prefix}")
 run("${CMAKE_COMMAND}" --build workspace-consumer --parallel 1)
 run("${WORK}/workspace-consumer/installed-consumer${suffix}")
-run("${WORK}/workspace-consumer/portable-workspace${suffix}" "${WORK}/private" "${GIT}")
+# The same path is a junction on Windows and a symlink on POSIX. Its target
+# contains a readable file so a missing fixture cannot produce a false pass.
+file(WRITE "${WORK}/blocked/readable" "abc")
+file(READ "${WORK}/redirected/readable" bytes)
+if(NOT bytes STREQUAL "abc")
+    message(FATAL_ERROR "Expected a readable redirected root")
+endif()
+run("${WORK}/workspace-consumer/portable-workspace${suffix}" "${WORK}/private" "${GIT}" "${WORK}/redirected")
 
 move_package(streams file-streams -DPIPELANG_FILE_STREAMS_SDK_CRYPTO=ON)
 set(package "${WORK}/streams-moved")
@@ -44,7 +51,7 @@ set(stream_options "-DPipeLangFileStreams_DIR=${package}/lib/cmake/PipeLangFileS
 set(source "${repo}/tests/portable-file-streams")
 run("${CMAKE_COMMAND}" -S "${source}" -B stream-consumer ${settings} ${stream_options})
 run("${CMAKE_COMMAND}" --build stream-consumer --parallel 1)
-run("${WORK}/stream-consumer/portable-file-streams${suffix}" "${WORK}/unicode")
+run("${WORK}/stream-consumer/portable-file-streams${suffix}" "${WORK}/unicode" "${WORK}/redirected")
 
 # Reject a stale consumer pin at configuration, before generating any model.
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B stale-consumer ${settings} ${stream_options}

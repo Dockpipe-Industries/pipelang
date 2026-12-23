@@ -126,7 +126,6 @@ if [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
         rm -r -- "$proof/package-consumer/link"
     fi
 fi
-unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-materializer "$build/legacy-compiler/pipelang-materialize-tests" "$proof/materializer" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-diagnostics "$build/legacy-compiler/pipelang-diagnostic-tests" "$proof/diagnostics" "$proof/relocated-sdk/bin/pipelang-native"
@@ -135,8 +134,6 @@ unit relocated-scalars "$build/scalar-compiler/pipelang-scalar-tests" "$PWD" "$p
 unit relocated-scalar-build "$PIPELANG_CXX" -std=c++17 -Wall -Wextra -Werror -O2 "$proof/scalars/generated/runtime.cpp" -o "$proof/scalars/generated/test"
 unit relocated-scalar-run "$proof/scalars/generated/test"
 unit relocated-extended "$build/sdk-tools/pipelang-extended-tests" "$PWD" "$proof/relocated-sdk" "$proof/extended"
-unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/relocated-sdk" \
-    --manifest "$proof/relocated-sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$expected"
 if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
     library_llc=/usr/bin/llc
     if [ -n "${PIPELANG_NATIVE_TOOL_PATH:-}" ] && [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
@@ -153,6 +150,12 @@ if [ -f "$proof/sqlite.zip" ]; then
     unit installed-sqlite "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
         "-DWORK=$proof" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-sqlite.cmake"
 fi
+# The SDK consumer retains multiple installed copies for its rejection
+# cases. Run it after the library and SQLite probes release their builds
+# so the two sets of disposable binaries never share the disk peak.
+unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
+unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/relocated-sdk" \
+    --manifest "$proof/relocated-sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$expected"
 for trace in "$proof"/units/*.exec; do
     test -f "$trace" || continue
     audit_name=$(basename "$trace" .exec)

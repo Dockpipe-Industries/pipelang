@@ -42,6 +42,17 @@ stage() {
     tar -xzf "$archive" -C "$prefix" -- sdk
     test -f "$prefix/sdk/share/pipelang-model/sdk-manifest.json"
     verify_compiler "$platform" "$prefix"
+    local runtime="$prefix/sdk/share/pipelang-model/native-application"
+    local suffix=""
+    if [[ "$platform" == windows-* ]]; then
+        suffix=.exe
+    fi
+    test -s "$runtime/pipelang-objectc$suffix"
+    test -s "$runtime/pipelang-packages$suffix"
+    test -s "$runtime/platform.json"
+    test -s "$runtime/crypto/receipt.json"
+    test -s "$runtime/crypto.json"
+    test -s "$runtime/libpipelang_sdk_crypto.a"
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$prefix" -cf - sdk |
         gzip -n > "$output/$asset"
     # The package job ran the relocated consumer against this exact producer.

@@ -35,6 +35,19 @@ for change in 'del(.sdk["macos-x64"])' '.sdk["windows-arm64"].manifest_sha256 = 
 done
 
 cp complete sdk-release.json
+cp pipelang-sdk-macos-x64.tar.gz pipelang-sdk-extra.tar.gz
+if check_inventory; then
+    echo 'Accepted an extra archive in the checksum inventory' >&2
+    exit 1
+fi
+mv pipelang-sdk-extra.tar.gz rejected-extra.tar.gz
+check_inventory
+sed -i '/pipelang-sdk-macos-x64.tar.gz/d' SHA256SUMS.txt
+if bash "$verify" . fixture 1 > /dev/null; then
+    echo 'Accepted an incomplete checksum inventory' >&2
+    exit 1
+fi
+
 printf x >> pipelang-sdk-macos-x64.tar.gz
 if check_inventory 2>/dev/null; then
     echo 'Accepted a modified Intel archive' >&2

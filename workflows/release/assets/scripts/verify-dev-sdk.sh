@@ -14,7 +14,9 @@ jq -e --arg revision "$2" --arg run "$3" --args '
 ' "${platforms[@]}" < sdk-release.json > /dev/null
 
 # Regenerate the entire inventory. A subset can pass sha256sum --check.
-sha256sum pipelang-sdk-*.tar.gz sdk-release.json | cmp - SHA256SUMS.txt
+archives=(pipelang-sdk-*.tar.gz)
+[[ ${#archives[@]} -eq ${#platforms[@]} ]]
+sha256sum "${archives[@]}" sdk-release.json | cmp - SHA256SUMS.txt
 for platform in "${platforms[@]}"; do
     archive="pipelang-sdk-$platform.tar.gz"
     digest=$(sha256sum "$archive" | cut -d' ' -f1)

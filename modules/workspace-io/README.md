@@ -33,6 +33,8 @@ resolved long name to exclude repository metadata through short aliases.
 Git inspection holds the checkout, the common directory and their ancestors
 without delete sharing until the queries finish. Directory cursors use exact UTF-8 byte order even
 when the volume folds case. Supply an absolute Git executable on Windows.
+The Git child receives the selected `HOME` or, if unset, `USERPROFILE` as its
+home. Inherited `GIT_*` overrides are excluded.
 Only reads, resolution, paging, Git inspection and change observation are
 supported there. Publication and directory creation report
 `workspace.unsupported` before making changes.

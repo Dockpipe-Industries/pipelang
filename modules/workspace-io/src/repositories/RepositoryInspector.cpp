@@ -36,6 +36,25 @@ std::string utf8(const wchar_t* path, DWORD length)
     return result;
 }
 
+std::string gitHome()
+{
+    std::array<wchar_t, 4097> buffer{};
+    for (const auto* name : {L"HOME", L"USERPROFILE"}) {
+        SetLastError(ERROR_SUCCESS);
+        const auto length = GetEnvironmentVariableW(name, buffer.data(), buffer.size());
+        if (!length) {
+            const auto error = GetLastError();
+            if (error == ERROR_SUCCESS || error == ERROR_ENVVAR_NOT_FOUND)
+                continue;
+            throw WorkspaceError("repository_configuration");
+        }
+        if (length >= buffer.size())
+            throw WorkspaceError("repository_configuration");
+        return "HOME=" + utf8(buffer.data(), length);
+    }
+    return {};
+}
+
 ProcessResult runGit(HANDLE directory,
     const std::string& executable,
     const std::vector<std::string>& arguments,
@@ -57,7 +76,11 @@ ProcessResult runGit(HANDLE directory,
     if (!length || length >= buffer.size())
         throw WorkspaceError("repository_configuration");
     const auto system = "SystemRoot=" + utf8(buffer.data(), length);
-    std::array<std::string_view, 4> environment{system, "LANG=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"};
+    const auto home = gitHome();
+    std::vector<std::string_view> environment{system, "LANG=C", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"};
+    if (!home.empty())
+        environment.push_back(home);
+
     std::vector<std::string_view> argv{"--no-pager", "--literal-pathspecs"};
     argv.insert(argv.end(), arguments.begin(), arguments.end());
     auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());

@@ -1,8 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include <pipelang/workspace/primitives/WorkspaceError.hpp>
 #include <pipelang/workspace/primitives/WorkspacePath.hpp>
+#include <pipelang/workspace/repositories/RepositoryInspector.hpp>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 namespace fs = std::filesystem;
@@ -31,6 +33,29 @@ void requireMetadataRefusal(Descriptor parent, const std::string& component)
         return;
     }
     throw std::runtime_error("repository metadata name accepted");
+}
+
+void verifyGitHome(const fs::path& parent, const std::string& git)
+{
+    const auto checkout = parent / "checkout";
+    const auto metadata = checkout / ".git";
+    fs::create_directories(metadata / "objects");
+    fs::create_directories(metadata / "refs/heads");
+    std::ofstream(metadata / "HEAD") << "ref: refs/heads/main\n";
+    std::ofstream(metadata / "config") << "[core]\nrepositoryformatversion = 0\n";
+
+    // This disposable process uses a private Git home. Only the selected
+    // home should supply the origin, even with a conflicting Git override.
+    const auto home = parent / L"Git home";
+    require(fs::create_directory(home), "create Git home");
+    const auto overridePath = parent / "other.gitconfig";
+    std::ofstream(home / ".gitconfig") << "[remote \"origin\"]\nurl = selected-home\n";
+    std::ofstream(overridePath) << "[remote \"origin\"]\nurl = inherited-override\n";
+    require(SetEnvironmentVariableW(L"HOME", home.c_str()), "select Git home");
+    require(SetEnvironmentVariableW(L"GIT_CONFIG_GLOBAL", overridePath.c_str()), "set Git override");
+
+    RepositoryInspector inspector({{"checkout", utf8(checkout)}}, {}, git);
+    require(inspector.inspect("checkout").origin == "selected-home", "Git configuration isolation");
 }
 
 void verify(const fs::path& parent)
@@ -74,8 +99,10 @@ void verify(const fs::path& parent)
 int main(int argc, char** argv)
 {
     try {
-        require(argc == 2, "expected fresh root");
-        verify(fs::absolute(argv[1]));
+        require(argc == 3, "expected fresh root and absolute Git executable");
+        const auto parent = fs::absolute(argv[1]);
+        verify(parent);
+        verifyGitHome(parent, argv[2]);
         std::cout << "Windows workspace name and directory lifetime checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

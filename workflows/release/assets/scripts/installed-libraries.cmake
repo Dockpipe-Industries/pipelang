@@ -124,9 +124,11 @@ if(CMAKE_HOST_WIN32)
     # optional SDK crypto provider used by the full workspace consumer.
     set(workspace "${repo}/modules/workspace-io")
     run("${CXX}" ${flags} "-I${workspace}/include" "-I${workspace}/include/pipelang/workspace/primitives"
-        "${workspace}/src/primitives/WorkspacePath.cpp" "${workspace}/tests/WindowsPathContract.cpp"
+        "-I${workspace}/include/pipelang/workspace/repositories"
+        "${workspace}/src/primitives/WorkspacePath.cpp" "${workspace}/src/repositories/RepositoryInspector.cpp"
+        "${workspace}/tests/WindowsPathContract.cpp"
         "${archive}" ${libraries} -o "${WORK}/workspace-paths${suffix}")
-    run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent")
+    run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent" "${GIT}")
     list(APPEND probes workspace-paths)
 endif()
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR

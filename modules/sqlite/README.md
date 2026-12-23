@@ -57,5 +57,14 @@ installed CMake consumer. Normal builds explicitly use O3; sanitizer C++ boundar
 code uses O1 and the maintained C amalgamation remains uninstrumented.
 `PIPELANG_SQLITE_PROFILE=release` selects one O3 normal build and installed-consumer
 check, without claiming a sanitizer run in that receipt. Its separately retained
-qualification proof supplies sanitizer evidence. Linux/POSIX qualification does not establish Windows,
-macOS, hosted release or broader database reliability acceptance.
+qualification proof supplies sanitizer evidence. The native package CI also builds the
+pinned amalgamation at O1 and runs the contract suite against the moved
+installation on each selected Linux, macOS and Windows runner. Reproduce
+with `PIPELANG_SQLITE_AMALGAMATION_ARCHIVE` pointing to the pinned zip and
+`workflows/release/config.yml`. Record each native result separately.
+
+Windows requires a local absolute drive path encoded as UTF-8 and a
+caller-controlled parent directory. It rejects final reparse points,
+named streams and ambiguous trailing spaces or dots. Backup creation
+uses an exclusive new file. Cleanup compares volume and file identity
+on the handle used to delete a failed backup.

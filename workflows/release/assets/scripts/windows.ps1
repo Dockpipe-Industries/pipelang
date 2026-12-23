@@ -8,6 +8,7 @@ if (!$proof) {
 $proof = Get-ExternalProof $proof
 if (!$Inside) {
     New-ProofDirectory $proof
+    Invoke-Native $context.tools.cmake @("-DOUTPUT=$proof/sqlite.zip", '-P', (Join-Path $PSScriptRoot 'sqlite-input.cmake'))
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_PACKAGE_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 7200
@@ -30,6 +31,12 @@ if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-ap
     Invoke-Unit 'installed-libraries' $tools.cmake @("-DSDK=$relocated", "-DDIGEST=$expected",
         "-DWORK=$proof/libraries", "-DCXX=$($tools.cxx)", "-DARCH=$script:CompilerArchitecture",
         '-P', (Join-Path $PSScriptRoot 'installed-libraries.cmake'))
+}
+if (Test-Path -LiteralPath (Join-Path $proof 'sqlite.zip')) {
+    $cc = Join-Path ([IO.Path]::GetDirectoryName($tools.cxx)) "$script:CompilerArchitecture-w64-mingw32-clang.exe"
+    Invoke-Unit 'installed-sqlite' $tools.cmake @("-DSDK=$relocated", "-DDIGEST=$expected",
+        "-DWORK=$proof", "-DCXX=$($tools.cxx)", "-DCC=$cc", "-DNINJA=$($tools.ninja)", "-DRC=$($tools.rc)",
+        '-P', (Join-Path $PSScriptRoot 'installed-sqlite.cmake'))
 }
 Invoke-Unit 'relocated-sdk-consumer' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'consumer'))
 $legacy = Join-Path $relocated 'bin/pipelang-native.exe'

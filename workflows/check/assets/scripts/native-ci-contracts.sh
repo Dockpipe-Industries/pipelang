@@ -183,6 +183,22 @@ GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/s
     reject require_sanitizer_command /usr/bin/env "$asan" "$ubsan" /usr/bin/true
     reject require_sanitizer_command /usr/bin/env ASAN_OPTIONS=detect_leaks=0 "$ubsan" "$proof/test"
     reject require_sanitizer_command /usr/bin/env "$asan" "$proof/test"
+
+    mkdir "$proof/di-sanitizer"
+    integration="$proof/di-sanitizer/pipelang-di-integration"
+    cp /usr/bin/true "$integration"
+    bounded="$asan:fast_unwind_on_malloc=1:malloc_context_size=4"
+    uname() {
+        test "$1" = -m
+        echo "$architecture"
+    }
+    architecture=aarch64
+    require_sanitizer_command /usr/bin/env "$bounded" "$ubsan" "$integration"
+    reject require_sanitizer_command /usr/bin/env "$bounded" "$ubsan" "$proof/test"
+    reject require_sanitizer_command /usr/bin/env "$bounded:detect_leaks=0" "$ubsan" "$integration"
+    architecture=x86_64
+    require_sanitizer_command /usr/bin/env "$asan" "$ubsan" "$integration"
+    reject require_sanitizer_command /usr/bin/env "$bounded" "$ubsan" "$integration"
 )
 grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
 # A receipt must include all relocated consumers and their exact SDK.

@@ -318,7 +318,7 @@ public:
                     (compare && isFloating(compare->left.type));
             });
         });
-        inlineIntegers_ = !debug_ && !sourceTrace && target_.name == "linux-x64" &&
+        inlineIntegers_ = !debug_ && !sourceTrace &&
             function_.usesRuntime() && !hasFaultTargets_ && hasSimpleLoop(function_);
     }
 
@@ -3986,12 +3986,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
-    // Each direct poll normally costs one 24-byte ELF64 relocation. Use
-    // a private tail call above 24 KiB of repeated poll references. Small
+    // Bound external poll references across object formats. The original
+    // threshold corresponds to 24 KiB of ELF64 relocations. Small
     // release receivers keep direct calls on their hot paths.
     constexpr std::size_t directPollLimit = 1024;
     const bool shareDebugCalls = shareStepRelocation(target, debug, program.hosted.has_value());
-    const bool countPolls = !debug && program.hosted && target.name == "linux-x64";
+    const bool countPolls = !debug && program.hosted.has_value();
     std::size_t directPolls = 0;
 
     // Each declaration gets an address-significant, module-private token.
@@ -4039,7 +4039,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
         }
     }
     output << "declare void @llvm.memcpy.inline.p0.p0.i64(ptr, ptr, i64 immarg, i1 immarg)\n";
-    if (!debug && !sourceTrace && target.name == "linux-x64") {
+    if (!debug && !sourceTrace) {
         for (const auto* operation : {"sadd", "ssub", "smul"})
             output << "declare {i64, i1} @llvm." << operation << ".with.overflow.i64(i64, i64)\n";
     }

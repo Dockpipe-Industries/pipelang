@@ -244,6 +244,27 @@ jobs:
           PIPELANG_CXX_RESOURCE_PROFILE: ${{ matrix.shard == 'compiler-async' && 'gnu-conservative-gc' || inputs.resource-profile }}
         run: |
           "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
+      - name: Profile installed source and allocations
+        if: runner.os == 'Linux' && matrix.shard == 'language'
+        env:
+          PIPELANG_PROFILE_PROOF: ${{ runner.temp }}/installed-profile
+        run: |
+          sudo apt-get install --yes --no-install-recommends valgrind libc6-dbg
+          "$DOCKPIPE_BIN" --workflow-file workflows/native.debug/profile.yml
+      - name: Retain source profiles and measured overhead
+        if: runner.os == 'Linux' && matrix.shard == 'language'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-profile-${{ runner.arch }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/installed-profile/cpu.out
+            ${{ runner.temp }}/installed-profile/heap.dhat
+            ${{ runner.temp }}/installed-profile/identity.sha256
+            ${{ runner.temp }}/installed-profile/consumer/src/*.pipe
+            ${{ runner.temp }}/installed-profile/*.txt
+            ${{ runner.temp }}/installed-profile/overhead.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Exercise installed native dependencies and TLS on Linux
         if: runner.os == 'Linux' && matrix.shard == 'libraries-core'
         timeout-minutes: 23

@@ -326,6 +326,27 @@ frame sequences, optional and result faults, handled and discarded errors,
 plain output without tracing, and a successful result. Linux x64 passed
 all 16 checks.
 
+## Installed profiling for #97
+
+On Linux, select the restored SDK proof via `PIPELANG_NATIVE_TOOLCHAIN_PROOF`
+and a fresh absolute `PIPELANG_PROFILE_PROOF`. With Valgrind, jq, llc and
+the system C++ toolchain available, run
+`"$DOCKPIPE_BIN" --workflow-file workflows/native.debug/profile.yml`.
+The language jobs retain the Callgrind and DHAT files, source, executable
+and object digests, SDK identity, host, profiler version and overhead report.
+
+The three runs use one executable with embedded debug information. Each
+has a 90-second deadline. Callgrind counts inclusive guest instructions,
+without periodic sampling. DHAT records underlying heap allocations,
+which can differ from logical array sizes because of runtime reuse.
+Each wall-time ratio includes job startup. Peak bytes refer to the full
+contained process tree. These are observations from a small debug workload.
+
+Linux x64 with Valgrind 3.18.1 reported 3,802,067 instructions for
+`Work.Compute`, 70,082 for `Work.Allocate` and 9,144 allocated bytes traced
+to `Work.pipe:15`. Desktop profilers and default release symbol attribution
+remain unqualified.
+
 ## Race control for #97
 
 The language job on Linux and macOS must diagnose a seeded unsynchronized

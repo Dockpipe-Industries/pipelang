@@ -25,7 +25,8 @@ are skipped before runner allocation. Staging, master and full manual runs
 require all six, including native macOS x64. Desktop TLS, when selected,
 requires three dev results or four full results. The required `test` job
 checks scope, each selected producer and the matching verified archives.
-Only a dev push can publish. The Linux-only package candidate workflow
+Forks verify the same archives. Only a dev push in Dockpipe-Industries/pipelang
+can retain the release for publication and publish it. The Linux-only package candidate workflow
 does not qualify a full release.
 
 The independent Intel workflow runs at 04:23 UTC on GitHub's default branch

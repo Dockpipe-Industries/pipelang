@@ -7,6 +7,18 @@ export GITHUB_OUTPUT="$workspace/route-output"
 export GITHUB_STEP_SUMMARY="$workspace/summary"
 export GITHUB_REPOSITORY=fixture/repo PR_NUMBER=42
 
+# Forks must reach archive verification. Only upstream dev pushes may
+# retain a release or enter the publisher environment.
+stage=$(sed -n '/^  stage-dev-sdk:$/,/^    runs-on:/p' "$workflow")
+retain=$(sed -n '/^        id: release$/,/^        uses:/p' "$workflow")
+publish=$(sed -n '/^  publish-dev-sdk:$/,/^    runs-on:/p' "$workflow")
+[[ -n "$stage" && "$stage" != *github.repository* ]]
+for condition in "$retain" "$publish"; do
+    [[ "$condition" == *"github.repository == 'Dockpipe-Industries/pipelang'"* ]]
+    [[ "$condition" == *"github.event_name == 'push'"* ]]
+    [[ "$condition" == *"github.ref == 'refs/heads/dev'"* ]]
+done
+
 extract_step() {
     awk -v name="$1" '
         $0 == "      - name: " name { selected = 1 }

@@ -533,7 +533,7 @@ jobs:
     needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,
             tls-macos-arm64, tls-macos-x64, tls-windows-arm64, tls-windows-x64]
     if: >-
-      ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
+      ${{ !cancelled() &&
       needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
       needs.macos-arm64.result == 'success' &&
       needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&
@@ -620,7 +620,9 @@ jobs:
             "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/dev-sdk-input" "$RUNNER_TEMP/dev-sdk-release"
       - name: Retain the verified release for publication
         id: release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        if: >-
+          github.repository == 'Dockpipe-Industries/pipelang' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qualified-dev-sdk-${{ github.run_attempt }}
@@ -633,7 +635,8 @@ jobs:
     name: Publish qualified dev SDK
     needs: [test, stage-dev-sdk]
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
+      ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
       needs.test.result == 'success' && needs.stage-dev-sdk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -393,6 +393,19 @@ frame sequences, optional and result faults, handled and discarded errors,
 plain output without tracing, and a successful result. Linux x64 passed
 all 16 checks.
 
+For the optional Linux x64 multi-file DAP check, set
+`PIPELANG_NATIVE_TOOLCHAIN_PROOF`, the expected `PIPELANG_SDK_SHA256`
+manifest digest, a fresh absolute `PIPELANG_DAP_PROOF` directory and the
+absolute `PIPELANG_DAP_ADAPTER` path to lldb-dap. With Node, llc and the
+system C++ toolchain available, run
+`"$DOCKPIPE_BIN" --workflow-file workflows/native.debug/dap.yml`.
+The debug probe moves both sources before launch. It checks the caller in
+`Entry.pipe`, breaks and steps in `Work.pipe`, reads two locals and checks
+that the uninitialized loop index is unavailable. The receipt in `dap.json`
+records identities and source locations without paths or values. This
+passed with LLDB 22.1.8 on Linux x64. Logical async frames, editor
+integration and release-mode inspection remain unqualified.
+
 ## Installed profiling for #97
 
 On Linux, select the restored SDK proof via `PIPELANG_NATIVE_TOOLCHAIN_PROOF`

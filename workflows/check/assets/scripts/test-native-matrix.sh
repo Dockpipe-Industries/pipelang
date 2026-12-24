@@ -36,7 +36,7 @@ gh() {
     case "$2" in
         */pulls/42)
             jq -n '{
-                base: {ref: env.BASE_REF},
+                base: {ref: (env.PARENT_REF // env.BASE_REF)},
                 stack: (if env.LANDING == "" then null else {base: {ref: env.LANDING}} end)
             }'
             ;;
@@ -61,11 +61,23 @@ for branch in dev staging master; do
         route "$event" "$branch" "$expected"
     done
     route pull_request feature "$expected" "$branch"
+    PARENT_REF=feature route pull_request "$branch" "$expected" "$branch"
 done
 route pull_request dev full staging
 route pull_request dev full master
 route pull_request staging dev dev
 route workflow_dispatch dev full
+
+# A stale event must match neither an unrelated PR nor a different stack.
+for landing in "" dev; do
+    : > "$GITHUB_OUTPUT"
+    if GITHUB_EVENT_NAME=pull_request BASE_REF=master PARENT_REF=feature LANDING="$landing" \
+        bash -eo pipefail "$workspace/route"; then
+        echo 'Unrelated event base permitted native routing' >&2
+        exit 1
+    fi
+    test ! -s "$GITHUB_OUTPUT"
+done
 
 # Unavailable stack metadata must never grant an exemption or select dev.
 : > "$GITHUB_OUTPUT"

@@ -121,6 +121,7 @@ test -s "$directory/scope"
 (
     cd "$directory"
     git init -q
+    git config --local commit.gpgSign false
     export GIT_AUTHOR_NAME=fixture GIT_COMMITTER_NAME=fixture
     export GIT_AUTHOR_EMAIL=ci@example.invalid GIT_COMMITTER_EMAIL=ci@example.invalid
     git commit -qm base --allow-empty

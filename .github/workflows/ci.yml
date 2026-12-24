@@ -82,6 +82,7 @@ jobs:
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
           GROUP_BASE: ${{ github.event.merge_group.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
@@ -100,7 +101,10 @@ jobs:
               case "$target" in
                 dev|staging|master) ;;
                 *)
-                  if [[ "$target" == "$BASE_REF" ]]; then
+                  # Only standalone PRs can use the unprotected-branch exclusion.
+                  # A stack may have changed since GitHub delivered the event.
+                  if [[ "$STACKED" == false && "$target" == "$BASE_REF" ]] &&
+                     jq -e '.stack == null' <<< "$pull" > /dev/null; then
                     branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
                     protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
                     case "$protected" in

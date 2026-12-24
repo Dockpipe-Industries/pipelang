@@ -4,6 +4,9 @@ This register tracks [the 53 stories from the dev audit at 76c2e49](https://gith
 Each SDK staging run pairs the register at its revision with six archive digests
 in the workflow summary. Read an entry as the status of the named case only.
 A library can work while a particular operation or test is missing.
+The PR check compares every target with its base revision. A Path must stay a
+Path. An Opt can become a Path. Pending qualification and confirmed gaps can
+be reclassified as evidence changes. Keep all rows and target columns.
 
 * **Path** means the code or campaign is present. Native results remain to be checked.
 * **Gap** means the operation is unavailable under the stated contract.

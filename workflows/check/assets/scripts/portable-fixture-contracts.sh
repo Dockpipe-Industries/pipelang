@@ -49,6 +49,25 @@ guard="$PWD/workflows/check/assets/scripts/preserve-portable-fixtures.sh"
     base=$(git write-tree)
     bash "$guard" "$base"
     sed -i 's/^language semantics$/extended semantics/' "$inventory"
+    mkdir docs
+    cat >docs/portability.md <<'REGISTER'
+| Story | Operation | L1 | L2 | M1 | M2 | W1 | W2 |
+| [#1] | Fixture | Path | Opt | Due | Gap | Path | Path |
+REGISTER
+    git add docs/portability.md
+    base=$(git write-tree)
+    bash "$guard" "$base"
+    sed -i 's/Due/Path/;s/Gap/Opt/' docs/portability.md
+    bash "$guard" "$base"
+    for mutation in 's/Path/Opt/' 's/Opt/Due/' 's/Path/Gap/' 's/Path |$/Due |/' '/Fixture/d' 's/W2/W3/'; do
+        git show "$base:docs/portability.md" | sed "$mutation" >docs/portability.md
+        if bash "$guard" "$base" > "$proof/regression.log"; then
+            echo "Accepted portability regression $mutation" >&2
+            exit 1
+        fi
+        grep -Fq '::error::' "$proof/regression.log"
+    done
+    git show "$base:docs/portability.md" >docs/portability.md
     bash "$guard" "$base"
     sed -i '/ semantics$/d' "$inventory"
     if bash "$guard" "$base" > "$proof/missing.log"; then

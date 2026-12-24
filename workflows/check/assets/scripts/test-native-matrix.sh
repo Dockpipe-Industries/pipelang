@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Execute the actual route and required check with fixture event data.
+set -euo pipefail
+workspace=$1
+workflow=.github/workflows/ci.yml
+export GITHUB_OUTPUT="$workspace/route-output"
+export GITHUB_STEP_SUMMARY="$workspace/summary"
+export GITHUB_REPOSITORY=fixture/repo PR_NUMBER=42
+
+extract_step() {
+    awk -v name="$1" '
+        $0 == "      - name: " name { selected = 1 }
+        selected && /^        run: [|]$/ { running = 1; next }
+        running && /^        [^ ]|^  [^ ]|^      -/ { exit }
+        running { print substr($0, 11) }
+    ' "$workflow" > "$2"
+    test -s "$2"
+}
+
+extract_step 'Select native targets from the landing branch' "$workspace/route"
+extract_step 'Require the selected native targets and SDK inventory' "$workspace/gate"
+
+gh() {
+    case "$2" in
+        */pulls/42)
+            jq -n '{base:{ref:env.BASE_REF}, stack:{base:{ref:env.LANDING}}}'
+            ;;
+        *) return 1 ;;
+    esac
+}
+export -f gh
+
+route() {
+    : > "$GITHUB_OUTPUT"
+    GITHUB_EVENT_NAME=$1 BASE_REF=$2 GITHUB_REF_NAME=$2 GROUP_BASE="refs/heads/$2" LANDING=${4:-} \
+        bash -eo pipefail "$workspace/route"
+    test "$(cat "$GITHUB_OUTPUT")" = "matrix=$3"
+}
+
+for branch in dev staging master; do
+    expected=full
+    if [[ "$branch" == dev ]]; then
+        expected=dev
+    fi
+    for event in pull_request push merge_group; do
+        route "$event" "$branch" "$expected"
+    done
+    route pull_request feature "$expected" "$branch"
+done
+route workflow_dispatch dev full
+
+export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false ARCHIVES=success
+export LINUX_X64=success LINUX_ARM64=success WINDOWS_X64=success WINDOWS_ARM64=success
+export MACOS_ARM64=success MACOS_X64=skipped MATRIX=dev
+
+reject_result() {
+    if env "$1=$2" bash -eo pipefail "$workspace/gate" > /dev/null; then
+        echo "Accepted $1=$2 on $MATRIX" >&2
+        exit 1
+    fi
+}
+
+for MATRIX in dev full; do
+    if [[ "$MATRIX" == full ]]; then
+        MACOS_X64=success
+        reject_result MACOS_X64 skipped
+    else
+        reject_result MACOS_X64 success
+    fi
+    bash -eo pipefail "$workspace/gate"
+    reject_result MACOS_X64 failure
+    reject_result MACOS_X64 cancelled
+    for target in SCOPE LINUX_X64 LINUX_ARM64 WINDOWS_X64 WINDOWS_ARM64 MACOS_ARM64 ARCHIVES; do
+        for result in skipped failure cancelled; do
+            reject_result "$target" "$result"
+        done
+    done
+done
+echo 'Native matrix routes and aggregate checks passed'

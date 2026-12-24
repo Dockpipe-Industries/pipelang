@@ -36,15 +36,17 @@ gh() {
     case "$2" in
         */pulls/42)
             jq -n '{
-                base: {ref: (env.PARENT_REF // env.BASE_REF)},
+                base: {ref: (env.IMMEDIATE_BASE // env.BASE_REF)},
                 stack: (if env.LANDING == "" then null else {base: {ref: env.LANDING}} end)
             }'
             ;;
+        */branches/sandbox) echo false ;;
         *) return 1 ;;
     esac
 }
 export -f gh
 
+export STACKED=false
 route() {
     : > "$GITHUB_OUTPUT"
     GITHUB_EVENT_NAME=$1 BASE_REF=$2 GITHUB_REF_NAME=$2 GROUP_BASE="refs/heads/$2" LANDING=${4:-} \
@@ -61,17 +63,19 @@ for branch in dev staging master; do
         route "$event" "$branch" "$expected"
     done
     route pull_request feature "$expected" "$branch"
-    PARENT_REF=feature route pull_request "$branch" "$expected" "$branch"
+    IMMEDIATE_BASE=feature route pull_request "$branch" "$expected" "$branch"
 done
 route pull_request dev full staging
 route pull_request dev full master
 route pull_request staging dev dev
+# Native stacks can expose the landing branch as github.base_ref.
+IMMEDIATE_BASE=feature route pull_request dev dev dev
 route workflow_dispatch dev full
 
 # A stale event must match neither an unrelated PR nor a different stack.
 for landing in "" dev; do
     : > "$GITHUB_OUTPUT"
-    if GITHUB_EVENT_NAME=pull_request BASE_REF=master PARENT_REF=feature LANDING="$landing" \
+    if GITHUB_EVENT_NAME=pull_request BASE_REF=master IMMEDIATE_BASE=feature LANDING="$landing" \
         bash -eo pipefail "$workspace/route"; then
         echo 'Unrelated event base permitted native routing' >&2
         exit 1
@@ -87,6 +91,15 @@ if GITHUB_EVENT_NAME=pull_request BASE_REF=dev PR_NUMBER=43 \
     exit 1
 fi
 test ! -s "$GITHUB_OUTPUT"
+
+# Both snapshots must agree that the PR is standalone before skipping checkout.
+STACKED=true route pull_request sandbox full sandbox
+STACKED=true route pull_request sandbox full
+route pull_request sandbox full sandbox
+: > "$GITHUB_OUTPUT"
+GITHUB_EVENT_NAME=pull_request BASE_REF=sandbox LANDING='' bash -eo pipefail "$workspace/route"
+grep -Fxq skip_native=true "$GITHUB_OUTPUT"
+grep -Fxq matrix=full "$GITHUB_OUTPUT"
 
 export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false ARCHIVES=success
 export LINUX_X64=success LINUX_ARM64=success WINDOWS_X64=success WINDOWS_ARM64=success
@@ -119,3 +132,15 @@ for MATRIX in dev full; do
     done
 done
 echo 'Native matrix routes and aggregate checks passed'
+
+# Only the verified intermediate PR may defer. A queue candidate must build.
+export MATRIX=dev STACKED=true DEFERRED=true SKIP_NATIVE=true ARCHIVES=skipped
+export GITHUB_EVENT_NAME=pull_request
+bash -eo pipefail "$workspace/gate"
+reject_result DEFERRED false
+reject_result MATRIX full
+reject_result GITHUB_EVENT_NAME merge_group
+reject_result SCOPE failure
+export GITHUB_EVENT_NAME=merge_group STACKED=false
+reject_result SKIP_NATIVE true
+echo 'Intermediate deferral and mandatory queue qualification passed'

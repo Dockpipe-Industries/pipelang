@@ -91,6 +91,29 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
     return process(command, {}, std::chrono::seconds(120));
 }
 
+// Newly written files can briefly be open without delete sharing. Keep the
+// project lease and retry only the same move, never replacing a destination.
+void moveRestore(const fs::path& source, const fs::path& destination)
+{
+#ifdef _WIN32
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (MoveFileW(source.c_str(), destination.c_str()))
+            return;
+
+        const auto error = GetLastError();
+        if (attempt == 20 || (error != ERROR_ACCESS_DENIED &&
+                error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)) {
+            throw fs::filesystem_error("cannot move local restore", source, destination,
+                std::error_code(static_cast<int>(error), std::system_category()));
+        }
+
+        Sleep(50);
+    }
+#else
+    fs::rename(source, destination);
+#endif
+}
+
 #ifdef _WIN32
 // A directory rename cannot replace a populated directory on Windows. Recover
 // either side of an interrupted publication while holding the project lease.
@@ -104,7 +127,7 @@ void recoverRestore(const fs::path& directory)
     regularFile(previous / "install.receipt.json");
     const auto current = directory / "restore";
     if (!fs::exists(fs::symlink_status(current))) {
-        fs::rename(previous, current);
+        moveRestore(previous, current);
         return;
     }
 
@@ -120,7 +143,7 @@ void publishRestore(const fs::path& pending)
 {
     const auto current = pending.parent_path() / "restore";
     if (!fs::exists(fs::symlink_status(current))) {
-        fs::rename(pending, current);
+        moveRestore(pending, current);
         return;
     }
 
@@ -128,12 +151,12 @@ void publishRestore(const fs::path& pending)
     regularFile(current / "install.receipt.json");
 #ifdef _WIN32
     const auto previous = pending.parent_path() / "previous";
-    fs::rename(current, previous);
-    std::error_code error;
-    fs::rename(pending, current, error);
-    if (error) {
-        fs::rename(previous, current);
-        throw fs::filesystem_error("cannot publish local restore", pending, current, error);
+    moveRestore(current, previous);
+    try {
+        moveRestore(pending, current);
+    } catch (const fs::filesystem_error&) {
+        moveRestore(previous, current);
+        throw;
     }
 
     fs::remove_all(previous);

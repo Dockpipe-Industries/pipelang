@@ -114,7 +114,7 @@ reject_result() {
 
 reject_result MATRIX ""
 reject_result MATRIX unknown
-SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
+GITHUB_EVENT_NAME=pull_request SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
 for MATRIX in dev full; do
     if [[ "$MATRIX" == full ]]; then
         MACOS_X64=success

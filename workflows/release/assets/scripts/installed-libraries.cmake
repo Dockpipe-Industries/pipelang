@@ -138,29 +138,24 @@ if(CMAKE_HOST_WIN32)
 endif()
 set(scratch "${WORK}/ownership-scratch")
 file(MAKE_DIRECTORY "${scratch}")
+set(warmup "")
 if(CMAKE_HOST_WIN32)
-    # Junctions need no developer-mode or symlink elevation. Both targets
-    # stay inside the disposable proof and outside the owned workspace.
-    file(MAKE_DIRECTORY "${scratch}/caller-owned")
-    foreach(link linked-scratch outside-link)
-        run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
-            -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
-            -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
-            -Link "${scratch}/${link}" -Destination "${scratch}/caller-owned")
+    set(warmup "${WORK}/ownership-warmup")
+    # Keep both junction targets inside the proof and outside owned workspaces.
+    foreach(directory IN ITEMS "${scratch}" "${warmup}")
+        file(MAKE_DIRECTORY "${directory}/caller-owned")
+        foreach(link linked-scratch outside-link)
+            run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+                -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
+                -Link "${directory}/${link}" -Destination "${directory}/caller-owned")
+        endforeach()
     endforeach()
+    file(REAL_PATH "${warmup}" warmup)
 else()
     file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endif()
 file(REAL_PATH "${scratch}" scratch)
-set(warmup "")
-if(CMAKE_HOST_WIN32)
-    set(warmup "${WORK}/ownership-warmup")
-    file(MAKE_DIRECTORY "${warmup}/caller-owned")
-    foreach(link linked-scratch outside-link)
-        run(cmd.exe /d /c mklink /J "ownership-warmup\\${link}" "ownership-warmup\\caller-owned")
-    endforeach()
-    file(REAL_PATH "${warmup}" warmup)
-endif()
 run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
     "${repo}/workflows/native.debug/assets/WorkspaceOwnership.cpp" "${archive}" ${libraries}
     -o "${WORK}/workspace-ownership${suffix}")

@@ -1,0 +1,44 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+/// <summary>Reads whole Unix seconds from the Linux boot timestamp and elapsed uptime.</summary>
+public Class SessionClock {
+    /// <summary>Identifies legacy uptime deadlines that can still be converted.</summary>
+    public static Result<string,string> BootId(CancellationToken cancellation) {
+        var bytes = try File.ReadBytes("/proc/sys/kernel/random/boot_id", 37, cancellation);
+        if (bytes.Length != 37 || bytes.At(36) != 10u)
+            return Result<string,string>.Failure("boot identifier unavailable");
+        return Result<string,string>.Success(bytes.Slice(0, 36).DecodeUtf8());
+    }
+
+    private static Result<int,string> ReadSeconds(ByteBuffer bytes, int start, int delimiter) {
+        int seconds = 0;
+        for (int index = start; index < bytes.Length && index <= start + 12; index = index + 1) {
+            int character = int.FromUInt32(bytes.At(index));
+            if (character == delimiter && index > start)
+                return Result<int,string>.Success(seconds);
+            if (character < 48 || character > 57)
+                break;
+            seconds = seconds * 10 + (character - 48);
+        }
+        return Result<int,string>.Failure("invalid system timestamp");
+    }
+
+    /// <summary>Reads the Unix time of boot from the kernel's btime field.</summary>
+    public static Result<int,string> BootSeconds(CancellationToken cancellation) {
+        var bytes = try File.ReadBytes("/proc/stat", 1048576, cancellation);
+        string field = "\nbtime ";
+        int position = string.Utf8IndexOf(bytes.DecodeUtf8(), field, 0);
+        if (position < 0)
+            return Result<int,string>.Failure("boot timestamp unavailable");
+        return ReadSeconds(bytes, position + string.Utf8Length(field), 10);
+    }
+
+    /// <summary>Includes elapsed time spent suspended and reflects system clock corrections.</summary>
+    public static Result<int,string> Now(CancellationToken cancellation) {
+        int boot = try BootSeconds(cancellation);
+        var bytes = try File.ReadBytes("/proc/uptime", 128, cancellation);
+        int elapsed = try ReadSeconds(bytes, 0, 46);
+        return Result<int,string>.Success(boot + elapsed);
+    }
+}

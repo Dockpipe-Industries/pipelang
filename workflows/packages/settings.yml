@@ -1,0 +1,9 @@
+name: pipeview-settings-packages
+description: Verify disposable signed PipeKit and PipeServe releases and build the locked settings example offline.
+docker_preflight: false
+vault: none
+steps:
+  - id: settings
+    kind: host
+    cwd: repo
+    cmd: bash workflows/packages/assets/scripts/settings.sh

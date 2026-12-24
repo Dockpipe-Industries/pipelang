@@ -1,0 +1,229 @@
+module PipeView.Example;
+
+extern C {
+    include "Window.h";
+    include "X11/XKBlib.h";
+    include "X11/keysym.h";
+    include "stdio.h";
+    include "string.h";
+
+    opaque Display;
+    opaque PipeViewButton;
+    layout PipeViewPaint(24, 4) {
+        cint width = 0;
+        cint height = 4;
+    }
+    layout InputState(1024, 4) {
+        cint held[256] = 0;
+    }
+    layout XEvent(192, 8) {
+        cint type = 0;
+        XKeyEvent xkey = 0;
+        XButtonEvent xbutton = 0;
+        XClientMessageEvent xclient = 0;
+        XConfigureEvent xconfigure = 0;
+    }
+    layout XKeyEvent(96, 8) {
+        cuint keycode = 84;
+    }
+    layout XButtonEvent(96, 8) {
+        cint x = 64;
+        cint y = 68;
+        cuint button = 84;
+    }
+    layout XClientMessageEvent(96, 8) {
+        culong message_type = 40;
+        cint format = 48;
+        clong words[5] from data.l = 56;
+    }
+    layout XConfigureEvent(88, 8) {
+        cint width = 56;
+        cint height = 60;
+    }
+
+    constant culong None;
+    constant clong ButtonEvents;
+    constant cint KeyPress;
+    constant cint KeyRelease;
+    constant cint ButtonPress;
+    constant cint ButtonRelease;
+    constant cuint Button1;
+    constant cint FocusOut;
+    constant cint ConfigureNotify;
+    constant cint DestroyNotify;
+    constant cint ClientMessage;
+    constant cint Expose;
+    constant culong XK_Escape;
+    constant culong XK_Tab;
+    constant culong XK_Return;
+    constant culong XK_space;
+
+    acquire XCloseDisplay Ptr<Display> XOpenDisplay(CString name) succeeds != null;
+    release cint XCloseDisplay(Ptr<Display> display);
+    cint XkbSetDetectableAutoRepeat(Ptr<Display> display, cint enabled, Ref<cint> supported);
+    culong XDefaultRootWindow(Ptr<Display> display);
+    culong XCreateSimpleWindow(Ptr<Display> display, culong parent, cint x, cint y,
+        cuint width, cuint height, cuint borderWidth, culong border, culong background);
+    cint XSelectInput(Ptr<Display> display, culong window, clong mask);
+    culong XInternAtom(Ptr<Display> display, CString name, cint existing);
+    cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
+    cint XStoreName(Ptr<Display> display, culong window, CString name);
+    cint XMapWindow(Ptr<Display> display, culong window);
+    cint XNextEvent(Ptr<Display> display, Ref<XEvent> event);
+    culong XLookupKeysym(Ref<XKeyEvent> key, cint index);
+    culong pthread_self();
+    cint puts(CString text);
+    cint strcmp(CString left, CString right);
+    cint PipeViewArgument(Ptr<PipeViewButton> button, cint index, Ref<cchar> data, cint capacity);
+
+    cint PipeViewLabel(Ptr<PipeViewButton> button, Ref<cchar> data, cint capacity);
+    void PipeViewProject(Ptr<PipeViewButton> button, cint dark, Ref<PipeViewPaint> paint);
+    cint PipeViewHit(Ptr<PipeViewButton> button, cint x, cint y);
+    cint PipeViewFocus(Ptr<PipeViewButton> button, cint requested);
+    cint PipeViewActivate(Ptr<PipeViewButton> button);
+    cint paint_button(culong owner, Ptr<Display> display, culong window, Ptr<PipeViewButton> button,
+        cint width, cint height, cint margin, cint dark);
+}
+
+public Class WindowHost {
+    /// Run on the model owner thread until Escape or window closure.
+    public static cint Run(Ptr<PipeViewButton> button, cint argc) {
+        if (argc != 2)
+            return 2;
+        FixedArray<cchar, 8> theme = zeroed();
+        cint argument = PipeViewArgument(button, 1, addressOf(theme), theme.Length);
+        if (argument != 0)
+            return 2;
+        cint dark = strcmp(asCString(theme), "light");
+        if (dark != 0) {
+            cint other = strcmp(asCString(theme), "dark");
+            if (other != 0)
+                return 2;
+            dark = 1;
+        }
+
+        culong owner = pthread_self();
+        FixedArray<cchar, 4096> label = zeroed();
+        cint copied = PipeViewLabel(button, addressOf(label), label.Length);
+        if (copied != 0)
+            return 1;
+
+        PipeViewPaint paint = zeroed();
+        PipeViewProject(button, dark, addressOf(paint));
+        cint margin = 16;
+        cint localOffset = -1 * margin;
+        cint width = paint.width + 2 * margin;
+        cint height = paint.height + 2 * margin;
+        cint closed = 0;
+
+        // Closing this private connection also destroys its window.
+        using (Ptr<Display> display = XOpenDisplay(null)) {
+            cint supported = 0;
+            cint repeat = XkbSetDetectableAutoRepeat(display, 1, addressOf(supported));
+            if (repeat == 0 || supported == 0)
+                return 1;
+
+            culong root = XDefaultRootWindow(display);
+            culong window = XCreateSimpleWindow(display, root, 0, 0, toCUInt(width), toCUInt(height),
+                toCUInt(0), None, None);
+            if (window == None)
+                return 1;
+
+            culong close = XInternAtom(display, "WM_DELETE_WINDOW", 0);
+            culong protocols = XInternAtom(display, "WM_PROTOCOLS", 0);
+            cint registered = XSetWMProtocols(display, window, addressOf(close), 1);
+            cint selected = XSelectInput(display, window, ButtonEvents);
+            cint mapped = XMapWindow(display, window);
+            if (registered == 0 || selected == 0 || mapped == 0)
+                return 1;
+
+            InputState input = zeroed();
+            XEvent event = zeroed();
+            bool pressed = false;
+            bool repaint = true;
+            bool named = false;
+            while (true) {
+                if (repaint) {
+                    cint drawn = paint_button(owner, display, window, button, width, height, margin, dark);
+                    if (drawn != 0)
+                        return 1;
+                    if (!named) {
+                        cint title = XStoreName(display, window, asCString(label));
+                        if (title == 0)
+                            return 1;
+                        named = true;
+                    }
+                    repaint = false;
+                }
+
+                cint status = XNextEvent(display, addressOf(event));
+                if (status != 0)
+                    return 1;
+                if (event.type == DestroyNotify)
+                    return 0;
+                if (event.type == ClientMessage && event.xclient.message_type == protocols &&
+                    event.xclient.format == 32 && event.xclient.words.At(0) == toCLong(close))
+                    return 0;
+
+                bool activate = false;
+                if (event.type == ConfigureNotify) {
+                    width = event.xconfigure.width;
+                    height = event.xconfigure.height;
+                    repaint = true;
+                } else if (event.type == Expose) {
+                    repaint = true;
+                } else if (event.type == FocusOut) {
+                    pressed = false;
+                    cint index = 0;
+                    while (index < input.held.Length) {
+                        input.held.Set(index, 0);
+                        index = index + 1;
+                    }
+                    cint blurred = PipeViewFocus(button, 0);
+                    repaint = blurred != 0;
+                } else if (event.type == KeyRelease) {
+                    input.held.Set(toInt(event.xkey.keycode), 0);
+                } else if (event.type == KeyPress) {
+                    cint code = toInt(event.xkey.keycode);
+                    if (input.held.At(code) == 0) {
+                        input.held.Set(code, 1);
+                        culong key = XLookupKeysym(addressOf(event.xkey), 0);
+                        if (key == XK_Escape)
+                            return 0;
+                        if (key == XK_Tab) {
+                            cint focused = PipeViewFocus(button, 1);
+                            repaint = focused != 0;
+                        }
+                        activate = key == XK_Return || key == XK_space;
+                    }
+                } else if ((event.type == ButtonPress || event.type == ButtonRelease) &&
+                    event.xbutton.button == Button1) {
+                    cint hit = PipeViewHit(button, event.xbutton.x + localOffset, event.xbutton.y + localOffset);
+                    if (event.type == ButtonPress) {
+                        pressed = hit != 0;
+                        cint changed = PipeViewFocus(button, hit);
+                        repaint = changed != 0;
+                    } else {
+                        activate = pressed && hit != 0;
+                        pressed = false;
+                    }
+                }
+
+                if (activate) {
+                    cint result = PipeViewActivate(button);
+                    if (result == 1) {
+                        cint written = puts(asCString(label));
+                        if (written < 0)
+                            return 1;
+                        repaint = true;
+                    } else if (result != 0) {
+                        return result;
+                    }
+                }
+            }
+        } finally {
+            closed = XCloseDisplay(display);
+        }
+        return 1;
+    }
+}

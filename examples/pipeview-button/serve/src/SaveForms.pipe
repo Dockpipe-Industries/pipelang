@@ -1,0 +1,89 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+/// <summary>Tracks the six most recent page loads in each session, newest first.</summary>
+public Class SaveForms {
+    private const int Window = 6;
+    private const int LastIdentifier = 9223372036854775806;
+
+    /// <summary>Older snapshots have no outstanding forms.</summary>
+    public static pure bool Valid(StoredSettings stored) {
+        if (!stored.LatestForm.HasValue)
+            return !stored.Used.HasValue;
+        return stored.Used.HasValue && stored.Used.Value.Count > 0 && stored.Used.Value.Count <= Window
+            && stored.LatestForm.Value >= stored.Used.Value.Count && stored.LatestForm.Value <= LastIdentifier;
+    }
+
+    /// <summary>Start each sequence independently without exposing any portion of the session cookie.</summary>
+    private static Result<int,string> FirstId(CancellationToken cancellation) {
+        var bytes = try File.ReadBytes("/proc/sys/kernel/random/uuid", 37, cancellation);
+        if (bytes.Length != 37)
+            return Result<int,string>.Failure("form identifier unavailable");
+
+        // Keep the starting sequence within the exact integer range of JSON clients.
+        int number = 1;
+        for (int index = 0; index < 13; index = index + 1) {
+            if (index == 8)
+                continue;
+            string digit = bytes.Slice(index, 1).DecodeUtf8();
+            int value = string.Utf8IndexOf("0123456789abcdef", digit, 0);
+            if (value < 0)
+                return Result<int,string>.Failure("invalid form identifier");
+            number = number * 16 + value;
+        }
+        return Result<int,string>.Success(number);
+    }
+
+    /// <summary>Issues a distinct form even when two tabs show the same count.</summary>
+    public static Result<StoredSettings,string> Issue(StoredSettings stored, CancellationToken cancellation) {
+        var used = List<bool>.Empty();
+        used.Add(false);
+        if (stored.LatestForm.HasValue) {
+            if (stored.LatestForm.Value >= LastIdentifier)
+                return Result<StoredSettings,string>.Failure("form identifiers exhausted");
+            stored.LatestForm = stored.LatestForm.Value + 1;
+            var previous = stored.Used.Value;
+            for (int index = 0; index < previous.Count && used.Count < Window; index = index + 1)
+                used.Add(previous.At(index));
+        } else {
+            stored.LatestForm = try FirstId(cancellation);
+        }
+        stored.Used = used;
+        return Result<StoredSettings,string>.Success(stored);
+    }
+
+    /// <summary>Checks the decimal form field and locates the unmodified PipeView action.</summary>
+    public static pure int Separator(ByteBuffer body) {
+        var prefix = ByteBuffer.FromUtf8("form=");
+        if (body.Length <= prefix.Length || body.Slice(0, prefix.Length) != prefix)
+            return -1;
+        for (int index = prefix.Length; index < body.Length && index <= prefix.Length + 19; index = index + 1) {
+            var character = body.At(index);
+            if (character == 38u && index > prefix.Length)
+                return index;
+            if (character < 48u || character > 57u)
+                return -1;
+        }
+        return -1;
+    }
+
+    /// <summary>Returns a new receipt list so failed writes leave the original form usable.</summary>
+    public static pure List<bool> MarkUsed(List<bool> used, int index) {
+        var updated = List<bool>.Empty();
+        for (int slot = 0; slot < used.Count; slot = slot + 1)
+            updated.Add(slot == index || used.At(slot));
+        return updated;
+    }
+
+    /// <summary>Only exact issued identifiers qualify. Older submissions cannot become new saves.</summary>
+    public static pure int Find(StoredSettings stored, ByteBuffer field) {
+        if (!stored.LatestForm.HasValue)
+            return -1;
+        for (int index = 0; index < stored.Used.Value.Count; index = index + 1) {
+            string expected = "form=" + string.FromInt(stored.LatestForm.Value - index);
+            if (field == ByteBuffer.FromUtf8(expected))
+                return index;
+        }
+        return -1;
+    }
+}

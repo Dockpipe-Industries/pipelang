@@ -129,8 +129,9 @@ int main(int argc, char** argv) {
 #else
         checks.push_back("native-Windows-PowerShell-syntax-checked-by-workflow");
 #endif
-        for (const auto& entry : fs::directory_iterator(root / ".github/workflows")) {
-            if (entry.path().extension() == ".yml") {
+        for (const auto& entry : fs::recursive_directory_iterator(root / ".github")) {
+            const auto& path = entry.path();
+            if (path.extension() == ".yml" || path.extension() == ".yaml") {
                 std::size_t visited = 0;
                 actions(YAML::Load(readFile(entry.path(), 1U << 20)), 0, visited);
             }

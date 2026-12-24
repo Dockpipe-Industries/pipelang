@@ -394,3 +394,25 @@ with 2 s deadlines. The installed build and five contained replays of each
 executable took at most 0.068 s, including execution tracing. Hosted builds
 report these and the other contained phases as the `toolchain-build` timing
 group, with one elapsed value per phase or test unit.
+
+## Native portability gate
+
+The required `test` job collects all six native results on full pull requests
+and merge groups. Full pull requests also require exact SDK staging and desktop
+OpenSSL and Rustls jobs. The Linux library shards exercise both providers.
+The existing scoped exclusions are recorded by the change-scope job. Manual
+desktop replay is diagnostic evidence only.
+
+The model harness records `executed-fixtures.txt` in each fresh proof. Full
+hosted runs must match the expected IDs in
+`workflows/test/assets/scripts/portable-fixtures.txt` for the selected shard.
+Linux splits the compiler and library groups. Desktop jobs combine them.
+This check covers selectable model fixtures. Provider, application, native ABI
+and individual assertions inside those fixtures need their own evidence.
+
+The manual **Native SDK package candidate** workflow runs six native producers,
+the Linux disconnected installation test and the desktop provider matrix. The
+candidate contains six normalized SDK archives, `sdk-release.json` and
+`SHA256SUMS.txt`. The shared staging action checks six distinct producer IDs,
+each input digest, the compiler format and the extracted SDK contents before
+upload. It does not publish a release or promote a version.

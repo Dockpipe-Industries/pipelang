@@ -15,6 +15,27 @@ reject() {
 }
 
 bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+# Reuse the producer checks from the composite action used by CI and release.
+awk '
+    /- name: Require six distinct successful SDK producers/ { selected = 1 }
+    selected && /run: \|/ { copying = 1; next }
+    copying && /^    - name:/ { exit }
+    copying { sub(/^        /, ""); print }
+' .github/actions/stage-sdk/action.yml > "$workspace/producer-check.sh"
+test -s "$workspace/producer-check.sh"
+producers=$(jq -n '
+    ["linux-x64","linux-arm64","macos-x64","macos-arm64","windows-x64","windows-arm64"] |
+    to_entries | map({key: .value, value: {
+        result: "success",
+        outputs: {"archive-id": (.key + 1 | tostring), "archive-sha256": ("a" * 64)}
+    }}) | from_entries')
+PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+for mutation in 'del(.["linux-arm64"])' '.["windows-x64"].result = "skipped"' \
+    '.["macos-x64"].outputs["archive-id"] = "4"' '.["windows-arm64"].outputs["archive-sha256"] = "invalid"'; do
+    invalid=$(jq "$mutation" <<< "$producers")
+    reject env PRODUCERS="$invalid" bash -eu "$workspace/producer-check.sh"
+done
+
 # Run the actual required-check body with synthetic upstream job results.
 awk '
     /- name: Require all native targets and verified PR archives/ { selected = 1 }

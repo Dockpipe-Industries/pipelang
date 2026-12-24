@@ -59,7 +59,6 @@ function(check_desktop_runtime)
     file(REMOVE "${library}")
     file(RENAME "${library}.saved" "${library}")
     pipelang_stage_desktop_runtime("${moved}" "${DIGEST}")
-    set(probes ${probes} shared/files shared/networking PARENT_SCOPE)
 endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)

@@ -209,6 +209,17 @@ for mutation in '/fold-release/d' '/fold-reference/p' '/fold-debug/s/linux-x64/w
 done
 cp "$workspace/timings" "$timings"
 cmake "-DPROOF=$probe_root" -P "$probe_checker"
+# Replay the desktop receipt shape on Linux without needing a Mach-O linker.
+apple_checker="$workspace/apple-receipt.cmake"
+printf 'set(CMAKE_HOST_APPLE TRUE)\ninclude("%s")\n' "$PWD/$probe_checker" > "$apple_checker"
+reject cmake "-DPROOF=$probe_root" -P "$apple_checker"
+grep -Fq 'shared/files;shared/networking' "$workspace/unexpected.log"
+printf '%s  shared/files\n' "$hash" >> "$receipt"
+reject cmake "-DPROOF=$probe_root" -P "$apple_checker"
+grep -Fq 'shared/networking' "$workspace/unexpected.log"
+printf '%s  shared/networking\n' "$hash" >> "$receipt"
+cmake "-DPROOF=$probe_root" -P "$apple_checker"
+cp "$workspace/complete" "$receipt"
 for mutation in '/evaluation-release/d' '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"

@@ -111,9 +111,6 @@ build_consumer(networking NativeProof.ByteLifetime.Entry.Run
     --source-libraries "${WORK}/libraries.json" --sdk-prefix "${SDK}"
     --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${DIGEST}")
 run("${WORK}/networking${suffix}" 0)
-if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
-    include("${CMAKE_CURRENT_LIST_DIR}/installed-shared-runtime.cmake")
-endif()
 run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" ${libraries}
     -o "${WORK}/tcp-probe${suffix}")
 run("${WORK}/tcp-probe${suffix}" lifetime-input root-input)
@@ -124,6 +121,10 @@ set(consumer_builds "")
 set(probes files file-probe networking tcp-probe interop/debug interop/release
     interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
     interop/provider-debug/consumer interop/provider-release/consumer)
+if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+    include("${CMAKE_CURRENT_LIST_DIR}/installed-shared-runtime.cmake")
+    list(APPEND probes shared/files shared/networking)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-renderer.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-networking.cmake")

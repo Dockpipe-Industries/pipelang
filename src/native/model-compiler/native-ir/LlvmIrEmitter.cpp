@@ -3986,12 +3986,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
-    // Bound external poll references across object formats. The original
-    // threshold corresponds to 24 KiB of ELF64 relocations. Small
-    // release receivers keep direct calls on their hot paths.
+    // ELF can resolve the local tail jump without a relocation. COFF and
+    // Mach-O retain a relocation per call and add one for the trampoline.
+    // Keep small ELF receivers direct below 24 KiB of poll relocations.
     constexpr std::size_t directPollLimit = 1024;
     const bool shareDebugCalls = shareStepRelocation(target, debug, program.hosted.has_value());
-    const bool countPolls = !debug && program.hosted.has_value();
+    const bool countPolls = !debug && program.hosted && target.format == ObjectFormat::Elf;
     std::size_t directPolls = 0;
 
     // Each declaration gets an address-significant, module-private token.

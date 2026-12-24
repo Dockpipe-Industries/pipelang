@@ -143,7 +143,7 @@ manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
 echo fixture > "$manifest"
 hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
 for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
-        hosted-observation-debug hosted-observation-release \
+        hosted-observation-debug hosted-observation-release evaluation-debug evaluation-release fold-reference fold-debug fold-release \
         peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release \
         interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
         interop/provider-debug/consumer interop/provider-release/consumer \
@@ -157,7 +157,7 @@ application="$probe_root/application"
 mkdir -p "$application/native profiles" "$application/moved"
 {
     printf '%s  sdk-manifest.json\n' "$hash"
-    for name in checked-debug checked-release cancellation-debug cancellation-release \
+    for name in checked-debug checked-release cancellation-debug cancellation-release loop-debug loop-release \
             Standalone Select CollectionsAsync SuspendingCollections application; do
         if [ "$name" = application ]; then
             cp "$manifest" "$application/moved/sample"
@@ -172,8 +172,17 @@ for mutation in '/SuspendingCollections/d' '/Select/p' '1s/^./00/' '2s/^./z/'; d
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
 done
 cp "$workspace/examples" "$application/examples.sha256"
+timings="$probe_root/libraries/evaluation-times.tsv"
+for profile in reference debug release; do
+    printf 'linux-x64\tfold-%s\t15000\n' "$profile"
+done > "$workspace/timings"
+for mutation in '/fold-release/d' '/fold-reference/p' '/fold-debug/s/linux-x64/windows-x64/' 's/15000/0/'; do
+    sed "$mutation" "$workspace/timings" > "$timings"
+    reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
+done
+cp "$workspace/timings" "$timings"
 cmake "-DPROOF=$probe_root" -P "$probe_checker"
-for mutation in '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+for mutation in '/evaluation-release/d' '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
 done

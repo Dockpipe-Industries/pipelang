@@ -210,7 +210,7 @@ message(STATUS "Native process entry, cancellation and staged application passed
 
 # Emit evidence only after all the examples and the staged application ran.
 set(receipt "${expected}  sdk-manifest.json\n")
-foreach(name checked-debug checked-release cancellation-debug cancellation-release
+foreach(name checked-debug checked-release cancellation-debug cancellation-release loop-debug loop-release
         Standalone Select CollectionsAsync SuspendingCollections)
     file(SHA256 "${work}/native profiles/${name}${suffix}" binary_hash)
     string(APPEND receipt "${binary_hash}  ${name}${suffix}\n")

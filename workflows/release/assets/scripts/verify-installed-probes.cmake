@@ -2,6 +2,7 @@
 cmake_minimum_required(VERSION 3.21)
 set(required files file-probe networking tcp-probe interop/debug interop/release encoding docs-renderer
     hosted-observation-debug hosted-observation-release
+    evaluation-debug evaluation-release fold-reference fold-debug fold-release
     peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release
     interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
     interop/provider-debug/consumer interop/provider-release/consumer
@@ -42,7 +43,7 @@ endif()
 
 set(application "${PROOF}/application")
 set(examples "${digest}  sdk-manifest.json\n")
-foreach(name checked-debug checked-release cancellation-debug cancellation-release
+foreach(name checked-debug checked-release cancellation-debug cancellation-release loop-debug loop-release
         Standalone Select CollectionsAsync SuspendingCollections application)
     if(name STREQUAL "application")
         set(executable "${application}/moved/sample${suffix}")
@@ -57,3 +58,19 @@ if(NOT recorded STREQUAL examples)
     message(FATAL_ERROR "Relocated example evidence disagrees with the tested SDK or executables")
 endif()
 message(STATUS "Verified relocated examples for ${digest}\n${examples}")
+
+file(STRINGS "${PROOF}/libraries/evaluation-times.tsv" timings)
+foreach(profile reference debug release)
+    list(POP_FRONT timings sample)
+    if(NOT sample MATCHES "^((linux|macos|windows)-(x64|arm64))\tfold-${profile}\t([1-9][0-9]*)$")
+        message(FATAL_ERROR "Missing or invalid integer fold sample for ${profile}")
+    endif()
+    if(DEFINED timed_target AND NOT timed_target STREQUAL CMAKE_MATCH_1)
+        message(FATAL_ERROR "Mixed targets in integer fold samples")
+    endif()
+    set(timed_target "${CMAKE_MATCH_1}")
+    message(STATUS "${timed_target} ${profile} integer fold (80 x 4096) ${CMAKE_MATCH_4} us")
+endforeach()
+if(timings)
+    message(FATAL_ERROR "Unexpected integer fold measurements")
+endif()

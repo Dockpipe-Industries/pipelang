@@ -64,7 +64,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 |---|---|---|---|---|---|---|---|
 | [#354](https://github.com/Dockpipe-Industries/pipelang/issues/354) | Active rounding and float32 narrowing | Path | Path | Path | Path | Path | Path |
 | [#376](https://github.com/Dockpipe-Industries/pipelang/issues/376) | Floating controls in source and SDK with hosted failure and cancellation | Path | Path | Path | Path | Path | Path |
-| [#355](https://github.com/Dockpipe-Industries/pipelang/issues/355) | Hosted release lowering and poll counts | Path | Due | Due | Due | Due | Due |
+| [#355](https://github.com/Dockpipe-Industries/pipelang/issues/355) | Hosted release lowering and evaluation budgets | Path | Path | Path | Path | Path | Path |
 | [#344](https://github.com/Dockpipe-Industries/pipelang/issues/344) | Checked C operations, modules and borrowed identifiers | Path | Path | Path | Path | Path | Path |
 | [#364](https://github.com/Dockpipe-Industries/pipelang/issues/364) | Direct-native object and executable suite | Path | Path | Path | Path | Path | Path |
 | [#187](https://github.com/Dockpipe-Industries/pipelang/issues/187) | Prebuilt native dependency manifest admission | Path | Path | Path | Path | Path | Path |
@@ -223,3 +223,31 @@ Linux traces the control build. The fixed diagnostic driver runs outside
 ptrace so LSan can inspect the process. The job verifies the reported modes
 against the native runner. A UBSan array-bounds check does not qualify heap
 bounds on Windows ARM64.
+
+## Release arithmetic and polls
+
+The installed compiler compares 28 evaluation boundaries with generated C++
+in debug and release. The loop campaign checks overflow, division by zero,
+minimum-integer remainder and exhaustion. The integer fold driver reports
+one elapsed sample per mode for 80 calls of 4,096 iterations. These are
+observations, with no calibrated speed threshold.
+
+A Linux x64 cross-object experiment compared direct and shared poll calls
+using LLVM 15, release mode and a hosted method with 400 consecutive
+`result = result + input;` assignments. Counts include all relocation
+entries reported by llvm-readobj. The Linux x64 baseline already shared
+polls. This comparison measures object layout only.
+
+| Target | Baseline relocations | Shared poll relocations | Release choice above 1,024 sites |
+|---|---:|---:|---|
+| Linux x64 | 439 | 439 | Shared |
+| Linux ARM64 | 2442 | 439 | Shared |
+| macOS x64 | 2440 | 2441 | Direct |
+| macOS ARM64 | 2446 | 2448 | Direct |
+| Windows x64 | 2450 | 2451 | Direct |
+| Windows ARM64 | 2446 | 2447 | Direct |
+
+ELF can resolve local calls without individual relocations. Mach-O and
+COFF retain local call relocations and incur an additional jump. Checked
+integer intrinsics and the runtime fallback for exceptional operands use
+the same selection rules across targets.

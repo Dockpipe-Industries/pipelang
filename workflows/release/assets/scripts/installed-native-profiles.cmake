@@ -39,6 +39,16 @@ function(check_native_profiles)
         endif()
         check_native_result("${single}" 0 "42\n" "" 41)
 
+        set(loop "${root}/loop-${profile}${suffix}")
+        run_checked("${cli}" build --source "${repo}/workflows/native.debug/assets/LoopOutcomes.pipe"
+            --entry NativeProof.LoopOutcomes.App.Run --output "${loop}" ${tools})
+        require_native_machine("${loop}" "${application_target}")
+        check_native_result("${loop}" 0 "42\n" "" 7 --require-suspension)
+        check_native_result("${loop}" 0 "0\n" "" -9223372036854775808 --require-suspension)
+        check_native_result("${loop}" 1 "" "integer addition overflow\n" 4 --require-suspension)
+        check_native_result("${loop}" 1 "" "integer division by zero\n" 5 --require-suspension)
+        check_native_result("${loop}" 1 "" "source evaluation budget exceeded\n" 6 --require-suspension)
+
         set(application "${root}/cancellation-${profile}${suffix}")
         run_checked("${cli}" build --project-root "${root}" --project-entry IndependentCancellation.pipe
             --entry NativeProof.IndependentCancellation.App.Run --output "${application}" ${tools})

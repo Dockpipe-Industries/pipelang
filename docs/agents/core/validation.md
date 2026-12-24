@@ -38,8 +38,8 @@ Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64 and ARM6
 and macOS 26 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
 has separate qualification receipts.
-The selected active-host narrowing fixture requires Linux x64 SSE2. All host
-lanes run the portable numeric fixtures and their sanitizer counterparts.
+All six hosted project shards select active-host narrowing and portable numeric
+fixtures in normal and sanitizer modes. Check each native result separately.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
 Each hosted CI lane builds and checks once, then passes its installed SDK

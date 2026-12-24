@@ -48,8 +48,8 @@ on:
     # A base change can alter the diff and branch protection without a new commit.
     types: [opened, synchronize, reopened, edited]
 concurrency:
-  # A newer PR event supersedes its run. Branch and manual runs stay independent.
-  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Supersede stale PR and branch builds. Manual SDK replays can target different platforms.
+  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: true
 permissions:
   contents: read

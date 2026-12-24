@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace api = portable_io::source::PipeLang::IO;
@@ -142,6 +143,49 @@ void checkExclusive(const std::string& prefix)
             observed.value().identity.revision == digest.value().identity.revision, "exclusive output readback");
 }
 
+void checkNativeAliases(Files& files, const fs::path& root, const fs::path& input,
+                        const api::FileDigest& original)
+{
+    for (const auto& name : {fs::path(u8"Résumé file"), fs::path(u8"re\u0301sume\u0301 file")}) {
+        const auto utf8 = name.generic_u8string();
+        const auto alias = files.DigestFile(std::string(utf8.begin(), utf8.end()), 131089, {});
+        if (fs::exists(root / name)) {
+            require(fs::equivalent(input, root / name), "unexpected native alias target");
+            require(alias.is_success() && alias.value().identity.objectId == original.identity.objectId &&
+                alias.value().sha256 == original.sha256, "native alias changed identity");
+        } else {
+            require(alias.is_failure(), "invented a filesystem alias");
+        }
+    }
+}
+
+void checkDirectorySwap(Files& files, const fs::path& root)
+{
+    const auto directory = root / "component";
+    const auto moved = root / "held";
+    fs::create_directory(directory);
+    std::ofstream(directory / "data", std::ios::binary) << "old";
+    auto snapshot = files.CaptureSnapshot("component/data", 3, {});
+    require(snapshot.is_success(), "component snapshot");
+    const auto id = snapshot.value().snapshotId;
+    std::error_code renameError;
+    std::thread rename([&] {
+        fs::rename(directory, moved, renameError);
+    });
+    const auto read = files.ReadSnapshot(id, 0, 3);
+    rename.join();
+    require(read.is_success() && read.value().length() == 3 && read.value().at(0) == 'o',
+        "rename changed captured data");
+    require(!renameError, "could not move the component after capture");
+    fs::create_directory(directory);
+    std::ofstream(directory / "data", std::ios::binary) << "new";
+    const auto replacement = files.DigestFile("component/data", 3, {});
+    require(replacement.is_success() &&
+        replacement.value().identity.objectId != snapshot.value().file.identity.objectId,
+        "replacement reused held identity");
+    require(files.CloseSnapshot(id).is_success(), "release component snapshot");
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -164,6 +208,8 @@ int main(int argc, char** argv)
             require(digest.is_success() && digest.value().byteCount == 131089 &&
                 digest.value().sha256 == "e3c33f1a7c00a23610a13fa6b862df2882931be5b0262aeada7a47e282f1c679",
                 "multi-buffer digest");
+            checkNativeAliases(*files, root, input, digest.value());
+            checkDirectorySwap(*files, root);
             require(files->DigestFile("résumé file", 131088, {}).is_failure(), "byte limit");
             require(files->DigestFile("../escape", 32, {}).is_failure(), "ancestor traversal");
             pipelang::model::CancellationSource stop;
@@ -190,6 +236,7 @@ int main(int argc, char** argv)
 #endif
             fs::rename(root, root.string() + "-moved");
             fs::create_directory(root);
+            std::ofstream(root / "original", std::ios::binary) << "replacement root";
             require(files->DigestFile("original", 131089, {}).is_failure(), "replaced root");
         }
         if (argc == 3) {

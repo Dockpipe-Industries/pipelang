@@ -49,7 +49,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
 | [#341](https://github.com/Dockpipe-Industries/pipelang/issues/341) | Installed file streams with crypto | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#342](https://github.com/Dockpipe-Industries/pipelang/issues/342) | Workspace mutation operations | Path | Path | Path | Path | Path | Path |
-| [#299](https://github.com/Dockpipe-Industries/pipelang/issues/299) | Root identity and containment case equivalence | Due | Due | Due | Due | Due | Due |
+| [#299](https://github.com/Dockpipe-Industries/pipelang/issues/299) | Root identity and containment case equivalence | Path | Path | Path | Path | Path | Path |
 | [#371](https://github.com/Dockpipe-Industries/pipelang/issues/371) | Held-root atomic replacement | Path | Path | Path | Path | Path | Path |
 | [#372](https://github.com/Dockpipe-Industries/pipelang/issues/372) | Held-root append | Path | Path | Path | Path | Path | Path |
 | [#373](https://github.com/Dockpipe-Industries/pipelang/issues/373) | Exclusive output with SDK crypto | Path | Path | Path | Path | Path | Path |

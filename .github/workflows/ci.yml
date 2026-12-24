@@ -65,7 +65,6 @@ jobs:
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
-      portable_tls: ${{ steps.diff.outputs.portable_tls }}
     steps:
       - name: Check pull request target protection
         if: >-
@@ -124,11 +123,6 @@ jobs:
               "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
             printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-
-          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- modules/tls workflows/tls.stream \
-              .github/workflows/ci-portable-tls.yml; then
-            echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
           fi
 
           case "$TARGET_BRANCH" in
@@ -453,7 +447,7 @@ jobs:
     needs: [change-scope, macos-arm64, macos-arm64-hosted-performance]
     if: &qualify-desktop-tls >-
       ${{ !cancelled() && ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
-      needs.change-scope.outputs.portable_tls == 'true') }}
+      (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
       runner: macos-26
@@ -519,7 +513,7 @@ jobs:
           persist-credentials: false
       - name: Require all selected desktop TLS qualifications
         env:
-          TLS_REQUIRED: ${{ inputs.portable_tls || needs.change-scope.outputs.portable_tls == 'true' }}
+          TLS_REQUIRED: ${{ inputs.portable_tls || (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true') }}
         run: |
           bash workflows/release/assets/scripts/require-desktop-tls.sh "$TLS_REQUIRED" \
             "${{ needs.tls-macos-arm64.result }}" "${{ needs.tls-macos-x64.result }}" \
@@ -680,3 +674,13 @@ jobs:
       runner: windows-2022
       archive-id: ${{ needs.windows-x64.outputs.archive-id }}
       archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}
+  compiler-performance-windows-arm64:
+    needs: windows-arm64
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      (inputs.compiler_performance || inputs.compiler_compare_go) && needs.windows-arm64.result == 'success' }}
+    uses: ./.github/workflows/ci-compiler-performance.yml
+    with:
+      runner: windows-11-arm
+      archive-id: ${{ needs.windows-arm64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-arm64.outputs.archive-sha256 }}

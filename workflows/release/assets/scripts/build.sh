@@ -34,6 +34,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
     "$PIPELANG_CMAKE" "-DPROOF=$PIPELANG_NATIVE_PACKAGE_PROOF" -P "$script_directory/verify-installed-probes.cmake"
     test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt"
     cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt"
+    cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/faults/verified.txt"
     cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256"
     if [ ! -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
         test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"

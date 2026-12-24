@@ -285,4 +285,10 @@ The Linux x64 conditions in `shareStepRelocation` and the hosted register
 allocator select code generation optimizations. They do not gate debug
 metadata. Linux x64 LLDB 22.1.8 passed both probes. Cross-linked Windows
 PDBs are build evidence only. Native desktop and ARM64 execution and
-relocated fault stacks remain outstanding for [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96).
+native fault stacks on those hosts remain outstanding for [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96).
+
+The installed fault probe runs the same eight cases in debug and release,
+after moving the authored source. It checks complete synchronous and async
+frame sequences, optional and result faults, handled and discarded errors,
+plain output without tracing, and a successful result. Linux x64 passed
+all 16 checks.

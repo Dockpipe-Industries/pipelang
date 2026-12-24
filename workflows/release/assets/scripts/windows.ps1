@@ -19,6 +19,7 @@ if (!$Inside) {
     if ($env:GITHUB_ACTIONS -eq "true") {
         Invoke-Native $context.tools.cmake @("-DPROOF=$proof", '-P', (Join-Path $PSScriptRoot 'verify-installed-probes.cmake'))
         Get-Content -LiteralPath (Join-Path $proof "libraries/debugger/verified.txt") -ErrorAction Stop
+        Get-Content -LiteralPath (Join-Path $proof "libraries/faults/verified.txt") -ErrorAction Stop
         Get-Content -LiteralPath (Join-Path $proof 'application/archives.sha256') -ErrorAction Stop
     }
     if (Test-Path -LiteralPath (Join-Path $context.sdk 'share/pipelang-model/native-application/pipelang-objectc.exe')) {

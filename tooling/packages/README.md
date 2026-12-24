@@ -4,7 +4,8 @@ For the current [six-target register](../../docs/portability.md), distinguish
 the installed client from the Linux operator examples below. On macOS and
 Windows the client selects native project files for init, add, install, update
 and bind-host. All six targets use native file enumeration and hashing for
-pack and describe. Registry administration and publishing still require Linux.
+pack, describe and sign. Signing uses the same explicit OpenSSL selection as
+catalog verification. Registry administration and publishing still require Linux.
 The separate capabilities and stage commands precede dispatch.
 
 The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)

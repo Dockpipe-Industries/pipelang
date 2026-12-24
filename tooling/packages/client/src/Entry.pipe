@@ -37,6 +37,13 @@ public Class App {
             return PackageClient.PackWithFiles(project, selection, args.At(7), listing, files, token);
         }
 
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "sign") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            return Publishing.SignPackage(args, new NativeSourceListing(), new NativeProjectFiles(),
+                program, directory, token);
+        }
+
         if (string.StartsWith(target, "linux-"))
             return PackageClient.Run(args, new RegistryNetwork(), token);
 

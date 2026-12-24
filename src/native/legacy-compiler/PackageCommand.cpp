@@ -325,19 +325,25 @@ int PackageSession::run(const std::string& operation,
                 } else {
                     regularFile(path);
                 }
-                command.push_back(path.string());
+                command.push_back(packagePath(path));
             } else {
                 command.push_back(value);
             }
         }
+        bool needsProjectLease = operation == "sign";
 #ifdef __linux__
-        if (operation == "sign" || operation == "publish") {
+        needsProjectLease = needsProjectLease || operation == "publish";
+#endif
+        if (needsProjectLease) {
+#ifdef _WIN32
+            lease(project, projectLease);
+#else
             projectLease = lease(project);
+#endif
             const auto state = project / ".pipelang";
             fs::create_directory(state);
-            require(!fs::is_symlink(state), "package state must be a project directory");
+            physicalDirectory(state);
         }
-#endif
         const auto result = runPackageEngine(std::move(command));
         std::cout << result.output;
         std::cerr << result.diagnostic;

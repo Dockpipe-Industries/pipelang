@@ -25,7 +25,7 @@ echo 'UBSan signed overflow and array bounds, ASan heap bounds' > "$coverage"
 awk '$1 == "language" {print $2}' "$inventory" > "$receipt"
 expect_failure language 'Unexpected diagnostic coverage'
 echo 'UBSan signed overflow and array bounds, ASan heap bounds, LSan leak' > "$coverage"
-for shard in language extended projects compiler-models compiler-flow compiler-async libraries-core libraries-json; do
+for shard in language extended injection projects compiler-models compiler-flow compiler-async libraries-core libraries-json; do
     awk -v shard="$shard" '$1 == shard {print $2}' "$inventory" > "$receipt"
     verify "$shard"
 done

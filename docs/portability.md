@@ -126,6 +126,25 @@ open descriptor numbered 3 or higher. Argument-taking programs receive these
 strings as application arguments. The installed crypto tests verify that a
 cancelled stream releases its ticket and that the provider regains capacity.
 
+## Foundation, context and dependency injection
+
+The headless campaign for [#365](https://github.com/Dockpipe-Industries/pipelang/issues/365)
+uses the installed SDK on all six hosts. The table maps the focused workflows
+to required job receipts.
+
+| Scope | Required job | Cases |
+|---|---|---|
+| Foundation | Language | `iteration`, `failure-cleanup` |
+| Foundation | Extended | `result_interface`, `result_propagation`, `result_propagation_worker`, `typed_host_errors`, `byte_buffer_iteration`, `byte_buffers`, `byte_buffer_objects` |
+| Context | Build | `context-source-profile-tests`, `composition-factory-profile-tests`, `di-OrdinaryExecutionAllocation-tests` |
+| Context | Extended | `context_owner_source`, `context_ownership`, `context_publication` |
+| Dependency injection | Injection | `di` covers integration, concurrency and shadowing. `lifecycle` covers integration, async disposal and hostile callbacks. |
+
+Injection requires each consumer in header-only, compiled and instrumented
+compiled modes. Its 18 executions share the original 1800-second campaign
+budget. Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
+focused installed project variants need independent results.
+
 ## Fixture timing limits
 
 The initial reference values below are measured seconds, rounded down, from

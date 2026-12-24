@@ -135,6 +135,7 @@ linux_x64_test_unit 2 composition-planner-tests "$build/sdk-tools/pipelang-compo
 linux_x64_test_unit 2 composition-lifecycle-tests "$build/sdk-tools/pipelang-composition-lifecycle-tests"
 unit composition-sdk-tests "$build/sdk-tools/pipelang-composition-sdk-tests" "$proof/sdk" "$proof/composition-sdk-tests"
 linux_x64_test_unit 2 composition-factory-profile-tests "$build/sdk-tools/pipelang-composition-factory-profile-tests"
+linux_x64_test_unit 2 context-source-profile-tests "$build/sdk-tools/pipelang-context-source-profile-tests"
 linux_x64_test_unit 2 di-scope-tests "$build/sdk-tools/pipelang-di-scope-tests"
 linux_x64_test_unit 2 di-execution-tests "$build/sdk-tools/pipelang-di-execution-tests"
 for lifecycle_test in ResourceJournal AsyncScopeExecution TaskGroupRuntime OrdinaryExecutionAllocation; do

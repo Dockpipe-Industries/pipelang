@@ -5,7 +5,7 @@ platform_directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$platform_directory/../../../build/assets/scripts/cxx-resource-profile.sh"
 test_shard=${PIPELANG_NATIVE_TEST_SHARD-all}
 case "$test_shard" in
-    all|language|extended|projects|compiler|compiler-models|compiler-async|compiler-flow|libraries-runtime|libraries-core|libraries-json) ;;
+    all|language|extended|injection|projects|compiler|compiler-models|compiler-async|compiler-flow|libraries-runtime|libraries-core|libraries-json) ;;
     *) echo "Unknown native test shard: $test_shard" >&2; exit 1 ;;
 esac
 compat_suites=${PIPELANG_NATIVE_COMPAT_SUITES:-protocol fundamentals iteration async-composition failure-cleanup}
@@ -239,6 +239,12 @@ case "$test_shard" in
     all|extended)
         # shellcheck source=./native-tests-extended.sh
         . "$platform_directory/native-tests-extended.sh"
+        ;;
+esac
+case "$test_shard" in
+    all|injection)
+        # shellcheck source=./native-tests-injection.sh
+        . "$platform_directory/native-tests-injection.sh"
         ;;
 esac
 case "$test_shard" in

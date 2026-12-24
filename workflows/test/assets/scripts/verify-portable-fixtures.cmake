@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Linux splits the compiler and library suites. Desktop runners execute
 # the same inventory in two combined shards.
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/portable-fixtures.txt" inventory)
-set(groups language extended projects compiler-models compiler-flow compiler-async libraries-core libraries-json)
+set(groups language extended injection projects compiler-models compiler-flow compiler-async libraries-core libraries-json)
 set(required)
 set(known)
 foreach(entry IN LISTS inventory)

@@ -30,6 +30,11 @@ extended result_propagation_worker
 extended result_propagation
 extended typed_host_errors
 extended byte_buffer_iteration
+extended context_owner_source
+extended context_ownership
+extended context_publication
+injection di
+injection lifecycle
 projects native-numeric
 projects project
 projects compiled-project

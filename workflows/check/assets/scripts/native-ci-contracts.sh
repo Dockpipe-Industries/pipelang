@@ -417,6 +417,27 @@ head -3 timings > missing
 reject budget missing
 echo 'Timing budgets passed'
 
+# An extra sanitizer execution cannot make up for one missing consumer.
+injection_budget() {
+    cmake -DPLATFORM=Windows-ARM64 -DSHARD=injection "-DREPORT=$1" -P "$scripts/fixture-budget.cmake"
+}
+{
+    echo 'platform,shard,unit,mode,outcome,elapsed_seconds'
+    for unit in sdk-verify-before sdk-verify-after; do
+        echo "Windows-ARM64,injection,$unit,default,completed,1"
+    done
+    for consumer in di-integration di-concurrency di-shadow lifecycle-integration lifecycle-async lifecycle-hostile; do
+        for mode in header compiled sanitizer; do
+            echo "Windows-ARM64,injection,$consumer-$mode-run,$mode,completed,1"
+        done
+    done
+} > injection.csv
+injection_budget injection.csv
+sed 's/lifecycle-hostile-sanitizer-run/unknown-sanitizer-run/' injection.csv > missing.csv
+reject injection_budget missing.csv
+sed 's/,completed,1$/,completed,120/' injection.csv > slow.csv
+reject injection_budget slow.csv
+
 fixture_budget() {
     cmake "-DPLATFORM=$1" -DSHARD=language "-DREPORT=$2" -P "$scripts/fixture-budget.cmake"
 }

@@ -91,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [language, extended, projects, compiler, libraries-runtime]
+        shard: [language, extended, injection, projects, compiler, libraries-runtime]
     steps:
       - *checkout
       - *locked_cli

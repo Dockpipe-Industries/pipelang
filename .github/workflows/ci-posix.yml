@@ -196,8 +196,8 @@ jobs:
       matrix:
         shard: >-
           ${{ fromJSON(startsWith(inputs.runner, 'ubuntu-') &&
-          '["language","extended","projects","compiler-models","compiler-async","compiler-flow","libraries-core","libraries-json"]' ||
-          '["language","extended","projects","compiler","libraries-runtime"]') }}
+          '["language","extended","injection","projects","compiler-models","compiler-async","compiler-flow","libraries-core","libraries-json"]' ||
+          '["language","extended","injection","projects","compiler","libraries-runtime"]') }}
     steps:
       - *checkout
       - *verify

@@ -104,6 +104,7 @@ Invoke-Unit 'composition-planner-tests' (Join-Path $build 'sdk-tools/pipelang-co
 Invoke-Unit 'composition-lifecycle-tests' (Join-Path $build 'sdk-tools/pipelang-composition-lifecycle-tests.exe') @()
 Invoke-Unit 'composition-sdk-tests' (Join-Path $build 'sdk-tools/pipelang-composition-sdk-tests.exe') @($sdk, (Join-Path $proof 'composition-sdk-tests'))
 Invoke-Unit 'composition-factory-profile-tests' (Join-Path $build 'sdk-tools/pipelang-composition-factory-profile-tests.exe') @()
+Invoke-Unit 'context-source-profile-tests' (Join-Path $build 'sdk-tools/pipelang-context-source-profile-tests.exe') @()
 Invoke-Unit 'di-scope-tests' (Join-Path $build 'sdk-tools/pipelang-di-scope-tests.exe') @()
 Invoke-Unit 'di-execution-tests' (Join-Path $build 'sdk-tools/pipelang-di-execution-tests.exe') @()
 foreach ($lifecycleTest in @('ResourceJournal', 'AsyncScopeExecution', 'TaskGroupRuntime', 'OrdinaryExecutionAllocation')) {

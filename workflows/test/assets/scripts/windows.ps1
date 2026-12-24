@@ -3,7 +3,7 @@ $testShard = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_TEST_SHARD')
 if ($null -eq $testShard) {
     $testShard = 'all'
 }
-if ($testShard -cnotin @('all', 'language', 'extended', 'projects', 'compiler', 'libraries-runtime')) {
+if ($testShard -cnotin @('all', 'language', 'extended', 'injection', 'projects', 'compiler', 'libraries-runtime')) {
     throw "Unknown native test shard: $testShard"
 }
 $runtimeLinkage = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_RUNTIME_LINKAGE')
@@ -116,6 +116,9 @@ if ($testShard -cin @('all', 'language')) {
 }
 if ($testShard -cin @('all', 'extended')) {
     . (Join-Path $PSScriptRoot 'windows-tests-extended.ps1')
+}
+if ($testShard -cin @('all', 'injection')) {
+    . (Join-Path $PSScriptRoot 'windows-tests-injection.ps1')
 }
 if ($testShard -cin @('all', 'projects')) {
     . (Join-Path $PSScriptRoot 'windows-tests-projects.ps1')

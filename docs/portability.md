@@ -1,7 +1,7 @@
 # Native portability register
 
 This register tracks [the 53 stories from the dev audit at 76c2e49](https://github.com/Dockpipe-Industries/pipelang/issues/362).
-Each SDK staging run pairs the register at its revision with six archive digests
+Each SDK staging run pairs the register at its revision with the selected archive digests
 in the workflow summary. Read an entry as the status of the named case only.
 A library can work while a particular operation or test is missing.
 

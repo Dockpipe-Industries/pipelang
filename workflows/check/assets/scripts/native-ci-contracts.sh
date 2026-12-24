@@ -42,7 +42,7 @@ done
 
 # Reuse the producer checks from the composite action used by CI and release.
 awk '
-    /- name: Require six distinct successful SDK producers/ { selected = 1 }
+    /- name: Require distinct successful SDK producers/ { selected = 1 }
     selected && /run: \|/ { copying = 1; next }
     copying && /^    - name:/ { exit }
     copying { sub(/^        /, ""); print }
@@ -52,8 +52,9 @@ producers=$(jq -n '
     ["linux-x64","linux-arm64","macos-x64","macos-arm64","windows-x64","windows-arm64"] |
     to_entries | map({key: .value, value: {
         result: "success",
-        outputs: {"archive-id": (.key + 1 | tostring), "archive-sha256": ("a" * 64)}
+        outputs: {"archive-id": (.key + 1 | tostring), "archive-sha256": (.key | tostring * 64)}
     }}) | from_entries')
+export SDK_MATRIX=full
 PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
 report=workflows/release/assets/scripts/portability-report.sh
 (
@@ -62,6 +63,10 @@ report=workflows/release/assets/scripts/portability-report.sh
     test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/report")" = 6
     for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | Gap |$/ |/' '/issues\/360)/s/Due/Pass/'; do
         sed "$mutation" docs/portability.md > "$workspace/invalid.md"
+        if cmp -s docs/portability.md "$workspace/invalid.md"; then
+            echo "Portability fixture did not change the register" >&2
+            exit 1
+        fi
         reject bash "$report" "$workspace/invalid.md"
     done
 )
@@ -71,42 +76,42 @@ for mutation in 'del(.["linux-arm64"])' '.["windows-x64"].result = "skipped"' \
     reject env PRODUCERS="$invalid" bash -eu "$workspace/producer-check.sh"
 done
 
-# Run the actual required-check body with synthetic upstream job results.
-awk '
-    /- name: Require all native targets and verified PR archives/ { selected = 1 }
-    selected && /run: \|/ { copying = 1; next }
-    copying && /^      - name:/ { exit }
-    copying { sub(/^          /, ""); print }
-' .github/workflows/ci.yml > "$workspace/required-check.sh"
-test -s "$workspace/required-check.sh"
 (
-    export GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$workspace/summary"
-    export SCOPE_RESULT=success SKIP_NATIVE=false ARCHIVES=success
-    export LINUX_X64=success LINUX_ARM64=success MACOS_X64=success MACOS_ARM64=success
-    export WINDOWS_X64=success WINDOWS_ARM64=success
-    bash -eu "$workspace/required-check.sh"
-    for result in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 ARCHIVES SCOPE_RESULT; do
-        for state in skipped cancelled failure; do
-            reject env "$result=$state" bash -eu "$workspace/required-check.sh"
-        done
+    export SDK_MATRIX=dev GITHUB_SHA=fixture GITHUB_RUN_ID=1
+    export PRODUCERS
+    PRODUCERS=$(jq '.["macos-x64"] = {result:"skipped"}' <<< "$producers")
+    bash -eu "$workspace/producer-check.sh"
+    bash "$report" docs/portability.md > "$workspace/dev-report"
+    test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/dev-report")" = 5
+    reject grep -F '| macos-x64 |' "$workspace/dev-report"
+    reject env PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+    reject env SDK_MATRIX=full bash -eu "$workspace/producer-check.sh"
+    for mutation in 'del(.["windows-arm64"])' '.["macos-x64"].result = "cancelled"' \
+        '.["linux-arm64"].outputs = .["linux-x64"].outputs' \
+        '.["windows-arm64"].outputs["archive-sha256"] = .["windows-x64"].outputs["archive-sha256"]'; do
+        invalid=$(jq "$mutation" <<< "$PRODUCERS")
+        reject env PRODUCERS="$invalid" bash -eu "$workspace/producer-check.sh"
     done
-    SKIP_NATIVE=true ARCHIVES=skipped bash -eu "$workspace/required-check.sh"
-    export GITHUB_EVENT_NAME=merge_group SCOPE_RESULT=skipped ARCHIVES=skipped
-    bash -eu "$workspace/required-check.sh"
-    reject env MACOS_X64=skipped bash -eu "$workspace/required-check.sh"
 )
 
+bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
 
 # Synthetic archive contents exercise the inventory only. Native execution
 # and binary architecture checks belong to the package and staging jobs.
 bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"
 
 gate=workflows/release/assets/scripts/require-desktop-tls.sh
-bash "$gate" true success success success success
-bash "$gate" false skipped skipped skipped skipped
-reject bash "$gate" true success failure success success
-reject bash "$gate" true success success skipped success
-reject bash "$gate" true success success success cancelled
+bash "$gate" dev true success skipped success success
+bash "$gate" dev false skipped skipped skipped skipped
+reject bash "$gate" dev true success success success success
+reject bash "$gate" dev true skipped skipped success success
+reject bash "$gate" dev true success skipped failure success
+reject bash "$gate" dev true success skipped success cancelled
+bash "$gate" full true success success success success
+bash "$gate" full false skipped skipped skipped skipped
+reject bash "$gate" full true success failure success success
+reject bash "$gate" full true success success skipped success
+reject bash "$gate" full true success success success cancelled
 
 check_replay() {
     jq -n --arg name "$1" '{name:$name, expired:false, workflow_run:{id:7, head_repository_id:11}}' |

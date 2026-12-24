@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import Settings;
+
+public Class SettingsState {
+    /// <summary>Creates a detached candidate for the typed binding.</summary>
+    public static Settings Model(StoredSettings stored) {
+        var settings = new Settings();
+        settings.Saves = stored.Saves;
+        settings.Locked = stored.Locked;
+        return settings;
+    }
+
+    /// <summary>Capture typed model fields while preserving the application’s form receipts.</summary>
+    public static pure StoredSettings Capture(StoredSettings stored, Settings settings) {
+        stored.Saves = settings.Saves;
+        stored.Locked = settings.Locked;
+        return stored;
+    }
+}

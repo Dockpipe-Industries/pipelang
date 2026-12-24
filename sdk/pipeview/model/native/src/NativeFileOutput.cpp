@@ -20,6 +20,20 @@ constexpr auto cancelled = "file.cancelled";
 constexpr std::string_view stagingPrefix = ".pipelang-output-";
 
 #ifndef _WIN32
+bool syncDescriptor(int descriptor)
+{
+    int status;
+    do {
+#ifdef __APPLE__
+        // Durable writes must fail if the device cannot flush its write cache.
+        status = ::fcntl(descriptor, F_FULLFSYNC);
+#else
+        status = ::fsync(descriptor);
+#endif
+    } while (status != 0 && errno == EINTR);
+    return status == 0;
+}
+
 class OutputDirectory {
 public:
     explicit OutputDirectory(const std::string& path)
@@ -129,7 +143,8 @@ private:
 }
 
 model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const std::uint8_t> bytes,
-                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation)
+                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation,
+                                        FilePublication publication)
 {
     if (cancellation.is_cancelled())
         return WriteResult::Cancelled(cancelled);
@@ -149,6 +164,9 @@ model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const 
         return WriteResult::Failure("file.invalid_path");
 
 #ifdef _WIN32
+    // Windows replacement flushes the staged file but does not sync the directory entry.
+    if (publication == FilePublication::Durable)
+        return WriteResult::Failure("file.unsupported");
     return windows_files::replace(windows_files::absolutePath(path), bytes, cancellation);
 #else
     const std::string parent(separator == std::string_view::npos ? "." : path.substr(0, separator + 1));
@@ -180,12 +198,18 @@ model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const 
     }
     if (cancellation.is_cancelled())
         return stage.abort(cancelled);
+    if (publication == FilePublication::Durable && !syncDescriptor(stage.descriptor()))
+        return stage.abort("file.sync_failed");
     if (!stage.close())
         return stage.abort("file.close_failed");
     if (cancellation.is_cancelled())
         return stage.abort(cancelled);
     if (!stage.publish(destination))
         return stage.abort("file.publish_failed");
+
+    // Rename has committed visibility. Finish the directory sync even on late cancellation.
+    if (publication == FilePublication::Durable && !syncDescriptor(directory.descriptor()))
+        return WriteResult::Failure("file.durability_unknown");
 
     return WriteResult::Success();
 #endif

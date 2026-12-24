@@ -1011,6 +1011,26 @@ uses it to publish HTML derived from a bounded file read. Disposable test
 workspaces can use the same operation after creating their own private
 directories. [PipeLang #156](https://github.com/Dockpipe-Industries/pipelang/issues/156)
 
+### Durable file replacement
+
+Use `File.WriteBytesDurable(path, bytes, maximumBytes, token)` when the caller
+needs a storage acknowledgement. It has the same limits, ownership, effect
+restrictions and result type as `File.WriteBytesAtomic`. On POSIX it calls
+`fsync` on the completed staging file before closing it, publishes via rename,
+then calls `fsync` on the open parent directory. It retries interrupted syncs.
+After rename, cancellation cannot skip the directory sync or undo publication.
+Windows returns `file.unsupported`.
+
+| Additional failure | Caller-visible outcome |
+| --- | --- |
+| `file.sync_failed` | The staging file failed to flush. The previous destination remains in place. |
+| `file.durability_unknown` | The rename succeeded, but the directory sync failed. The new file is visible. Reload before deciding how to recover. |
+
+Use an existing, durably provisioned directory with a single writer.
+Success depends on the filesystem, virtualization layer and hardware honoring
+flushes. A crash before the caller receives the result can leave a committed
+write. Retrying a non-idempotent operation in that case can apply it twice.
+
 ## Private temporary workspaces
 
 Ordinary direct-native effect code can call these operations outside constructors

@@ -113,7 +113,7 @@ build_consumer(networking NativeProof.ByteLifetime.Entry.Run
 run("${WORK}/networking${suffix}" 0)
 run("${CXX}" ${flags} "${private}" "${tcp}/PortableContracts.cpp" "${archive}" ${libraries}
     -o "${WORK}/tcp-probe${suffix}")
-run("${WORK}/tcp-probe${suffix}")
+run("${WORK}/tcp-probe${suffix}" lifetime-input root-input)
 
 include("${CMAKE_CURRENT_LIST_DIR}/verify-interop.cmake")
 
@@ -122,6 +122,7 @@ set(probes files file-probe networking tcp-probe interop/debug interop/release
     interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
     interop/provider-debug/consumer interop/provider-release/consumer)
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/installed-networking.cmake")
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the
     # optional SDK crypto provider used by the full workspace consumer.

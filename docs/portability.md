@@ -10,6 +10,11 @@ A library can work while a particular operation or test is missing.
 * **Opt** means a provider, separate workflow or explicit selection is required.
 * **Due** means equivalent qualification remains outstanding.
 
+The standalone Linux TCP campaign also injects descriptor failures with GNU
+linker wrappers. The six installed suites exercise loopback and sibling
+cancellation, synchronous byte lifetime and stack limits. Desktop descriptor
+fault injection still needs qualification.
+
 The installed Encoding probe exercises standard and binary Base64 vectors, invalid
 input and the exact decoded byte ceiling. Archive format checks remain separate.
 
@@ -37,7 +42,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#338](https://github.com/Dockpipe-Industries/pipelang/issues/338) | Staged native process entry | Path | Path | Path | Path | Path | Path |
 | [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and pipe readiness cancellation triggers | Path | Path | Path | Path | Path | Path |
 | [#368](https://github.com/Dockpipe-Industries/pipelang/issues/368) | Resolver deadline and slot recovery | Due | Due | Due | Due | Due | Due |
-| [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | Standalone TCP campaign | Opt | Due | Due | Due | Due | Due |
+| [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | TCP peers, synchronous byte lifetime and stack budgets | Path | Path | Path | Path | Path | Path |
 | [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
 | [#341](https://github.com/Dockpipe-Industries/pipelang/issues/341) | Installed file streams with crypto | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#342](https://github.com/Dockpipe-Industries/pipelang/issues/342) | Workspace mutation operations | Path | Path | Path | Path | Gap | Gap |

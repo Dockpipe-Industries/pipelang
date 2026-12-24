@@ -55,6 +55,19 @@ public Class Assertions {
 )pipe";
 
 void contracts() {
+    const auto constants = compileObjects(R"pipe(
+public Class App {
+    public const bool Matches = 1 is (1 or 2);
+    public const bool Excluded = "β" is not ("β" or "");
+    public const bool Outside = false is not (true);
+}
+)pipe", {"App"}, "pattern_constants").at("manifest").at("constants");
+    require(constants.size() == 3, "pattern constants missing");
+    for (const auto& field : constants) {
+        const auto expected = field.at("name") == "Excluded" ? "false" : "true";
+        require(field.at("value") == expected, "incorrect constant pattern result");
+    }
+
     refuse(R"pipe(
 public Class Use { public pure T Read<T>(T item) where T : int => item; }
 )pipe", "where requires a source interface");

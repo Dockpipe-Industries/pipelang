@@ -157,6 +157,12 @@ run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
     -o "${WORK}/workspace-ownership${suffix}")
 run("${WORK}/workspace-ownership${suffix}" "${scratch}")
 list(APPEND probes workspace-ownership)
+
+run("${CXX}" ${flags} ${runtime_link}
+    "${repo}/workflows/tls.stream/assets/handoff/ResolverRecovery.cpp" "${archive}" ${libraries}
+    -o "${WORK}/resolver-recovery${suffix}")
+run("${WORK}/resolver-recovery${suffix}")
+list(APPEND probes resolver-recovery)
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")
     include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")

@@ -41,7 +41,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#297](https://github.com/Dockpipe-Industries/pipelang/issues/297) | Managed child trees and duplex shutdown | Path | Path | Path | Path | Path | Path |
 | [#338](https://github.com/Dockpipe-Industries/pipelang/issues/338) | Staged native process entry | Path | Path | Path | Path | Path | Path |
 | [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and pipe readiness cancellation triggers | Path | Path | Path | Path | Path | Path |
-| [#368](https://github.com/Dockpipe-Industries/pipelang/issues/368) | Resolver deadline and slot recovery | Due | Due | Due | Due | Due | Due |
+| [#368](https://github.com/Dockpipe-Industries/pipelang/issues/368) | Resolver deadline and slot recovery | Path | Path | Path | Path | Path | Path |
 | [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | TCP peers, synchronous byte lifetime and stack budgets | Path | Path | Path | Path | Path | Path |
 | [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
 | [#341](https://github.com/Dockpipe-Industries/pipelang/issues/341) | Installed file streams with crypto | Opt | Opt | Opt | Opt | Opt | Opt |

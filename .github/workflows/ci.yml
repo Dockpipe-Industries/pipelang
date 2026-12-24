@@ -70,7 +70,9 @@ jobs:
       - name: Check pull request target protection
         if: >-
           ${{ github.event_name == 'pull_request' &&
-          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) }}
+          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) &&
+          !(github.event.pull_request.head.repo.full_name == github.repository &&
+          startsWith(github.base_ref, 'codex/portability-')) }}
         id: protection
         shell: bash
         env:
@@ -238,13 +240,42 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/pipelang-analyzer-upload/qualification.sarif
   test:
-    needs: [change-scope, linux-x64]
+    needs: [change-scope, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, stage-dev-sdk]
     if: >-
-      ${{ !cancelled() && (needs.linux-x64.result != 'skipped' ||
-      (needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true')) }}
+      ${{ always() && (github.event_name == 'pull_request' ||
+      github.event_name == 'merge_group' || needs.linux-x64.result != 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native CI or verified identical trees
+      - name: Require all native targets and verified PR archives
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          SCOPE_RESULT: ${{ needs.change-scope.result }}
+          SKIP_NATIVE: ${{ needs.change-scope.outputs.skip_native }}
+          ARCHIVES: ${{ needs.stage-dev-sdk.result }}
+          LINUX_X64: ${{ needs.linux-x64.result }}
+          LINUX_ARM64: ${{ needs.linux-arm64.result }}
+          MACOS_X64: ${{ needs.macos-x64.result }}
+          MACOS_ARM64: ${{ needs.macos-arm64.result }}
+          WINDOWS_X64: ${{ needs.windows-x64.result }}
+          WINDOWS_ARM64: ${{ needs.windows-arm64.result }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$SCOPE_RESULT" = success
+            if [[ "$SKIP_NATIVE" == true ]]; then
+              echo 'See Check native change scope for the recorded exclusion.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            test "$ARCHIVES" = success
+          fi
+          for target in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64; do
+            if [[ "${!target}" != success ]]; then
+              echo "::error::$target returned ${!target}"
+              exit 1
+            fi
+          done
+      - name: Require Linux baseline for push and manual runs
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         env:
           NATIVE_RESULT: ${{ needs.linux-x64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}

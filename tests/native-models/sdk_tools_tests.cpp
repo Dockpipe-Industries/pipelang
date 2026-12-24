@@ -777,7 +777,8 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     header.find("{0, 1, 2},") != std::string::npos &&
                     header.find("{2, 0, 1},") != std::string::npos,
                     "row must advance by its tallest column");
-            require(header.find("text.size() < 33") != std::string::npos &&
+            require(header.find("FormUtf16Length(text) < 33") != std::string::npos &&
+                    header.find("text.erase(start)") != std::string::npos &&
                     header.find("form->model.SetName(text)") != std::string::npos &&
                     header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
                     header.find("form->model.Save()") != std::string::npos &&
@@ -806,6 +807,7 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
                     projection.find("--dark-background:#070809;") != std::string::npos,
                     "HTML did not consume the imported palettes");
             require(projection.find("A &amp; B") != std::string::npos &&
+                    projection.find("Utf16Length(fields.At(\"name\")) > 33") != std::string::npos &&
                     projection.find("#name") != std::string::npos &&
                     projection.find("Escape(instance.Email)") != std::string::npos &&
                     projection.find("instance.SetCompact(fields.ContainsKey") != std::string::npos &&

@@ -150,6 +150,18 @@ if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-o
     fi
     unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
         "-DTEST_DEBUGGER=${PIPELANG_TEST_DEBUGGER:-0}" "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_TEST_DEBUGGER:-0}" = 1 ]; then
+        # strace and LLDB cannot both own a tracee. Only the debugger runs
+        # separately. Compilation remains under the normal exec audit.
+        prefix="$proof/units/source-debugger"
+        "$runner" unit --output "$prefix" --estate "$estate" --timeout 150 -- \
+            "$PIPELANG_CMAKE" "-DWORK=$proof/libraries" -P "$platform_directory/installed-debugger.cmake" \
+            > "$prefix.launcher.log" 2>&1 || {
+                tail -c 6000 "$prefix.output" >&2
+                exit 1
+            }
+        cat "$prefix.output"
+    fi
 fi
 if [ -f "$proof/sqlite.failed" ]; then
     cat "$proof/sqlite.failed" >&2

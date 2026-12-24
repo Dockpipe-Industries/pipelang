@@ -1,28 +1,13 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 # Use the debugger matching the target toolchain, with a relocated source tree.
-function(check_source_debugging)
-    set(root "${WORK}/debugger")
+cmake_minimum_required(VERSION 3.21)
+
+function(build_debug_probes root moved)
     set(original "${root}/original")
-    set(moved "${root}/moved sources")
     set(fixtures "${repo}/workflows/native.debug/assets")
     file(MAKE_DIRECTORY "${original}")
     file(COPY "${fixtures}/HostedCallValues.pipe" "${repo}/examples/native/SuspendingCollections.pipe"
         DESTINATION "${original}")
-
-    set(source_root .)
-    set(commands "")
-    if(CMAKE_HOST_WIN32)
-        set(debugger "${compiler_directory}/lldb.exe")
-        set(source_root C:/pipelang-source)
-        set(options -l none -O "settings set plugin.symbol-file.pdb.reader native")
-    elseif(CMAKE_HOST_APPLE)
-        execute_process(COMMAND /usr/bin/xcrun --find lldb OUTPUT_VARIABLE debugger
-            OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    else()
-        find_program(debugger lldb HINTS /usr/bin REQUIRED)
-        set(commands "settings set target.disable-aslr false\n")
-    endif()
-    string(APPEND commands "settings set target.source-map ${source_root} \"${moved}\"\n")
 
     foreach(name hosted standalone)
         set(object "${root}/${name}${extension}")
@@ -49,6 +34,38 @@ function(check_source_debugging)
     endforeach()
 
     file(RENAME "${original}" "${moved}")
+endfunction()
+
+function(check_source_debugging)
+    set(root "${WORK}/debugger")
+    set(moved "${root}/moved sources")
+    if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+        # Linux traces compilation in the parent unit. LLDB needs exclusive
+        # tracing of the inferior, so replay only these fixed probes here.
+        set(extension .o)
+        file(READ "${WORK}/../relocated-sdk/share/pipelang-model/native-application/platform.json" platform)
+        string(JSON installed_machine GET "${platform}" target)
+    else()
+        build_debug_probes("${root}" "${moved}")
+        if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+            return()
+        endif()
+    endif()
+
+    set(source_root .)
+    set(commands "")
+    if(CMAKE_HOST_WIN32)
+        set(debugger "${compiler_directory}/lldb.exe")
+        set(source_root C:/pipelang-source)
+        set(options -l none -O "settings set plugin.symbol-file.pdb.reader native")
+    elseif(CMAKE_HOST_APPLE)
+        execute_process(COMMAND /usr/bin/xcrun --find lldb OUTPUT_VARIABLE debugger
+            OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    else()
+        find_program(debugger lldb HINTS /usr/bin REQUIRED)
+        set(commands "settings set target.disable-aslr false\n")
+    endif()
+    string(APPEND commands "settings set target.source-map ${source_root} \"${moved}\"\n")
     foreach(name hosted standalone)
         set(script "${commands}")
         if(CMAKE_HOST_WIN32)

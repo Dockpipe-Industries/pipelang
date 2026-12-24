@@ -266,8 +266,8 @@ jobs:
               echo 'See Check native change scope for the recorded exclusion.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            test "$ARCHIVES" = success
           fi
+          test "$ARCHIVES" = success
           test "$EXCHANGE" = success
           for target in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64; do
             if [[ "${!target}" != success ]]; then
@@ -486,7 +486,8 @@ jobs:
   tls-macos-arm64:
     needs: [change-scope, macos-arm64, macos-arm64-hosted-performance]
     if: &qualify-desktop-tls >-
-      ${{ !cancelled() && ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
+      ${{ !cancelled() && (github.event_name == 'merge_group' ||
+      (inputs.portable_tls && inputs.desktop_replay == 'none') ||
       (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
@@ -630,8 +631,9 @@ jobs:
       needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
       needs.macos-x64.result == 'success' && needs.macos-arm64.result == 'success' &&
       needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || needs.change-scope.result == 'success') &&
-      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'merge_group' ||
+      (needs.change-scope.result == 'success' && (github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev'))) ||
       (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
       !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
     runs-on: ubuntu-24.04
@@ -644,7 +646,9 @@ jobs:
           persist-credentials: false
       - name: Require all selected desktop TLS qualifications
         env:
-          TLS_REQUIRED: ${{ inputs.portable_tls || (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true') }}
+          TLS_REQUIRED: >-
+            ${{ github.event_name == 'merge_group' || inputs.portable_tls ||
+            (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true') }}
         run: |
           bash workflows/release/assets/scripts/require-desktop-tls.sh "$TLS_REQUIRED" \
             "${{ needs.tls-macos-arm64.result }}" "${{ needs.tls-macos-x64.result }}" \

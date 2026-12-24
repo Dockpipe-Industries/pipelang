@@ -280,9 +280,14 @@ test -s "$workspace/required-check.sh"
         done
     done
     SKIP_NATIVE=true ARCHIVES=skipped bash -eu "$workspace/required-check.sh"
-    export GITHUB_EVENT_NAME=merge_group SCOPE_RESULT=skipped ARCHIVES=skipped
+    # The queue has no PR diff exemption. Verify the merged SDKs again.
+    export GITHUB_EVENT_NAME=merge_group SCOPE_RESULT=skipped SKIP_NATIVE=true
     bash -eu "$workspace/required-check.sh"
-    reject env MACOS_X64=skipped bash -eu "$workspace/required-check.sh"
+    for result in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 EXCHANGE ARCHIVES; do
+        for state in skipped cancelled failure; do
+            reject env "$result=$state" bash -eu "$workspace/required-check.sh"
+        done
+    done
 )
 
 

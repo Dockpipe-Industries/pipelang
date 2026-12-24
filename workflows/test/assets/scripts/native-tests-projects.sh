@@ -153,22 +153,20 @@ case " $fixture_selection " in
                 unit_with_deadline "$projects_normal_deadline" compiled-owner-normal-run "$owner_fixture/consumer-build/owner_consumer"
             fi
         done
-        if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
-            for linked_owner_mode in normal sanitizer; do
-                linked_owner_fixture="$proof/linked-runtime-owner-$linked_owner_mode"
-                unit "linked-runtime-owner-$linked_owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
-                    --linked-runtime-prepare "$sdk" "$linked_owner_fixture" "$linked_owner_mode"
-                if [ "$linked_owner_mode" = sanitizer ]; then
-                    unit_with_deadline "$projects_sanitizer_deadline" linked-runtime-owner-sanitizer-run /usr/bin/env \
-                        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-                        UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-                        "$linked_owner_fixture/consumer-build/linked_owner_consumer"
-                else
-                    unit_with_deadline "$projects_normal_deadline" linked-runtime-owner-normal-run \
-                        "$linked_owner_fixture/consumer-build/linked_owner_consumer"
-                fi
-            done
-        fi
+        for linked_owner_mode in normal sanitizer; do
+            linked_owner_fixture="$proof/linked-runtime-owner-$linked_owner_mode"
+            unit "linked-runtime-owner-$linked_owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
+                --linked-runtime-prepare "$sdk" "$linked_owner_fixture" "$linked_owner_mode"
+            if [ "$linked_owner_mode" = sanitizer ]; then
+                unit_with_deadline "$projects_sanitizer_deadline" linked-runtime-owner-sanitizer-run /usr/bin/env \
+                    ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+                    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+                    "$linked_owner_fixture/consumer-build/linked_owner_consumer"
+            else
+                unit_with_deadline "$projects_normal_deadline" linked-runtime-owner-normal-run \
+                    "$linked_owner_fixture/consumer-build/linked_owner_consumer"
+            fi
+        done
         unit compiled-project-sanitizer-configure cmake -S "$proof/compiled-project" \
             -B "$proof/compiled-project/sanitizer" -DCMAKE_PREFIX_PATH="$sdk" \
             -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release \

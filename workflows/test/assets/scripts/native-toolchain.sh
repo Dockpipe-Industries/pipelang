@@ -24,13 +24,7 @@ case "$runtime_selection" in
 esac
 runtime_linkage=${PIPELANG_NATIVE_RUNTIME_LINKAGE-header-only}
 case "$runtime_linkage" in
-    header-only) ;;
-    linked)
-        if [ "$PIPELANG_NATIVE_PLATFORM" != linux ]; then
-            echo 'Linked native workflow runtime is supported only on Linux' >&2
-            exit 1
-        fi
-        ;;
+    header-only|linked) ;;
     *) echo 'PIPELANG_NATIVE_RUNTIME_LINKAGE must be header-only or linked' >&2; exit 1 ;;
 esac
 if [ -n "${PIPELANG_NATIVE_TOOL_PATH:-}" ]; then

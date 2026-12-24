@@ -10,10 +10,7 @@ $runtimeLinkage = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_RUNTIME
 if ($null -eq $runtimeLinkage) {
     $runtimeLinkage = 'header-only'
 }
-if ($runtimeLinkage -ceq 'linked') {
-    throw 'Linked native workflow runtime is supported only on Linux'
-}
-if ($runtimeLinkage -cne 'header-only') {
+if ($runtimeLinkage -cnotin @("header-only", "linked")) {
     throw 'PIPELANG_NATIVE_RUNTIME_LINKAGE must be header-only or linked'
 }
 $suitesText = [Environment]::GetEnvironmentVariable('PIPELANG_NATIVE_COMPAT_SUITES')
@@ -94,6 +91,23 @@ function Compile-SelectedFixture {
 }
 Invoke-Unit 'sdk-verify-before' $tool @('verify', '--prefix', $sdk, '--manifest', $manifest, '--sha256', $expected)
 Initialize-CxxResourceProfile $sdk $tools
+$script:LinkedArchives = @{}
+if ($runtimeLinkage -ceq 'linked') {
+    foreach ($mode in @('normal', 'sanitizer')) {
+        $outputRoot = Join-Path $proof "linked-runtime-$mode"
+        Invoke-Unit "linked-runtime-$mode-prepare" $tools.cmake @(
+            "-DSDK_PREFIX=$sdk", "-DOUTPUT_ROOT=$outputRoot", "-DCXX_COMPILER=$($tools.cxx)",
+            "-DRESOURCE_PROFILE=$script:CxxResourceProfile", "-DRUNTIME_MODE=$mode",
+            "-DHOST_ARCHITECTURE=$script:CompilerArchitecture",
+            '-P', (Join-Path $PSScriptRoot '../linked-runtime/prepare.cmake'))
+        $archive = Get-Content -LiteralPath (Join-Path $outputRoot 'archive-path.txt') -Encoding UTF8
+        $archivePath = [IO.Path]::GetFullPath($archive)
+        if (!$archivePath.StartsWith("$outputRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Linked runtime archive escaped its fresh proof directory'
+        }
+        $script:LinkedArchives[$mode] = $archivePath
+    }
+}
 $executedSuites = @()
 $executedRuntimeSelection = 'none'
 if ($testShard -cin @('all', 'language')) {

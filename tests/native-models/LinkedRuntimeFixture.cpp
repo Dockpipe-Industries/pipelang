@@ -11,6 +11,12 @@
 namespace {
 using namespace pipelang::tools;
 
+#if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
+constexpr auto fixtureSanitizers = "-fsanitize=undefined";
+#else
+constexpr auto fixtureSanitizers = "-fsanitize=address,undefined";
+#endif
+
 void invoke(const std::vector<std::string>& command) {
     const auto result = process(command, {}, std::chrono::seconds(90), 4U << 20);
     require(result.exit == 0,
@@ -43,7 +49,7 @@ void verifyStrictCommand(const std::string& command, bool sanitizer) {
     }
     require(fullDebug && expectedOptimization, "linked fixture lost exact -O1 -g policy");
     if (sanitizer) {
-        for (const auto* flag : {"-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+        for (const auto* flag : {fixtureSanitizers, "-fno-omit-frame-pointer"})
             require(command.find(flag) != std::string::npos, "linked fixture lost sanitizer flag");
     }
 }
@@ -142,8 +148,8 @@ target_compile_options(producer_policy INTERFACE -O1 -g -Wall -Wextra -Wpedantic
     -ffp-contract=off "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/producer-policy.hpp\"")
 if(OWNER_SANITIZERS)
     target_compile_options(producer_policy INTERFACE
-        -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(producer_policy INTERFACE -fsanitize=address,undefined)
+        ${OWNER_SANITIZER_FLAGS} -fno-omit-frame-pointer)
+    target_link_options(producer_policy INTERFACE ${OWNER_SANITIZER_FLAGS})
 endif()
 if(LINKED_CASE STREQUAL "dynamic-policy")
     target_link_libraries(producer_policy INTERFACE "$<$<BOOL:1>:transitive_policy>")
@@ -257,8 +263,8 @@ add_executable(linked_owner_consumer main.cpp)
 target_link_libraries(linked_owner_consumer PRIVATE Fixture::Counters)
 target_compile_options(linked_owner_consumer PRIVATE -O1 -g -Wall -Wextra -Wpedantic -Werror)
 if(OWNER_SANITIZERS)
-    target_compile_options(linked_owner_consumer PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(linked_owner_consumer PRIVATE -fsanitize=address,undefined)
+    target_compile_options(linked_owner_consumer PRIVATE ${OWNER_SANITIZER_FLAGS} -fno-omit-frame-pointer)
+    target_link_options(linked_owner_consumer PRIVATE ${OWNER_SANITIZER_FLAGS})
 endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set_property(TARGET linked_owner_consumer PROPERTY EXPORT_COMPILE_COMMANDS ON)
@@ -273,6 +279,7 @@ std::vector<std::string> configure(const fs::path& source, const fs::path& build
         "-DCMAKE_STATIC_LINKER_FLAGS=", "-DCMAKE_CXX_COMPILER=" + nativeTool("c++").string(),
         "-DCMAKE_PREFIX_PATH=" + prefix.string(), "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF",
         "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
+        std::string("-DOWNER_SANITIZER_FLAGS=") + fixtureSanitizers,
         "-DOWNER_SANITIZERS=" + std::string(sanitizer ? "ON" : "OFF")};
 #ifdef _WIN32
     command.insert(command.end(), {"-G", "Ninja"});
@@ -295,7 +302,7 @@ void verifyProducerPolicy(const fs::path& build, bool sanitizer) {
             ++graphUnits;
         else if (file.starts_with("Implementation_"))
             ++implementations;
-        else if (file == "cmake_pch.hxx.cxx")
+        else if (file == "cmake_pch.hxx.cxx" || file == "cmake_pch.hxx")
             ++precompiledHeaders;
         else if (file == "NativeCounters.cpp")
             ++owners;
@@ -311,7 +318,7 @@ void verifyProducerPolicy(const fs::path& build, bool sanitizer) {
                 "linked producer lost policy: " + std::string(required));
         require(command.find("-g1") == std::string::npos, "linked producer reduced full debug information");
         if (sanitizer) {
-            for (const auto* required : {"-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+            for (const auto* required : {fixtureSanitizers, "-fno-omit-frame-pointer"})
                 require(command.find(required) != std::string::npos,
                     "linked producer lost sanitizer policy: " + std::string(required));
         }
@@ -421,7 +428,7 @@ void prepareLinkedRuntimeFixture(const std::filesystem::path& sdk,
         require(consumerCommands.find(privateUsage) == std::string::npos,
             "installed consumer retained private model policy");
     if (sanitizer) {
-        for (const auto* required : {"-O1", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"})
+        for (const auto* required : {"-O1", "-g", fixtureSanitizers, "-fno-omit-frame-pointer"})
             require(consumerCommands.find(required) != std::string::npos,
                 "installed consumer lost matching sanitizer policy");
         require(consumerCommands.find("-g1") == std::string::npos, "installed consumer reduced debug information");

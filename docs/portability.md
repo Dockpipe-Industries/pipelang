@@ -45,7 +45,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | TCP peers, synchronous byte lifetime and stack budgets | Path | Path | Path | Path | Path | Path |
 | [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
 | [#341](https://github.com/Dockpipe-Industries/pipelang/issues/341) | Installed file streams with crypto | Opt | Opt | Opt | Opt | Opt | Opt |
-| [#342](https://github.com/Dockpipe-Industries/pipelang/issues/342) | Workspace mutation operations | Path | Path | Path | Path | Gap | Gap |
+| [#342](https://github.com/Dockpipe-Industries/pipelang/issues/342) | Workspace mutation operations | Path | Path | Path | Path | Path | Path |
 | [#299](https://github.com/Dockpipe-Industries/pipelang/issues/299) | Root identity and containment case equivalence | Due | Due | Due | Due | Due | Due |
 | [#371](https://github.com/Dockpipe-Industries/pipelang/issues/371) | Held-root atomic replacement | Path | Path | Path | Path | Gap | Gap |
 | [#372](https://github.com/Dockpipe-Industries/pipelang/issues/372) | Held-root append | Path | Path | Path | Path | Gap | Gap |

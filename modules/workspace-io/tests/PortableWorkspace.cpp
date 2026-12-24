@@ -137,7 +137,6 @@ void exercise(const fs::path& home, const std::string& git)
     fs::remove(home / "alias");
 #ifdef _WIN32
     refused([&] { files.read("A:extra"); }, "invalid_path");
-    refused([&] { files.makeDirectory("child"); }, "unsupported");
 #else
     fs::create_symlink(input, home / "redirect");
     refused([&] { files.read("redirect"); }, "not_regular");
@@ -180,6 +179,32 @@ void exercise(const fs::path& home, const std::string& git)
     expect(feed, "changes/New", "deleted");
     fs::remove(home / "changes");
     require(feed.changes(16, 200).overflow, "removed watch requires rescan");
+
+    const std::vector<std::uint8_t> originalBytes{0, 127, 255};
+    const std::vector<std::uint8_t> updatedBytes{19, 0};
+    files.makeDirectory("docs/nested");
+    files.makeDirectory("docs/nested");
+    const std::string document = "docs/nested/東京.bin";
+    files.writeNew(document, originalBytes);
+    const auto first = files.read(document);
+    require(first.bytes == originalBytes, "new file bytes");
+    refused([&] { files.writeNew(document, updatedBytes); }, "already_exists");
+    refused([&] { files.replace(document, "bad", updatedBytes); }, "invalid_revision");
+    refused([&] { files.replace(document, Hashing::text("stale"), updatedBytes); }, "stale_revision");
+    refused([&] { files.replace("docs/missing", first.hash, updatedBytes); }, "not_found");
+    require(files.read(document).bytes == originalBytes, "failed mutation changed the file");
+    files.replace(document, first.hash, updatedBytes);
+    refused([&] { files.replace(document, first.hash, originalBytes); }, "stale_revision");
+    require(files.read(document).bytes == updatedBytes, "replacement bytes");
+    refused([&] { files.writeNew("docs/oversize", std::vector<std::uint8_t>(1024 * 1024 + 1)); }, "limit");
+    refused([&] { files.makeDirectory("../outside"); }, "invalid_path");
+    cancelled = true;
+    refused([&] { files.writeNew("docs/cancelled", originalBytes); }, "cancelled");
+    refused([&] { files.makeDirectory("docs/cancelled"); }, "cancelled");
+    cancelled = false;
+    require(!fs::exists(home / "docs/cancelled"), "cancelled operation created an entry");
+    require(std::distance(fs::directory_iterator(home / "docs/nested"), fs::directory_iterator{}) == 1,
+            "publication retained temporary files");
 
     makePrivate(home / ".git");
     fs::create_directories(home / ".git/objects");

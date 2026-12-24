@@ -120,6 +120,10 @@ public:
     void method(const Method& value, std::size_t offset, const std::string& module) {
         claim(offset, module);
         type(value.result, offset, module);
+        for (const auto& constraint : value.constraints) {
+            type(constraint.parameter, offset, module);
+            type(constraint.contract, offset, module);
+        }
         for (const auto& parameter : value.parameters)
             field(parameter, offset, module);
         expression(value.baseConstructor, offset, module);
@@ -157,6 +161,10 @@ public:
         for (const auto& method : value.methods) {
             claim(method.offset, value.module);
             projectType(method.result, method.offset, value.module);
+            for (const auto& constraint : method.constraints) {
+                projectType(constraint.parameter, method.offset, value.module);
+                projectType(constraint.contract, method.offset, value.module);
+            }
             for (const auto& parameter : method.parameters)
                 projectField(parameter, value.module);
             projectExpression(method.baseConstructor, value.module);
@@ -591,6 +599,8 @@ public:
                     auto methodParameters = parameters;
                     methodParameters.insert(method.typeParameters.begin(), method.typeParameters.end());
                     rewriteType(method.result, methodParameters, method.offset);
+                    for (auto& constraint : method.constraints)
+                        rewriteType(constraint.contract, methodParameters, constraint.offset);
                     auto methodValues = values;
                     if (!declaration.generatedJsonImports.empty() &&
                         (method.name == "EncodeOwned" || method.name == "DecodeOwned"))
@@ -959,6 +969,11 @@ public:
         }
         resolveModelExports();
         // Store templates separately so vector growth never invalidates their identity.
+        std::map<std::string, std::size_t> contracts;
+        for (const auto& declaration : program_.declarations) {
+            if (declaration.sourceInterface)
+                contracts.emplace(declaration.name, declaration.typeParameters.size());
+        }
         std::vector<Declaration> concrete;
         for (auto& declaration : program_.declarations) {
             DiagnosticOriginScope origin(declaration.originPath);
@@ -1008,6 +1023,14 @@ public:
             std::vector<Method> methods;
             for (auto& method : declaration.methods) {
                 validateParameters(method.typeParameters, method.offset, declaration.module);
+                std::set<std::pair<std::string, std::string>> requirements;
+                for (const auto& constraint : method.constraints) {
+                    const auto found = contracts.find(constraint.contract.name);
+                    if (found == contracts.end() || found->second != constraint.contract.arguments.size())
+                        fail("where requires a source interface with matching arity", constraint.offset, declaration.module);
+                    if (!requirements.emplace(constraint.parameter.name, constraint.contract.text()).second)
+                        fail("duplicate method constraint", constraint.offset, declaration.module);
+                }
                 if (!method.typeParameters.empty() && (method.virtualMethod || method.overrideMethod))
                     fail("generic virtual methods are not supported", method.offset, declaration.module);
                 if (method.typeParameters.empty()) {
@@ -1680,7 +1703,19 @@ private:
             method.name = nativeName;
             method.sourceName = appliedName(name, arguments);
             method.typeParameters.clear();
-            normalizeMethod(method, owner, bind(definition.typeParameters, arguments, offset));
+            const auto bindings = bind(definition.typeParameters, arguments, offset);
+            std::set<std::pair<std::string, std::string>> requirements;
+            for (auto& constraint : method.constraints) {
+                const auto parameter = constraint.parameter.name;
+                normalizeType(constraint.parameter, bindings, offset);
+                normalizeType(constraint.contract, bindings, offset);
+                if (!requirements.emplace(parameter, constraint.contract.text()).second)
+                    fail("duplicate method constraint", offset, currentModule_);
+                constraint.offset = offset;
+                constraint.module = currentModule_;
+                constraint.path = DiagnosticOriginScope::current();
+            }
+            normalizeMethod(method, owner, bindings);
             generatedMethods_[owner].push_back(std::move(method));
         }
         activeMethods_.erase(activeKey);

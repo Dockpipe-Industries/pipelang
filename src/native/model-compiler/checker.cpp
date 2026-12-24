@@ -99,6 +99,7 @@ public:
             }
             checkClassOverrides();
             checkImplementations();
+            checkConstraints();
         }
         for (auto& declaration : program_.declarations) {
             for (auto& constant : declaration.constants)
@@ -884,6 +885,25 @@ private:
             return field(*declaration(owner.baseClass), name);
         return nullptr;
     }
+    void checkConstraints() {
+        for (const auto& owner : program_.declarations) {
+            for (const auto& method : owner.methods) {
+                for (const auto& constraint : method.constraints) {
+                    const auto* contract = declaration(constraint.contract.name);
+                    if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
+                        assignable(constraint.parameter, constraint.contract))
+                        continue;
+                    Diagnostic diagnostic("type " + constraint.parameter.displayText() +
+                        " does not satisfy source interface constraint " + constraint.contract.displayText(),
+                        constraint.offset);
+                    diagnostic.module = constraint.module;
+                    diagnostic.path = constraint.path;
+                    throw diagnostic;
+                }
+            }
+        }
+    }
+
     void checkImplementations() {
         // A source contract has one closed implementation set even when that
         // set is empty. Missing metadata must not silently become EMPTY later.

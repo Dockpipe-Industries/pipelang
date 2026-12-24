@@ -229,3 +229,7 @@ cmp verified-receipt "$first/.pipelang/install.receipt"
 cmp reviewed <(tracked_inputs)
 cmp original-cache <(cache_inputs)
 test -z "$(find direct transitive -type f ! -name Api.pipe ! -name pipelang.json -print -quit)"
+
+# Keep receipts and comparison evidence, but release the test executables
+# before the remaining SDK qualification units run.
+rm -- "$work/cancel-probe" "$work/unaffected" "$work/original-binary" "$work/verified" "$output"

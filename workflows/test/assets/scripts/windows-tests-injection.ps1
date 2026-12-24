@@ -26,10 +26,10 @@ foreach ($suite in @('di', 'lifecycle')) {
             "-DDI_EXPECTED_SDK_MANIFEST_SHA256=$expected", "-DDI_MODEL_COMPILATION=$mode",
             "-DDI_ENABLE_SANITIZERS=$instrument")
         Invoke-Unit "$suite-$profile-build" $tools.cmake @('--build', $output, '--parallel', '1')
+        foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+            Copy-Item -LiteralPath $library.FullName -Destination $output -Force
+        }
         if ($profile -eq 'sanitizer') {
-            foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
-                Copy-Item -LiteralPath $library.FullName -Destination $output -Force
-            }
             $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
             $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
         }

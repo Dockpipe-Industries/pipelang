@@ -90,32 +90,48 @@ public Class Cache {
         return LibraryMetadata.Publish(destination + "/references.json", references, token);
     }
 
+    /// <summary>Charge new source directories only, so a full cache can still be restored offline.</summary>
+    private Result<void,string> EnsureSourceDirectory(string path, IProjectFiles storage, CancellationToken token) {
+        var components = Format.Fields(path, "/");
+        string leaf = components.At(components.Count - 1);
+        string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf) - 1);
+        if (try storage.DirectoryExists(parent, leaf, token))
+            return Result<void,string>.Success();
+
+        try Storage.ReserveWithFiles(scope, 4096, storage, token);
+        return storage.EnsureDirectory(path, token);
+    }
+
     /// <summary>Verify each blob and descriptor before returning the persistent source directory.</summary>
     private Result<string,string> Materialize(List<string> row,
         string registry,
         string trust,
         IProjectFiles storage,
         CancellationToken token) {
+        if (!Format.Hash(row.At(3)))
+            return Result<string,string>.Failure("package.unsafe_inventory");
         string root = scope + "/sources-v1/" + row.At(3);
         var files = Format.Fields(row.At(5), ",");
         if (files.Count > 128)
             return Result<string,string>.Failure("package.source_count");
 
-        try storage.EnsureDirectory(root + "/src", token);
-        string seen = "\n";
+        var tree = new SourceTree();
         string previousName = "";
 
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
-            if (file.Count != 3 || !Format.Source(file.At(0)) || !Format.Hash(file.At(2)))
+            if (file.Count != 3 || !Format.Hash(file.At(2)))
                 return Result<string,string>.Failure("package.unsafe_inventory");
             if (!Inventory.Before(previousName, file.At(0)))
                 return Result<string,string>.Failure("package.unsorted_inventory");
             previousName = file.At(0);
-            string folded = Format.Fold(file.At(0));
-            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
-                return Result<string,string>.Failure("package.duplicate_source");
-            seen = seen + folded + "\n";
+            try tree.Add(file.At(0));
+        }
+
+        try EnsureSourceDirectory(root, storage, token);
+        try EnsureSourceDirectory(root + "/src", storage, token);
+        foreach (string parent in tree.Directories) {
+            try EnsureSourceDirectory(root + "/src/" + parent, storage, token);
         }
 
         for (int index = 0; index < files.Count; index = index + 1) {
@@ -148,7 +164,10 @@ public Class Cache {
                 return Result<string,string>.Failure("package.corrupt_blob " + file.At(2));
 
             string path = root + "/src/" + file.At(0);
-            if (!(try storage.Exists(root + "/src", file.At(0), token))) {
+            var components = Format.Fields(file.At(0), "/");
+            string leaf = components.At(components.Count - 1);
+            string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf) - 1);
+            if (!(try storage.Exists(parent, leaf, token))) {
                 try Storage.ReserveWithFiles(scope, content.Length + 4096, storage, token);
                 try File.WriteBytesAtomic(path, content, 1048576, token);
             }
@@ -169,8 +188,8 @@ public Class Cache {
         if (actual != canonical || try storage.Digest(descriptor, token) != row.At(3))
             return Result<string,string>.Failure("package.corrupt_descriptor");
 
-        int members = try storage.CountFiles(root + "/src", token);
-        if (members != files.Count)
+        int members = try storage.CountEntries(root + "/src", token);
+        if (members != files.Count + tree.Directories.Count)
             return Result<string,string>.Failure("package.unexpected_entry");
         return Result<string,string>.Success(referenceRoot + "/sources-v1/" + row.At(3));
     }

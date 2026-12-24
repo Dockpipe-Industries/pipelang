@@ -1,0 +1,63 @@
+/// <summary>Edits a draft until the user commits or discards it.</summary>
+public Class Settings {
+    public string Name = "";
+    public string Email = "";
+    public bool Updates = false;
+    public bool Compact = false;
+    public string Message = "";
+    public int Saves = 0;
+
+    public string SavedName = "";
+    public string SavedEmail = "";
+    public bool SavedUpdates = false;
+    public bool SavedCompact = false;
+
+    public void SetName(string value) {
+        Name = value;
+        Message = "";
+    }
+
+    public void SetEmail(string value) {
+        Email = value;
+        Message = "";
+    }
+
+    public void SetUpdates(bool value) {
+        Updates = value;
+        Message = "";
+    }
+
+    public void SetCompact(bool value) {
+        Compact = value;
+        Message = "";
+    }
+
+    /// <summary>Validate the complete draft before replacing any committed fields.</summary>
+    public void Save() {
+        if (Name == "" || string.Utf8IndexOf(Name, " ", 0) == 0) {
+            Message = "Enter a display name without leading spaces.";
+            return;
+        }
+        int at = string.Utf8IndexOf(Email, "@", 0);
+        if (at < 1 || at + 1 >= string.Utf8Length(Email) ||
+            string.Utf8IndexOf(Email, "@", at + 1) >= 0 || string.Utf8IndexOf(Email, " ", 0) >= 0) {
+            Message = "Enter a valid email address.";
+            return;
+        }
+        SavedName = Name;
+        SavedEmail = Email;
+        SavedUpdates = Updates;
+        SavedCompact = Compact;
+        Saves = Saves + 1;
+        Message = "Settings saved.";
+    }
+
+    /// <summary>Discard all edits, including an invalid draft.</summary>
+    public void Cancel() {
+        Name = SavedName;
+        Email = SavedEmail;
+        Updates = SavedUpdates;
+        Compact = SavedCompact;
+        Message = "Changes discarded.";
+    }
+}

@@ -579,8 +579,8 @@ jobs:
   tls-macos-arm64:
     needs: [change-scope, macos-arm64, macos-arm64-hosted-performance]
     if: &qualify-desktop-tls >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' ||
-      (inputs.portable_tls && inputs.desktop_replay == 'none') ||
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (github.event_name == 'merge_group' || inputs.portable_tls ||
       (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
@@ -598,8 +598,8 @@ jobs:
     needs: [change-scope, macos-x64]
     if: >-
       ${{ !cancelled() && needs.change-scope.outputs.matrix == 'full' &&
-      ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
-      (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
+      (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (inputs.portable_tls || (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
       runner: macos-26-intel

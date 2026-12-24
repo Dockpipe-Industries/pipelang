@@ -3,7 +3,8 @@
 #include "NativeTextPool.hpp"
 #include <pipelang/native/WindowsEntry.hpp>
 
-#include <aclapi.h>
+#include "OwnedDirectory.hpp"
+#include "PrivateDirectoryAccess.hpp"
 #include <bcrypt.h>
 #include <algorithm>
 #include <array>
@@ -12,6 +13,9 @@
 namespace pipelang::native_app_v19 {
 namespace {
 
+using windows_workspace::Handle;
+using windows_workspace::OwnedDirectory;
+using windows_workspace::PrivateDirectoryAccess;
 using WorkspaceResult = model::Result<TextView>;
 using native_files::WindowsEntry;
 using native_files::WindowsMetadata;
@@ -19,61 +23,6 @@ constexpr std::size_t maximumWorkspaces = 8;
 constexpr std::size_t maximumEntries = 4096;
 constexpr unsigned maximumDepth = 24;
 constexpr NTSTATUS nameCollision = static_cast<NTSTATUS>(0xc0000035u);
-
-struct Handle {
-    HANDLE value = nullptr;
-
-    Handle() = default;
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    Handle(Handle&& other) noexcept : value(std::exchange(other.value, nullptr)) {}
-    Handle& operator=(Handle&& other) noexcept
-    {
-        std::swap(value, other.value);
-        return *this;
-    }
-    ~Handle()
-    {
-        if (value)
-            CloseHandle(value);
-    }
-};
-
-// Never inherit a writable parent ACL on a new workspace. Both files and
-// subdirectories inherit the current user's access inside the private root.
-class PrivateDirectoryAccess {
-    alignas(TOKEN_USER) std::array<std::byte, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> user_{};
-    alignas(ACL) std::array<std::byte, sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE> acl_{};
-    SECURITY_DESCRIPTOR descriptor_{};
-
-public:
-    PSECURITY_DESCRIPTOR prepare(HANDLE scratch)
-    {
-        Handle token;
-        DWORD length = 0;
-        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token.value) ||
-            !GetTokenInformation(token.value, TokenUser, user_.data(), sizeof(user_), &length))
-            return nullptr;
-        const auto sid = reinterpret_cast<const TOKEN_USER*>(user_.data())->User.Sid;
-        PSID owner = nullptr;
-        PSECURITY_DESCRIPTOR info = nullptr;
-        if (GetSecurityInfo(scratch, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr,
-                            nullptr, nullptr, &info) != ERROR_SUCCESS)
-            return nullptr;
-        const bool trusted = owner && (EqualSid(owner, sid) || IsWellKnownSid(owner, WinLocalSystemSid) ||
-                                      IsWellKnownSid(owner, WinBuiltinAdministratorsSid));
-        LocalFree(info);
-        auto* acl = reinterpret_cast<ACL*>(acl_.data());
-        if (!trusted || !InitializeAcl(acl, sizeof(acl_), ACL_REVISION) ||
-            !AddAccessAllowedAceEx(acl, ACL_REVISION, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
-                                   FILE_ALL_ACCESS, sid) ||
-            !InitializeSecurityDescriptor(&descriptor_, SECURITY_DESCRIPTOR_REVISION) ||
-            !SetSecurityDescriptorDacl(&descriptor_, TRUE, acl, FALSE) ||
-            !SetSecurityDescriptorControl(&descriptor_, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
-            return nullptr;
-        return &descriptor_;
-    }
-};
 
 bool validComponent(std::string_view name)
 {
@@ -120,8 +69,12 @@ WindowsEntry openScratch(std::string_view path)
 
 // A relative open refers to exactly one entry. Denying delete sharing pins the
 // object against renames until the held handle is released.
-NTSTATUS openRelative(Handle& result, HANDLE parent, std::wstring_view name,
-                      ACCESS_MASK access, PSECURITY_DESCRIPTOR security, bool create)
+NTSTATUS openRelative(Handle& result,
+    HANDLE parent,
+    std::wstring_view name,
+    ACCESS_MASK access,
+    PSECURITY_DESCRIPTOR security,
+    bool create)
 {
     const auto size = static_cast<USHORT>(name.size() * sizeof(wchar_t));
     UNICODE_STRING component{size, size, const_cast<wchar_t*>(name.data())};
@@ -186,18 +139,14 @@ const char* removeContents(HANDLE directory, unsigned depth, std::size_t& remain
     }
 }
 
-struct OwnedDirectory {
-    std::string path;
-    Handle root;
-    const char* remove() const
-    {
-        std::size_t remaining = maximumEntries;
-        if (const auto failure = removeContents(root.value, 0, remaining))
-            return failure;
-        return markDeleted(root.value) ? nullptr : "workspace.cleanup_remove_failed";
-    }
-};
+}
 
+const char* windows_workspace::OwnedDirectory::remove() const
+{
+    std::size_t remaining = maximumEntries;
+    if (const auto failure = removeContents(root.value, 0, remaining))
+        return failure;
+    return markDeleted(root.value) ? nullptr : "workspace.cleanup_remove_failed";
 }
 
 struct NativeWorkspace::Registry {
@@ -217,8 +166,9 @@ struct NativeWorkspace::Registry {
 NativeWorkspace::NativeWorkspace() = default;
 NativeWorkspace::~NativeWorkspace() = default;
 
-WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::CancellationToken& cancellation,
-                                         NativeTextPool& paths)
+WorkspaceResult NativeWorkspace::create(std::string_view scratch,
+    const model::CancellationToken& cancellation,
+    NativeTextPool& paths)
 {
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
@@ -272,8 +222,10 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
     return WorkspaceResult::Failure("workspace.name_collision");
 }
 
-WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std::string_view name,
-                                                  const model::CancellationToken& cancellation, NativeTextPool& paths)
+WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace,
+    std::string_view name,
+    const model::CancellationToken& cancellation,
+    NativeTextPool& paths)
 {
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");

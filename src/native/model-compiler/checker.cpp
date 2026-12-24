@@ -932,7 +932,8 @@ private:
         for (const auto& constraint : candidate.constraints) {
             const auto* contract = declaration(constraint.contract.name);
             if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
-                assignable(constraint.parameter, constraint.contract))
+                (assignable(constraint.parameter, constraint.contract) ||
+                 primitiveContract(constraint.parameter, *contract)))
                 continue;
             return &constraint;
         }

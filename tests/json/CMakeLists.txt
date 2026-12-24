@@ -33,6 +33,14 @@ pipelang_add_model(json_model
     COMPILATION COMPILED
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
+# Each generated implementation includes the same object declarations. Keep
+# the precompiled header private to its build and instrumentation settings.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"
+        AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    get_target_property(model_implementation json_model PIPELANG_IMPLEMENTATION_TARGET)
+    target_precompile_headers("${model_implementation}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/Objects.hpp")
+endif()
+
 option(PIPELANG_JSON_SANITIZERS "Instrument JSON reader and generated source contracts" OFF)
 set(json_reader PipeLang::JsonReader)
 if(PIPELANG_JSON_SANITIZERS)
@@ -85,7 +93,6 @@ if(PIPELANG_JSON_SANITIZERS)
             AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         # Avoid spending the sanitizer build budget inlining generated code.
         # Keep the reader, test drivers and normal model at their original settings.
-        get_target_property(model_implementation json_model PIPELANG_IMPLEMENTATION_TARGET)
         target_compile_options("${model_implementation}" PRIVATE -Og)
     endif()
 endif()

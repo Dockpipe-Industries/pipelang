@@ -15,6 +15,7 @@ reject() {
     fi
 }
 
+bash workflows/check/assets/scripts/test-stack-ci.sh
 bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
 
 # Synthetic archive contents exercise the inventory only. Native execution

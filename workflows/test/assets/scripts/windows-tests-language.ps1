@@ -1,3 +1,14 @@
+$controls = Join-Path $proof 'sanitizer-controls'
+[void] [IO.Directory]::CreateDirectory($controls)
+Invoke-CxxUnit 'diagnostics-build' $tools @(
+    '-std=c++20', '-Wall', '-Wextra', '-Werror', '-O0', '-fno-omit-frame-pointer',
+    "-fsanitize=$script:Sanitizers", (Join-Path $PSScriptRoot '../sanitizers/Controls.cpp'),
+    '-o', (Join-Path $controls 'controls.exe'))
+Invoke-Unit 'diagnostics-check' $tools.cmake @(
+    "-DWORK=$controls", "-DRUNTIME=$($tools.runtime)", "-DSANITIZERS=$script:Sanitizers",
+    '-P', (Join-Path $PSScriptRoot 'sanitizer-controls.cmake')) -Timeout 60
+Get-Content -LiteralPath (Join-Path $controls 'coverage.txt')
+
 Invoke-Unit 'cxx-resource-profile-contracts' $tools.cmake @(
     "-DSDK_PREFIX=$sdk", "-DSOURCE_ROOT=$script:SourceRoot",
     "-DOUTPUT_ROOT=$(Join-Path $proof 'compile-resource-profile-contracts')",

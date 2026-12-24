@@ -1,4 +1,21 @@
 # shellcheck shell=sh
+# Trace compilation normally. LSan's deliberate leak check must run outside
+# ptrace, with a fixed driver that only starts the instrumented executable.
+controls="$proof/sanitizer-controls"
+mkdir "$controls"
+set -- -std=c++20 -Wall -Wextra -Werror -O0 -fno-omit-frame-pointer -fsanitize=address,undefined
+if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+    set -- "$@" -no-pie
+fi
+cxx_unit diagnostics-build "$@" \
+    "$platform_directory/../sanitizers/Controls.cpp" -o "$controls/controls"
+"$runner" unit --output "$proof/units/diagnostics-check" --estate "$proof" --timeout 60 -- \
+    "$PIPELANG_CMAKE" "-DWORK=$controls" -DSANITIZERS=address,undefined \
+    -P "$platform_directory/sanitizer-controls.cmake" > "$proof/units/diagnostics-check.launcher.log" 2>&1 || {
+        tail -c 6000 "$proof/units/diagnostics-check.output" >&2
+        exit 1
+    }
+cat "$controls/coverage.txt"
 language_platform="$PIPELANG_NATIVE_PLATFORM/$(uname -m)"
 language_normal_deadline=900
 case "$language_platform" in

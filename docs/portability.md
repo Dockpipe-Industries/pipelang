@@ -106,7 +106,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
 | [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Path | Path | Path | Path | Path | Path |
 | [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Path | Path | Path | Path | Path | Path |
-| [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Due | Due | Due | Due | Due | Due |
+| [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Path | Path | Due | Due | Due | Due |
 | [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Containment probes and tool audit fixtures | Path | Path | Path | Path | Path | Path |
 | [#82](https://github.com/Dockpipe-Industries/pipelang/issues/82) | Build disk budget | Opt | Due | Due | Due | Due | Due |
 | [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
@@ -205,3 +205,21 @@ portability stack. Linked roots, case collisions, tampered receipts and
 cache isolation still need equivalent six-host evidence. The separate
 [macOS x64 language job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159151589949)
 failed in this run.
+
+## Diagnostic controls
+
+Each language job runs a clean executable and requires specific diagnostics
+from isolated negative controls. A timeout or unrelated failure cannot
+substitute for the expected diagnostic. These controls ship only as tests.
+
+| Target | Signed overflow and array bounds | Heap bounds | Leaks |
+|---|---|---|---|
+| Linux x64 and ARM64 | UBSan | ASan | LSan |
+| macOS x64 and ARM64 | UBSan | ASan | Pending |
+| Windows x64 | UBSan | ASan | Pending |
+| Windows ARM64 | UBSan | Pending | Pending |
+
+Linux traces the control build. The fixed diagnostic driver runs outside
+ptrace so LSan can inspect the process. The job verifies the reported modes
+against the native runner. A UBSan array-bounds check does not qualify heap
+bounds on Windows ARM64.

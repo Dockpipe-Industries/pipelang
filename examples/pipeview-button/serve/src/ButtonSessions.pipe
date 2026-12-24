@@ -1,0 +1,161 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeServe.Http;
+import PipeLang.Json;
+import Settings;
+
+/// <summary>Holds one model per browser session for the bounded, serial demo listener.</summary>
+public Class ButtonSessions {
+    /// <summary>A visible rename with uncertain durability requires a reload before serving more requests.</summary>
+    public bool RequiresRestart = false;
+
+    private const string SnapshotPath = "sessions.json";
+    private const int MaximumBytes = 65536;
+    private const int MaximumSessions = 256;
+    private const int FingerprintBytes = 64;
+    private const int SessionIdBytes = 36;
+    private const string CookiePrefix = "__Host-PipeView=";
+    private const int IdleSeconds = 1800;
+    private const string Clock = "unix-seconds";
+    private Dictionary<string,StoredSettings> models = Dictionary<string,StoredSettings>.Empty();
+
+    /// <summary>Loads the private document before opening the listener.</summary>
+    public static Result<ButtonSessions,string> Load(CancellationToken cancellation) {
+        var bytes = try File.ReadBytes(SnapshotPath, MaximumBytes, cancellation);
+        var limits = new JsonReadLimits { inputBytes = MaximumBytes };
+        var document = try SessionSnapshotJsonCodec.DecodeOwned(bytes, limits, true, cancellation);
+        if (document.Models.Count > MaximumSessions)
+            return Result<ButtonSessions,string>.Failure("too many stored sessions");
+
+        var sessions = new ButtonSessions();
+        int now = try SessionClock.Now(cancellation);
+        bool absolute = document.Clock.HasValue;
+        bool relative = document.BootId.HasValue;
+        if (absolute && (document.Clock.Value != Clock || relative))
+            return Result<ButtonSessions,string>.Failure("invalid session clock");
+
+        int offset = 0;
+        if (relative) {
+            string bootId = try SessionClock.BootId(cancellation);
+            if (document.BootId.Value == bootId)
+                offset = try SessionClock.BootSeconds(cancellation);
+        }
+        foreach (KeyValuePair<string,StoredSettings> item in document.Models) {
+            var model = item.Value;
+            if (!SaveForms.Valid(model) || model.Saves < 0
+                || string.Utf8Length(item.Key) != FingerprintBytes + 1 + SessionIdBytes
+                || string.Utf8IndexOf(item.Key, ":", 0) != FingerprintBytes
+                || (absolute || relative) != model.ExpiresAt.HasValue)
+                return Result<ButtonSessions,string>.Failure("invalid stored session");
+
+            if (relative) {
+                // Old uptime values are meaningful only on the boot that wrote them.
+                if (offset == 0 || model.ExpiresAt.Value <= now - offset)
+                    continue;
+                if (model.ExpiresAt.Value > now - offset + IdleSeconds)
+                    return Result<ButtonSessions,string>.Failure("invalid uptime deadline");
+                model.ExpiresAt = offset + model.ExpiresAt.Value;
+            } else if (!absolute) {
+                // Snapshots from before expiry receive one grace interval.
+                model.ExpiresAt = now + IdleSeconds;
+            }
+
+            // Discard impossible future deadlines after a backward clock jump.
+            if (model.ExpiresAt.Value <= now || model.ExpiresAt.Value > now + IdleSeconds)
+                continue;
+            sessions.models.Add(item.Key, model);
+        }
+        if (!absolute || sessions.models.Count != document.Models.Count)
+            try sessions.Publish(sessions.models, cancellation);
+        return Result<ButtonSessions,string>.Success(sessions);
+    }
+
+    private Result<void,string> Publish(Dictionary<string,StoredSettings> next, CancellationToken cancellation) {
+        var document = new SessionSnapshot { Clock = Clock, Models = next };
+        var bytes = try SessionSnapshotJsonCodec.EncodeOwned(document, MaximumBytes, false, cancellation);
+        var written = File.WriteBytesDurable(SnapshotPath, bytes, MaximumBytes, cancellation);
+        if (!written.IsSuccess) {
+            if (written.IsFailure && written.Error == "file.durability_unknown")
+                RequiresRestart = true;
+            return written;
+        }
+        models = next;
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Reclaims idle slots before checking capacity and committing renewed activity.</summary>
+    public Result<void,string> Commit(string peer, string id, StoredSettings candidate, int now,
+        CancellationToken cancellation) {
+        var next = Dictionary<string,StoredSettings>.Empty();
+        foreach (KeyValuePair<string,StoredSettings> item in models) {
+            if (item.Value.ExpiresAt.Value > now)
+                next.Add(item.Key, item.Value);
+        }
+        candidate.ExpiresAt = now + IdleSeconds;
+        next.Set(peer + ":" + id, candidate);
+        if (next.Count > MaximumSessions)
+            return Result<void,string>.Failure("session capacity reached");
+        return Publish(next, cancellation);
+    }
+
+    /// <summary>Finds the application cookie among unrelated cookies. Rejects ambiguous headers.</summary>
+    public static Result<string,string> ReadCookie(HttpRequest request) {
+        if (!request.headers.ContainsKey("cookie"))
+            return Result<string,string>.Success("");
+
+        var syntax = new HttpSyntax();
+        string header = request.headers.At("cookie");
+        int length = string.Utf8Length(header);
+        int start = 0;
+        string id = "";
+        bool found = false;
+        while (start < length) {
+            int end = string.Utf8IndexOf(header, ";", start);
+            if (end < 0)
+                end = length;
+            string part = syntax.TrimAscii(string.Utf8Slice(header, start, end - start));
+            if (string.StartsWith(part, CookiePrefix)) {
+                if (found)
+                    return Result<string,string>.Failure("duplicate session cookie");
+                found = true;
+                int offset = string.Utf8Length(CookiePrefix);
+                id = string.Utf8Slice(part, offset, string.Utf8Length(part) - offset);
+            }
+            start = end + 1;
+        }
+        return Result<string,string>.Success(id);
+    }
+
+    /// <summary>Looks up an existing model only for the verified client that created it.</summary>
+    public bool Active(string peer, string id, int now) {
+        string key = peer + ":" + id;
+        return models.ContainsKey(key) && models.At(key).ExpiresAt.Value > now;
+    }
+
+    /// <summary>Returns the model for an admitted session.</summary>
+    public StoredSettings Lookup(string peer, string id) {
+        return models.At(peer + ":" + id);
+    }
+
+    /// <summary>Formats a host-only session cookie.</summary>
+    public static string Cookie(string id) {
+        return CookiePrefix + id + "; Max-Age=" + string.FromInt(IdleSeconds) + "; Path=/; Secure; HttpOnly; SameSite=Strict";
+    }
+
+    /// <summary>Issues a new session on GET. Never adopts a client-supplied identifier.</summary>
+    public Result<string,string> Create(string peer, int now, CancellationToken cancellation) {
+        var bytes = try File.ReadBytes("/proc/sys/kernel/random/uuid", SessionIdBytes + 1, cancellation);
+        if (bytes.Length != SessionIdBytes + 1 || bytes.At(SessionIdBytes) != 10u)
+            return Result<string,string>.Failure("session identifier unavailable");
+
+        string id = bytes.Slice(0, SessionIdBytes).DecodeUtf8();
+        if (models.ContainsKey(peer + ":" + id))
+            return Result<string,string>.Failure("session identifier collision");
+
+        var initial = SettingsState.Capture(new StoredSettings {}, new Settings());
+        var stored = try SaveForms.Issue(initial, cancellation);
+        try Commit(peer, id, stored, now, cancellation);
+        return Result<string,string>.Success(id);
+    }
+}

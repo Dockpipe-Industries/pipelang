@@ -7,6 +7,7 @@
 #include "NativeDependencySet.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "CInteropObject.hpp"
+#include "../CInteropCompiler.hpp"
 #include "CppOwner.hpp"
 #include "../composition.hpp"
 #include "../CompositionPlanner.hpp"
@@ -110,7 +111,8 @@ static int runCommand(int argc, char** argv)
         const auto requiredSources = arguments.repeated("--c-interop-require-source");
         tools::require(requiredSources.empty() || (!module.empty() && requiredSources.size() <= 32),
             "module preflight accepts at most 32 companion C interop sources and requires --c-interop-module");
-        const bool cInterop = borrowed.enabled || !module.empty() || !operation.empty() ||
+        const bool emitInteropSource = arguments.flag("--c-interop-emit-cxx");
+        const bool cInterop = emitInteropSource || borrowed.enabled || !module.empty() || !operation.empty() ||
             !cInteropCxx.empty() || !cInteropSymbol.empty() || !cInteropIncludes.empty();
         const fs::path ownerContract = arguments.optional("--cpp-owner");
         const bool owner = !ownerContract.empty();
@@ -207,13 +209,19 @@ static int runCommand(int argc, char** argv)
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
             tools::require(mac.sysroot.empty() && mac.sdkVersion.empty() && mac.dsymutil.empty() &&
                 mac.deploymentTarget.empty(), "macOS tool arguments require --executable");
-            tools::require(owner || output.extension() == target.extension,
+            tools::require(emitInteropSource || owner || output.extension() == target.extension,
                 "native object output for " + targetName + " must use " + std::string(target.extension));
         }
         tools::require(profile == "debug" || profile == "release", "native profile must be debug or release");
         if (cInterop) {
-            tools::require(cInteropCxx.is_absolute() && !cInteropSymbol.empty(),
-                "C interop requires an absolute --c-interop-cxx and --c-interop-symbol");
+            if (emitInteropSource) {
+                tools::require(output.extension() == ".cpp" && cInteropCxx.empty() && cInteropIncludes.empty() &&
+                    operation.empty() && module.empty() && !borrowed.enabled && !owner,
+                    "C interop source emission requires a direct entry and .cpp output without compiler options");
+            } else {
+                tools::require(cInteropCxx.is_absolute() && !cInteropSymbol.empty(),
+                    "C interop requires an absolute --c-interop-cxx and --c-interop-symbol");
+            }
             requirePublicSymbol(cInteropSymbol, "--c-interop-symbol");
             if (!operation.empty())
                 tools::require(models::validNativeOperation(operation), "invalid native dependency operation");
@@ -232,8 +240,15 @@ static int runCommand(int argc, char** argv)
             auto& fragment = standalone.emplace_back();
             fragment.path = sourceFile.filename().string();
             fragment.source = tools::readFile(sourceFile, 64U << 10);
-            const auto object = models::native_ir::compileCInteropObject(fragment.source, entry,
-                cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes, operation, module, requiredSources, hostedOwner, borrowed);
+            std::string object;
+            if (emitInteropSource) {
+                object = models::generateCInterop(models::parseCInterop(fragment.source), entry,
+                    cInteropSymbol, {}, {}, {}, false, {});
+            } else {
+                object = models::native_ir::compileCInteropObject(fragment.source, entry,
+                    cInteropSymbol, cInteropCxx, output, profile == "debug", cInteropIncludes,
+                    operation, module, requiredSources, hostedOwner, borrowed);
+            }
             tools::require(tools::readFile(sourceFile, 64U << 10) == fragment.source,
                 "native source changed during compilation");
             tools::verifyResourceBudgetUnchanged();

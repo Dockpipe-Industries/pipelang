@@ -3015,7 +3015,7 @@ extern "C" std::int32_t pipelang_native_v19_file_read(void* opaque, const TextVi
     });
 }
 
-extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, const TextView* path,
+static std::int32_t publishFile(FilePublication publication, void* opaque, const TextView* path,
     const ByteView* bytes, std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
@@ -3024,7 +3024,7 @@ extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, cons
             cancellation = CancellationToken::combine(std::move(cancellation), *token);
 
         const auto result = writeFileBytesAtomic(borrowText(path), frame.lists.bytes().view(*bytes),
-                                                 maximumBytes, cancellation);
+                                                 maximumBytes, cancellation, publication);
         ResultHeader header{ResultTag::Success, {}};
         if (!result.is_success()) {
             header.tag = result.is_cancelled() ? ResultTag::Cancelled : ResultTag::Failure;
@@ -3032,6 +3032,18 @@ extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, cons
         }
         std::memcpy(output, &header, sizeof(header));
     });
+}
+
+extern "C" std::int32_t pipelang_native_v19_file_write_atomic(void* opaque, const TextView* path,
+    const ByteView* bytes, std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
+{
+    return publishFile(FilePublication::Atomic, opaque, path, bytes, maximumBytes, token, output);
+}
+
+extern "C" std::int32_t pipelang_native_v19_file_write_durable(void* opaque, const TextView* path,
+    const ByteView* bytes, std::int64_t maximumBytes, const CancellationToken* token, void* output) noexcept
+{
+    return publishFile(FilePublication::Durable, opaque, path, bytes, maximumBytes, token, output);
 }
 
 extern "C" std::int32_t pipelang_native_v19_workspace(void* opaque, WorkspaceOperation operation,

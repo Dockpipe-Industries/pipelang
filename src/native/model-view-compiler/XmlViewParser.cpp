@@ -101,7 +101,7 @@ std::string XmlViewParser::name()
     ++position_;
     while (position_ < source_.size()) {
         const auto character = source_[position_];
-        if (!nameStart(character) && !(character >= '0' && character <= '9') && character != '-')
+        if (!nameStart(character) && !(character >= '0' && character <= '9') && character != '-' && character != '.')
             break;
         ++position_;
     }
@@ -403,6 +403,30 @@ void XmlViewParser::property(const Attribute &attribute)
     }
 }
 
+void XmlViewParser::qualified(const Attribute &attribute)
+{
+    const auto items = expression(attribute, false);
+    if (items.size() != 3 || items[0].kind != "identifier" || items[1].kind != "dot" ||
+        items[2].kind != "identifier" || items[0].literal + "." + items[2].literal != attribute.value)
+        fail("expected an imported name of the form Alias.Name", attribute.start, attribute.end);
+    for (const auto &item : items)
+        token(item.kind, item.literal, attribute);
+}
+
+void XmlViewParser::argument(const Attribute &attribute)
+{
+    // Imported parameter names are declared by the package. The shared
+    // parser checks each value against its resolved primitive property.
+    identifier({"name", attribute.name, attribute.start, attribute.end});
+    token("colon", ":", attribute);
+    if (attribute.value.starts_with("{{"))
+        token("text", attribute.value.substr(1), attribute);
+    else if (attribute.value.starts_with("{"))
+        reference(attribute, attribute.value.starts_with("{bind "));
+    else
+        token("text", attribute.value, attribute);
+}
+
 void XmlViewParser::element(const OpeningTag &tag, std::size_t depth)
 {
     if (depth > 8 || ++nodes_ > 128)
@@ -410,15 +434,24 @@ void XmlViewParser::element(const OpeningTag &tag, std::size_t depth)
     if (tag.name == "State" || tag.name == "Action")
         fail("historical XML State/Action declarations are unsupported; bind an external typed model", tag.start, tag.end);
     static const std::set<std::string> kinds = {"Column", "Row", "Label", "Button", "Toggle", "TextField", "PercentStepper"};
-    if (!kinds.count(tag.name))
-        fail("unsupported XML control kind: " + tag.name, tag.start, tag.end);
-    attributes(tag, {"id"}, {"label", "text", "value", "enabled", "sensitive", "width", "height", "changed", "clicked"});
-    token("identifier", tag.name, tag);
+    const bool imported = tag.name.find('.') != std::string::npos;
+    if (imported) {
+        required(tag, "id");
+        qualified({"name", tag.name, tag.start, tag.end});
+    } else {
+        if (!kinds.count(tag.name))
+            fail("unsupported XML control kind: " + tag.name, tag.start, tag.end);
+        attributes(tag, {"id"}, {"label", "text", "value", "enabled", "sensitive", "width", "height", "changed", "clicked"});
+        token("identifier", tag.name, tag);
+    }
     token("lparen", "(", tag);
     for (std::size_t index = 0; index < tag.attributes.size(); ++index) {
         if (index != 0)
             token("comma", ",", tag.attributes[index - 1]);
-        property(tag.attributes[index]);
+        if (imported)
+            argument(tag.attributes[index]);
+        else
+            property(tag.attributes[index]);
     }
     token("rparen", ")", tag.attributes.back());
     const bool container = tag.name == "Column" || tag.name == "Row";
@@ -505,6 +538,75 @@ void XmlViewParser::style(const OpeningTag &tag)
     token("rbrace", "}", tag);
 }
 
+native::LexResult XmlViewParser::library()
+{
+    try {
+        if (source_.size() > 65536)
+            fail("XML source byte limit is 65536", 0, 0);
+        validateCharacters();
+        if (starts("\xEF\xBB\xBF"))
+            position_ += 3;
+        if (starts("<?xml"))
+            declaration();
+        trivia();
+        const auto root = openingTag();
+        if (root.name != "Library" || root.empty)
+            fail("expected a nonempty Library root", root.start, root.end);
+        attributes(root, {"profile"});
+        if (required(root, "profile").value != "pipelang.native-model-view.v1")
+            fail("unsupported XML library profile", root.start, root.end);
+        trivia();
+        while (!starts("</")) {
+            const auto tag = openingTag();
+            if (tag.name == "Style") {
+                style(tag);
+            } else {
+                if (tag.name != "Component")
+                    fail("expected Style or Component", tag.start, tag.end);
+                token("identifier", "component", tag);
+                identifier(required(tag, "name"));
+                token("colon", ":", tag);
+                identifier(required(tag, "kind"));
+                token("lparen", "(", tag);
+                bool first = true;
+                for (const auto &field : tag.attributes) {
+                    if (field.name == "name" || field.name == "kind")
+                        continue;
+                    if (!first)
+                        token("comma", ",", field);
+                    first = false;
+                    identifier({"name", field.name, field.start, field.end});
+                    token("colon", ":", field);
+                    if (field.name == "secondary") {
+                        if (field.value != "true" && field.value != "false")
+                            fail("expected boolean secondary", field.start, field.end);
+                        token("boolean", field.value, field);
+                    } else if (field.name == "maxLength") {
+                        if (field.value.empty() || field.value.find_first_not_of("0123456789") != std::string::npos)
+                            fail("expected decimal maxLength", field.start, field.end);
+                        token("integer", field.value, field);
+                    } else {
+                        identifier(field);
+                    }
+                }
+                token("rparen", ")", tag);
+                token("semicolon", ";", tag);
+                if (!tag.empty)
+                    closingTag(tag);
+            }
+            trivia();
+        }
+        closingTag(root);
+        trivia();
+        if (position_ != source_.size())
+            fail("unexpected content after Library", position_, source_.size());
+        token("eof", "", source_.size(), source_.size());
+        return {std::move(tokens_), std::nullopt};
+    } catch (const native::LexicalFailure &failure) {
+        return {{}, failure};
+    }
+}
+
 native::LexResult XmlViewParser::parse()
 {
     try {
@@ -523,11 +625,24 @@ native::LexResult XmlViewParser::parse()
             if (profile->value != "pipelang.native-model-view.v1")
                 fail("unsupported XML profile; historical State/Action views require an external typed model", profile->start, profile->end);
         }
-        attributes(view, {"name", "model", "profile"}, {"style"});
+        attributes(view, {"name", "model", "profile"}, {"style", "light", "dark"});
         if (view.empty)
             fail("XML View requires exactly one control root", view.start, view.end);
         trivia();
         auto child = openingTag();
+        while (child.name == "Use") {
+            attributes(child, {"alias", "from"});
+            token("identifier", "use", child);
+            identifier(required(child, "alias"));
+            token("identifier", "from", child);
+            const auto &path = required(child, "from");
+            token("text", path.value, path);
+            token("semicolon", ";", child);
+            if (!child.empty)
+                closingTag(child);
+            trivia();
+            child = openingTag();
+        }
         std::size_t styles = 0;
         while (child.name == "Style") {
             if (++styles > 32)
@@ -546,6 +661,20 @@ native::LexResult XmlViewParser::parse()
         if (const auto *selection = find(view, "style")) {
             token("identifier", "style", *selection);
             identifier(*selection);
+        }
+        if (find(view, "light") || find(view, "dark")) {
+            const auto &light = required(view, "light");
+            const auto &dark = required(view, "dark");
+            token("identifier", "theme", light);
+            token("lparen", "(", light);
+            token("identifier", "light", light);
+            token("colon", ":", light);
+            qualified(light);
+            token("comma", ",", light);
+            token("identifier", "dark", dark);
+            token("colon", ":", dark);
+            qualified(dark);
+            token("rparen", ")", dark);
         }
         token("lbrace", "{", view);
         element(child, 1);

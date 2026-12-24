@@ -40,4 +40,6 @@ set(PipeLangModel_NATIVE_RUNTIME_INCLUDE_DIRECTORY "${PACKAGE_PREFIX_DIR}/@CMAKE
 include("${CMAKE_CURRENT_LIST_DIR}/PipeLangModelRuntime.cmake")
 _pipelang_model_runtime_contract(PipeLang::ModelRuntime "${PipeLangModel_MANIFEST_SHA256}" HEADER_ONLY "" "")
 include("${CMAKE_CURRENT_LIST_DIR}/PipeLangModelBindings.cmake")
+set(PipeLangModel_FORM_DIRECTORY "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/pipelang-model/native-forms")
+include("${CMAKE_CURRENT_LIST_DIR}/PipeLangNativeForm.cmake")
 check_required_components(PipeLangModel)

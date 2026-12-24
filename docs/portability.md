@@ -107,7 +107,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Path | Path | Path | Path | Path | Path |
 | [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Path | Path | Path | Path | Path | Path |
 | [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Due | Due | Due | Due | Due | Due |
-| [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Build and containment evidence comparison | Due | Due | Due | Due | Due | Due |
+| [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Containment probes and tool audit fixtures | Path | Path | Path | Path | Path | Path |
 | [#82](https://github.com/Dockpipe-Industries/pipelang/issues/82) | Build disk budget | Opt | Due | Due | Due | Due | Due |
 | [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Path | Path | Path | Path |
@@ -153,3 +153,17 @@ split Linux budgets in native-budget.awk still apply.
 The timing gate sums completed unit receipts in milliseconds. It excludes queue
 time and requires both SDK checks. A reused Linux report retains its original
 dev run, artifact and input digest. Only fresh executions establish new timings.
+
+## Containment evidence
+
+The native probes check deadline errors, memory pressure, descendant cleanup
+and storage refusal using each platform's own mechanisms. Linux can throttle
+at memory.high until the unit times out. In that case the probe also requires
+a rise in the unit's throttle counter. Windows checks the complete ordered
+Job Object probe list. macOS reports sampled cleanup and memory limits.
+
+Every build exercises the installed tool auditor with synthetic traces.
+Only Linux supplies actual execve traces. Its untraced sanitizer commands
+require a local executable and explicit leak and undefined-behavior checks.
+Desktop tool selection and synthetic trace tests cannot establish a complete
+record of every program started during a build.

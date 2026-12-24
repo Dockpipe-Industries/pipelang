@@ -91,6 +91,20 @@ check_lock 'Use a fresh output directory'
     reject select_independent_target "Darwin x86_64" x86_64
 )
 GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+(
+    . "$scripts/sanitizer-trace-policy.sh"
+    proof="$workspace/sanitizer"
+    mkdir "$proof"
+    cp /usr/bin/true "$proof/test"
+    ln -s /usr/bin "$proof/redirect"
+    asan=ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+    ubsan=UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+    require_sanitizer_command /usr/bin/env "$asan" "$ubsan" "$proof/test"
+    reject require_sanitizer_command /usr/bin/env "$asan" "$ubsan" "$proof/redirect/true"
+    reject require_sanitizer_command /usr/bin/env "$asan" "$ubsan" /usr/bin/true
+    reject require_sanitizer_command /usr/bin/env ASAN_OPTIONS=detect_leaks=0 "$ubsan" "$proof/test"
+    reject require_sanitizer_command /usr/bin/env "$asan" "$proof/test"
+)
 grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
 # A receipt must include all relocated consumers and their exact SDK.
 probe_root="$workspace/probes"

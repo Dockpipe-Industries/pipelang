@@ -258,6 +258,13 @@ void workload(const std::string& mode, const fs::path& marker) {
     while (true)
         std::this_thread::sleep_for(std::chrono::seconds(1));
 }
+Json expectedCases() {
+    return Json::array({"normal", "process-churn", "directory-churn", "reparse-accounting",
+        "nonzero", "timeout", "memory", "threads", "logs", "hard-cap", "descendant",
+        "cancellation", "immutable-receipt", "estate-reparse-target-not-followed",
+        "estate-reparse-root-refused", "estate-preflight"});
+}
+
 void inside(const fs::path& runner, const fs::path& self, const fs::path& output) {
     Json cases = Json::array();
     const auto unit = [&](const std::string& mode, bool success, int timeout = 10) {
@@ -275,6 +282,9 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
             "native policy receipt overclaims guarantees or changes limits");
         require(fs::exists(marker) && receipt.at("descendants_removed") == true, "native workload start or cleanup was not observed");
         require((result.exit == 0) == success, "unexpected native outcome: " + mode + ": " + result.output + result.diagnostic);
+        if (mode == "timeout")
+            require(receipt.value("error", "") == "native process or protocol stream timed out",
+                "deadline probe failed before the timeout");
         if (mode == "memory")
             require(receipt.value("error", "").find("proactive memory stop") != std::string::npos, "memory probe failed for another reason");
         if (mode == "threads")
@@ -345,6 +355,7 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
         "--estate-limit-mib", "1", "--", self.string(), "--workload", "normal", (output / "estate.marker").string()});
     require(storage.exit != 0 && !fs::exists(output / "estate.marker"), "native estate preflight launched a workload");
     cases.push_back("estate-preflight");
+    require(cases == expectedCases(), "Windows containment cases are incomplete");
     atomicWrite(output / "acceptance.json", canonical({{"status", "passed"}, {"policy", "windows.job-commit.v1"},
         {"runner_sha256", fileHash(runner)}, {"cases", cases}, {"scope", "native Job Object hard commit and active-process caps; sampled thread stop; no zero-swap claim"}}));
 }
@@ -373,7 +384,7 @@ int main(int argc, char** argv) {
             require(fileHash(argv[3]) == argv[4], "native policy receipt hash differs");
             const auto receipt = parseJson(readFile(argv[3], 65536));
             require(receipt.at("status") == "passed" && receipt.at("policy") == "windows.job-commit.v1" &&
-                receipt.at("runner_sha256") == fileHash(argv[2]) && receipt.at("cases").size() == 16, "native policy receipt is incomplete");
+                receipt.at("runner_sha256") == fileHash(argv[2]) && receipt.at("cases") == expectedCases(), "native policy receipt is incomplete");
             return 0;
         }
         require(mode == "--suite" && argc == 4, "usage: native probe --suite RUNNER OUTPUT");

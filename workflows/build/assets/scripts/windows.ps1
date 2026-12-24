@@ -96,6 +96,7 @@ try {
 }
 $tool = Join-Path $sdk 'bin/pipelang-sdk-tool.exe'
 Invoke-Unit 'inventory' $tool @('inventory', '--source-root', $script:SourceRoot, '--output', (Join-Path $proof 'inventory.json'))
+Invoke-Unit 'tool-audit' $tools.cmake @("-DTOOL=$tool", "-DWORK=$proof/tool-audit", '-P', (Join-Path $PSScriptRoot 'tool-audit.cmake'))
 Invoke-Unit 'sdk-tests' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $sdk, (Join-Path $proof 'sdk-tests'))
 Invoke-Unit 'resource-budget-tests' (Join-Path $build 'sdk-tools/pipelang-resource-budget-tests.exe') @((Join-Path $proof 'resource-budget-tests'))
 Invoke-Unit 'resource-budget-sdk-tests' (Join-Path $build 'sdk-tools/pipelang-resource-budget-tests.exe') @('--sdk', $sdk, (Join-Path $proof 'resource-budget-sdk-tests'))

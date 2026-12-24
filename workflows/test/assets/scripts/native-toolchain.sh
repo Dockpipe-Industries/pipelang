@@ -90,12 +90,18 @@ printf '%s\n' "$test_shard" > "$proof/test-shard.txt"
 unit() {
     unit_with_deadline 900 "$@"
 }
+. "$platform_directory/sanitizer-trace-policy.sh"
 unit_with_deadline() {
     deadline=$1
     shift
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        case "$unit_name" in
+            *-sanitizer-run) require_sanitizer_command "$@" || exit 1 ;;
+        esac
+    fi
     # Linux unit execution transports only its declared environment.
     # Forward selection explicitly for SDK-owned nested CMake consumers too.
     set -- /usr/bin/env "PIPELANG_CXX_RESOURCE_PROFILE=${PIPELANG_CXX_RESOURCE_PROFILE-system}" "$@"

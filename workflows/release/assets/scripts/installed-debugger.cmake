@@ -2,6 +2,26 @@
 # Use the debugger matching the target toolchain, with a relocated source tree.
 cmake_minimum_required(VERSION 3.21)
 
+# LLDB may enter CheckInput at the declaration or at its first statement.
+# Require a real step between adjacent authored lines in the same method.
+function(require_hosted_step log)
+    string(FIND "${log}" "(lldb) thread step-over" boundary)
+    if(boundary LESS 0)
+        message(FATAL_ERROR "Missing hosted step-over command")
+    endif()
+    string(SUBSTRING "${log}" 0 ${boundary} entered)
+    string(SUBSTRING "${log}" ${boundary} -1 stepped)
+    set(frame "frame #0:[^\r\n]*HostedCallValues[.]Session[.]CheckInput[^\r\n]*HostedCallValues[.]pipe:")
+    if(entered MATCHES "${frame}41([^0-9]|$)" AND stepped MATCHES "${frame}42([^0-9]|$)")
+        return()
+    endif()
+    if(entered MATCHES "${frame}42([^0-9]|$)" AND stepped MATCHES "${frame}43([^0-9]|$)" AND
+            stepped MATCHES "return Result<int,Fault>[.]Failure")
+        return()
+    endif()
+    message(FATAL_ERROR "${log}\nExpected CheckInput to step from declaration to condition or condition to failure")
+endfunction()
+
 function(build_debug_probes root moved)
     set(original "${root}/original")
     set(fixtures "${repo}/workflows/native.debug/assets")
@@ -76,7 +96,7 @@ function(check_source_debugging)
             string(APPEND script "breakpoint set --file HostedCallValues.pipe --line 52\n"
                 "run\nthread step-in\nframe variable scenario\n")
             list(APPEND required "HostedCallValues.pipe:52" "HostedCallValues.Session.CheckInput"
-                "HostedCallValues.pipe:41" "scenario = 1" "HostedCallValues.pipe:42" "if (scenario == 1)")
+                "scenario = 1" "if (scenario == 1)")
         else()
             string(APPEND script "breakpoint set --file SuspendingCollections.pipe --line 12\n"
                 "run 1 --require-suspension\nframe variable index acquired\n")
@@ -94,9 +114,12 @@ function(check_source_debugging)
         foreach(marker IN LISTS required)
             string(FIND "${log}" "${marker}" position)
             if(position LESS 0)
-                message(FATAL_ERROR "Missing ${name} debugger evidence '${marker}': ${log}")
+                message(FATAL_ERROR "${log}\nMissing ${name} debugger evidence '${marker}'")
             endif()
         endforeach()
+        if(name STREQUAL "hosted")
+            require_hosted_step("${log}")
+        endif()
         file(APPEND "${root}/verified.txt" "${installed_machine} ${name} breakpoint, locals, step, exit and relocated source verified\n")
         message(STATUS "Verified ${name} source mapping, locals and stepping on ${installed_machine}")
         file(REMOVE "${root}/${name}${suffix}" "${root}/${name}${extension}" "${root}/${name}.pdb")

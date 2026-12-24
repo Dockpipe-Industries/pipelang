@@ -292,6 +292,13 @@ clean case must return to zero and the seeded leak must report exactly one
 outstanding allocation before heap teardown. This measures the private heap
 only. Whole-process leak detection remains open.
 
+Native language runs at 20476585 verified the private heap control on
+[macOS ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51521570675/job/159229403160),
+[Windows x64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51521570675/job/159239306261)
+and [Windows ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51521570675/job/159239426431).
+The ARM64 Windows receipt explicitly reports UBSan known-size heap bounds
+and the lack of ASan. These results qualify the named controls only.
+
 ## Release arithmetic and polls
 
 The installed compiler compares 28 evaluation boundaries with generated C++
@@ -324,7 +331,8 @@ the same selection rules across targets.
 
 The package job uses LLDB with a fresh SDK and moves the source directory
 before loading symbols. The hosted test steps into `CheckInput`, checks
-`scenario`, and steps to the condition. The standalone test breaks after an
+`scenario`, and steps from the declaration to the condition or from the
+condition to the selected failure return. The standalone test breaks after an
 async wait, checks `index` and `acquired`, and steps to the next list update.
 Both require authored source text, stack frames and a successful exit.
 Set `PIPELANG_TEST_DEBUGGER=1` to include these checks in local packaging.

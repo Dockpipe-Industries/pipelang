@@ -296,11 +296,13 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/pipelang-analyzer-upload/qualification.sarif
   test:
+    name: ${{ github.event_name == 'push' && !github.ref_protected && 'Branch push (native)' || 'test' }}
     needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64, stage-dev-sdk]
     if: >-
-      ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      ${{ always() && (github.event_name == 'merge_group' || (!cancelled() &&
+      (github.event_name == 'pull_request' ||
       (github.event_name == 'push' && needs.change-scope.result != 'skipped') ||
-      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none')) }}
+      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none')))) }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require the selected native targets and SDK inventory
@@ -492,10 +494,11 @@ jobs:
     with:
       runner: windows-11-arm
   test-windows:
+    name: ${{ github.event_name == 'push' && !github.ref_protected && 'Branch push (Windows)' || 'test-windows' }}
     needs: [change-scope, windows-x64, windows-arm64, stage-dev-sdk]
     if: >-
-      ${{ always() && (github.event_name == 'merge_group' || github.event.pull_request.stack != null ||
-      (!cancelled() && (needs.windows-x64.result != 'skipped' ||
+      ${{ always() && (github.event_name == 'merge_group' || (!cancelled() &&
+      (github.event.pull_request.stack != null || needs.windows-x64.result != 'skipped' ||
       needs.change-scope.outputs.identical_tree == 'true'))) }}
     runs-on: ubuntu-24.04
     steps:

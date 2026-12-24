@@ -93,6 +93,20 @@ runs always qualify all six hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
 
+### Cancelling merged pull requests
+
+On merge, `cancel-merged-pr.yml` uses the PR number to join the native,
+CodeQL and stack title concurrency groups. GitHub cancels earlier work in
+those groups. The two short cleanup jobs have no repository permissions
+and do not check out code. Closing without merging leaves those groups alone.
+Keep the group names aligned when renaming a workflow. Manual title checks
+have separate groups, as do branch builds and merge candidates.
+
+Skipped checks from unprotected branch pushes use separate names so they
+cannot substitute for the required PR checks. Cancelled PRs can release
+their summary jobs. Queue candidates still evaluate both required checks
+even when a dependency fails or is cancelled.
+
 ### Native PR stacks targeting dev
 
 Only the top PR runs the native matrix during review when the merge queue

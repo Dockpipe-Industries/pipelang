@@ -22,6 +22,11 @@ awk -F ' *[|] *' -v required="${required[*]}" '
         link = "[#" id "](https://github.com/Dockpipe-Industries/pipelang/issues/" id ")"
         if (id !~ /^[1-9][0-9]*$/ || $2 != link || seen[id]++)
             exit 1
+        if (id == 364 || id == 366 || id == 187) {
+            for (target = 4; target <= 9; target++)
+                if ($target != "Path")
+                    exit 1
+        }
         for (column = 4; column <= 9; column++)
             if ($column !~ /^(Path|Gap|Opt|Due)$/)
                 exit 1
@@ -48,5 +53,13 @@ for target in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-ar
     ' <<< "$PRODUCERS")
     printf '| %s | `%s` |\n' "$target" "$digest"
 done
+# This summary runs only after every producer passes its relocated checks.
+# Optional providers retain their own qualification evidence.
+printf '\n| Operation | Evidence for each SDK above |\n|---|---|\n'
+printf '| CLI build, debug and release | Tested with checked input and independent cancellation |\n'
+printf '| CLI build, release | Tested with Select, Standalone, CollectionsAsync and SuspendingCollections |\n'
+printf '| Prebuilt native dependencies | Tested with staged application and wrong target rejection |\n'
+printf '| Source dependency resolver | Conditional on Linux x64 and pinned toolchains |\n'
+printf '| Optional modules and providers | See individual rows below for supported paths, conditions and pending tests |\n'
 printf '\n'
 cat "$register"

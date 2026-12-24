@@ -207,3 +207,14 @@ run_checked("${compiler}" -std=c++20 -Wall -Wextra -Werror "-I${sdk}/include"
     -o "${work}/shutdown${suffix}" ${native_options})
 run_checked("${work}/shutdown${suffix}" "${app}" "${work}/arguments${suffix}")
 message(STATUS "Native process entry, cancellation and staged application passed on ${installed_target} (${expected})")
+
+# Emit evidence only after all the examples and the staged application ran.
+set(receipt "${expected}  sdk-manifest.json\n")
+foreach(name checked-debug checked-release cancellation-debug cancellation-release
+        Standalone Select CollectionsAsync SuspendingCollections)
+    file(SHA256 "${work}/native profiles/${name}${suffix}" binary_hash)
+    string(APPEND receipt "${binary_hash}  ${name}${suffix}\n")
+endforeach()
+file(SHA256 "${app}" app_hash)
+string(APPEND receipt "${app_hash}  application${suffix}\n")
+file(WRITE "${work}/examples.sha256" "${receipt}")

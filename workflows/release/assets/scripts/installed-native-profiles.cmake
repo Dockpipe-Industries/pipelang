@@ -51,3 +51,16 @@ function(check_native_profiles)
 endfunction()
 
 check_native_profiles()
+
+function(check_example source entry)
+    set(program "${work}/native profiles/${source}${suffix}")
+    run_checked("${cli}" build --source "${repo}/examples/native/${source}.pipe"
+        --entry "${source}.${entry}" --output "${program}" ${application_tools})
+    require_native_machine("${program}" "${application_target}")
+    check_native_result("${program}" 0 "42\n" "" ${ARGN})
+endfunction()
+
+check_example(Standalone App.Run)
+check_example(Select Selection.Select 39)
+check_example(CollectionsAsync App.Run 1)
+check_example(SuspendingCollections App.Run 1 --require-suspension)

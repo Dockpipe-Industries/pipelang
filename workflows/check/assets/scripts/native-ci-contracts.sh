@@ -110,6 +110,25 @@ for name in sdk-manifest.json files file-probe networking tcp-probe interop/debu
 done > "$workspace/complete"
 receipt="$probe_root/libraries/qualified.sha256"
 cp "$workspace/complete" "$receipt"
+application="$probe_root/application"
+mkdir -p "$application/native profiles" "$application/moved"
+{
+    printf '%s  sdk-manifest.json\n' "$hash"
+    for name in checked-debug checked-release cancellation-debug cancellation-release \
+            Standalone Select CollectionsAsync SuspendingCollections application; do
+        if [ "$name" = application ]; then
+            cp "$manifest" "$application/moved/sample"
+        else
+            cp "$manifest" "$application/native profiles/$name"
+        fi
+        printf '%s  %s\n' "$hash" "$name"
+    done
+} > "$workspace/examples"
+for mutation in '/SuspendingCollections/d' '/Select/p' '1s/^./00/' '2s/^./z/'; do
+    sed "$mutation" "$workspace/examples" > "$application/examples.sha256"
+    reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
+done
+cp "$workspace/examples" "$application/examples.sha256"
 cmake "-DPROOF=$probe_root" -P "$probe_checker"
 for mutation in '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
@@ -136,7 +155,7 @@ report=workflows/release/assets/scripts/portability-report.sh
     export PRODUCERS="$producers" GITHUB_SHA=fixture GITHUB_RUN_ID=1
     bash "$report" docs/portability.md > "$workspace/report"
     test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/report")" = 6
-    for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | [A-Za-z]* |$/ |/' '/issues\/360)/s/ | [A-Za-z]* |$/ | Pass |/'; do
+    for mutation in '/issues\/366)/s/Path/Due/' '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | [A-Za-z]* |$/ |/' '/issues\/360)/s/ | [A-Za-z]* |$/ | Pass |/'; do
         sed "$mutation" docs/portability.md > "$workspace/invalid.md"
         if cmp -s docs/portability.md "$workspace/invalid.md"; then
             echo "Portability fixture did not change the register" >&2

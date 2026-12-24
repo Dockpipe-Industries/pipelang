@@ -30,6 +30,7 @@ jq -e --argjson required "$expected" 'sort == ($required - ["macos-x64"])' <<< "
 jq -e --argjson required "$expected" 'sort == $required' <<< "${destinations[1]}" >/dev/null
 grep -Fq "fromJSON(needs.change-scope.outputs.matrix == 'dev' &&" <<< "$exchange"
 grep -Fq "needs.package-exchange.result == 'success'" "$workflows/ci.yml"
+grep -Fq -- "--workflow-file workflows/release/settings.yml" <<< "$exchange"
 for workflow in workflows/release/exchange.yml workflows/test/openapi.yml; do
     [[ $(grep -Fc -- "--workflow-file $workflow" <<< "$exchange") == 2 ]]
 done

@@ -633,6 +633,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:DOCKPIPE_BIN --workflow-file workflows/release/exchange.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Linux desktop test dependencies
+        if: matrix.producer == 'linux-x64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libcairo2-dev libglib2.0-dev libx11-dev qt6-base-dev \
+            gsettings-desktop-schemas xvfb xauth xdotool x11-apps x11-utils
+      - name: Verify installed settings on an isolated display
+        if: matrix.producer == 'linux-x64'
+        env: *exchange-inputs
+        run: |
+          export PIPELANG_SETTINGS_PROOF="$RUNNER_TEMP/settings-proof"
+          "$DOCKPIPE_BIN" --workflow-file workflows/release/settings.yml
       - name: Prepare locked documentation tools
         shell: bash
         run: |

@@ -1,0 +1,8 @@
+name: release.settings
+description: Check Native and Qt settings consumers against the verified Linux x64 exchange SDK.
+docker_preflight: false
+steps:
+  - id: desktop
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/release/assets/scripts/run-settings-desktop.cmake

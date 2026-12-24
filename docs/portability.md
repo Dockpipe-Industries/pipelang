@@ -31,7 +31,10 @@ The installed authoring test verifies a detached signature and rejects edits
 between review and signing. Local registry tests cover initialization, owner binding, staging, mirrored
 publication and withdrawal. A reader pins the primary release, observes its
 withdrawal and rejects a stale signed mirror without changing its lock or
-trust floor. The upload preflight rejects a mismatched destination
+trust floor. The installed CLI also exercises a failure replacing each
+public pointer in turn. Both origins must retain a verifiable signed index
+for the advanced private head. Retrying under a new writer lease must
+restore agreement before withdrawal. The upload preflight rejects a mismatched destination
 before transfer. Desktop conditional writes and cancellation need qualification.
 [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
 proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
@@ -154,6 +157,13 @@ Injection requires each consumer in header-only, compiled and instrumented
 compiled modes. Its 18 executions share the original 1800-second campaign
 budget. Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
 focused installed project variants need independent results.
+
+A Linux x64 test with Qt 6.10.3 and SDK manifest
+`702e31fc65a8f08f4c09fb18f45e5390a891578285eee924842fe881c0ac2895`
+ran the installed headers and model compiler with a separately built
+`pipelang-qt-bindc`. The context receiver and destruction assertions passed
+in normal and ASan/UBSan builds with leak detection enabled. No other
+platform or WASM result is implied.
 
 ## Fixture timing limits
 
@@ -286,9 +296,19 @@ Qt and HTML bindings for both source formats. Linux x64 passed with the
 [verified #308 SDK](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484362348/artifacts/17728760147)
 and the three locked files from [PipeKit](https://github.com/Dockpipe-Industries/pipekit/tree/6116b57f65ddcc24ebc226600ea5f74f5df392a2/packages/PipeKit.Controls)
 in a network-disabled container. The separate `workflows/packages/settings.yml`
-rehearsal also covers the server. The installed Native, Qt
-and HTML settings consumers still need evidence for input, focus, scale,
-accessible labels, event order, teardown and Qt-free headless operation.
+rehearsal also covers the server.
+
+On Linux x64, CI runs `workflows/release/settings.yml` after the headless
+exchange. It builds the Native and Qt desktop apps from both source formats
+and runs the Native input test under Xvfb for each. Removing the explicit
+host binding from a configured consumer must reject the warm build.
+Restoring it must allow that build to succeed again.
+
+The local Linux x64 SDK (manifest `702e31fc65a8f08f4c09fb18f45e5390a891578285eee924842fe881c0ac2895`)
+passed Native X11 and Qt 6.4.2 X11 input tests for both formats in isolated
+containers with networking disabled. These use simulated keyboard and
+pointer input. Physical devices, accessibility, HTML interaction and other
+native hosts still need independent evidence.
 
 ## Diagnostic controls
 

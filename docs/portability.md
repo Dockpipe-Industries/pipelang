@@ -29,7 +29,9 @@ remain pending.
 
 The installed authoring test verifies a detached signature and rejects edits
 between review and signing. Local registry tests cover initialization, owner binding, staging, mirrored
-publication and withdrawal. The upload preflight rejects a mismatched destination
+publication and withdrawal. A reader pins the primary release, observes its
+withdrawal and rejects a stale signed mirror without changing its lock or
+trust floor. The upload preflight rejects a mismatched destination
 before transfer. Desktop conditional writes and cancellation need qualification.
 [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
 proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
@@ -414,7 +416,10 @@ The consumer rejects an unbound foreign release, checks both hashes after
 explicit `--bind-host` and requires `package.offline_miss` on an empty cache.
 After installing from the catalog, it moves the catalog and the first receipt
 away. The offline restore must write a new zero-download receipt and preserve
-the lock. Replacing a cached source blob must yield `package.corrupt_blob`
+the lock. Two projects restore concurrently against the same warm cache.
+A client denied the lease must leave its lock intact and write no receipt.
+After the owner exits, one retry must succeed. Both receipts must show zero
+downloads and zero bytes. Replacing a cached source blob must yield `package.corrupt_blob`
 without rewriting the lock. These local catalog checks do not establish
 network isolation or loopback failover. All six consumer jobs are required
 before PR staging. A local Linux x64 exercise with synthetic foreign SDK

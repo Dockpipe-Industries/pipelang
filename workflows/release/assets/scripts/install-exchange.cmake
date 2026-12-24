@@ -14,6 +14,60 @@ function(expect_offline_failure diagnostic)
     endif()
 endfunction()
 
+function(check_concurrent_restore)
+    set(peer "${project}-peer")
+    file(MAKE_DIRECTORY "${peer}/.pipelang")
+    foreach(input pipelang.json pipelang.lock.json local.pem local.floor .pipelang/catalog.snapshot)
+        file(COPY_FILE "${project}/${input}" "${peer}/${input}")
+    endforeach()
+    if(EXISTS "${project}/pipelang.host.json")
+        file(COPY_FILE "${project}/pipelang.host.json" "${peer}/pipelang.host.json")
+    endif()
+    file(RENAME "${project}/.pipelang/install.receipt" "${project}/offline.receipt")
+
+    # execute_process starts the two commands concurrently. Both clients
+    # read from the same disconnected cache and write independent receipts.
+    execute_process(
+        COMMAND ${install} --offline --project-root "${project}"
+        COMMAND ${install} --offline --project-root "${peer}"
+        WORKING_DIRECTORY "${WORK}" TIMEOUT 30 RESULTS_VARIABLE results
+        ERROR_VARIABLE diagnostics)
+    # The package client uses a nonblocking writer lease. Retry only the
+    # contending client, after the owner exits and releases the cache.
+    if(results STREQUAL "0;2" OR results STREQUAL "2;0")
+        if(results STREQUAL "0;2")
+            set(contender "${peer}")
+        else()
+            set(contender "${project}")
+        endif()
+        set(busy "package directory is busy")
+        if(CMAKE_HOST_WIN32)
+            string(APPEND busy " or unsafe")
+        endif()
+        file(TO_CMAKE_PATH "${cache}" cache_path)
+        string(REPLACE "\\" "/" diagnostics "${diagnostics}")
+        string(FIND "${diagnostics}" "${busy}: ${cache_path}" position)
+        file(SHA256 "${contender}/pipelang.lock.json" before_retry)
+        if(position EQUAL -1 OR NOT before_retry STREQUAL lock OR
+           EXISTS "${contender}/.pipelang/install.receipt")
+            message(FATAL_ERROR "Unexpected contention result for ${target}: ${diagnostics}")
+        endif()
+        execute_process(COMMAND ${install} --offline --project-root "${contender}"
+            WORKING_DIRECTORY "${WORK}" TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
+        message(STATUS "${target}: cache lease released and offline retry succeeded")
+    elseif(NOT results STREQUAL "0;0")
+        message(FATAL_ERROR "Shared cache restore for ${target} failed: ${results} ${diagnostics}")
+    endif()
+    foreach(consumer IN ITEMS "${project}" "${peer}")
+        file(SHA256 "${consumer}/pipelang.lock.json" after)
+        file(READ "${consumer}/.pipelang/install.receipt" receipt)
+        if(NOT after STREQUAL lock OR NOT receipt STREQUAL "downloads=0\nbytes=0\n")
+            message(FATAL_ERROR "Unexpected shared cache result in ${consumer}: ${receipt}")
+        endif()
+    endforeach()
+    message(STATUS "${target} -> ${host}: concurrent offline restore and final receipts verified")
+endfunction()
+
 function(check_install producer)
     set(source "${INPUT}/exchange-${producer}")
     set(origin "${WORK}/catalog-${producer}")
@@ -103,6 +157,7 @@ function(check_install producer)
         message(FATAL_ERROR "Unexpected offline install result for ${target}")
     endif()
     message(STATUS "${target} -> ${host}: installed and restored ${lock} offline")
+    check_concurrent_restore()
     file(READ "${project}/pipelang.lock.json" inventory)
     string(JSON blob GET "${inventory}" packages 0 sources 0 sha256)
     set(blob_path "${cache}/local/blobs/${blob}")

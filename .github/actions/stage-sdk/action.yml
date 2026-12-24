@@ -1,24 +1,35 @@
 name: Stage verified native SDKs
-description: Check six same-run bundles and assemble one revision-bound archive set
+description: Check selected same-run bundles and assemble one revision-bound archive set
 inputs:
+  sdk-matrix:
+    description: Select dev or full qualification
+    default: full
   producers:
     required: true
     description: Native producer job results and exact archive identities
 runs:
   using: composite
   steps:
-    - name: Require six distinct successful SDK producers
+    - name: Require distinct successful SDK producers
       shell: bash
       env:
+        SDK_MATRIX: ${{ inputs.sdk-matrix }}
         PRODUCERS: ${{ inputs.producers }}
       run: |
-        jq -e '
-          [.["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]] |
+        jq -e --arg matrix "$SDK_MATRIX" '
+          if $matrix == "dev" then
+            select(.["macos-x64"].result == "skipped") |
+            [.["linux-x64", "linux-arm64", "macos-arm64", "windows-x64", "windows-arm64"]]
+          elif $matrix == "full" then
+            [.["linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64", "windows-arm64"]]
+          else error("Unknown SDK matrix") end |
+          length as $count |
           all(.[];
             .result == "success" and
             (.outputs["archive-id"] | test("^[1-9][0-9]*$")) and
             (.outputs["archive-sha256"] | test("^[a-f0-9]{64}$"))) and
-          (map(.outputs["archive-id"]) | unique | length) == 6
+          (map(.outputs["archive-id"]) | unique | length) == $count and
+          (map(.outputs["archive-sha256"]) | unique | length) == $count
         ' <<< "$PRODUCERS" > /dev/null
     - name: Download the qualified linux-x64 SDK
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -33,6 +44,7 @@ runs:
         digest-mismatch: error
         path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04-arm
     - name: Download the qualified macos-x64 SDK
+      if: inputs.sdk-matrix == 'full'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         artifact-ids: ${{ fromJSON(inputs.producers).macos-x64.outputs.archive-id }}
@@ -59,6 +71,7 @@ runs:
     - name: Stage the qualified SDKs
       shell: bash
       env:
+        SDK_MATRIX: ${{ inputs.sdk-matrix }}
         LINUX_X64_SHA256: ${{ fromJSON(inputs.producers).linux-x64.outputs.archive-sha256 }}
         LINUX_ARM64_SHA256: ${{ fromJSON(inputs.producers).linux-arm64.outputs.archive-sha256 }}
         MACOS_X64_SHA256: ${{ fromJSON(inputs.producers).macos-x64.outputs.archive-sha256 }}

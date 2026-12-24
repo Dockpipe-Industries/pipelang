@@ -46,6 +46,10 @@ if (!$Inside) {
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_COMPAT_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 10800
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        Invoke-Native $context.tools.cmake @("-DPROOF=$proof", "-DSHARD=$testShard",
+            "-P", (Join-Path $PSScriptRoot "verify-portable-fixtures.cmake"))
+    }
     exit 0
 }
 Initialize-Units $proof $context.runner
@@ -61,7 +65,8 @@ if ($null -eq $selectionText) {
     $selectionText = 'all'
 }
 $fixtureSelection = @($selectionText.Split([char[]]" `t`r`n", [StringSplitOptions]::RemoveEmptyEntries))
-$knownFixtures = 'semantics synchronous-host initialization-budget list-reads fundamentals uint32 uint32-integer-only iteration async-composition failure-cleanup composition parallel_source collections_source mixed concurrent_source synchronization_source objects_source objects_composition interfaces_source synchronous_host_objects initialization_budget_objects list_read_objects uint32_objects foundation foundation_objects byte_buffers byte_buffer_objects result_interface result_propagation_worker result_propagation typed_host_errors byte_buffer_iteration generic_member_calls static_methods_objects static_methods_project static_methods_compiled var_inference_objects var_inference_project var_inference_compiled bounded_calls_objects bounded_calls_project bounded_calls_compiled bounded_calls_runtime execution_segments_objects execution_segments_project execution_segments_compiled execution_segments_di_project execution_segments_di_compiled execution_segments_runtime member_bindings_objects member_bindings_project member_bindings_compiled async_finally_source async_finally_project async_finally_compiled async_finally_probe async_finally_runtime async_finally_storage_runtime loop_flow_objects loop_flow_project loop_flow_compiled testing_library independent_tokens_source independent_tokens_project independent_tokens_compiled independent_tokens_di_project independent_tokens_di_compiled empty_interfaces_objects empty_interfaces_project empty_interfaces_compiled empty_interfaces_project_types empty_interfaces_compiled_types testing_async_library json_library native-numeric project compiled-project class-inheritance extended_collections parallel_runtime concurrent_runtime synchronization_runtime lazy_task_scope synchronous_host_scope initialization_budget_runtime object_runtime object_transaction'.Split(' ')
+$knownFixtures = Get-Content -LiteralPath (Join-Path $PSScriptRoot "portable-fixtures.txt") |
+    ForEach-Object { $_.Split(" ")[1] }
 if ($fixtureSelection.Count -eq 0) {
     throw 'Native fixture selection must not be empty'
 }
@@ -119,3 +124,4 @@ Write-JsonFile (Join-Path $proof 'workflow-acceptance.json') ([ordered]@{
     fixture_selection = $fixtureSelection
     sanitizer = $script:Sanitizers; leak_sanitizer = $false; sdk_manifest_sha256 = $expected
 })
+Set-Content -LiteralPath (Join-Path $proof 'executed-fixtures.txt') -Value $script:executedFixtures -Encoding Ascii

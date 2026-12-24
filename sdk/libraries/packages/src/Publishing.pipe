@@ -149,9 +149,26 @@ public Class Publishing {
             return Result<void,string>.Failure("registry.reserved");
 
         string created = try Host.Execute("mkdir", ["-m", "700", "--", admin], token);
-        string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC",
+        return InitializeKeys(admin, registry, "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Populate a fresh private registry directory before publication.</summary>
+    /// <param name="admin">Fresh private directory.</param>
+    /// <param name="registry">Self-hosted registry identifier.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels initialization.</param>
+    public static Result<void,string> InitializeKeys(string admin,
+        string registry,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry))
+            return Result<void,string>.Failure("registry.reserved");
+
+        string generated = try Host.ExecuteAt("openssl", program, directory, ["genpkey", "-algorithm", "EC",
             "-pkeyopt", "ec_paramgen_curve:P-256", "-out", admin + "/signing.key"], token);
-        string exported = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+        string exported = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-out", admin + "/" + registry + ".pem"], token);
         try Host.Write(admin + "/" + registry + ".floor", "0", token);
 
@@ -171,16 +188,49 @@ public Class Publishing {
         string owner,
         string key,
         CancellationToken token) {
+        return AuthorizeWithFiles(admin, registry, name, owner, key,
+            new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Validate a leased operator request and bind the publisher once.</summary>
+    /// <param name="args">Installed authorize arguments.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels authorization.</param>
+    public static Result<void,string> AuthorizePackage(Array<string> args,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (args.Count != 12 || args.At(4) == "-")
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string name = try Option(args, "--name");
+        string owner = try Option(args, "--publisher");
+        string key = try Option(args, "--public-key");
+        return AuthorizeWithFiles(args.At(4), args.At(5), name, owner, key, files, program, directory, token);
+    }
+
+    private static Result<void,string> AuthorizeWithFiles(string admin,
+        string registry,
+        string name,
+        string owner,
+        string key,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
         if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry) || !Format.Safe(name) ||
             !Format.Safe(owner) || Format.Fold(owner) == Format.Fold(registry))
             return Result<void,string>.Failure("registry.invalid_owner");
 
-        try OfficialTrust.Operator(admin, registry, token);
-        string publicKey = try Host.Execute("openssl", ["pkey", "-pubin", "-in", key, "-pubout"], token);
+        try OfficialTrust.OperatorWithFiles(admin, registry, files, program, directory, token);
+        string publicKey = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-pubin", "-in", key, "-pubout"], token);
         string path = admin + "/" + owner + ".pem";
-        if (try Storage.Exists(admin, name + ".owner", token))
+        if (try files.Exists(admin, name + ".owner", token))
             return Result<void,string>.Failure("registry.already_owned");
-        if (try Storage.Exists(admin, owner + ".pem", token)) {
+        if (try files.Exists(admin, owner + ".pem", token)) {
             if (try Host.Read(path, token) != publicKey)
                 return Result<void,string>.Failure("registry.key_changed");
         } else {

@@ -296,15 +296,31 @@ int PackageSession::run(const std::string& operation,
         operation != "add" && operation != "init" && operation != "describe" && operation != "bind-host") {
         const auto input = arguments.optional("--admin");
         std::string admin = "-";
+        auto operatorRoot = project;
         if (!input.empty()) {
-            const auto path = fs::weakly_canonical(fs::absolute(input));
-            admin = path.string();
+            const auto selected = fs::absolute(input);
+            if (operation == "init-registry" || operation == "authorize") {
+                require(selected.has_filename() && selected.filename() != "." && selected.filename() != "..",
+                    "select a dedicated registry directory");
+                operatorRoot = fs::canonical(selected.parent_path());
+                const auto path = operatorRoot / selected.filename();
+                admin = packagePath(path);
+                if (operation == "authorize") {
+#ifdef _WIN32
+                    lease(path, cacheLease);
+#else
+                    cacheLease = lease(path);
+#endif
+                }
+            } else {
+                const auto path = fs::weakly_canonical(selected);
+                admin = packagePath(path);
 #ifdef __linux__
-            if (operation != "init-registry")
                 cacheLease = lease(path);
 #endif
+            }
         }
-        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(project),
+        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(operatorRoot),
             packagePath(manifest), admin, arguments.optional("--registry", "-")};
         const auto options = arguments.rest();
         for (std::size_t index = 0; index < options.size(); index += 2) {

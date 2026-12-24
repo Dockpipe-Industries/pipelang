@@ -44,6 +44,15 @@ public Class App {
                 program, directory, token);
         }
 
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "init-registry")
+            return OperatorDirectory.Initialize(args, token);
+
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "authorize") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            return Publishing.AuthorizePackage(args, new NativeProjectFiles(), program, directory, token);
+        }
+
         if (string.StartsWith(target, "linux-"))
             return PackageClient.Run(args, new RegistryNetwork(), token);
 

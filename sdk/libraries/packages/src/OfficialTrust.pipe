@@ -49,11 +49,27 @@ public Class OfficialTrust {
     /// <param name="registry">Registry identifier from the project.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Operator(string admin, string registry, CancellationToken token) {
+        return OperatorWithFiles(admin, registry, new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Verify the operator key pair using the selected host tools.</summary>
+    /// <param name="admin">Leased registry directory.</param>
+    /// <param name="registry">Registry identifier.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the verification.</param>
+    public static Result<void,string> OperatorWithFiles(string admin,
+        string registry,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
         string key = admin + "/" + registry + ".pem";
-        try Channel(registry, key, token);
-        string checked = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+        try ChannelWithFiles(registry, key, files, token);
+        string checked = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-check", "-noout", "-passin", "pass:"], token);
-        string publicKey = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+        string publicKey = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-passin", "pass:"], token);
         if (publicKey != try Host.Read(key, token))
             return Result<void,string>.Failure("registry.untrusted_operator");

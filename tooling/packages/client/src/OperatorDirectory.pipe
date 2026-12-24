@@ -1,0 +1,60 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Publish an initialized private registry directory without replacing an existing tree.</summary>
+public Class OperatorDirectory {
+    /// <summary>Stage the key pair and initial state on the same volume as the requested directory.</summary>
+    /// <param name="args">Operator request with the canonical parent and absolute destination.</param>
+    /// <param name="token">Cancellation before the exclusive rename.</param>
+    public static Result<void,string> Initialize(Array<string> args, CancellationToken token) {
+        if (args.Count != 6 || args.At(4) == "-")
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string registry = args.At(5);
+        if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry))
+            return Result<void,string>.Failure("registry.reserved");
+
+        string program = try DesktopTools.OpenSsl(token);
+        string directory = try DesktopTools.WorkingDirectory(token);
+        var parent = NativePacket(0, ByteBuffer.FromUtf8(args.At(2)));
+        var scratch = Native.Call("scratch_tree", parent, 4096, token);
+        if (scratch.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!scratch.IsSuccess)
+            return Result<void,string>.Failure("registry.invalid_parent");
+
+        bool cleanupFailed = false;
+        try {
+            var staging = Native.Call("unique_directory", NativePacket(0, scratch.Value.bytes), 4096, token);
+            if (staging.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!staging.IsSuccess)
+                return Result<void,string>.Failure("registry.invalid_parent");
+
+            string admin = staging.Value.bytes.DecodeUtf8();
+            try Publishing.InitializeKeys(admin, registry, program, directory, token);
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("package.cancelled");
+
+            string paths = admin + "\n" + args.At(4);
+            var published = Native.Call("rename_exclusive", NativePacket(0, ByteBuffer.FromUtf8(paths)),
+                0, CancellationToken.None);
+            if (!published.IsSuccess)
+                return Result<void,string>.Failure("registry.destination_unavailable");
+        } finally {
+            var handle = NativePacket(scratch.Value.scalar, ByteBuffer.Empty());
+            var released = Native.CallCleanup("release_tree", handle, 0, CancellationToken.None);
+            cleanupFailed = !released.IsSuccess;
+        }
+
+        if (cleanupFailed) {
+            var message = ByteBuffer.FromUtf8("warning: registry initialized but scratch cleanup failed\n");
+            var warning = Native.Call("write_stderr", NativePacket(0, message), 0, CancellationToken.None);
+        }
+
+        return Result<void,string>.Success();
+    }
+}

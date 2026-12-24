@@ -76,3 +76,32 @@ if(NOT version STREQUAL "3.1.1" OR NOT operation STREQUAL "UpdateWidget" OR NOT 
     message(FATAL_ERROR "The generated API differs from the installed consumer contract")
 endif()
 file(WRITE "${PROOF}/openapi.json" "${document}")
+
+# Compare the complete deterministic contract across installed SDKs, including
+# examples, security declarations and inherited documentation.
+file(READ "${SOURCE}/tests/openapi/expected.json" expected_document)
+string(REPLACE "\r\n" "\n" document "${document}")
+if(NOT document STREQUAL expected_document)
+    message(FATAL_ERROR "OpenAPI export differs from the shared contract at ${PROOF}/openapi.json")
+endif()
+string(SHA256 document_hash "${document}")
+message(STATUS "Normalized Widget API document SHA-256 ${document_hash}")
+
+file(READ "${consumer}/routes.json" contract)
+function(reject_contract reason value)
+    string(JSON candidate SET "${contract}" routes 0 ${ARGN} "${value}")
+    file(WRITE "${PROOF}/rejected.json" "${candidate}")
+    execute_process(COMMAND "${exporter}" --contract "${PROOF}/rejected.json"
+        --bindings "${consumer_build}/checked" --docs "${docs}" --output "${PROOF}/openapi.json"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 10)
+    file(READ "${PROOF}/openapi.json" retained)
+    if(NOT result STREQUAL "1" OR NOT error MATCHES "${reason}" OR NOT output STREQUAL ""
+            OR NOT retained STREQUAL expected_document)
+        message(FATAL_ERROR "OpenAPI refusal did not preserve the reviewed contract: ${result} ${error}")
+    endif()
+endfunction()
+
+reject_contract("path parameter" false parameters 0 required)
+reject_contract("only application/json" [["text/plain"]] body mediaType)
+reject_contract("success schema differs" [["string"]] responses 200 type)
+reject_contract("unsupported authentication" [["basic"]] security)

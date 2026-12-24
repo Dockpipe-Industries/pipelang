@@ -15,19 +15,41 @@ public Class Admission {
         string sdk,
         string edges,
         CancellationToken token) {
+        return GenerateWithFiles(directory, identity, publisher, sdk, edges,
+            new SystemSourceListing(), new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Generate the canonical unsigned release from physical project files.</summary>
+    /// <param name="directory">Physical package directory.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="publisher">Publisher identifier.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="edges">Canonical dependency identities.</param>
+    /// <param name="listing">Physical source directory provider.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>Success or the first validation or publication error.</returns>
+    public static Result<void,string> GenerateWithFiles(string directory,
+        string identity,
+        string publisher,
+        string sdk,
+        string edges,
+        ISourceListing listing,
+        IProjectFiles files,
+        CancellationToken token) {
         if (!Format.Identity(identity) || !Format.Safe(publisher) || !Format.Hash(sdk))
             return Result<void,string>.Failure("package.invalid_release");
 
-        var collected = try Inventory.Collect(directory + "/src", token);
+        var collected = try Inventory.CollectWithFiles(directory + "/src", files, listing, token);
         string inventory = collected.Row;
         string descriptor = directory + "/library.json";
         var encoded = try LibraryMetadata.Encode(identity, collected.Sources, token);
         try Host.Write(descriptor, encoded, token);
 
-        string pin = try Host.Digest(descriptor, token);
+        string pin = try files.Digest(descriptor, token);
         string row = identity + " " + publisher + " " + sdk + " " + pin + " " + edges + " " + inventory;
-        if (try Storage.Exists(directory, "pipelang.json", token)) {
-            string metadata = try ReleaseMetadata.Generate(directory, identity, sdk, edges, token);
+        if (try files.Exists(directory, "pipelang.json", token)) {
+            string metadata = try ReleaseMetadata.GenerateWithFiles(directory, identity, sdk, edges, files, token);
             row = row + " " + metadata;
         }
 

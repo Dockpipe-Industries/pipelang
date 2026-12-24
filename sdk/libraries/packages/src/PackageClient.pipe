@@ -148,6 +148,24 @@ public Class PackageClient {
         PackageManifest selection,
         string publisher,
         CancellationToken token) {
+        return PackWithFiles(project, selection, publisher,
+            new SystemSourceListing(), new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Build a descriptor and release with the selected host providers.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="selection">Validated project manifest.</param>
+    /// <param name="publisher">Publisher identifier.</param>
+    /// <param name="listing">Physical source directory provider.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>Success or the first validation or publication error.</returns>
+    public static Result<void,string> PackWithFiles(string project,
+        PackageManifest selection,
+        string publisher,
+        ISourceListing listing,
+        IProjectFiles files,
+        CancellationToken token) {
         if (!selection.Package.HasValue)
             return Result<void,string>.Failure("package.missing_metadata");
 
@@ -156,7 +174,7 @@ public Class PackageClient {
         string edges = try ProjectManifest.Identities(selection.Dependencies);
         if (edges == "")
             edges = "-";
-        return Admission.Generate(project, identity, publisher, selection.SdkSha256, edges, token);
+        return Admission.GenerateWithFiles(project, identity, publisher, selection.SdkSha256, edges, listing, files, token);
     }
 
     /// <summary>Resolve only against the reviewed lock, including offline builds.</summary>

@@ -25,6 +25,18 @@ public Class App {
         if (args.Count == 2 && args.At(0) == "capabilities")
             return Capabilities.Report(target, args.At(1), token);
 
+        if (args.Count == 8 && (args.At(0) == "pack" || args.At(0) == "describe")) {
+            var files = new NativeProjectFiles();
+            var listing = new NativeSourceListing();
+            string sdk = try files.Digest(args.At(2), token);
+            string project = args.At(1);
+            if (args.At(0) == "describe")
+                return ProjectAuthoring.DescribeWithFiles(project, listing, files, token);
+
+            var selection = try ProjectManifest.Read(project, sdk, token);
+            return PackageClient.PackWithFiles(project, selection, args.At(7), listing, files, token);
+        }
+
         if (string.StartsWith(target, "linux-"))
             return PackageClient.Run(args, new RegistryNetwork(), token);
 

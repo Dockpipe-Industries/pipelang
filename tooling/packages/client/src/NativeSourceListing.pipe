@@ -1,0 +1,28 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Enumerate the flat package source tree through the installed physical file provider.</summary>
+public Class NativeSourceListing : ISourceListing {
+    /// <summary>Reject nested directories, redirected members and incomplete provider replies.</summary>
+    /// <param name="root">Leased project source directory.</param>
+    /// <param name="token">Cancels traversal.</param>
+    /// <returns>Physical regular file names or a failure.</returns>
+    public Result<List<string>,string> Names(string root, CancellationToken token) {
+        var request = NativePacket(2, ByteBuffer.FromUtf8(root));
+        var listing = Native.Call("physical_files", request, 65536, token);
+        if (listing.IsCancelled)
+            return Result<List<string>,string>.Cancelled("package.cancelled");
+        if (!listing.IsSuccess)
+            return Result<List<string>,string>.Failure("package.unsafe_entry");
+
+        string entries = listing.Value.bytes.DecodeUtf8();
+        int length = string.Utf8Length(entries);
+        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 10)
+            return Result<List<string>,string>.Failure("package.empty_inventory");
+
+        return Result<List<string>,string>.Success(Format.Fields(string.Utf8Slice(entries, 0, length - 1), "\n"));
+    }
+}

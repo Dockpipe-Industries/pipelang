@@ -451,8 +451,11 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_files)
             const auto name = path.lexically_relative(root).generic_u8string();
             requirePath(name.find_first_of(u8"\r\n\\") == name.npos);
             if (!fs::is_symlink(fs::symlink_status(path))) {
-                if (physicalKind(path) == fs::file_type::directory)
+                if (physicalKind(path) == fs::file_type::directory) {
+                    // Flat source inventories must also reject empty subdirectories.
+                    requirePath(request->scalar != 2);
                     continue;
+                }
             } else {
                 requirePath(request->scalar == 1);
                 const auto target = fs::canonical(path);

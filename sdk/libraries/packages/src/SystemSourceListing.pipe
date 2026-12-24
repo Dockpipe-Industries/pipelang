@@ -1,0 +1,29 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Enumerate local sources in the standalone Linux registry operator.</summary>
+public Class SystemSourceListing : ISourceListing {
+    /// <summary>Read NUL-delimited typed names from the physical tree.</summary>
+    /// <param name="root">Absolute source directory.</param>
+    /// <param name="token">Cancels the host process.</param>
+    /// <returns>File names or a refusal for any other entry type.</returns>
+    public Result<List<string>,string> Names(string root, CancellationToken token) {
+        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
+        int length = string.Utf8Length(entries);
+        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
+            return Result<List<string>,string>.Failure("package.empty_inventory");
+
+        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
+        if (items.Count < 2 || items.Count > 129)
+            return Result<List<string>,string>.Failure("package.source_count");
+
+        var names = List<string>.Empty();
+        for (int index = 0; index < items.Count - 1; index = index + 1) {
+            string item = items.At(index);
+            if (!string.StartsWith(item, "f:"))
+                return Result<List<string>,string>.Failure("package.unsafe_entry");
+            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
+        }
+        return Result<List<string>,string>.Success(names);
+    }
+}

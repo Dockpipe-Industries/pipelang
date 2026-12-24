@@ -16,27 +16,32 @@ public Class Inventory {
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>Ordered paths, lengths and digests with the matching catalog row.</returns>
     public static Result<SourceInventory,string> Collect(string root, CancellationToken token) {
-        var files = List<LibrarySource>.Empty();
-        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
-        int length = string.Utf8Length(entries);
-        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
-            return Result<SourceInventory,string>.Failure("package.empty_inventory");
+        return CollectWithFiles(root, new SystemProjectFiles(), new SystemSourceListing(), token);
+    }
 
-        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
-        if (items.Count < 2 || items.Count > 129)
+    /// <summary>Validate and hash a flat source tree with the selected host providers.</summary>
+    /// <param name="root">Absolute directory containing source files.</param>
+    /// <param name="host">Physical file digest provider.</param>
+    /// <param name="listing">Source directory provider.</param>
+    /// <param name="token">Cancels enumeration or hashing.</param>
+    /// <returns>The same canonical inventory on every host.</returns>
+    public static Result<SourceInventory,string> CollectWithFiles(string root,
+        IProjectFiles host,
+        ISourceListing listing,
+        CancellationToken token) {
+        var files = List<LibrarySource>.Empty();
+        var names = try listing.Names(root, token);
+        if (names.Count < 1 || names.Count > 128)
             return Result<SourceInventory,string>.Failure("package.source_count");
 
-        var names = List<string>.Empty();
         string seen = "\n";
-        for (int index = 0; index < items.Count - 1; index = index + 1) {
-            string item = items.At(index);
-            if (!string.StartsWith(item, "f:") || !Format.Source(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2)))
+        foreach (string name in names) {
+            if (!Format.Source(name))
                 return Result<SourceInventory,string>.Failure("package.unsafe_entry");
 
-            string folded = Format.Fold(string.Utf8Slice(item, 2, string.Utf8Length(item) - 7));
+            string folded = Format.Fold(string.Utf8Slice(name, 0, string.Utf8Length(name) - 5));
             if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
                 return Result<SourceInventory,string>.Failure("package.duplicate_source");
-            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
             seen = seen + folded + "\n";
         }
 
@@ -50,7 +55,7 @@ public Class Inventory {
             string selected = names.At(position);
             string path = root + "/" + selected;
             var bytes = try File.ReadBytes(path, 1048576, token);
-            string digest = try Host.Digest(path, token);
+            string digest = try host.Digest(path, token);
             files.Add(LibrarySource(selected, digest));
             if (position > 0)
                 inventory = inventory + ",";

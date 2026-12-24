@@ -114,7 +114,7 @@ reject_result() {
 
 reject_result MATRIX ""
 reject_result MATRIX unknown
-SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
+GITHUB_EVENT_NAME=pull_request SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
 for MATRIX in dev full; do
     if [[ "$MATRIX" == full ]]; then
         MACOS_X64=success
@@ -144,3 +144,14 @@ reject_result SCOPE failure
 export GITHUB_EVENT_NAME=merge_group STACKED=false
 reject_result SKIP_NATIVE true
 echo 'Intermediate deferral and mandatory queue qualification passed'
+
+# Replay uses an existing archive and has no ordinary SDK producers.
+# Require the replay guard before any alternative can enable desktop TLS.
+for job in tls-macos-arm64 tls-macos-x64; do
+    condition=$(sed -n "/^  $job:$/,/^    uses:/p" "$workflow")
+    guard="(github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&"
+    [[ "$condition" == *"$guard"* ]]
+    prefix=${condition%%"$guard"*}
+    [[ "$prefix" != *"||"* ]]
+done
+test "$(grep -Fc '    if: *qualify-desktop-tls' "$workflow")" = 2

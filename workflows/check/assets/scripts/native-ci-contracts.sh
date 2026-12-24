@@ -100,6 +100,7 @@ manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
 echo fixture > "$manifest"
 hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
 for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
+        hosted-observation-debug hosted-observation-release \
         peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release \
         interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
         interop/provider-debug/consumer interop/provider-release/consumer \
@@ -110,7 +111,7 @@ done > "$workspace/complete"
 receipt="$probe_root/libraries/qualified.sha256"
 cp "$workspace/complete" "$receipt"
 cmake "-DPROOF=$probe_root" -P "$probe_checker"
-for mutation in '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+for mutation in '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
 done
@@ -135,8 +136,12 @@ report=workflows/release/assets/scripts/portability-report.sh
     export PRODUCERS="$producers" GITHUB_SHA=fixture GITHUB_RUN_ID=1
     bash "$report" docs/portability.md > "$workspace/report"
     test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/report")" = 6
-    for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | Gap |$/ |/' '/issues\/360)/s/Due/Pass/'; do
+    for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | [A-Za-z]* |$/ |/' '/issues\/360)/s/ | [A-Za-z]* |$/ | Pass |/'; do
         sed "$mutation" docs/portability.md > "$workspace/invalid.md"
+        if cmp -s docs/portability.md "$workspace/invalid.md"; then
+            echo "Portability fixture did not change the register" >&2
+            exit 1
+        fi
         reject bash "$report" "$workspace/invalid.md"
     done
 )

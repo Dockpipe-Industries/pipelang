@@ -63,7 +63,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | Story | Operation or test | Linux x64 | Linux ARM64 | macOS x64 | macOS ARM64 | Windows x64 | Windows ARM64 |
 |---|---|---|---|---|---|---|---|
 | [#354](https://github.com/Dockpipe-Industries/pipelang/issues/354) | Active rounding and float32 narrowing | Path | Path | Path | Path | Path | Path |
-| [#376](https://github.com/Dockpipe-Industries/pipelang/issues/376) | Floating controls in source and SDK (failure and cancellation pending) | Opt | Due | Due | Due | Due | Due |
+| [#376](https://github.com/Dockpipe-Industries/pipelang/issues/376) | Floating controls in source and SDK with hosted failure and cancellation | Path | Path | Path | Path | Path | Path |
 | [#355](https://github.com/Dockpipe-Industries/pipelang/issues/355) | Hosted release lowering and poll counts | Path | Due | Due | Due | Due | Due |
 | [#344](https://github.com/Dockpipe-Industries/pipelang/issues/344) | Checked C operations, modules and borrowed identifiers | Path | Path | Path | Path | Path | Path |
 | [#364](https://github.com/Dockpipe-Industries/pipelang/issues/364) | Direct-native object and executable suite | Opt | Due | Due | Due | Due | Due |

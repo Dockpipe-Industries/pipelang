@@ -2,6 +2,7 @@
 #include <pipelang/model/floating_environment.hpp>
 
 #include "TemporaryEnvironmentGuard.hpp"
+#include "ObservationControls.hpp"
 #if defined(__x86_64__) && LDBL_MANT_DIG == 64
 #include "TemporaryExtendedObservationCheck.hpp"
 #endif
@@ -15,20 +16,6 @@ struct RoundingProfile {
     std::uint32_t binary32;
 };
 
-std::uint64_t readControls()
-{
-#if defined(__aarch64__)
-    std::uint64_t controls;
-    asm volatile("mrs %0, fpcr" : "=r"(controls) : : "memory");
-    return controls;
-#elif defined(__x86_64__)
-    unsigned short controls;
-    asm volatile("fnstcw %0" : "=m"(controls) : : "memory");
-    return (std::uint64_t{controls} << 32) | _mm_getcsr();
-#else
-#error Unsupported observation architecture
-#endif
-}
 
 void verifyRounding(RoundingProfile profile)
 {

@@ -127,6 +127,19 @@ set(probes files file-probe networking tcp-probe interop/debug interop/release
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-renderer.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-networking.cmake")
+set(floating "${repo}/workflows/native.x87/assets")
+foreach(profile debug release)
+    set(name "hosted-observation-${profile}")
+    set(object "${WORK}/${name}${extension}")
+    run("${objectc}" --source "${floating}/HostedObservation.pipe"
+        --entry NativeProof.HostedObservation.Session.Run --host-symbol portable_observation
+        --llc "${emitter}" --profile "${profile}" --output "${object}")
+    run("${CXX}" ${flags} ${runtime_link} -O2 -frounding-math -fno-fast-math -ffp-contract=off
+        "${floating}/HostedObservation.cpp" "${object}" "${archive}" ${libraries}
+        -o "${WORK}/${name}${suffix}")
+    run("${WORK}/${name}${suffix}")
+    list(APPEND probes "${name}")
+endforeach()
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the
     # optional SDK crypto provider used by the full workspace consumer.

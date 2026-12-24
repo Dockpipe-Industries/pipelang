@@ -1,0 +1,39 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Track the exact parents implied by the source inventory for both packing and restore.</summary>
+public Class SourceTree {
+    // A file reserves its folded path with an empty value. A directory retains its exact spelling.
+    private Dictionary<string,string> entries = Dictionary<string,string>.Empty();
+    public List<string> Directories = List<string>.Empty();
+
+    /// <summary>Register a file and every parent, rejecting portable name collisions.</summary>
+    /// <param name="path">Relative source path from disk or the locked inventory.</param>
+    /// <returns>Failure for unsafe paths, case aliases or file and directory conflicts.</returns>
+    public Result<void,string> Add(string path) {
+        if (!Format.Source(path))
+            return Result<void,string>.Failure("package.unsafe_inventory");
+
+        string folded = Format.Fold(path);
+        int slash = string.Utf8IndexOf(path, "/", 0);
+        while (slash >= 0) {
+            string parent = string.Utf8Slice(path, 0, slash);
+            string key = string.Utf8Slice(folded, 0, slash);
+            if (entries.ContainsKey(key)) {
+                if (entries.At(key) != parent)
+                    return Result<void,string>.Failure("package.duplicate_source");
+            } else {
+                if (Directories.Count >= 128)
+                    return Result<void,string>.Failure("package.source_count");
+                entries.Add(key, parent);
+                Directories.Add(parent);
+            }
+            slash = string.Utf8IndexOf(path, "/", slash + 1);
+        }
+
+        if (entries.ContainsKey(folded))
+            return Result<void,string>.Failure("package.duplicate_source");
+        entries.Add(folded, "");
+        return Result<void,string>.Success();
+    }
+}

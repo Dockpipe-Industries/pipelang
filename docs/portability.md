@@ -111,7 +111,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
 | [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |
 | [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Installed SARIF corpus and clean controls | Path | Path | Path | Path | Path | Path |
-| [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
+| [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen interaction parity | Due | Due | Due | Due | Due | Due |
 | [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Path | Path | Path | Path | Path | Path |
 | [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Path | Path | Path | Path | Path | Path |
 | [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Path | Path | Due | Due | Due | Due |
@@ -264,8 +264,16 @@ passed all six package jobs again.
 ## Independent evidence for #54
 
 [All six SDK package jobs](https://github.com/Dockpipe-Industries/pipelang/issues/54#issuecomment-8022184385)
-passed on #308 at 69c63f92. They do not invoke its separate
-`workflows/packages/settings.yml` rehearsal. The installed Native, Qt
+passed on #308 at 69c63f92. That PR landed in dev at e14cc9d2. The new
+package check verifies nested settings source names and hashes on all six
+targets. Exchange verifies each PipeKit source against the reviewed lock
+and binds a copy of the locked project to the installed host. It restores
+offline, rejects changed component files and compares the generated Native,
+Qt and HTML bindings for both source formats. Linux x64 passed with the
+[verified #308 SDK](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484362348/artifacts/17728760147)
+and the three locked files from [PipeKit](https://github.com/Dockpipe-Industries/pipekit/tree/6116b57f65ddcc24ebc226600ea5f74f5df392a2/packages/PipeKit.Controls)
+in a network-disabled container. The separate `workflows/packages/settings.yml`
+rehearsal also covers the server. The installed Native, Qt
 and HTML settings consumers still need evidence for input, focus, scale,
 accessible labels, event order, teardown and Qt-free headless operation.
 

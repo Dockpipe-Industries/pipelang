@@ -255,12 +255,11 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_stat)
 }
 
 #ifdef PIPELANG_APPLICATION_PROVIDER
-/// Measure the size of a physical tree or count a flat directory of files.
+/// Measure the size of a physical tree or count flat files (1) or nested entries (2).
 PIPELANG_DEFINE_DEPENDENCY_V1(physical_measure)
 {
     withPaths(*request, *reply, false, [&](const auto& root, const auto&) -> int64_t {
-        requirePath(request->scalar == 0 || request->scalar == 1);
-        const bool flat = request->scalar == 1;
+        requirePath(request->scalar >= 0 && request->scalar <= 2);
         directories(root);
         std::int64_t total = 0;
         unsigned entries = 0;
@@ -269,8 +268,9 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_measure)
                 return 0;
             requirePath(++entries <= 8192 && item.depth() < 64);
             const auto kind = physicalKind(item->path());
-            if (flat) {
-                requirePath(kind == fs::file_type::regular);
+            if (request->scalar != 0) {
+                requirePath(kind == fs::file_type::regular ||
+                            (request->scalar == 2 && kind == fs::file_type::directory));
                 ++total;
             } else {
                 const auto size = kind == fs::file_type::directory ? 4096 : item->file_size();

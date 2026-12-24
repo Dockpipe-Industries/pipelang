@@ -19,7 +19,7 @@ public Class Inventory {
         return CollectWithFiles(root, new SystemProjectFiles(), new SystemSourceListing(), token);
     }
 
-    /// <summary>Validate and hash a flat source tree with the selected host providers.</summary>
+    /// <summary>Validate and hash a source tree with the selected host providers.</summary>
     /// <param name="root">Absolute directory containing source files.</param>
     /// <param name="host">Physical file digest provider.</param>
     /// <param name="listing">Source directory provider.</param>
@@ -34,16 +34,20 @@ public Class Inventory {
         if (names.Count < 1 || names.Count > 128)
             return Result<SourceInventory,string>.Failure("package.source_count");
 
-        string seen = "\n";
+        var tree = new SourceTree();
         foreach (string name in names) {
-            if (!Format.Source(name))
-                return Result<SourceInventory,string>.Failure("package.unsafe_entry");
-
-            string folded = Format.Fold(string.Utf8Slice(name, 0, string.Utf8Length(name) - 5));
-            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
-                return Result<SourceInventory,string>.Failure("package.duplicate_source");
-            seen = seen + folded + "\n";
+            var added = tree.Add(name);
+            if (added.IsFailure) {
+                if (added.Error == "package.unsafe_inventory")
+                    return Result<SourceInventory,string>.Failure("package.unsafe_entry");
+                return Result<SourceInventory,string>.Failure(added.Error);
+            }
         }
+
+        // Only directories implied by a file can round-trip through an inventory.
+        int entries = try host.CountEntries(root, token);
+        if (entries != names.Count + tree.Directories.Count)
+            return Result<SourceInventory,string>.Failure("package.unsafe_entry");
 
         // Merge sorted runs. Repeated scans of the full inventory exhausted
         // the source evaluation budget on the package library itself.

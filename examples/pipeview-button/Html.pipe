@@ -1,0 +1,75 @@
+module PipeView.Example;
+
+extern C {
+    include "Html.h";
+    include "stdio.h";
+    include "string.h";
+
+    opaque PipeViewButton;
+    opaque FILE;
+
+    cint PipeViewArgument(Ptr<PipeViewButton> button, cint index, Ref<cchar> data, cint capacity);
+    cint PipeViewSubmit(Ptr<PipeViewButton> button, CString body, cint offset);
+    cint PipeViewHtml(Ptr<PipeViewButton> button, Ref<cchar> data, cint capacity);
+    cint PipeViewInteger_Saves(Ptr<PipeViewButton> button, Ref<cchar> data, cint capacity);
+    cint strncmp(CString left, CString right, culong count);
+    acquire fclose Ptr<FILE> fdopen(cint descriptor, CString mode) succeeds != null;
+    release cint fclose(Ptr<FILE> stream);
+    cint ferror(Ptr<FILE> stream);
+    cint fputs(CString text, Ptr<FILE> stream);
+}
+
+public Class HtmlHost {
+    /// Render one request. For POST the sole argument is the complete form body.
+    public static cint Run(Ptr<PipeViewButton> button, cint argc) {
+        if (argc == 2) {
+            // "action=" followed by an ASCII control ID of at most 64 bytes.
+            FixedArray<cchar, 72> body = zeroed();
+            cint copied = PipeViewArgument(button, 1, addressOf(body), body.Length);
+            if (copied != 0)
+                return 2;
+            cint prefixLength = 7;
+            cint prefix = strncmp(asCString(body), "action=", toCULong(toCUInt(prefixLength)));
+            if (prefix != 0)
+                return 2;
+
+            cint submitted = PipeViewSubmit(button, asCString(body), prefixLength);
+            if (submitted != 0)
+                return submitted;
+        } else if (argc != 1) {
+            return 2;
+        }
+
+        FixedArray<cchar, 4096> markup = zeroed();
+        cint projected = PipeViewHtml(button, addressOf(markup), markup.Length);
+        if (projected != 0)
+            return 1;
+        FixedArray<cchar, 21> saves = zeroed();
+        cint countCopied = PipeViewInteger_Saves(button, addressOf(saves), saves.Length);
+        if (countCopied != 0)
+            return 1;
+
+        cint closed = 0;
+        cint failed = 1;
+        cint written = -1;
+        using (Ptr<FILE> page = fdopen(1, "w")) {
+            written = fputs("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n", page);
+            written = fputs("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Settings</title>\n<style>\n", page);
+            written = fputs("body { color: #162338; background: white; }\n", page);
+            written = fputs("button { background: #174ea6; color: white; border: none; padding: 1rem 3rem; font: bold 18px sans-serif; }\n", page);
+            written = fputs("button:focus { outline: 3px solid currentColor; outline-offset: -6px; }\n", page);
+            written = fputs("@media (prefers-color-scheme: dark) {\n    body { color: white; background: #162338; }\n", page);
+            written = fputs("    button { background: #a8ceff; color: #162338; }\n}\n</style>\n<form method=\"post\">\n", page);
+            written = fputs(asCString(markup), page);
+            written = fputs("\n<output>Saves: ", page);
+            written = fputs(asCString(saves), page);
+            written = fputs("</output>\n</form>\n</html>\n", page);
+            failed = ferror(page);
+        } finally {
+            closed = fclose(page);
+        }
+        if (written < 0 || failed != 0 || closed != 0)
+            return 1;
+        return 0;
+    }
+}

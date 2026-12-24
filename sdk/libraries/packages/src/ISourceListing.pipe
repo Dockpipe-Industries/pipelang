@@ -3,7 +3,7 @@ module PipeLang.Packages;
 
 /// <summary>Enumerates a physical source directory without following links.</summary>
 public source Interface ISourceListing {
-    /// <summary>List only regular files and reject nested directories and redirected entries.</summary>
+    /// <summary>List only regular files and reject redirected entries.</summary>
     /// <param name="root">Absolute physical source directory.</param>
     /// <param name="token">Cancels enumeration.</param>
     /// <returns>Unsorted file names or the first enumeration error.</returns>

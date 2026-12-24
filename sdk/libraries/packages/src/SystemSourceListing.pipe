@@ -14,12 +14,14 @@ public Class SystemSourceListing : ISourceListing {
             return Result<List<string>,string>.Failure("package.empty_inventory");
 
         var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
-        if (items.Count < 2 || items.Count > 129)
+        if (items.Count < 2 || items.Count > 257)
             return Result<List<string>,string>.Failure("package.source_count");
 
         var names = List<string>.Empty();
         for (int index = 0; index < items.Count - 1; index = index + 1) {
             string item = items.At(index);
+            if (string.StartsWith(item, "d:"))
+                continue;
             if (!string.StartsWith(item, "f:"))
                 return Result<List<string>,string>.Failure("package.unsafe_entry");
             names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));

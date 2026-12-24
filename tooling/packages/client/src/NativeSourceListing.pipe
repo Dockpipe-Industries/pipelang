@@ -4,14 +4,14 @@ module PackageTool;
 import PipeLang.Native;
 import PipeLang.Packages;
 
-/// <summary>Enumerate the flat package source tree through the installed physical file provider.</summary>
+/// <summary>Enumerate the package source tree through the installed physical file provider.</summary>
 public Class NativeSourceListing : ISourceListing {
-    /// <summary>Reject nested directories, redirected members and incomplete provider replies.</summary>
+    /// <summary>Reject redirected members and incomplete provider replies.</summary>
     /// <param name="root">Leased project source directory.</param>
     /// <param name="token">Cancels traversal.</param>
     /// <returns>Physical regular file names or a failure.</returns>
     public Result<List<string>,string> Names(string root, CancellationToken token) {
-        var request = NativePacket(2, ByteBuffer.FromUtf8(root));
+        var request = NativePacket(0, ByteBuffer.FromUtf8(root));
         var listing = Native.Call("physical_files", request, 65536, token);
         if (listing.IsCancelled)
             return Result<List<string>,string>.Cancelled("package.cancelled");

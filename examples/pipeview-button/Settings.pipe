@@ -1,0 +1,14 @@
+public Class Settings {
+    public int Saves = 0;
+    public bool Locked = false;
+
+    public pure bool CanSave() => !Locked;
+
+    public void Lock() {
+        Locked = true;
+    }
+
+    public void Save() {
+        Saves = Saves + 1;
+    }
+}

@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../../src/native/model-compiler/CInteropCompiler.hpp"
 #include "../../src/native/sdk-tools/bindings.hpp"
 #include "../../src/native/sdk-tools/source_set.hpp"
 #include "../../src/native/model-compiler/ScopedResourceBudget.hpp"
@@ -40,6 +41,59 @@ void refuse(Operation operation, const std::string& contract = "invalid input",
     }
     throw std::runtime_error("operation unexpectedly accepted " + contract);
 }
+
+void borrowedAcquisitionContracts()
+{
+    const std::string source = R"pipe(module Test.Lifetime;
+
+extern C {
+    include "Handles.h";
+    opaque Owner;
+    opaque Child;
+    opaque Surface;
+    Ptr<Child> Lookup(Ptr<Owner> owner, cint slot);
+    acquire Drop Ptr<Surface> Open(Ptr<Owner> owner, Ptr<Child> child) succeeds != null;
+    release void Drop(Ptr<Surface> surface);
+    void Paint(Ptr<Surface> surface, float position);
+}
+
+public Class Probe {
+    public static cint Run(Ptr<Owner> owner, Ptr<Owner> other) {
+        using (Ptr<Surface> surface = Open(owner, Lookup(owner, 1))) {
+            float position = (8.0 - 2.0) * 0.5 + 1.0;
+            Paint(surface, position);
+            return 0;
+        } finally {
+            Drop(surface);
+        }
+        return 1;
+    }
+}
+)pipe";
+    const auto compile = [](const std::string& input) {
+        return pipelang::models::generateCInterop(pipelang::models::parseCInterop(input),
+            "Test.Lifetime.Probe.Run", "probe_entry", {}, {}, {}, false, {});
+    };
+    const auto generated = compile(source);
+    require(generated.find("pl_required_handle(::Lookup(") != std::string::npos &&
+            generated.find("pl_finite((") != std::string::npos,
+            "missing required handle or finite arithmetic check");
+
+    const auto replace = [&](const std::string& from, const std::string& to) {
+        auto changed = source;
+        changed.replace(changed.find(from), from.size(), to);
+        return changed;
+    };
+    refuse([&] { compile(replace("Lookup(owner, 1)", "Lookup(other, 1)")); },
+        "unrelated borrowed owner", "must share the first owner");
+    refuse([&] { compile(replace("Lookup(owner, 1)", "Lookup(owner, 1.0)")); },
+        "incorrect lookup argument", "argument type mismatch");
+    refuse([&] { compile(replace("8.0 - 2.0", "8.0 - 2")); },
+        "implicit operand conversion", "same type");
+    refuse([&] { compile(replace("float position =", "Ptr<Child> escaped = Lookup(owner, 1); float position =")); },
+        "borrowed handle stored in local", "requires immediate consumption");
+}
+
 Json modelManifest() {
     return {{"protocol", "pipelang.native-model-manifest.v1"}, {"namespace", "fixture"},
             {"records", Json::array()}, {"enums", Json::array()}, {"interfaces", Json::array()},
@@ -634,6 +688,191 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     const auto model = nativeExecutable(prefix / "bin/pipelang-modelc");
     const auto view = nativeExecutable(prefix / "bin/pipelang-model-viewc");
     const auto generated = output / "installed-bindings";
+    const auto buttonSource = output / "Action.pview";
+    atomicWrite(buttonSource, R"(view Action(model: FixtureModel) {
+        Button(id: "discard", label: "A & <B>", width: 120, height: 40, enabled: bind model.Draft.Enabled, clicked: model.Cancel);
+    })");
+    const auto fixture = source / "tests/native-model-views/FixtureModel.pipe";
+    for (const std::string backend : {"native", "html"}) {
+        refuse([&] {
+            generateBindings(prefix, manifest, hash, model, view, fixture, buttonSource,
+                "native_tooling", output / ("parameterized-" + backend), false, backend);
+        }, "parameterized button model", "requires a zero-argument constructor for FixtureModel");
+    }
+    const auto buttonModel = output / "FixtureModel.pipe";
+    auto standalone = readFile(fixture, 65536);
+    const auto constructor = standalone.find("public FixtureModel(Values initial)");
+    standalone.erase(constructor, standalone.find('}', constructor) + 1 - constructor);
+    atomicWrite(buttonModel, standalone);
+    const auto resolve = [&](const std::string& backend) {
+        const auto destination = output / ("action-" + backend);
+        generateBindings(prefix, manifest, hash, model, view,
+            buttonModel, buttonSource,
+            "native_tooling", destination, false, backend);
+        return readFile(destination / "ModelView.hpp", 1U << 20);
+    };
+    const auto settings = output / "form-consumer";
+    const auto components = output / "form-components";
+    fs::create_directories(settings / "src");
+    fs::create_directories(components / "src/forms");
+    fs::copy_file(source / "examples/pipeview-settings/Settings.pipe", settings / "src/Settings.pipe");
+    const auto controls = components / "src/forms/Fields.pview";
+    atomicWrite(controls, R"(style Day {
+    background: "#eeeeeeff";
+    text: "#010203ff";
+    focus: "#123456ff";
+    control: "#dededeff";
+    field: "#ffffffff";
+    border: "#555555ff";
+}
+style Night extends Day {
+    override background: "#070809ff";
+    override text: "#fafafaff";
+}
+style Transparent extends Day {
+    override background: "#11111180";
+}
+component Field : TextField(label: caption, value: text, changed: edit, maxLength: 33);
+component Jump : Link(label: caption, target: destination);
+)");
+    const Json descriptor{
+        {"protocol", "pipelang.source-library.v1"}, {"name", "Fixture.Controls"}, {"version", "1.0.0"},
+        {"source_root", "src"}, {"sources", Json::array({{{"path", "forms/Fields.pview"}, {"sha256", fileHash(controls)}}})}};
+    atomicWrite(components / "library.json", canonical(descriptor));
+    const auto references = settings / "references.json";
+    const Json library{{"root", components.generic_string()}, {"descriptor", "library.json"},
+                       {"sha256", fileHash(components / "library.json")}};
+    atomicWrite(references, canonical(Json{{"protocol", "pipelang.source-library-references.v1"},
+                                           {"libraries", Json::array({library})}}));
+    const auto form = settings / "Settings.pview";
+    atomicWrite(form, R"(use Kit from "Fixture.Controls/forms/Fields.pview";
+view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
+    Column(id: "profile") {
+        Row(id: "editors") {
+            Column(id: "account") {
+                Kit.Field(id: "name", caption: "Name", text: bind model.Name, edit: model.SetName);
+                Label(id: "prompt", text: "Email");
+                TextField(id: "email", value: bind model.Email, changed: model.SetEmail);
+            }
+            Toggle(id: "updates", label: "News", value: bind model.Updates, changed: model.SetUpdates);
+        }
+        Toggle(id: "compact", label: "Dense", value: bind model.Compact, changed: model.SetCompact);
+        Button(id: "save", label: "Save", clicked: model.Save);
+        Button(id: "cancel", label: "Cancel", clicked: model.Cancel);
+        Kit.Jump(id: "jump", caption: "A & B", destination: "name");
+    }
+})");
+    const auto resolveForm = [&](const std::string& backend, const fs::path& destination) {
+        generateBindings(prefix, manifest, hash, model, view, {}, form, "native_tooling", destination, false,
+                         backend, settings, "src", "Settings.pipe", references);
+    };
+    for (const std::string backend : {"native", "qt", "html"}) {
+        const auto destination = output / ("settings-" + backend);
+        resolveForm(backend, destination);
+        if (backend == "native") {
+            const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
+            require(header.find("0x07 / 255.0, 0x08 / 255.0, 0x09 / 255.0") != std::string::npos,
+                    "Native did not consume the imported dark background");
+            require(header.find("{1, 0, 2},") != std::string::npos &&
+                    header.find("{0, 1, 2},") != std::string::npos &&
+                    header.find("{2, 0, 1},") != std::string::npos,
+                    "row must advance by its tallest column");
+            require(header.find("FormUtf16Length(text) < 33") != std::string::npos &&
+                    header.find("text.erase(start)") != std::string::npos &&
+                    header.find("form->model.SetName(text)") != std::string::npos &&
+                    header.find("form->model.SetUpdates(!snapshot.Updates)") != std::string::npos &&
+                    header.find("form->model.Save()") != std::string::npos &&
+                    header.find("form->model.Cancel()") != std::string::npos,
+                    "native form lost its checked model operations");
+        } else if (backend == "qt") {
+            const auto header = readFile(destination / "ModelView.hpp", 1U << 20);
+            require(header.find("public QScrollArea") != std::string::npos &&
+                    header.find("ensureWidgetVisible") != std::string::npos &&
+                    header.find("new QHBoxLayout") != std::string::npos &&
+                    header.find("new QVBoxLayout") != std::string::npos &&
+                    header.find("background:#070809") != std::string::npos &&
+                    header.find("color:#010203") != std::string::npos &&
+                    header.find("new QLineEdit") != std::string::npos &&
+                    header.find("new QCheckBox") != std::string::npos &&
+                    header.find("new QPushButton") != std::string::npos &&
+                    header.find("model_.SetName(text.toStdString())") != std::string::npos &&
+                    header.find("model_.SetUpdates(checked)") != std::string::npos &&
+                    header.find("model_.Save()") != std::string::npos &&
+                    header.find("model_.Cancel()") != std::string::npos,
+                    "Qt form lost its palettes, widgets or checked model operations");
+        } else {
+            const auto projection = readFile(destination / "ModelView.pipe", 1U << 20);
+            require(projection.find("grid-auto-flow:column") != std::string::npos &&
+                    projection.find("--light-text:#010203;") != std::string::npos &&
+                    projection.find("--dark-background:#070809;") != std::string::npos,
+                    "HTML did not consume the imported palettes");
+            require(projection.find("A &amp; B") != std::string::npos &&
+                    projection.find("Utf16Length(fields.At(\"name\")) > 33") != std::string::npos &&
+                    projection.find("#name") != std::string::npos &&
+                    projection.find("Escape(instance.Email)") != std::string::npos &&
+                    projection.find("instance.SetCompact(fields.ContainsKey") != std::string::npos &&
+                    projection.find("instance.Save();") != std::string::npos &&
+                    projection.find("instance.Cancel();") != std::string::npos &&
+                    projection.find("<script") == std::string::npos,
+                    "HTML form lost its escaped projection or checked model operations");
+        }
+    }
+
+    const auto originalForm = readFile(form, 1U << 20);
+    const auto rejectEdit = [&](const std::string& before, const std::string& after, const std::string& contract) {
+        auto invalid = originalForm;
+        invalid.replace(invalid.find(before), before.size(), after);
+        atomicWrite(form, invalid);
+        for (const std::string backend : {"native", "qt", "html"})
+            refuse([&] { resolveForm(backend, output / ("invalid-" + backend)); }, contract);
+    };
+    rejectEdit("destination: \"name\"", "destination: \"save\"", "jump to non-editor");
+    rejectEdit("id: \"jump\"", "id: \"save\"", "duplicate instance ID");
+    rejectEdit("edit: model.SetName", "edit: model.SetUpdates", "wrong component event type");
+    rejectEdit("forms/Fields.pview", "../forms/Fields.pview", "unlisted component import");
+    rejectEdit("Row(id: \"editors\")", "Row(id: \"empty\") {} Row(id: \"editors\")", "empty row");
+    rejectEdit("Column(id: \"account\")", "Row(id: \"account\")", "editor label in a different cell");
+    std::string crowded = "Row(id: \"crowded\") {\n";
+    for (int i = 0; i < 7; ++i)
+        crowded += "Label(id: \"item" + std::to_string(i) + "\", text: \"Item\");\n";
+    rejectEdit("Row(id: \"editors\")", crowded + "} Row(id: \"editors\")", "row below minimum width");
+    rejectEdit("Kit.Day", "Kit.Missing", "unknown form palette");
+    rejectEdit("Kit.Night", "Kit.Transparent", "unsupported alpha in form palette");
+    atomicWrite(form, originalForm);
+
+    atomicWrite(controls, "component Changed : Label(value: message);");
+    refuse([&] { resolveForm("html", output / "tampered-view"); },
+           "changed packaged view", "source library source SHA256 mismatch");
+
+    const auto nativeButton = resolve("native");
+    const auto htmlButton = resolve("html");
+    const auto pipeSource = readFile(output / "action-html/ModelView.pipe", 1U << 20);
+    require(pipeSource.find("A &amp; &lt;B&gt;") != std::string::npos &&
+            pipeSource.find("instance.Draft.Enabled") != std::string::npos &&
+            pipeSource.find("action=discard") != std::string::npos &&
+            pipeSource.find("try instance.Cancel();") != std::string::npos &&
+            !fs::exists(output / "action-native/ModelView.pipe"),
+            "only HTML should publish a PipeLang projection with checked action dispatch");
+    require(nativeButton.find("surface.centerText") != std::string::npos &&
+            nativeButton.find("model_.Cancel()") != std::string::npos &&
+            nativeButton.find("forgepipe") == std::string::npos,
+            "native binding lost the resolved action or introduced a host dependency");
+    require(htmlButton.find("A &amp; &lt;B&gt;") != std::string::npos &&
+            htmlButton.find("PipeViewSubmit(") != std::string::npos &&
+            htmlButton.find("PipeViewHtml(") != std::string::npos &&
+            htmlButton.find("PipeViewInteger_Saving") == std::string::npos &&
+            htmlButton.find("model_.Cancel()") != std::string::npos,
+            "HTML binding must encode text and keep the same typed action");
+    require(resolve("forgepipe").find("forgepipe::ui::Session") != std::string::npos,
+            "explicit ForgePipe backend lost its session");
+    refuse([&] { resolve("unknown"); }, "invalid backend", "unknown view backend");
+    refuse([&] {
+        generateBindings(prefix, manifest, hash, model, view,
+            buttonModel,
+            source / "tests/native-model-views/Fixture.pview", "native_tooling",
+            output / "unsupported-layout", false, "native");
+    }, "unsupported sensitive form controls", "labelled synchronous form controls");
+
     generateBindings(prefix, manifest, hash, model, view,
         source / "tests/native-model-views/FixtureModel.pipe", source / "tests/native-model-views/Fixture.pview",
         "native_tooling", generated, true);
@@ -835,6 +1074,8 @@ int main(int argc, char** argv) {
         const auto self = fs::canonical(argv[0]);
         sdkCheck = "static method manifests";
         staticMethodManifestContracts();
+        sdkCheck = "borrowed acquisition arguments";
+        borrowedAcquisitionContracts();
         sdkCheck = "process and filesystem primitives";
         primitiveContracts(output, self);
         sdkCheck = "SDK admission and publication";

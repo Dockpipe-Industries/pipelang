@@ -84,7 +84,9 @@ stage() {
 
 stage linux-x64 ubuntu-24.04 "$LINUX_X64_SHA256" > "$scratch/linux-x64.json"
 stage linux-arm64 ubuntu-24.04-arm "$LINUX_ARM64_SHA256" > "$scratch/linux-arm64.json"
-stage macos-x64 macos-26-intel "$MACOS_X64_SHA256" > "$scratch/macos-x64.json"
+if [[ "$SDK_MATRIX" == full ]]; then
+    stage macos-x64 macos-26-intel "$MACOS_X64_SHA256" > "$scratch/macos-x64.json"
+fi
 stage macos-arm64 macos-26 "$MACOS_ARM64_SHA256" > "$scratch/macos-arm64.json"
 stage windows-x64 windows-2022 "$WINDOWS_X64_SHA256" > "$scratch/windows-x64.json"
 stage windows-arm64 windows-11-arm "$WINDOWS_ARM64_SHA256" > "$scratch/windows-arm64.json"
@@ -93,4 +95,4 @@ jq -s --arg source_commit "$revision" --arg run_id "$producer_run" \
     "$scratch"/*.json > "$output/sdk-release.json"
 (cd "$output" && sha256sum pipelang-sdk-*.tar.gz sdk-release.json > SHA256SUMS.txt)
 
-bash "$(dirname "$0")/verify-dev-sdk.sh" "$output" "$revision" "$producer_run"
+bash "$(dirname "$0")/verify-dev-sdk.sh" "$output" "$revision" "$producer_run" "$SDK_MATRIX"

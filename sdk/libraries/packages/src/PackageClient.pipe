@@ -102,6 +102,8 @@ public Class PackageClient {
         if (args.Count == 9 || local) {
             if (!string.StartsWith(args.At(8), "/proc/") && !(local && args.At(8) == cache))
                 return Result<void,string>.Failure("package.invalid_location");
+            if (string.StartsWith(args.At(8), "/proc/"))
+                try Storage.EnsureDirectory(args.At(8), selection.Registry, token);
 
             string leased = args.At(8) + "/" + selection.Registry;
             if (local) {

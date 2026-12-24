@@ -1,0 +1,163 @@
+module PipeView.NativeForms;
+
+extern C {
+    include "Window.h";
+    opaque PipeViewForm;
+    layout FormState(20, 4) {
+        cint focus = 0;
+        cint pressed = 4;
+        cint dark = 8;
+        cint height = 12;
+        cint scroll = 16;
+    }
+    constant cint FormTheme;
+    constant cint FormBlur;
+    constant cint FormTab;
+    constant cint FormEnter;
+    constant cint FormSpace;
+    constant cint FormEdit;
+    constant cint FormDown;
+    constant cint FormUp;
+    constant cint FormResize;
+    constant cint FormWheel;
+    cuint FormPortalScheme(Ptr<PipeViewForm> form);
+    cint FormPreference(Ptr<PipeViewForm> form, CString key);
+    void FormSetDark(Ptr<PipeViewForm> form, cint dark);
+    cint FormCount();
+    cint FormLines(cint width);
+    cint FormKind(cint index);
+    cint FormLine(cint index, cint width);
+    cint FormLeft(cint index, cint width);
+    cint FormRight(cint index, cint width);
+    cint FormTarget(cint index);
+    cint FormChange(Ptr<PipeViewForm> form, cint index, culong key);
+}
+
+public Class Input {
+    /// <summary>Apply one platform event. Return one to redraw, zero if unchanged or negative on failure.</summary>
+    public static cint Apply(Ptr<PipeViewForm> form, Ref<FormState> state,
+        cint action, culong symbol, cint shift, cint x, cint y, cint width, cint rowHeight) {
+        if (action == FormTheme) {
+            cuint scheme = FormPortalScheme(form);
+            cint dark = 0;
+            if (scheme == toCUInt(1)) {
+                dark = 1;
+            } else if (scheme != toCUInt(2)) {
+                cint preference = FormPreference(form, "color-scheme");
+                if (preference == 1)
+                    dark = 1;
+            }
+            if (state.dark == dark)
+                return 0;
+            state.dark = dark;
+            FormSetDark(form, dark);
+            return 1;
+        }
+        if (action == FormBlur) {
+            state.focus = -1;
+            state.pressed = -1;
+            return 1;
+        }
+
+        cint lines = FormLines(width);
+        cint maximum = lines * rowHeight + state.height * (-1);
+        if (maximum < 0)
+            maximum = 0;
+        if (action == FormWheel) {
+            if (y == 0)
+                return 0;
+            state.pressed = -1;
+            if (y > 0)
+                state.scroll = state.scroll + rowHeight * (-1);
+            else
+                state.scroll = state.scroll + rowHeight;
+            if (state.scroll < 0)
+                state.scroll = 0;
+            if (state.scroll > maximum)
+                state.scroll = maximum;
+            return 1;
+        }
+        if (action == FormResize) {
+            state.pressed = -1;
+            if (state.scroll > maximum)
+                state.scroll = maximum;
+        }
+        cint count = FormCount();
+        if (action == FormTab) {
+            cint step = 1;
+            if (shift != 0)
+                step = -1;
+            cint attempts = 0;
+            while (attempts < count) {
+                state.focus = state.focus + step;
+                if (state.focus >= count)
+                    state.focus = 0;
+                if (state.focus < 0)
+                    state.focus = count + (-1);
+                cint next = FormKind(state.focus);
+                if (next != 0)
+                    attempts = count;
+                else
+                    attempts = attempts + 1;
+            }
+        }
+
+        if (action == FormDown || action == FormUp) {
+            cint hit = -1;
+            cint row = 0;
+            while (row < count) {
+                cint line = FormLine(row, width);
+                cint left = FormLeft(row, width);
+                cint right = FormRight(row, width);
+                cint top = line * rowHeight + state.scroll * (-1);
+                cint kind = FormKind(row);
+                cint inset = 14;
+                if (kind == 1)
+                    inset = 27;
+                if (kind != 0 && x >= left && x < right && y >= top + inset && y < top + 62)
+                    hit = row;
+                row = row + 1;
+            }
+            if (action == FormDown) {
+                state.pressed = hit;
+                state.focus = hit;
+                return 1;
+            }
+            cint pressed = state.pressed;
+            state.pressed = -1;
+            if (hit < 0 || pressed != hit || state.focus != hit)
+                return 0;
+        }
+        if (state.focus < 0)
+            return 0;
+        cint focused = FormKind(state.focus);
+        if (focused == 1 && (action == FormEdit || action == FormSpace)) {
+            culong character = symbol;
+            if (action == FormSpace)
+                character = toCULong(toCUInt(32));
+            cint edited = FormChange(form, state.focus, character);
+            if (edited != 0)
+                return -1;
+        } else if (focused != 1 && (action == FormUp || action == FormEnter ||
+            (action == FormSpace && focused != 4))) {
+            cint destination = FormTarget(state.focus);
+            if (destination >= 0) {
+                state.focus = destination;
+            } else {
+                cint result = FormChange(form, state.focus, toCULong(toCUInt(0)));
+                if (result != 0)
+                    return -1;
+            }
+        }
+
+        // Reveal only after pointer release so a press cannot move its target.
+        cint selected = FormLine(state.focus, width);
+        cint start = selected * rowHeight;
+        cint bottom = start + rowHeight;
+        if (bottom > state.scroll + state.height)
+            state.scroll = bottom + state.height * (-1);
+        if (start < state.scroll)
+            state.scroll = start;
+        return 1;
+    }
+}

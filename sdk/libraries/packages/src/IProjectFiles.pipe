@@ -34,6 +34,13 @@ public source Interface IProjectFiles {
     /// <returns>Success for a directory or a failure for a link or conflicting file.</returns>
     Result<void,string> EnsureSource(string project, CancellationToken token);
 
+    /// <summary>Inspect a directory under a verified parent without following links.</summary>
+    /// <param name="parent">Verified physical directory.</param>
+    /// <param name="name">Literal child name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>False for absence, failure for a conflicting entry.</returns>
+    Result<bool,string> DirectoryExists(string parent, string name, CancellationToken token);
+
     /// <summary>Create or validate a directory under the lease.</summary>
     /// <param name="path">Absolute directory path.</param>
     /// <param name="token">Cancels the operation.</param>
@@ -57,11 +64,11 @@ public source Interface IProjectFiles {
     Result<int,string> Usage(string path,
         CancellationToken token);
 
-    /// <summary>Count files in a flat source tree, rejecting other entries.</summary>
+    /// <summary>Count regular files and directories in the source tree, rejecting other entries.</summary>
     /// <param name="path">Source directory.</param>
     /// <param name="token">Cancels the operation.</param>
     /// <returns>The operation result, cancellation or a host error.</returns>
-    Result<int,string> CountFiles(string path,
+    Result<int,string> CountEntries(string path,
         CancellationToken token);
 
     /// <summary>Read Unix seconds for the catalog expiry check.</summary>

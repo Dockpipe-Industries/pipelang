@@ -8,7 +8,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     set(launcher /usr/bin/setarch "${machine}" -R)
 endif()
-set(ENV{TSAN_OPTIONS} "halt_on_error=1:exitcode=66")
+set(ENV{TSAN_OPTIONS} "halt_on_error=1:abort_on_error=0:exitcode=66")
 foreach(name seeded publication)
     execute_process(COMMAND ${launcher} "${WORK}/${name}" WORKING_DIRECTORY "${WORK}"
         TIMEOUT 30 RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE log)

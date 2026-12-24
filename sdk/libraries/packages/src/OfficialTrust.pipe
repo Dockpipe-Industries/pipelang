@@ -79,12 +79,26 @@ public Class OfficialTrust {
         CancellationToken token) {
         string key = admin + "/" + registry + ".pem";
         try ChannelWithFiles(registry, key, files, token);
-        string checked = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
-            "-check", "-noout", "-passin", "pass:"], token);
         string publicKey = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-passin", "pass:"], token);
         if (publicKey != try Host.Read(key, token))
             return Result<void,string>.Failure("registry.untrusted_operator");
+        string provider = try Host.ExecuteAt("openssl", program, directory, ["version"], token);
+        if (string.StartsWith(provider, "LibreSSL ")) {
+            // LibreSSL lacks pkey -check. Prove possession of the matching
+            // private key under the operator lease using the pinned public
+            // key itself as the challenge. Never sign caller-supplied data.
+            string signature = admin + "/operator-check.sig";
+            try Host.Write(signature, "", token);
+            string signedKey = try Host.ExecuteAt("openssl", program, directory,
+                ["dgst", "-sha256", "-sign", admin + "/signing.key", "-passin", "pass:",
+                    "-out", signature, key], token);
+            string verified = try Host.ExecuteAt("openssl", program, directory,
+                ["dgst", "-sha256", "-verify", key, "-signature", signature, key], token);
+        } else {
+            string checked = try Host.ExecuteAt("openssl", program, directory,
+                ["pkey", "-in", admin + "/signing.key", "-check", "-noout", "-passin", "pass:"], token);
+        }
         return Result<void,string>.Success();
     }
 }

@@ -263,14 +263,19 @@ substitute for the expected diagnostic. These controls ship only as tests.
 | Target | Signed overflow and array bounds | Heap bounds | Leaks |
 |---|---|---|---|
 | Linux x64 and ARM64 | UBSan | ASan | LSan |
-| macOS x64 and ARM64 | UBSan | ASan | Pending |
-| Windows x64 | UBSan | ASan | Pending |
-| Windows ARM64 | UBSan | Pending | Pending |
+| macOS x64 and ARM64 | UBSan | ASan | Private malloc zone |
+| Windows x64 | UBSan | ASan | Private HeapWalk |
+| Windows ARM64 | UBSan | UBSan object size | Private HeapWalk |
 
 Linux traces the control build. The fixed diagnostic driver runs outside
 ptrace so LSan can inspect the process. The job verifies the reported modes
-against the native runner. A UBSan array-bounds check does not qualify heap
-bounds on Windows ARM64.
+against the native runner. The Windows ARM64 check detects stores beyond a known allocation size.
+It cannot establish arbitrary runtime heap
+bounds coverage.
+Desktop leak controls allocate one block on an isolated native heap. The
+clean case must return to zero and the seeded leak must report exactly one
+outstanding allocation before heap teardown. This measures the private heap
+only. Whole-process leak detection remains open.
 
 ## Release arithmetic and polls
 

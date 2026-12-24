@@ -29,10 +29,14 @@ int main(int argc, char** argv) {
     auto* allocation = static_cast<unsigned char*>(std::malloc(32));
     if (!allocation)
         return 4;
-    volatile unsigned char* bytes = allocation;
-    volatile int index = mode == "address" ? 32 : 31;
-    bytes[index] = 42;
-    std::printf("%d\n", bytes[index]);
+    // Keep the failing offset constant so Clang can instrument the known
+    // allocation size on targets without an address sanitizer runtime.
+    if (mode == "address") {
+        allocation[32] = 42;
+        return 3;
+    }
+    allocation[31] = 42;
+    std::printf("%d\n", allocation[31]);
     if (mode != "leak")
         std::free(allocation);
     return 0;

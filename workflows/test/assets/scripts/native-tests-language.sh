@@ -3,6 +3,10 @@
 # ptrace, with a fixed driver that only starts the instrumented executable.
 controls="$proof/sanitizer-controls"
 mkdir "$controls"
+if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
+    cxx_unit heap-lifetime-build -std=c++20 -Wall -Wextra -Werror -O0 \
+        "$platform_directory/../sanitizers/HeapLifetime.cpp" -o "$controls/heap-lifetime"
+fi
 set -- -std=c++20 -Wall -Wextra -Werror -O0 -fno-omit-frame-pointer -fsanitize=address,undefined
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
     set -- "$@" -no-pie

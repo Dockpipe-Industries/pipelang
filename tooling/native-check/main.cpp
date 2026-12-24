@@ -53,15 +53,14 @@ void pins(const fs::path& root, const fs::path& dockpipe) {
     require(version.output == expected + '\n' && lock.at("dockpipe").at("version") == expected, "DockPipe executable/config/lock versions disagree");
     require(config.at("schema") == 1 && lock.at("schema") == 1 && !config.contains("min_dockpipe_version"), "unadmitted toolchain configuration");
     const auto& artifacts = lock.at("dockpipe").at("artifacts");
-    std::set<std::string> targets{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"};
-    // Admit the historical five-host exception only for its exact committed bytes.
-    constexpr auto legacyLock = "c16c250b3031ff2629ad7eaa95ec1929e217a6d5ea25e85bf9e2aeea5f399c25";
-    if (fileHash(root / "dockpipe.lock.json") != legacyLock)
-        targets.insert("windows/arm64");
+    const std::set<std::string> targets{
+        "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64"
+    };
     require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock target count differs");
-    if (targets.contains("windows/arm64"))
-        require(artifacts.at("windows/arm64").at("executable_sha256") != artifacts.at("windows/amd64").at("executable_sha256"),
+    for (const auto field : {"executable_sha256", "sha256", "url"}) {
+        require(artifacts.at("windows/arm64").at(field) != artifacts.at("windows/amd64").at(field),
                 "Windows ARM64 cannot reuse the x64 coordinator");
+    }
     const auto release = text(lock.at("dockpipe").at("release"), "locked release");
     for (const auto& target : targets) {
         const auto& artifact = artifacts.at(target);

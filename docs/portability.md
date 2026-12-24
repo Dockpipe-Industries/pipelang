@@ -37,8 +37,9 @@ for the advanced private head. Retrying under a new writer lease must
 restore agreement before withdrawal. The upload preflight rejects a mismatched destination
 before transfer. Desktop conditional writes and cancellation need qualification.
 [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
-proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
-requires verified bytes from a published six-target candidate.
+published [six native CLI archives](https://github.com/Dockpipe-Industries/dockpipe/releases/tag/cli-candidate-0.6.50-staging.8327f97bca2aa1978c5fd51f3a383535ff07eae7).
+The lock requires all six binaries and checks the coordinator architecture
+independently of the SDK. Windows ARM64 cannot select the x64 coordinator.
 
 ### Shared native applications
 
@@ -124,7 +125,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#82](https://github.com/Dockpipe-Industries/pipelang/issues/82) | Build disk budget | Opt | Due | Due | Due | Due | Due |
 | [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Path | Path | Path | Path |
-| [#374](https://github.com/Dockpipe-Industries/pipelang/issues/374) | Native build coordinator without emulation | Path | Path | Path | Path | Path | Gap |
+| [#374](https://github.com/Dockpipe-Industries/pipelang/issues/374) | Native build coordinator without emulation | Path | Path | Path | Path | Path | Path |
 | [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Path | Path | Path | Path | Path | Path |
 | [#61](https://github.com/Dockpipe-Industries/pipelang/issues/61) | Manual SDK candidate | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#362](https://github.com/Dockpipe-Industries/pipelang/issues/362) | Selectable fixture inventory on native CI | Path | Path | Path | Path | Path | Path |

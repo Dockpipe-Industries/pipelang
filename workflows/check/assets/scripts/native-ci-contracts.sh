@@ -91,7 +91,7 @@ check_lock 'cannot reuse the x64 coordinator'
 jq '.dockpipe.artifacts["windows/arm64"] = .dockpipe.artifacts["windows/amd64"] |
     .dockpipe.artifacts["windows/arm64"].executable_sha256 = ("a" * 64)' \
     dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
-check_lock 'Use a fresh output directory'
+check_lock 'cannot reuse the x64 coordinator'
 (
     source workflows/packages/assets/scripts/independent-target.sh
     select_independent_target "Linux x86_64" x86_64

@@ -11,13 +11,14 @@
 
 int main(int argc, char** argv)
 {
-    if (argc != 5 || std::string_view(argv[1]) != "-O2" ||
+    if (argc != 5 ||
+        (std::string_view(argv[1]) != "-O0" && std::string_view(argv[1]) != "-O2") ||
         std::string_view(argv[2]) != "-filetype=obj" ||
         std::string_view(argv[3]) != "-o" || std::string_view(argv[4]) != "-")
         return 2;
 
     const char* arguments[] = {
-        PARITY_CLANG, "-target", PARITY_TRIPLE, "-c", "-O2", "-x", "ir", "-", "-o", "-", nullptr
+        PARITY_CLANG, "-target", PARITY_TRIPLE, "-c", argv[1], "-x", "ir", "-", "-o", "-", nullptr
     };
 #ifdef _WIN32
     return static_cast<int>(_spawnv(_P_WAIT, PARITY_CLANG, arguments));

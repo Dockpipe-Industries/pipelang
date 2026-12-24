@@ -1,5 +1,11 @@
 # PipeLang source packages
 
+For the current [six-target register](../../docs/portability.md), distinguish
+the installed client from the Linux operator examples below. On macOS and
+Windows the client selects native project files for init, add, install, update
+and bind-host. Pack, describe, registry administration and publishing still
+require Linux. The separate capabilities and stage commands precede dispatch.
+
 The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)
 and the `pipelang package` commands built from it. To use the library directly,
 reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the

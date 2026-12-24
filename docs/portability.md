@@ -1,0 +1,72 @@
+# Native portability register
+
+This register tracks [the 53 stories from the dev audit at 76c2e49](https://github.com/Dockpipe-Industries/pipelang/issues/362).
+Each SDK staging run pairs the register at its revision with six archive digests
+in the workflow summary. Read an entry as the status of the named case only.
+A library can work while a particular operation or test is missing.
+
+* **Path** means the code or campaign is present. Native results remain to be checked.
+* **Gap** means the operation is unavailable under the stated contract.
+* **Opt** means a provider, separate workflow or explicit selection is required.
+* **Due** means equivalent qualification remains outstanding.
+
+No row claims a native pass. For execution evidence, follow the individual job
+at the recorded run, check the executed cases and match the archive digest.
+The story holds the acceptance tests. Recheck those tests when changing a row.
+The columns cover Linux, macOS and Windows in x64 and ARM64 order.
+
+| Story | Operation or test | Linux x64 | Linux ARM64 | macOS x64 | macOS ARM64 | Windows x64 | Windows ARM64 |
+|---|---|---|---|---|---|---|---|
+| [#354](https://github.com/Dockpipe-Industries/pipelang/issues/354) | Active rounding and float32 narrowing | Path | Path | Path | Path | Path | Path |
+| [#376](https://github.com/Dockpipe-Industries/pipelang/issues/376) | Floating environment observation | Opt | Due | Due | Due | Due | Due |
+| [#355](https://github.com/Dockpipe-Industries/pipelang/issues/355) | Hosted release lowering and poll counts | Path | Due | Due | Due | Due | Due |
+| [#344](https://github.com/Dockpipe-Industries/pipelang/issues/344) | Advanced synchronous C operation and module profiles | Path | Gap | Gap | Gap | Gap | Gap |
+| [#364](https://github.com/Dockpipe-Industries/pipelang/issues/364) | Direct-native object and executable suite | Opt | Due | Due | Due | Due | Due |
+| [#187](https://github.com/Dockpipe-Industries/pipelang/issues/187) | Prebuilt native dependency manifest admission | Path | Path | Path | Path | Path | Path |
+| [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96) | Hosted source debugger | Opt | Due | Due | Due | Due | Due |
+| [#97](https://github.com/Dockpipe-Industries/pipelang/issues/97) | Installed profiling and race detection | Opt | Due | Due | Due | Due | Due |
+| [#356](https://github.com/Dockpipe-Industries/pipelang/issues/356) | Shared native application runtime | Path | Path | Gap | Gap | Gap | Gap |
+| [#357](https://github.com/Dockpipe-Industries/pipelang/issues/357) | Linked model suite | Opt | Opt | Opt | Opt | Opt | Opt |
+| [#365](https://github.com/Dockpipe-Industries/pipelang/issues/365) | Separate foundation, composition and context campaigns | Opt | Due | Due | Due | Due | Due |
+| [#51](https://github.com/Dockpipe-Industries/pipelang/issues/51) | Installed testing library fixtures | Path | Path | Path | Path | Path | Path |
+| [#156](https://github.com/Dockpipe-Industries/pipelang/issues/156) | Disposable workspace ownership | Path | Path | Path | Path | Gap | Gap |
+| [#297](https://github.com/Dockpipe-Industries/pipelang/issues/297) | Managed child trees and duplex shutdown | Path | Path | Path | Path | Path | Path |
+| [#338](https://github.com/Dockpipe-Industries/pipelang/issues/338) | Staged native process entry | Path | Path | Path | Path | Path | Path |
+| [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and descriptor cancellation triggers | Path | Path | Gap | Gap | Gap | Gap |
+| [#368](https://github.com/Dockpipe-Industries/pipelang/issues/368) | Resolver deadline and slot recovery | Due | Due | Due | Due | Due | Due |
+| [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | Standalone TCP campaign | Opt | Due | Due | Due | Due | Due |
+| [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
+| [#341](https://github.com/Dockpipe-Industries/pipelang/issues/341) | Installed file streams with crypto | Opt | Opt | Opt | Opt | Opt | Opt |
+| [#342](https://github.com/Dockpipe-Industries/pipelang/issues/342) | Workspace mutation operations | Path | Path | Path | Path | Gap | Gap |
+| [#299](https://github.com/Dockpipe-Industries/pipelang/issues/299) | Root identity and containment case equivalence | Due | Due | Due | Due | Due | Due |
+| [#371](https://github.com/Dockpipe-Industries/pipelang/issues/371) | Held-root atomic replacement | Path | Path | Path | Path | Gap | Gap |
+| [#372](https://github.com/Dockpipe-Industries/pipelang/issues/372) | Held-root append | Path | Path | Path | Path | Gap | Gap |
+| [#373](https://github.com/Dockpipe-Industries/pipelang/issues/373) | Exclusive output with CryptoStream | Opt | Opt | Gap | Gap | Gap | Gap |
+| [#361](https://github.com/Dockpipe-Industries/pipelang/issues/361) | Standalone Archives and Encoding | Due | Due | Due | Due | Due | Due |
+| [#336](https://github.com/Dockpipe-Industries/pipelang/issues/336) | Installed TLS provider handoff | Path | Path | Path | Path | Path | Path |
+| [#339](https://github.com/Dockpipe-Industries/pipelang/issues/339) | Full PR TLS jobs with both providers | Path | Path | Path | Path | Path | Path |
+| [#340](https://github.com/Dockpipe-Industries/pipelang/issues/340) | CryptoStream comparison campaign | Opt | Opt | Due | Due | Due | Due |
+| [#367](https://github.com/Dockpipe-Industries/pipelang/issues/367) | Standalone CryptoStream and Rustls source builds | Opt | Opt | Gap | Gap | Gap | Gap |
+| [#343](https://github.com/Dockpipe-Industries/pipelang/issues/343) | Installed SQLite consumer | Path | Path | Path | Opt | Path | Path |
+| [#350](https://github.com/Dockpipe-Industries/pipelang/issues/350) | SQLite with pinned archive on separate ARM Mac job | Path | Path | Path | Opt | Path | Path |
+| [#134](https://github.com/Dockpipe-Industries/pipelang/issues/134) | Dedicated JSON and regression budget jobs | Path | Path | Due | Due | Due | Due |
+| [#172](https://github.com/Dockpipe-Industries/pipelang/issues/172) | Live OpenAPI integration | Opt | Due | Due | Due | Due | Due |
+| [#332](https://github.com/Dockpipe-Industries/pipelang/issues/332) | Package init, add, install, update and bind-host | Path | Path | Path | Path | Path | Path |
+| [#358](https://github.com/Dockpipe-Industries/pipelang/issues/358) | Package pack and describe | Path | Path | Gap | Gap | Gap | Gap |
+| [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Gap | Gap | Gap | Gap |
+| [#360](https://github.com/Dockpipe-Industries/pipelang/issues/360) | Independent disconnected installation | Opt | Due | Due | Due | Due | Due |
+| [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
+| [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Opt | Due | Due | Due | Due | Due |
+| [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Dedicated analyzer SARIF campaign | Opt | Due | Due | Due | Due | Due |
+| [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
+| [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Opt | Opt | Gap | Gap | Gap | Gap |
+| [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Due | Due | Due | Due | Due | Due |
+| [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Due | Due | Due | Due | Due | Due |
+| [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Build and containment evidence comparison | Due | Due | Due | Due | Due | Due |
+| [#82](https://github.com/Dockpipe-Industries/pipelang/issues/82) | Build disk budget | Opt | Due | Due | Due | Due | Due |
+| [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
+| [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Due | Due | Due | Due |
+| [#374](https://github.com/Dockpipe-Industries/pipelang/issues/374) | Native build coordinator without emulation | Path | Path | Path | Path | Path | Gap |
+| [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Due | Due | Due | Due | Due | Due |
+| [#61](https://github.com/Dockpipe-Industries/pipelang/issues/61) | Manual SDK candidate | Opt | Opt | Opt | Opt | Opt | Opt |
+| [#362](https://github.com/Dockpipe-Industries/pipelang/issues/362) | Selectable fixture inventory on native CI | Path | Path | Path | Path | Path | Path |

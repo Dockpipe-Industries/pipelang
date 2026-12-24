@@ -30,6 +30,16 @@ producers=$(jq -n '
         outputs: {"archive-id": (.key + 1 | tostring), "archive-sha256": ("a" * 64)}
     }}) | from_entries')
 PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+report=workflows/release/assets/scripts/portability-report.sh
+(
+    export PRODUCERS="$producers" GITHUB_SHA=fixture GITHUB_RUN_ID=1
+    bash "$report" docs/portability.md > "$workspace/report"
+    test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/report")" = 6
+    for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | Gap |$/ |/' '/issues\/360)/s/Due/Pass/'; do
+        sed "$mutation" docs/portability.md > "$workspace/invalid.md"
+        reject bash "$report" "$workspace/invalid.md"
+    done
+)
 for mutation in 'del(.["linux-arm64"])' '.["windows-x64"].result = "skipped"' \
     '.["macos-x64"].outputs["archive-id"] = "4"' '.["windows-arm64"].outputs["archive-sha256"] = "invalid"'; do
     invalid=$(jq "$mutation" <<< "$producers")

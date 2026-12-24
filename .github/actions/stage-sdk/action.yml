@@ -68,3 +68,9 @@ runs:
       run: |
         bash workflows/release/assets/scripts/stage-dev-sdk.sh \
           "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/dev-sdk-input" "$RUNNER_TEMP/dev-sdk-release"
+    - name: Record the portability register with this SDK revision
+      shell: bash
+      env:
+        PRODUCERS: ${{ inputs.producers }}
+      run: |
+        bash workflows/release/assets/scripts/portability-report.sh docs/portability.md >> "$GITHUB_STEP_SUMMARY"

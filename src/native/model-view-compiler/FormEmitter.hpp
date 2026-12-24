@@ -502,7 +502,11 @@ extern "C" int pipelang_form_run(pthread_t owner, PipeViewForm *form) noexcept;
 #endif
 #if defined(PIPELANG_FORM_WAYLAND) || defined(PIPELANG_FORM_PORTABLE)
 #define SDL_MAIN_HANDLED
+#if __has_include(<SDL.h>)
+#include <SDL.h>
+#else
 #include <SDL2/SDL.h>
+#endif
 extern "C" int pipelang_wayland_run(unsigned long owner, PipeViewForm *form) noexcept;
 #endif
 

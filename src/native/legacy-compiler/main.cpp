@@ -22,7 +22,7 @@ int runInstalledTool(int argc, char** argv, bool bindings)
         require(!installPath.empty(), "this PipeLang SDK does not include the native executable compiler");
 
     const auto compiler = (executablePath().parent_path() /
-        (bindings ? fs::path("pipelang-sdk-tool") : installPath)).lexically_normal();
+        (bindings ? nativeExecutable("pipelang-sdk-tool") : installPath)).lexically_normal();
     regularFile(compiler);
     std::vector<std::string> invocation{compiler.string(), bindings ? "bindings" : "--executable"};
     pipelang::cli::PackageSession packages;

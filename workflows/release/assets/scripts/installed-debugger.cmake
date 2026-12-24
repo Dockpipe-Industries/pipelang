@@ -1,0 +1,136 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+# Use the debugger matching the target toolchain, with a relocated source tree.
+cmake_minimum_required(VERSION 3.21)
+
+# LLDB may enter CheckInput at the declaration or at its first statement.
+# Require a real step between adjacent authored lines in the same method.
+function(require_hosted_step log)
+    string(FIND "${log}" "(lldb) thread step-over" boundary)
+    if(boundary LESS 0)
+        message(FATAL_ERROR "Missing hosted step-over command")
+    endif()
+    string(SUBSTRING "${log}" 0 ${boundary} entered)
+    string(SUBSTRING "${log}" ${boundary} -1 stepped)
+    if(NOT stepped MATCHES "scenario = 1(\r?\n|$)")
+        message(FATAL_ERROR "${log}\nExpected scenario = 1 after the hosted source step")
+    endif()
+    set(frame "frame #0:[^\r\n]*HostedCallValues[.]Session[.]CheckInput[^\r\n]*HostedCallValues[.]pipe:")
+    if(entered MATCHES "${frame}41([^0-9]|$)" AND stepped MATCHES "${frame}42([^0-9]|$)")
+        return()
+    endif()
+    if(entered MATCHES "${frame}42([^0-9]|$)" AND stepped MATCHES "${frame}43([^0-9]|$)" AND
+            stepped MATCHES "return Result<int,Fault>[.]Failure")
+        return()
+    endif()
+    message(FATAL_ERROR "${log}\nExpected CheckInput to step from declaration to condition or condition to failure")
+endfunction()
+
+function(build_debug_probes root moved)
+    set(original "${root}/original")
+    set(fixtures "${repo}/workflows/native.debug/assets")
+    file(MAKE_DIRECTORY "${original}")
+    file(COPY "${fixtures}/HostedCallValues.pipe" "${repo}/examples/native/SuspendingCollections.pipe"
+        DESTINATION "${original}")
+
+    foreach(name hosted standalone)
+        set(object "${root}/${name}${extension}")
+        set(program "${root}/${name}${suffix}")
+        set(link_options)
+        if(CMAKE_HOST_WIN32)
+            list(APPEND link_options "-Wl,--pdb=${root}/${name}.pdb")
+        endif()
+        if(name STREQUAL "hosted")
+            set(arguments --source "${original}/HostedCallValues.pipe"
+                --entry NativeProof.HostedCallValues.Session.Run --host-symbol proof_hosted_call_values
+                --host-method Inspect --host-method Clear --host-method Check)
+            list(APPEND link_options -O2 "${fixtures}/HostedCallValues.cpp")
+        else()
+            set(arguments --runtime --source "${original}/SuspendingCollections.pipe"
+                --entry SuspendingCollections.App.Run)
+        endif()
+        run("${objectc}" --profile debug --target host --llc "${emitter}" ${arguments} --output "${object}")
+        run("${CXX}" ${flags} ${runtime_link} ${link_options} "${object}" "${archive}" ${libraries} -o "${program}")
+        require_native_machine("${program}" "${installed_machine}")
+        if(CMAKE_HOST_APPLE)
+            run(/usr/bin/xcrun dsymutil "${program}")
+        endif()
+    endforeach()
+
+    file(RENAME "${original}" "${moved}")
+endfunction()
+
+function(check_source_debugging)
+    set(root "${WORK}/debugger")
+    set(moved "${root}/moved sources")
+    if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+        # Linux traces compilation in the parent unit. LLDB needs exclusive
+        # tracing of the inferior, so replay only these fixed probes here.
+        set(extension .o)
+        file(READ "${WORK}/../relocated-sdk/share/pipelang-model/native-application/platform.json" platform)
+        string(JSON installed_machine GET "${platform}" target)
+    else()
+        build_debug_probes("${root}" "${moved}")
+        if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+            return()
+        endif()
+    endif()
+
+    set(source_root .)
+    set(commands "")
+    if(CMAKE_HOST_WIN32)
+        set(debugger "${compiler_directory}/lldb.exe")
+        set(source_root C:/pipelang-source)
+        set(options -l none -O "settings set plugin.symbol-file.pdb.reader native")
+    elseif(CMAKE_HOST_APPLE)
+        execute_process(COMMAND /usr/bin/xcrun --find lldb OUTPUT_VARIABLE debugger
+            OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    else()
+        find_program(debugger lldb HINTS /usr/bin REQUIRED)
+        set(commands "settings set target.disable-aslr false\n")
+    endif()
+    string(APPEND commands "settings set target.source-map ${source_root} \"${moved}\"\n")
+    foreach(name hosted standalone)
+        set(script "${commands}")
+        if(CMAKE_HOST_WIN32)
+            string(APPEND script "target symbols add ${name}.pdb\n")
+        endif()
+        set(required "stop reason = breakpoint" "stop reason = step over" "exited with status = 0")
+        if(name STREQUAL "hosted")
+            # Apple LLDB can stop at the declaration before the prologue saves scenario.
+            # Read the local after the verified step to the condition or failure line.
+            string(APPEND script "breakpoint set --file HostedCallValues.pipe --line 52\n"
+                "run\nthread step-in\nthread backtrace\nthread step-over\nframe variable scenario\n")
+            list(APPEND required "HostedCallValues.pipe:52" "HostedCallValues.Session.CheckInput"
+                "if (scenario == 1)")
+        else()
+            string(APPEND script "breakpoint set --file SuspendingCollections.pipe --line 12\n"
+                "run 1 --require-suspension\nframe variable index acquired\n")
+            string(APPEND script "thread backtrace\nthread step-over\n")
+            list(APPEND required "SuspendingCollections.App.Read" "SuspendingCollections.pipe:12"
+                "index = 1" "acquired = false" "SuspendingCollections.pipe:13" "flags.Add(acquired)")
+        endif()
+        string(APPEND script "breakpoint disable 1\ncontinue\n")
+        file(WRITE "${root}/${name}.lldb" "${script}")
+        execute_process(COMMAND "${debugger}" --batch --no-lldbinit ${options} -s "${name}.lldb" "./${name}${suffix}"
+            WORKING_DIRECTORY "${root}" RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error TIMEOUT 60)
+        file(WRITE "${root}/${name}.log" "${log}${error}")
+        if(NOT status STREQUAL "0")
+            message(FATAL_ERROR "${name} debugger failed: ${status} ${log} ${error}")
+        endif()
+        foreach(marker IN LISTS required)
+            string(FIND "${log}" "${marker}" position)
+            if(position LESS 0)
+                message(FATAL_ERROR "${log}\nMissing ${name} debugger evidence '${marker}'")
+            endif()
+        endforeach()
+        if(name STREQUAL "hosted")
+            require_hosted_step("${log}")
+        endif()
+        file(APPEND "${root}/verified.txt" "${installed_machine} ${name} breakpoint, locals, step, exit and relocated source verified\n")
+        message(STATUS "Verified ${name} source mapping, locals and stepping on ${installed_machine}")
+        file(REMOVE "${root}/${name}${suffix}" "${root}/${name}${extension}" "${root}/${name}.pdb")
+        file(REMOVE_RECURSE "${root}/${name}.dSYM")
+    endforeach()
+endfunction()
+
+check_source_debugging()

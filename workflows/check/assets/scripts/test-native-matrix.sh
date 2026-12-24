@@ -92,6 +92,7 @@ if GITHUB_EVENT_NAME=pull_request BASE_REF=dev PR_NUMBER=43 \
 fi
 test ! -s "$GITHUB_OUTPUT"
 
+export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false EXCHANGE=success ARCHIVES=success
 # Both snapshots must agree that the PR is standalone before skipping checkout.
 STACKED=true route pull_request sandbox full sandbox
 STACKED=true route pull_request sandbox full
@@ -101,7 +102,6 @@ GITHUB_EVENT_NAME=pull_request BASE_REF=sandbox LANDING='' bash -eo pipefail "$w
 grep -Fxq skip_native=true "$GITHUB_OUTPUT"
 grep -Fxq matrix=full "$GITHUB_OUTPUT"
 
-export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false ARCHIVES=success
 export LINUX_X64=success LINUX_ARM64=success WINDOWS_X64=success WINDOWS_ARM64=success
 export MACOS_ARM64=success MACOS_X64=skipped MATRIX=dev
 
@@ -125,7 +125,7 @@ for MATRIX in dev full; do
     bash -eo pipefail "$workspace/gate"
     reject_result MACOS_X64 failure
     reject_result MACOS_X64 cancelled
-    for target in SCOPE LINUX_X64 LINUX_ARM64 WINDOWS_X64 WINDOWS_ARM64 MACOS_ARM64 ARCHIVES; do
+    for target in SCOPE LINUX_X64 LINUX_ARM64 WINDOWS_X64 WINDOWS_ARM64 MACOS_ARM64 EXCHANGE ARCHIVES; do
         for result in skipped failure cancelled; do
             reject_result "$target" "$result"
         done

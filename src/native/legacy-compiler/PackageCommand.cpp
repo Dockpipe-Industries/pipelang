@@ -25,6 +25,23 @@ std::string packagePath(const fs::path& path)
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
+// Existing ancestors can have multiple spellings on case-insensitive hosts.
+// Resolve identity before allowing an origin to contain private registry data.
+bool containsDirectory(const fs::path& parent, fs::path child)
+{
+    if (!fs::exists(parent))
+        return false;
+
+    while (!child.empty()) {
+        if (fs::exists(child) && fs::equivalent(parent, child))
+            return true;
+        if (child == child.root_path())
+            break;
+        child = child.parent_path();
+    }
+    return false;
+}
+
 void physicalDirectory(const fs::path& directory)
 {
     auto path = directory.root_path();
@@ -397,15 +414,35 @@ int PackageSession::run(const std::string& operation,
         operation != "add" && operation != "init" && operation != "describe" && operation != "bind-host") {
         const auto input = arguments.optional("--admin");
         std::string admin = "-";
+        auto operatorRoot = project;
+        fs::path adminDirectory;
         if (!input.empty()) {
-            const auto path = fs::weakly_canonical(fs::absolute(input));
-            admin = path.string();
+            const auto selected = fs::absolute(input);
+            if (operation == "init-registry" || operation == "authorize" ||
+                operation == "publish" || operation == "upload") {
+                require(selected.has_filename() && selected.filename() != "." && selected.filename() != "..",
+                    "select a dedicated registry directory");
+                adminDirectory = fs::canonical(selected.parent_path()) / selected.filename();
+                admin = packagePath(adminDirectory);
+                if (operation == "init-registry") {
+                    operatorRoot = adminDirectory.parent_path();
+                } else {
+#ifdef _WIN32
+                    lease(adminDirectory, cacheLease);
+#else
+                    cacheLease = lease(adminDirectory);
+#endif
+                }
+            } else {
+                const auto path = fs::weakly_canonical(selected);
+                adminDirectory = path;
+                admin = packagePath(path);
 #ifdef __linux__
-            if (operation != "init-registry")
                 cacheLease = lease(path);
 #endif
+            }
         }
-        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(project),
+        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(operatorRoot),
             packagePath(manifest), admin, arguments.optional("--registry", "-")};
         const auto options = arguments.rest();
         for (std::size_t index = 0; index < options.size(); index += 2) {
@@ -418,27 +455,27 @@ int PackageSession::run(const std::string& operation,
                 require(!value.empty(), "missing path for " + flag);
                 const auto path = fs::weakly_canonical(fs::absolute(value));
                 if (flag == "--primary" || flag == "--mirror" || flag == "--origin") {
-                    const auto relative = fs::path(admin).lexically_relative(path);
-                    const auto reverse = path.lexically_relative(admin);
-                    require(!relative.empty() && *relative.begin() == ".." &&
-                        !reverse.empty() && *reverse.begin() == "..",
+                    require(!adminDirectory.empty() && fs::is_directory(adminDirectory) &&
+                        !containsDirectory(adminDirectory, path) && !containsDirectory(path, adminDirectory),
                         "private admin directory must be outside the public registry");
                 } else {
                     regularFile(path);
                 }
-                command.push_back(path.string());
+                command.push_back(packagePath(path));
             } else {
                 command.push_back(value);
             }
         }
-#ifdef __linux__
         if (operation == "sign" || operation == "publish") {
+#ifdef _WIN32
+            lease(project, projectLease);
+#else
             projectLease = lease(project);
+#endif
             const auto state = project / ".pipelang";
             fs::create_directory(state);
-            require(!fs::is_symlink(state), "package state must be a project directory");
+            physicalDirectory(state);
         }
-#endif
         const auto result = runPackageEngine(std::move(command));
         std::cout << result.output;
         std::cerr << result.diagnostic;

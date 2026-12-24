@@ -26,6 +26,52 @@ public Class App {
         if (args.Count == 2 && args.At(0) == "capabilities")
             return Capabilities.Report(target, args.At(1), token);
 
+        if (args.Count == 8 && (args.At(0) == "pack" || args.At(0) == "describe")) {
+            var files = new NativeProjectFiles();
+            var listing = new NativeSourceListing();
+            string sdk = try files.Digest(args.At(2), token);
+            string project = args.At(1);
+            if (args.At(0) == "describe")
+                return ProjectAuthoring.DescribeWithFiles(project, listing, files, token);
+
+            var selection = try ProjectManifest.Read(project, sdk, token);
+            return PackageClient.PackWithFiles(project, selection, args.At(7), listing, files, token);
+        }
+
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "sign") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            return Publishing.SignPackage(args, new NativeSourceListing(), new NativeProjectFiles(),
+                program, directory, token);
+        }
+
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "init-registry")
+            return OperatorDirectory.Initialize(args, token);
+
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "authorize") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            return Publishing.AuthorizePackage(args, new NativeProjectFiles(), program, directory, token);
+        }
+
+        if (args.Count >= 2 && args.At(0) == "operator" && args.At(1) == "publish") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            return Publishing.PublishPackage(args, new NativeProjectFiles(), new NativeRegistryStorage(),
+                new NativeSourceListing(), program, directory, token);
+        }
+
+        if (args.Count >= 6 && args.At(0) == "operator" && args.At(1) == "upload") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            string parent = args.At(4);
+            if (string.StartsWith(target, "linux-"))
+                parent = "/dev/shm";
+
+            return Publishing.UploadPackage(args, new RegistryNetwork(parent),
+                new NativeProjectFiles(), program, directory, token);
+        }
+
         bool local = args.Count == 10 && args.At(0) == "install";
         if (local)
             try LocalRestore.RequireDevelopmentHost(token);
@@ -40,13 +86,13 @@ public Class App {
     /// <summary>Use the host provider for both ordinary and local package restores.</summary>
     private static Result<void,string> Dispatch(Array<string> args, string target, CancellationToken token) {
         if (string.StartsWith(target, "linux-"))
-            return PackageClient.Run(args, new RegistryNetwork(), token);
+            return PackageClient.Run(args, new RegistryNetwork(""), token);
 
         if (args.Count == 0 || (args.At(0) != "add" && args.At(0) != "init" &&
             args.At(0) != "install" && args.At(0) != "update" && args.At(0) != "bind-host"))
             return Result<void,string>.Failure("package.unsupported_host_operation");
 
-        return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
+        return PackageClient.RunWithFiles(args, new RegistryNetwork(""), new NativeProjectFiles(), false, token);
     }
 
     /// <summary>Report the actual snapshot before the launcher publishes it. Never reread editable inputs.</summary>

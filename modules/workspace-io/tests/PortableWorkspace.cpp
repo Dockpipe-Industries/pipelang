@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../../../tests/PrivateOwner.hpp"
 #include <pipelang/workspace/WorkspaceIo.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -29,34 +30,6 @@ std::string utf8(const fs::path& path)
     return {value.begin(), value.end()};
 }
 
-#ifdef _WIN32
-// Elevated runners can assign new objects to the Administrators group.
-// The installed workspace requires the actual process user as owner.
-void assignPrivateOwner(const fs::path& path)
-{
-    HANDLE token = nullptr;
-    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "open process token");
-    std::unique_ptr<void, decltype(&CloseHandle)> processToken(token, CloseHandle);
-    alignas(TOKEN_USER) std::array<unsigned char, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> user{};
-    DWORD size = 0;
-    require(GetTokenInformation(token, TokenUser, user.data(), user.size(), &size), "process user");
-    const auto owner = reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid;
-
-    EXPLICIT_ACCESSW rule{};
-    rule.grfAccessPermissions = FILE_ALL_ACCESS;
-    rule.grfAccessMode = SET_ACCESS;
-    rule.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-    BuildTrusteeWithSidW(&rule.Trustee, owner);
-    PACL acl = nullptr;
-    require(SetEntriesInAclW(1, &rule, nullptr, &acl) == ERROR_SUCCESS, "private access");
-    std::unique_ptr<void, decltype(&LocalFree)> permissions(acl, LocalFree);
-
-    auto name = path.native();
-    require(SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        owner, nullptr, acl, nullptr) == ERROR_SUCCESS, "set private fixture ownership");
-}
-#endif
 
 void writeFile(const fs::path& path, const std::string& content)
 {
@@ -137,7 +110,6 @@ void exercise(const fs::path& home, const std::string& git)
     fs::remove(home / "alias");
 #ifdef _WIN32
     refused([&] { files.read("A:extra"); }, "invalid_path");
-    refused([&] { files.makeDirectory("child"); }, "unsupported");
 #else
     fs::create_symlink(input, home / "redirect");
     refused([&] { files.read("redirect"); }, "not_regular");
@@ -180,6 +152,32 @@ void exercise(const fs::path& home, const std::string& git)
     expect(feed, "changes/New", "deleted");
     fs::remove(home / "changes");
     require(feed.changes(16, 200).overflow, "removed watch requires rescan");
+
+    const std::vector<std::uint8_t> originalBytes{0, 127, 255};
+    const std::vector<std::uint8_t> updatedBytes{19, 0};
+    files.makeDirectory("docs/nested");
+    files.makeDirectory("docs/nested");
+    const std::string document = "docs/nested/東京.bin";
+    files.writeNew(document, originalBytes);
+    const auto first = files.read(document);
+    require(first.bytes == originalBytes, "new file bytes");
+    refused([&] { files.writeNew(document, updatedBytes); }, "already_exists");
+    refused([&] { files.replace(document, "bad", updatedBytes); }, "invalid_revision");
+    refused([&] { files.replace(document, Hashing::text("stale"), updatedBytes); }, "stale_revision");
+    refused([&] { files.replace("docs/missing", first.hash, updatedBytes); }, "not_found");
+    require(files.read(document).bytes == originalBytes, "failed mutation changed the file");
+    files.replace(document, first.hash, updatedBytes);
+    refused([&] { files.replace(document, first.hash, originalBytes); }, "stale_revision");
+    require(files.read(document).bytes == updatedBytes, "replacement bytes");
+    refused([&] { files.writeNew("docs/oversize", std::vector<std::uint8_t>(1024 * 1024 + 1)); }, "limit");
+    refused([&] { files.makeDirectory("../outside"); }, "invalid_path");
+    cancelled = true;
+    refused([&] { files.writeNew("docs/cancelled", originalBytes); }, "cancelled");
+    refused([&] { files.makeDirectory("docs/cancelled"); }, "cancelled");
+    cancelled = false;
+    require(!fs::exists(home / "docs/cancelled"), "cancelled operation created an entry");
+    require(std::distance(fs::directory_iterator(home / "docs/nested"), fs::directory_iterator{}) == 1,
+            "publication retained temporary files");
 
     makePrivate(home / ".git");
     fs::create_directories(home / ".git/objects");

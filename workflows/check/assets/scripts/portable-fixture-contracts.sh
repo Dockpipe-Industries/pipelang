@@ -19,7 +19,16 @@ expect_failure() {
     grep -Fq "$2" "$proof/negative.log"
 }
 
-for shard in language extended projects compiler-models compiler-flow compiler-async libraries-core libraries-json; do
+mkdir "$proof/sanitizer-controls"
+coverage="$proof/sanitizer-controls/coverage.txt"
+echo 'UBSan signed overflow and array bounds, ASan heap bounds' > "$coverage"
+awk '$1 == "language" {print $2}' "$inventory" > "$receipt"
+expect_failure language 'Unexpected diagnostic coverage'
+echo "empty" > "$proof/sanitizer-controls/race.txt"
+echo 'UBSan signed overflow and array bounds, ASan heap bounds, LSan leak' > "$coverage"
+expect_failure language "Missing race control evidence"
+echo "TSan seeded race and clean context publication" > "$proof/sanitizer-controls/race.txt"
+for shard in language extended injection projects compiler-models compiler-flow compiler-async libraries-core libraries-json; do
     awk -v shard="$shard" '$1 == shard {print $2}' "$inventory" > "$receipt"
     verify "$shard"
 done
@@ -49,6 +58,25 @@ guard="$PWD/workflows/check/assets/scripts/preserve-portable-fixtures.sh"
     base=$(git write-tree)
     bash "$guard" "$base"
     sed -i 's/^language semantics$/extended semantics/' "$inventory"
+    mkdir docs
+    cat >docs/portability.md <<'REGISTER'
+| Story | Operation | L1 | L2 | M1 | M2 | W1 | W2 |
+| [#1] | Fixture | Path | Opt | Due | Gap | Path | Path |
+REGISTER
+    git add docs/portability.md
+    base=$(git write-tree)
+    bash "$guard" "$base"
+    sed -i 's/Due/Path/;s/Gap/Opt/' docs/portability.md
+    bash "$guard" "$base"
+    for mutation in 's/Path/Opt/' 's/Opt/Due/' 's/Path/Gap/' 's/Path |$/Due |/' '/Fixture/d' 's/W2/W3/'; do
+        git show "$base:docs/portability.md" | sed "$mutation" >docs/portability.md
+        if bash "$guard" "$base" > "$proof/regression.log"; then
+            echo "Accepted portability regression $mutation" >&2
+            exit 1
+        fi
+        grep -Fq '::error::' "$proof/regression.log"
+    done
+    git show "$base:docs/portability.md" >docs/portability.md
     bash "$guard" "$base"
     sed -i '/ semantics$/d' "$inventory"
     if bash "$guard" "$base" > "$proof/missing.log"; then

@@ -126,6 +126,8 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ -f "$PIPELANG_NATIVE_TOOLCHAIN_P
     unit bootstrap-exec-audit "$proof/sdk/bin/pipelang-sdk-tool" audit-exec --trace "$PIPELANG_NATIVE_TOOLCHAIN_PROOF-bootstrap/build.exec" --output "$proof/bootstrap.exec.audit.json"
 fi
 unit inventory "$proof/sdk/bin/pipelang-sdk-tool" inventory --source-root "$PWD" --output "$proof/inventory.json"
+unit tool-audit "$PIPELANG_CMAKE" "-DTOOL=$proof/sdk/bin/pipelang-sdk-tool" "-DWORK=$proof/tool-audit" \
+    -P "$platform_directory/tool-audit.cmake"
 unit sdk-tests "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/sdk" "$proof/sdk-tests"
 unit resource-budget-tests "$build/sdk-tools/pipelang-resource-budget-tests" "$proof/resource-budget-tests"
 unit resource-budget-sdk-tests "$build/sdk-tools/pipelang-resource-budget-tests" --sdk "$proof/sdk" "$proof/resource-budget-sdk-tests"
@@ -133,6 +135,7 @@ linux_x64_test_unit 2 composition-planner-tests "$build/sdk-tools/pipelang-compo
 linux_x64_test_unit 2 composition-lifecycle-tests "$build/sdk-tools/pipelang-composition-lifecycle-tests"
 unit composition-sdk-tests "$build/sdk-tools/pipelang-composition-sdk-tests" "$proof/sdk" "$proof/composition-sdk-tests"
 linux_x64_test_unit 2 composition-factory-profile-tests "$build/sdk-tools/pipelang-composition-factory-profile-tests"
+linux_x64_test_unit 2 context-source-profile-tests "$build/sdk-tools/pipelang-context-source-profile-tests"
 linux_x64_test_unit 2 di-scope-tests "$build/sdk-tools/pipelang-di-scope-tests"
 linux_x64_test_unit 2 di-execution-tests "$build/sdk-tools/pipelang-di-execution-tests"
 for lifecycle_test in ResourceJournal AsyncScopeExecution TaskGroupRuntime OrdinaryExecutionAllocation; do

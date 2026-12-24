@@ -121,8 +121,44 @@ set(consumer_builds "")
 set(probes files file-probe networking tcp-probe interop/debug interop/release
     interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
     interop/provider-debug/consumer interop/provider-release/consumer)
+if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+    include("${CMAKE_CURRENT_LIST_DIR}/installed-shared-runtime.cmake")
+    list(APPEND probes shared/files shared/networking)
+endif()
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/installed-renderer.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-networking.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/installed-object-identity.cmake")
+file(READ "${runtime}/platform.json" platform)
+string(JSON installed_machine GET "${platform}" target)
+if(CMAKE_HOST_WIN32)
+    get_filename_component(compiler_directory "${CXX}" DIRECTORY)
+    set(inspector "${compiler_directory}/llvm-nm.exe")
+else()
+    set(inspector /usr/bin/nm)
+endif()
+foreach(program files networking peers-debug peers-release)
+    require_application_object("${WORK}/${program}${extension}" "${installed_machine}" "${inspector}")
+    require_native_machine("${WORK}/${program}${suffix}" "${installed_machine}")
+endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/installed-evaluation.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/installed-faults.cmake")
+if(TEST_DEBUGGER)
+    include("${CMAKE_CURRENT_LIST_DIR}/installed-debugger.cmake")
+endif()
+set(floating "${repo}/workflows/native.x87/assets")
+foreach(profile debug release)
+    set(name "hosted-observation-${profile}")
+    set(object "${WORK}/${name}${extension}")
+    run("${objectc}" --source "${floating}/HostedObservation.pipe"
+        --entry NativeProof.HostedObservation.Session.Run --host-symbol portable_observation
+        --llc "${emitter}" --profile "${profile}" --output "${object}")
+    run("${CXX}" ${flags} ${runtime_link} -O2 -frounding-math -fno-fast-math -ffp-contract=off
+        "${floating}/HostedObservation.cpp" "${object}" "${archive}" ${libraries}
+        -o "${WORK}/${name}${suffix}")
+    run("${WORK}/${name}${suffix}")
+    list(APPEND probes "${name}")
+endforeach()
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the
     # optional SDK crypto provider used by the full workspace consumer.
@@ -137,31 +173,35 @@ if(CMAKE_HOST_WIN32)
 endif()
 set(scratch "${WORK}/ownership-scratch")
 file(MAKE_DIRECTORY "${scratch}")
+set(warmup "")
 if(CMAKE_HOST_WIN32)
-    # Junctions need no developer-mode or symlink elevation. Both targets
-    # stay inside the disposable proof and outside the owned workspace.
-    file(MAKE_DIRECTORY "${scratch}/caller-owned")
-    foreach(link linked-scratch outside-link)
-        run(cmd.exe /d /c mklink /J "ownership-scratch\\${link}" "ownership-scratch\\caller-owned")
+    set(warmup "${WORK}/ownership-warmup")
+    # Keep both junction targets inside the proof and outside owned workspaces.
+    foreach(directory IN ITEMS "${scratch}" "${warmup}")
+        file(MAKE_DIRECTORY "${directory}/caller-owned")
+        foreach(link linked-scratch outside-link)
+            run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+                -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
+                -Link "${directory}/${link}" -Destination "${directory}/caller-owned")
+        endforeach()
     endforeach()
+    file(REAL_PATH "${warmup}" warmup)
 else()
     file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endif()
 file(REAL_PATH "${scratch}" scratch)
-set(warmup "")
-if(CMAKE_HOST_WIN32)
-    set(warmup "${WORK}/ownership-warmup")
-    file(MAKE_DIRECTORY "${warmup}/caller-owned")
-    foreach(link linked-scratch outside-link)
-        run(cmd.exe /d /c mklink /J "ownership-warmup\\${link}" "ownership-warmup\\caller-owned")
-    endforeach()
-    file(REAL_PATH "${warmup}" warmup)
-endif()
 run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
     "${repo}/workflows/native.debug/assets/WorkspaceOwnership.cpp" "${archive}" ${libraries}
     -o "${WORK}/workspace-ownership${suffix}")
 run("${WORK}/workspace-ownership${suffix}" "${scratch}" ${warmup})
 list(APPEND probes workspace-ownership)
+
+run("${CXX}" ${flags} ${runtime_link}
+    "${repo}/workflows/tls.stream/assets/handoff/ResolverRecovery.cpp" "${archive}" ${libraries}
+    -o "${WORK}/resolver-recovery${suffix}")
+run("${WORK}/resolver-recovery${suffix}")
+list(APPEND probes resolver-recovery)
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")
     include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")

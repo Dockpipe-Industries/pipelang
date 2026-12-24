@@ -5,7 +5,7 @@ platform_directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 . "$platform_directory/../../../build/assets/scripts/cxx-resource-profile.sh"
 test_shard=${PIPELANG_NATIVE_TEST_SHARD-all}
 case "$test_shard" in
-    all|language|extended|projects|compiler|compiler-models|compiler-async|compiler-flow|libraries-runtime|libraries-core|libraries-json) ;;
+    all|language|extended|injection|projects|compiler|compiler-models|compiler-async|compiler-flow|libraries-runtime|libraries-core|libraries-json) ;;
     *) echo "Unknown native test shard: $test_shard" >&2; exit 1 ;;
 esac
 compat_suites=${PIPELANG_NATIVE_COMPAT_SUITES:-protocol fundamentals iteration async-composition failure-cleanup}
@@ -90,12 +90,18 @@ printf '%s\n' "$test_shard" > "$proof/test-shard.txt"
 unit() {
     unit_with_deadline 900 "$@"
 }
+. "$platform_directory/sanitizer-trace-policy.sh"
 unit_with_deadline() {
     deadline=$1
     shift
     unit_name=$1
     shift
     prefix="$proof/units/$unit_name"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        case "$unit_name" in
+            *-sanitizer-run) require_sanitizer_command "$@" || exit 1 ;;
+        esac
+    fi
     # Linux unit execution transports only its declared environment.
     # Forward selection explicitly for SDK-owned nested CMake consumers too.
     set -- /usr/bin/env "PIPELANG_CXX_RESOURCE_PROFILE=${PIPELANG_CXX_RESOURCE_PROFILE-system}" "$@"
@@ -233,6 +239,12 @@ case "$test_shard" in
     all|extended)
         # shellcheck source=./native-tests-extended.sh
         . "$platform_directory/native-tests-extended.sh"
+        ;;
+esac
+case "$test_shard" in
+    all|injection)
+        # shellcheck source=./native-tests-injection.sh
+        . "$platform_directory/native-tests-injection.sh"
         ;;
 esac
 case "$test_shard" in

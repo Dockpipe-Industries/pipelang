@@ -19,19 +19,34 @@ void requireReadable(const std::error_code& error, const std::filesystem::path& 
     if (error && !disappeared(error))
         throw std::filesystem::filesystem_error("cannot inspect proof estate", estate, error);
 }
+
+void waitForRescan(std::size_t attempt, const std::function<void()>& checkWorkload) {
+    if (!checkWorkload) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(attempt));
+        return;
+    }
+
+    // The Mac workspace probe removes 4,097 entries in one burst. Space
+    // seven retries over 127 ms while polling memory, threads and cancellation.
+    auto remaining = std::chrono::milliseconds(1U << (attempt - 1));
+    while (remaining.count() > 0) {
+        const auto interval = std::min(remaining, std::chrono::milliseconds(8));
+        std::this_thread::sleep_for(interval);
+        checkWorkload();
+        remaining -= interval;
+    }
+}
 }
 
-std::uint64_t allocatedEstate(const std::filesystem::path& estate, std::uint64_t limit) {
+std::uint64_t allocatedEstate(const std::filesystem::path& estate, std::uint64_t limit,
+                              const std::function<void()>& checkWorkload) {
     using namespace pipelang::tools;
     require(limit > 0, "proof estate byte limit must be positive");
     std::size_t entries = 0;
     std::uint64_t observed = 0;
     for (std::size_t attempt = 0; attempt < maximumAttempts; ++attempt) {
-        // A publisher can rename and retire a tree in one scheduling slice.
-        // Only ENOENT reaches a retry. Space the seven possible restarts
-        // over 28 ms so a single burst need not consume all eight scans.
         if (attempt != 0)
-            std::this_thread::sleep_for(std::chrono::milliseconds(attempt));
+            waitForRescan(attempt, checkWorkload);
 
         std::uint64_t total = 0;
         std::error_code error;

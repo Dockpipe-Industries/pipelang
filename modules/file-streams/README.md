@@ -15,10 +15,10 @@ The provider choice is fixed in the package. There is no runtime fallback.
 Capture and digest use held POSIX descriptors on Linux and macOS and relative
 handles on Windows. Use `C:/directory` syntax and forward slashes on Windows.
 Named streams, reparse points, trailing dots or spaces and embedded backslashes
-are rejected. The separate output adapters retain POSIX semantics.
-`ExclusiveOutputAdapter` requires the separate Linux CryptoStream package
-for its live writer digests. The SDK crypto profile supports capture and
-digest through `FileAdapter` and rejects the exclusive output header.
+are rejected. Append uses native append access on both runner families.
+`ExclusiveOutputAdapter` accepts either installed provider. The SDK path
+keeps a separate digest state for each active output so interleaved appends
+cannot share byte counts or tickets.
 
 Composition admits an absolute directory as a held directory-object
 capability. Callers select canonical relative paths and a bounded native
@@ -60,14 +60,18 @@ Append, commit and close update or retire that handle. Append failure or
 cancellation consumes an admitted writer and retains any named effect.
 Close of an unfinished writer returns Unknown even when releasing its native
 resources succeeds. A recent closed handle replays its typed terminal effect.
-Commit checks the written length, syncs the file and parent directory, seals the
+Commit checks the written length, syncs the file (and the parent directory
+on POSIX), seals the
 digest, verifies the observed name and root, and closes native resources.
 Committed describes the checks at that point. The controlled workspace must
 exclude concurrent external writers for an independently stable output.
 AtomicFileReplacement holds both the target directory and its private
 staging directory. A caller first commits a staged file, then supplies that
 file's observed identity and extent. A single rename replaces the target and
-the adapter checks the visible inode and syncs both directories. Failure or
+the adapter checks the visible file identity. POSIX syncs both directories.
+Windows renames the held source relative to the destination directory, then
+flushes the file handle. Crash durability of directory metadata on Windows
+remains unqualified. Failure or
 cancellation after the rename attempt carries Unknown, so the caller can read
 back the target before deciding how to reconcile it.
 
@@ -78,7 +82,9 @@ The contract does not furnish a continuously immutable staging namespace.
 ExistingFileAppend admits a caller-selected extent cap up to 8 GiB and
 appends one bounded fragment to an existing private regular file. Inspection
 returns the observed extent and revision, and each append requires that pin.
-A single O_APPEND write places the new bytes at the current end. A short
+One O_APPEND write on POSIX or FILE_APPEND_DATA write on Windows places
+the bytes at the current end. Windows requires a user-owned single-link
+file with a private ACL, then reopens it to observe the final timestamp. A short
 write or cancellation after the attempt returns Unknown with retained effects.
 The adapter does not retry a partial fragment. Stale pins refuse further
 writes, so a caller can inspect and reconcile the current stream first.

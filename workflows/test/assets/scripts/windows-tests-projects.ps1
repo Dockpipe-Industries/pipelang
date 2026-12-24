@@ -99,6 +99,21 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
     foreach ($executable in @('consumer', 'types_consumer', 'compiled_peer')) {
         Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @() -Timeout 3
     }
+
+    $pureProject = Join-Path $compiledProject 'pure-host-values'
+    $pureSanitizer = Join-Path $pureProject 'sanitizer'
+    Invoke-Unit 'pure-host-project-sanitizer-configure' $tools.cmake @(
+        '-S', $pureProject, '-B', $pureSanitizer, '-G', 'Ninja',
+        "-DCMAKE_PREFIX_PATH=$sdk", "-DCMAKE_CXX_COMPILER=$($tools.cxx)",
+        "-DPipeLangModel_CXX_RESOURCE_PROFILE=$script:CxxResourceProfile",
+        '-DCMAKE_BUILD_TYPE=Release', '-DPURE_HOST_SANITIZERS=ON')
+    Invoke-Unit 'pure-host-project-sanitizer-build' $tools.cmake @('--build', $pureSanitizer, '--parallel', '1')
+    foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+        Copy-Item -LiteralPath $library.FullName -Destination $pureSanitizer -Force
+    }
+    foreach ($executable in @('pure_header_only_test', 'pure_compiled_test')) {
+        Invoke-Unit "pure-host-project-$executable-sanitizer-run" (Join-Path $pureSanitizer "$executable.exe") @() -Timeout 3
+    }
 }
 if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'project') {
     Invoke-Unit 'openapi-installed-consumer' $tools.cmake @(

@@ -24,7 +24,7 @@ and ARM64, Windows x64 and ARM64 and macOS ARM64. Intel build and TLS jobs
 are skipped before runner allocation. Staging, master and full manual runs
 require all six, including native macOS x64. Desktop TLS for native qualification
 requires three dev results or four full results. The required `test` job
-checks scope, each selected producer, and the matching verified archives.
+checks scope, each selected producer, package exchange and the matching verified archives.
 Forks verify the same archives. Only a dev push in Dockpipe-Industries/pipelang
 can retain the release for publication and publish it. The manual package candidate
 workflow always verifies six SDKs and requires the desktop providers.

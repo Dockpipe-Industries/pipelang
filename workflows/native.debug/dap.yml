@@ -1,0 +1,10 @@
+name: installed-native-dap
+description: Check a relocated multi-file debug build with LLDB DAP.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: dap
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/native.debug/assets/scripts/dap.sh

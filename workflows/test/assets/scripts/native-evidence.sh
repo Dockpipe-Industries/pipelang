@@ -10,13 +10,13 @@ fingerprint() {
     local proof=${PIPELANG_NATIVE_TOOLCHAIN_PROOF:?}
     local paths=(.)
     case "$scope" in
-        language|extended|projects|compiler-models|compiler-async|compiler-flow|libraries-core|libraries-json|json-normal|json-sanitizer) ;;
+        language|extended|injection|projects|compiler-models|compiler-async|compiler-flow|libraries-core|libraries-json|json-normal|json-sanitizer) ;;
         *) return 1 ;;
     esac
 
     # Each POSIX driver is sourced only by its own shard. All common scripts,
     # fixtures, models, build settings and unknown files remain dependencies.
-    for driver in language extended projects compiler compiler-models compiler-async compiler-flow libraries-runtime libraries-json; do
+    for driver in language extended injection projects compiler compiler-models compiler-async compiler-flow libraries-runtime libraries-json; do
         case "$scope/$driver" in
             compiler-*/compiler|libraries-*/libraries-runtime) continue ;;
         esac
@@ -42,6 +42,9 @@ fingerprint() {
         "$PWD" "$proof" "${PIPELANG_JSON_TEST_PROOF:-}"
     uname -sm
     sha256sum /usr/bin/cmake /usr/bin/c++ /usr/bin/ld "${DOCKPIPE_BIN:?}"
+    if [[ $scope == injection && $(uname -m) == aarch64 ]]; then
+        sha256sum /usr/bin/clang++-18
+    fi
     dpkg-query -W -f='${binary:Package}\t${Version}\n' | LC_ALL=C sort
     git ls-files --stage -z -- "${paths[@]}"
     git ls-files -z -- "${paths[@]}" | xargs -0 -r sha256sum --zero --

@@ -5,26 +5,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  disconnected:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare native containment
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends llvm lld jq strace
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u).service"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-          command -v cmake c++ strace systemd-run
-      - name: Install checksum-locked DockPipe
-        run: cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
-      - name: Prove disconnected SDK installation and loopback package operations
-        run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
   linux-x64:
     uses: ./.github/workflows/ci-posix.yml
     with:
@@ -76,17 +56,19 @@ jobs:
       archive-id: ${{ needs[matrix.target].outputs.archive-id }}
       archive-sha256: ${{ needs[matrix.target].outputs.archive-sha256 }}
   package:
-    needs: [disconnected, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, providers]
+    needs: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, providers]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Require independent installation and all provider checks
+      - name: Require both isolated Linux builds and all provider checks
         env:
-          DISCONNECTED: ${{ needs.disconnected.result }}
+          LINUX_X64: ${{ needs.linux-x64.result }}
+          LINUX_ARM64: ${{ needs.linux-arm64.result }}
           PROVIDERS: ${{ needs.providers.result }}
         run: |
-          test "$DISCONNECTED" = success
+          test "$LINUX_X64" = success
+          test "$LINUX_ARM64" = success
           test "$PROVIDERS" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

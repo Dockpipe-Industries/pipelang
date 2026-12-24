@@ -17,9 +17,9 @@ class FileIo final {
 #ifndef _WIN32
     mutable std::timed_mutex mutation_;
     FileData readAt(int directory, const std::string& name, struct stat* identity = nullptr) const;
+#endif
     void publish(const std::string& path, const std::vector<std::uint8_t>& bytes,
                  const std::string* expectedHash) const;
-#endif
 public:
     explicit FileIo(std::string home, Cancellation cancelled = {});
     const Cancellation& cancellation() const { return cancelled_; }

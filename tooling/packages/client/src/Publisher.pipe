@@ -2,6 +2,7 @@
 module PackageTool;
 
 import PipeLang.Json;
+import PipeLang.Native;
 import PipeLang.Packages;
 
 /// <summary>Bind an R2 write to its approved destination and verify the committed bytes.</summary>
@@ -55,7 +56,8 @@ public Class Publisher {
         string bodyPath = root + "/body";
         var bytes = try File.ReadBytes(item.Path, 1048576, token);
         try File.WriteBytesAtomic(bodyPath, bytes, 1048576, token);
-        if (try Host.Digest(bodyPath, token) != item.Digest)
+        var files = new NativeProjectFiles();
+        if (try files.Digest(bodyPath, token) != item.Digest)
             return Result<void,string>.Failure("registry.input_changed");
 
         try Host.Write(config, "aws-sigv4 = \"aws:amz:auto:s3\"\nuser = \"" +
@@ -76,7 +78,7 @@ public Class Publisher {
                 }
 
                 try Host.Write(root + "/previous", item.Previous, token);
-                string digest = try Host.Digest(root + "/previous", token);
+                string digest = try files.Digest(root + "/previous", token);
                 string generation = try Generation(prior, ByteBuffer.FromUtf8(item.Previous), digest);
                 condition = "If-Match: " + generation;
             }
@@ -109,19 +111,48 @@ public Class Publisher {
     /// <param name="item">Approved destination, source digest and write condition.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Commit(RegistryObject item, CancellationToken token) {
+        return CommitWithScratch(item, "/dev/shm", token);
+    }
+
+    /// <summary>Keep transfer inputs private and release the scratch handle on cancellation.</summary>
+    /// <param name="item">Approved destination, source digest and write condition.</param>
+    /// <param name="parent">Private operator directory or Linux shared memory root.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> CommitWithScratch(RegistryObject item,
+        string parent,
+        CancellationToken token) {
         var bytes = try File.ReadBytes(item.Profile, 65536, token);
         var limits = new JsonReadLimits { inputBytes = 65536 };
         var profile = try StorageProfileJsonCodec.DecodeOwned(bytes, limits, true, token);
+        string directory = try DesktopTools.WorkingDirectory(token);
+        bool absolute = string.StartsWith(profile.AuthorityFile, "/");
+        if (directory != "/") {
+            int drive = string.ByteAtOr(profile.AuthorityFile, 0, -1);
+            absolute = ((drive >= 65 && drive <= 90) || (drive >= 97 && drive <= 122)) &&
+                string.ByteAtOr(profile.AuthorityFile, 1, -1) == 58 &&
+                string.ByteAtOr(profile.AuthorityFile, 2, -1) == 47;
+        }
         if (profile.Endpoint != item.Endpoint || profile.Bucket != item.Bucket || profile.Region != "auto" ||
-            !string.StartsWith(profile.AuthorityFile, "/") ||
+            !absolute ||
             !Format.Safe(profile.AccessKey) || !Format.Safe(profile.SecretKey))
             return Result<void,string>.Failure("registry.invalid_profile");
 
-        string created = try Host.Execute("mktemp", ["-d", "/dev/shm/pipelang-upload.XXXXXXXX"], token);
-        string root = Format.Fields(created, "\n").At(0);
-        var result = Transfer(item, profile, root, token);
-        var cleanup = Host.Execute("rm", ["-rf", "--", root], CancellationToken.None);
-        if (!cleanup.IsSuccess)
+        var scratch = Native.Call("scratch_tree", NativePacket(0, ByteBuffer.FromUtf8(parent)), 4096, token);
+        if (scratch.IsCancelled)
+            return Result<void,string>.Cancelled("registry.cancelled");
+        if (!scratch.IsSuccess)
+            return Result<void,string>.Failure("registry.scratch_failed");
+
+        var result = Result<void,string>.Failure("registry.transfer_failed");
+        bool cleanupFailed = false;
+        try {
+            result = Transfer(item, profile, scratch.Value.bytes.DecodeUtf8(), token);
+        } finally {
+            var handle = NativePacket(scratch.Value.scalar, ByteBuffer.Empty());
+            var cleanup = Native.CallCleanup("release_tree", handle, 0, CancellationToken.None);
+            cleanupFailed = !cleanup.IsSuccess;
+        }
+        if (cleanupFailed)
             return Result<void,string>.Failure("registry.cleanup_failed");
         return result;
     }

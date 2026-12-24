@@ -76,16 +76,17 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
             "-DPIPELANG_JSON_SANITIZERS=$jsonSanitizers")
         Invoke-Unit "json-library-$jsonMode-build" $tools.cmake @(
             '--build', $jsonBuild, '--parallel', '1', '--target',
-            'json_contracts', 'json_native_contracts', 'json_maximum_input_contracts',
-            'json_string_index_contracts', 'json_string_index_source_contracts', 'json_typed_codec_contracts')
+            'json_registered_contracts')
         foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
             Copy-Item -LiteralPath $library.FullName -Destination $jsonBuild -Force
         }
         $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
         $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
-        foreach ($jsonTest in @(
-            'json_contracts', 'json_native_contracts', 'json_maximum_input_contracts',
-            'json_string_index_contracts', 'json_string_index_source_contracts', 'json_typed_codec_contracts')) {
+        $inventory = Get-Content -LiteralPath (Join-Path $jsonBuild 'json-contracts.txt')
+        if (-not $inventory) {
+            throw 'Missing registered JSON contracts'
+        }
+        foreach ($jsonTest in $inventory) {
             $jsonExecutable = Join-Path $jsonBuild "$jsonTest.exe"
             $jsonTimeout = 3
             if ($jsonMode -eq "sanitizer" -and $jsonTest -eq "json_maximum_input_contracts") {
@@ -95,9 +96,20 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
                 # Measure each aggregate ceiling in a fresh sanitizer process.
                 Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @('operations') -Timeout $jsonTimeout
                 Invoke-Unit "json-library-$jsonTest-aggregate-$jsonMode-run" $jsonExecutable @('aggregate') -Timeout $jsonTimeout
+            } elseif ($jsonTest -eq 'json_document_writer_source_contracts') {
+                $destination = Join-Path $jsonBuild 'json-document-writer-source-out.json'
+                Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @($destination) -Timeout $jsonTimeout
             } else {
                 Invoke-Unit "json-library-$jsonTest-$jsonMode-run" $jsonExecutable @() -Timeout $jsonTimeout
             }
+        }
+        if ($jsonMode -eq 'normal') {
+            $maximumInput = Join-Path $jsonBuild 'json_maximum_input_contracts.exe'
+            Invoke-Unit 'json-library-large-array-run' $maximumInput @('--large') -Timeout 60
+            Invoke-Unit 'json-profile-build' $tools.cmake @(
+                '--build', $jsonBuild, '--parallel', '1', '--target', 'json_installed_profiles')
+            Invoke-Unit 'json-profile-run' $tools.cmake @(
+                "-DBUILD=$jsonBuild", '-P', (Join-Path $PSScriptRoot 'json-installed-profile.cmake')) -Timeout 600
         }
     }
 }

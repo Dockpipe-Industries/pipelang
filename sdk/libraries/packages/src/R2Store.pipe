@@ -33,7 +33,21 @@ public Class R2Store {
     /// <param name="digest">Expected SHA-256 digest.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Create(string key, string path, string digest, CancellationToken token) {
-        if (try Host.Digest(path, token) != digest)
+        return CreateWithFiles(key, path, digest, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Upload an immutable object with its expected digest.</summary>
+    /// <param name="key">Immutable destination key.</param>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> CreateWithFiles(string key,
+        string path,
+        string digest,
+        IProjectFiles provider,
+        CancellationToken token) {
+        if (try provider.Digest(path, token) != digest)
             return Result<void,string>.Failure("registry.input_changed");
         return network.Commit(RegistryObject(profile, endpoint, bucket, key, path, digest, ""), token);
     }
@@ -43,9 +57,21 @@ public Class R2Store {
     /// <param name="pointer">Digest of the new signed index.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Advance(string previous, string pointer, CancellationToken token) {
+        return AdvanceWithFiles(previous, pointer, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Switch the registry head conditionally after the referenced objects are available.</summary>
+    /// <param name="previous">Previously verified head digest or a dash for creation.</param>
+    /// <param name="pointer">Digest of the new signed index.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public Result<void,string> AdvanceWithFiles(string previous,
+        string pointer,
+        IProjectFiles provider,
+        CancellationToken token) {
         string candidate = workspace + "/r2.current";
         try Host.Write(candidate, pointer, token);
-        string digest = try Host.Digest(candidate, token);
+        string digest = try provider.Digest(candidate, token);
 
         return network.Commit(RegistryObject(profile, endpoint, bucket, "current", candidate, digest, previous), token);
     }

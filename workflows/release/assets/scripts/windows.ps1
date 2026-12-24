@@ -12,6 +12,9 @@ if (!$Inside) {
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_PACKAGE_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 7200
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        Invoke-Native $context.tools.cmake @("-DPROOF=$proof", '-P', (Join-Path $PSScriptRoot 'verify-installed-probes.cmake'))
+    }
     if (Test-Path -LiteralPath (Join-Path $context.sdk 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
         Get-Content -LiteralPath (Join-Path $proof 'units/relocated-crypto.output') -Tail 3
         Get-Content -LiteralPath (Join-Path $proof 'units/relocated-application.output') -Tail 3

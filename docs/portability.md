@@ -10,6 +10,9 @@ A library can work while a particular operation or test is missing.
 * **Opt** means a provider, separate workflow or explicit selection is required.
 * **Due** means equivalent qualification remains outstanding.
 
+The installed Encoding probe exercises standard and binary Base64 vectors, invalid
+input and the exact decoded byte ceiling. Archive format checks remain separate.
+
 No row claims a native pass. For execution evidence, follow the individual job
 at the recorded run, check the executed cases and match the archive digest.
 The story holds the acceptance tests. Recheck those tests when changing a row.
@@ -42,7 +45,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#371](https://github.com/Dockpipe-Industries/pipelang/issues/371) | Held-root atomic replacement | Path | Path | Path | Path | Gap | Gap |
 | [#372](https://github.com/Dockpipe-Industries/pipelang/issues/372) | Held-root append | Path | Path | Path | Path | Gap | Gap |
 | [#373](https://github.com/Dockpipe-Industries/pipelang/issues/373) | Exclusive output with CryptoStream | Opt | Opt | Gap | Gap | Gap | Gap |
-| [#361](https://github.com/Dockpipe-Industries/pipelang/issues/361) | Standalone Archives and Encoding | Due | Due | Due | Due | Due | Due |
+| [#361](https://github.com/Dockpipe-Industries/pipelang/issues/361) | Standalone Archives (Encoding vectors run separately) | Due | Due | Due | Due | Due | Due |
 | [#336](https://github.com/Dockpipe-Industries/pipelang/issues/336) | Installed TLS provider handoff | Path | Path | Path | Path | Path | Path |
 | [#339](https://github.com/Dockpipe-Industries/pipelang/issues/339) | Full PR TLS jobs with both providers | Path | Path | Path | Path | Path | Path |
 | [#340](https://github.com/Dockpipe-Industries/pipelang/issues/340) | CryptoStream comparison campaign | Opt | Opt | Due | Due | Due | Due |

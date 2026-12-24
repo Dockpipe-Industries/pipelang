@@ -15,6 +15,26 @@ reject() {
 }
 
 bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+# A receipt must include all relocated consumers and their exact SDK.
+probe_root="$workspace/probes"
+probe_checker=workflows/release/assets/scripts/verify-installed-probes.cmake
+mkdir -p "$probe_root/relocated-sdk/share/pipelang-model" "$probe_root/libraries"
+manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
+echo fixture > "$manifest"
+hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
+for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
+        encoding workspace-ownership workspace-consumer/installed-consumer \
+        workspace-consumer/portable-workspace stream-consumer/portable-file-streams; do
+    printf '%s  %s\n' "$hash" "$name"
+done > "$workspace/complete"
+receipt="$probe_root/libraries/qualified.sha256"
+cp "$workspace/complete" "$receipt"
+cmake "-DPROOF=$probe_root" -P "$probe_checker"
+for mutation in '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+    sed "$mutation" "$workspace/complete" > "$receipt"
+    reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
+done
+
 # Reuse the producer checks from the composite action used by CI and release.
 awk '
     /- name: Require six distinct successful SDK producers/ { selected = 1 }

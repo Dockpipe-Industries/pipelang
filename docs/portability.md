@@ -315,3 +315,20 @@ The pinned Windows LLVM-MinGW toolchain lacks a TSan runtime. Windows
 summaries must state that limit. These probes check the SDK header runtime.
 Generated object instrumentation, source CPU and allocation attribution
 and a comparable Windows race detector still require separate evidence.
+
+## Signed package exchange
+
+Each package producer exports a disposable public verification key, signed
+release, three content-addressed blobs and its SDK identity. Each destination
+restores its own verified build bundle. It requires six distinct SDK hashes,
+the local SDK identity and matching source and metadata digests. It checks
+the signature before assembling a fresh local catalog for each producer.
+This keeps long runner queues independent of the one-hour catalog lifetime.
+The operator directory and private keys stay on the producer.
+
+The consumer rejects an unbound foreign release, checks both hashes after
+explicit `--bind-host`, installs from that catalog and then restores offline
+with zero downloads and an unchanged lock. All six consumer jobs are required
+before PR staging. A local Linux x64 exercise with synthetic foreign SDK
+identities tests the harness. Only a real six-job run can establish the 36
+producer and consumer combinations.

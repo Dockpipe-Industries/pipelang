@@ -241,11 +241,11 @@ awk '
 test -s "$workspace/required-check.sh"
 (
     export GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$workspace/summary"
-    export SCOPE_RESULT=success SKIP_NATIVE=false ARCHIVES=success
+    export SCOPE_RESULT=success SKIP_NATIVE=false EXCHANGE=success ARCHIVES=success
     export LINUX_X64=success LINUX_ARM64=success MACOS_X64=success MACOS_ARM64=success
     export WINDOWS_X64=success WINDOWS_ARM64=success
     bash -eu "$workspace/required-check.sh"
-    for result in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 ARCHIVES SCOPE_RESULT; do
+    for result in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 EXCHANGE ARCHIVES SCOPE_RESULT; do
         for state in skipped cancelled failure; do
             reject env "$result=$state" bash -eu "$workspace/required-check.sh"
         done

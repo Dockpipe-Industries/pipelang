@@ -239,7 +239,7 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/pipelang-analyzer-upload/qualification.sarif
   test:
-    needs: [change-scope, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, stage-dev-sdk]
+    needs: [change-scope, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, package-exchange, stage-dev-sdk]
     if: >-
       ${{ always() && (github.event_name == 'pull_request' ||
       github.event_name == 'merge_group' || needs.linux-x64.result != 'skipped') }}
@@ -251,6 +251,7 @@ jobs:
           SCOPE_RESULT: ${{ needs.change-scope.result }}
           SKIP_NATIVE: ${{ needs.change-scope.outputs.skip_native }}
           ARCHIVES: ${{ needs.stage-dev-sdk.result }}
+          EXCHANGE: ${{ needs.package-exchange.result }}
           LINUX_X64: ${{ needs.linux-x64.result }}
           LINUX_ARM64: ${{ needs.linux-arm64.result }}
           MACOS_X64: ${{ needs.macos-x64.result }}
@@ -267,6 +268,7 @@ jobs:
             fi
             test "$ARCHIVES" = success
           fi
+          test "$EXCHANGE" = success
           for target in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64; do
             if [[ "${!target}" != success ]]; then
               echo "::error::$target returned ${!target}"
@@ -371,6 +373,14 @@ jobs:
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
+      - name: Share the public signed package fixture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exchange-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/sqlite-package/application/exchange/
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
       # The immutable M6 workflow predates the injection shard. Exercise
       # that missing group against the exact restored SDK on hosted ARM64.
       - name: Verify installed dependency injection on macOS ARM64
@@ -515,12 +525,74 @@ jobs:
       archive-id: ${{ needs.windows-x64.outputs.archive-id }}
       archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}
 
+  package-exchange:
+    needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {producer: linux-x64, runner: ubuntu-24.04}
+          - {producer: linux-arm64, runner: ubuntu-24.04-arm}
+          - {producer: macos-x64, runner: macos-26-intel}
+          - {producer: macos-arm64, runner: macos-26}
+          - {producer: windows-x64, runner: windows-2022}
+          - {producer: windows-arm64, runner: windows-11-arm}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the locked build coordinator
+        run: cmake -DOUTPUT_DIRECTORY="${{ runner.temp }}/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+      - name: Restore the destination SDK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs[matrix.producer].outputs.archive-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}
+      - name: Download the six public fixture catalogs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: exchange-*
+          digest-mismatch: error
+          path: ${{ runner.temp }}/exchange-input
+      - name: Prepare Linux containment
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - name: Install all packages with the verified native SDK on POSIX
+        if: runner.os != 'Windows'
+        env: &exchange-inputs
+          PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
+          PIPELANG_CI_SDK_SHA256: ${{ needs[matrix.producer].outputs.archive-sha256 }}
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_EXCHANGE_INPUT: ${{ runner.temp }}/exchange-input
+          PIPELANG_EXCHANGE_WORK: ${{ runner.temp }}/exchange-proof
+        run: |
+          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+          containment="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec"
+          "$containment/pipelang-containment-probe" --suite "$containment/pipelang-contained" \
+            "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
+          "$DOCKPIPE_BIN" --workflow-file workflows/release/exchange.yml
+      - name: Install all packages with the verified native SDK on Windows
+        if: runner.os == 'Windows'
+        env: *exchange-inputs
+        run: |
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:DOCKPIPE_BIN --workflow-file workflows/release/exchange.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stage-dev-sdk:
     name: Verify qualified dev SDK archives
-    needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,
+    needs: [change-scope, package-exchange, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,
             tls-macos-arm64, tls-macos-x64, tls-windows-arm64, tls-windows-x64]
     if: >-
       ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
+      needs.package-exchange.result == 'success' &&
       needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
       needs.macos-x64.result == 'success' && needs.macos-arm64.result == 'success' &&
       needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&

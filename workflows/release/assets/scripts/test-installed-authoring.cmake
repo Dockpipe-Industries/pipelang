@@ -123,6 +123,21 @@ function(check_authoring)
         run_checked("${openssl}" dgst -sha256 -verify "${admin}/local.pem"
             -signature "${origin}/indexes/${pointer}.sig" "${origin}/indexes/${pointer}")
     endforeach()
+    # Export only the public signed objects needed by other native hosts.
+    # Never upload the operator working tree, private key or credentials.
+    set(export "${work}/exchange")
+    file(MAKE_DIRECTORY "${export}/blobs")
+    file(COPY_FILE "${work}/author.pem" "${export}/author.pem")
+    foreach(extension "" ".sig")
+        file(COPY_FILE "${primary}/manifests/${identity}${extension}" "${export}/release${extension}")
+    endforeach()
+    foreach(input src/Alpha.pipe src/Zed.pipe release.json)
+        file(SHA256 "${signer}/${input}" hash)
+        file(COPY_FILE "${primary}/blobs/${hash}" "${export}/blobs/${hash}")
+    endforeach()
+    file(READ "${sdk}/share/pipelang-model/native-application/platform.json" platform)
+    string(JSON producer GET "${platform}" target)
+    file(WRITE "${export}/target.txt" "${producer}\n${expected}\n")
     # An unreachable profile must be rejected before transport. Use no real credentials.
     file(WRITE "${work}/wrong-profile.json"
         [[{"endpoint":"https://example.invalid","bucket":"example","region":"auto","authority_file":"/invalid","access_key":"fixture","secret_key":"fixture"}]])

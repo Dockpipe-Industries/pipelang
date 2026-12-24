@@ -60,6 +60,10 @@ for entry in Direct Constrained; do
     test ! -s "$proof/symbols-$entry.output"
 done
 cmp "$proof/Direct.bin" "$proof/Constrained.bin"
+unit link-measurement 30 /usr/bin/c++ -std=c++20 -O2 tests/native-models/equality-codegen/Measure.cpp \
+    "$proof/Direct.o" "$proof/Constrained.o" -o "$proof/measure"
+unit measurement 5 "$proof/measure"
+cat "$proof/measurement.output"
 
 
 for profile in debug release; do

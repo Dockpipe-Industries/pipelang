@@ -33,3 +33,7 @@ constrained integer helpers with identical call shapes. It also rejects
 unresolved runtime calls in either object. This measures dispatch overhead
 for that specialization only. String storage and user code can have their
 own costs.
+
+The measurement client alternates the order of nine direct and constrained
+runs of one million comparisons each. It checks the result count and reports
+median elapsed time without enforcing a noisy wall-clock threshold.

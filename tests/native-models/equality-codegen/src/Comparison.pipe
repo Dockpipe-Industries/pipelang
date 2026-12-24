@@ -4,11 +4,17 @@ module Equality.Measure;
 import PipeLang.Core;
 
 public Class Comparison {
-    private static pure int Explicit(int left, int right) => left == right ? 1 : 0;
+    private static pure int Explicit(int left, int right) {
+        if (left == right)
+            return 1;
+        return 0;
+    }
 
     private static pure int Generic<T>(T left, T right)
         where T : IEquatable<T> {
-        return left.Equals(right) ? 1 : 0;
+        if (left.Equals(right))
+            return 1;
+        return 0;
     }
 
     /// <summary>Return one for equal integers using an ordinary helper.</summary>

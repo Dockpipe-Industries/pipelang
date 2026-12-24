@@ -204,6 +204,7 @@ set_tests_properties(json_document_writer_source_contracts
     PROPERTIES LABELS "json;json-installed-sdk;json-generated-source;json-file-io")
 
 get_property(contract_targets DIRECTORY PROPERTY PIPELANG_JSON_CONTRACTS)
+add_custom_target(json_registered_contracts DEPENDS ${contract_targets})
 list(SORT contract_targets)
 string(REPLACE ";" "\n" contract_inventory "${contract_targets}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/json-contracts.txt" "${contract_inventory}\n")

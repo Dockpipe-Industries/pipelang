@@ -13,6 +13,19 @@ be reclassified as evidence changes. Keep all rows and target columns.
 * **Opt** means a provider, separate workflow or explicit selection is required.
 * **Due** means equivalent qualification remains outstanding.
 
+The libraries shards build the same twelve installed JSON contracts in normal
+and sanitizer modes and run the normal large-array boundary. CI compares the
+CMake registrations with [the inventory](../tests/json/portable-contracts.txt)
+and requires a completed receipt per execution. Windows splits two sanitizer
+workloads into operations and aggregate phases. The calibrated Linux x64
+resource regression and Linux ARM64 profiling still need desktop equivalents.
+
+The installed authoring test verifies a detached signature and rejects edits
+between review and signing. Registry administration and publishing still need
+desktop implementations. [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
+proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
+requires verified bytes from a published six-target candidate.
+
 The standalone Linux TCP campaign also injects descriptor failures with GNU
 linker wrappers. The six installed suites exercise loopback and sibling
 cancellation, synchronous byte lifetime and stack limits. Desktop descriptor

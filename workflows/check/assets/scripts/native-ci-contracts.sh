@@ -362,3 +362,28 @@ for platform in Linux-x86_64 Linux-aarch64 macOS-x86_64 macOS-arm64 Windows-X64 
     cat sample sample > duplicate
     reject fixture_budget "$platform" duplicate
 done
+
+# A built target is not evidence of execution. Require both modes on every
+# runner and the split Windows sanitizer processes in addition to the boundary.
+json_receipts() {
+    cmake "-DPLATFORM=$1" "-DPROOF=$workspace" "-DREPORT=$workspace/json.csv" \
+        -P "$scripts/json-fixture-receipts.cmake"
+}
+for mode in normal sanitizer; do
+    mkdir -p "$workspace/json-library/$mode"
+    inventory="$workspace/json-library/$mode/json-contracts.txt"
+    cp "$scripts/../../../../tests/json/portable-contracts.txt" "$inventory"
+    while read -r contract; do
+        echo "host,shard,json-library-$contract-$mode-run,$mode,completed,1" >> "$workspace/json.csv"
+    done < "$inventory"
+done
+reject json_receipts Linux-x86_64
+echo 'host,shard,json-library-large-array-run,default,completed,1' >> "$workspace/json.csv"
+json_receipts macOS-arm64
+reject json_receipts Windows-ARM64
+for contract in json_native_contracts json_string_index_contracts; do
+    echo "host,shard,json-library-$contract-aggregate-sanitizer-run,sanitizer,completed,1" >> "$workspace/json.csv"
+done
+json_receipts Windows-ARM64
+sed -i 's/json_wire_source_contracts-normal-run,normal,completed/json_wire_source_contracts-normal-run,normal,failed/' "$workspace/json.csv"
+reject json_receipts Linux-aarch64

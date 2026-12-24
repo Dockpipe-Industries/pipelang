@@ -70,7 +70,7 @@ END {
             reject("missing SDK verification")
         if (count < minimum)
             reject("incomplete fixture inventory")
-        if (executions < (shard == "libraries-json" ? 6 : minimum))
+        if (executions < (shard == "libraries-json" ? 12 : minimum))
             reject("missing sanitizer executions")
         if (shard == "libraries-json" && !seen["json-library-large-array-run"])
             reject("missing JSON boundary case")

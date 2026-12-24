@@ -59,7 +59,21 @@ void contracts() {
 public source Interface IReader<T> { pure T Read(); }
 public source Interface ISource<T> : IReader<T> {}
 public Class Number : ISource<int> { public pure int Read() => 42; }
-public Class Use { public pure int Read(IReader<int> reader) => reader.Read(); }
+public Class Use {
+    public pure int Read(IReader<int> reader) => reader.Read();
+    public pure int Convert(Number number) => Read(number);
+}
+)pipe").at("ok") == true, "closed interface conversion was rejected");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Factory {
+    public ISource<T> Make<T>() { throw Error("unavailable"); }
+}
+public Class Use {
+    public int Read(Factory factory) => factory.Make<int>().Read();
+}
 )pipe").at("ok") == true, "closed source interface inheritance was rejected");
 
     refuse(R"pipe(

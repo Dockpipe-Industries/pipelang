@@ -1202,8 +1202,11 @@ private:
             } catch (const MemberDemand& demand) {
                 DiagnosticOriginScope origin(demand.path);
                 ModuleDiagnosticScope moduleScope(currentModule_, demand.module);
+                const auto firstNewType = program_.declarations.size();
                 for (const auto& owner : demand.owners)
                     specializeMethods(owner, demand.name, demand.arguments, demand.offset);
+                if (program_.declarations.size() != firstNewType)
+                    flattenSourceInterfaces(firstNewType);
                 appendGeneratedMethods();
             }
         }
@@ -1336,7 +1339,9 @@ private:
         }
     }
 
-    void flattenSourceInterfaces() {
+    // Discovery can close more interfaces after the initial hierarchy pass.
+    // Retain completed depths and cumulative expansion charges across retries.
+    void flattenSourceInterfaces(std::size_t firstNewType = 0) {
         if (!program_.objectEnabled)
             return;
         const bool inheritance = std::any_of(program_.declarations.begin(), program_.declarations.end(),
@@ -1348,9 +1353,8 @@ private:
         for (auto& declaration : program_.declarations)
             declarations.emplace(declaration.name, &declaration);
         std::map<std::string, unsigned> states;
-        std::map<std::string, unsigned> depths;
-        std::size_t methodCopies = 0;
-        std::size_t identityBytes = 0;
+        for (const auto& completed : interfaceDepths_)
+            states.emplace(completed.first, 2);
         auto baseDeclaration = [&](const Type& base, const Declaration& owner) -> Declaration& {
             DiagnosticOriginScope origin(owner.originPath);
             const auto found = declarations.find(base.name);
@@ -1361,11 +1365,11 @@ private:
         auto claimMethod = [&](const Declaration& owner, const std::string& slot, const Method& method) {
             DiagnosticOriginScope origin(owner.originPath);
             const auto bytes = owner.name.size() + 1 + slot.size();
-            if (methodCopies == 65536 || bytes > messageLimit - identityBytes)
+            if (interfaceMethodCopies_ == 65536 || bytes > messageLimit - interfaceIdentityBytes_)
                 fail("source interface inheritance method or identity expansion limit exceeded", owner.offset, owner.module);
             budget_.method(method, owner.offset, owner.module);
-            ++methodCopies;
-            identityBytes += bytes;
+            ++interfaceMethodCopies_;
+            interfaceIdentityBytes_ += bytes;
         };
         std::function<void(Declaration&, unsigned)> flatten = [&](Declaration& owner, unsigned activeDepth) {
             DiagnosticOriginScope origin(owner.originPath);
@@ -1374,7 +1378,7 @@ private:
             if (states[owner.name] == 1)
                 fail("source interface inheritance cycle", owner.offset, owner.module);
             if (states[owner.name] == 2) {
-                if (depths.at(owner.name) > 33 - activeDepth)
+                if (interfaceDepths_.at(owner.name) > 33 - activeDepth)
                     fail("source interface inheritance depth limit exceeded", owner.offset, owner.module);
                 return;
             }
@@ -1400,7 +1404,7 @@ private:
             for (const auto& base : owner.interfaces) {
                 auto& declaration = baseDeclaration(base, owner);
                 flatten(declaration, activeDepth + 1);
-                depth = std::max(depth, depths.at(declaration.name) + 1);
+                depth = std::max(depth, interfaceDepths_.at(declaration.name) + 1);
                 if (depth > 32)
                     fail("source interface inheritance depth limit exceeded", owner.offset, owner.module);
                 for (const auto& ancestor : declaration.interfaces) {
@@ -1454,14 +1458,17 @@ private:
             }
             owner.methods = std::move(methods);
             owner.interfaces = std::move(closure);
-            depths[owner.name] = depth;
+            interfaceDepths_[owner.name] = depth;
             states[owner.name] = 2;
         };
-        for (auto& declaration : program_.declarations) {
-            DiagnosticOriginScope origin(declaration.originPath);
+        for (auto index = firstNewType; index < program_.declarations.size(); ++index) {
+            auto& declaration = program_.declarations[index];
             if (declaration.sourceInterface)
                 flatten(declaration, 1);
         }
+        // Only generic records and interfaces can be appended by discovery.
+        if (firstNewType != 0)
+            return;
         for (auto& declaration : program_.declarations) {
             DiagnosticOriginScope origin(declaration.originPath);
             if (declaration.kind != "Class")
@@ -1791,6 +1798,9 @@ private:
 
     Program& program_;
     SpecializationBudget budget_;
+    std::map<std::string, unsigned> interfaceDepths_;
+    std::size_t interfaceMethodCopies_ = 0;
+    std::size_t interfaceIdentityBytes_ = 0;
     unsigned typeNestingLimit_ = authoredTypeNestingLimit;
     std::map<std::string, Declaration> genericTypes_;
     std::map<std::string, std::map<std::string, std::vector<Method>>> templates_;

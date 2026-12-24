@@ -1,5 +1,24 @@
 # PipeLang
 
+## Portability freeze and permanent acceptance rule
+
+Freeze new features until the portability stack tracked by #362 has landed.
+Keep changes focused on closing the recorded gaps, conformance and qualification.
+Do not count a story as complete from a green build or a cross-link alone.
+
+Every portable capability must have the same observable contract and native
+tests on Linux, macOS and Windows, each on x64 and ARM64. Register every new
+selectable model fixture in workflows/test/assets/scripts/portable-fixtures.txt
+and exercise it in both runner families. For other suites include positive,
+failure and cancellation cases where applicable in each native campaign.
+Use OS-specific implementations where needed. Test the common outcome on all
+six hosts and separately verify hardware or OS-specific details where present.
+
+Missing native coverage, silent skips and reduced test selections block
+qualification. Keep optional provider receipts separate from core results.
+Record the revision, native architecture, SDK identity and executed cases.
+Preserve existing resource ceilings and approved runner trust boundaries.
+
 ## Required direction: PipeLang engine first
 
 The user reaffirmed on 2026-11-05 that ForgePipe itself must be authored in

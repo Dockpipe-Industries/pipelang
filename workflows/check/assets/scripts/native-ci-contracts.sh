@@ -17,16 +17,24 @@ reject() {
 
 bash workflows/check/assets/scripts/portable-fixture-contracts.sh
 
+bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
+
 # Synthetic archive contents exercise the inventory only. Native execution
 # and binary architecture checks belong to the package and staging jobs.
 bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"
 
 gate=workflows/release/assets/scripts/require-desktop-tls.sh
-bash "$gate" true success success success success
-bash "$gate" false skipped skipped skipped skipped
-reject bash "$gate" true success failure success success
-reject bash "$gate" true success success skipped success
-reject bash "$gate" true success success success cancelled
+bash "$gate" dev true success skipped success success
+bash "$gate" dev false skipped skipped skipped skipped
+reject bash "$gate" dev true success success success success
+reject bash "$gate" dev true skipped skipped success success
+reject bash "$gate" dev true success skipped failure success
+reject bash "$gate" dev true success skipped success cancelled
+bash "$gate" full true success success success success
+bash "$gate" full false skipped skipped skipped skipped
+reject bash "$gate" full true success failure success success
+reject bash "$gate" full true success success skipped success
+reject bash "$gate" full true success success success cancelled
 
 check_replay() {
     jq -n --arg name "$1" '{name:$name, expired:false, workflow_run:{id:7, head_repository_id:11}}' |

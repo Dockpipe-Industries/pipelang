@@ -271,3 +271,18 @@ ELF can resolve local calls without individual relocations. Mach-O and
 COFF retain local call relocations and incur an additional jump. Checked
 integer intrinsics and the runtime fallback for exceptional operands use
 the same selection rules across targets.
+
+## Installed source debugger
+
+The package job uses LLDB with a fresh SDK and moves the source directory
+before loading symbols. The hosted test steps into `CheckInput`, checks
+`scenario`, and steps to the condition. The standalone test breaks after an
+async wait, checks `index` and `acquired`, and steps to the next list update.
+Both require authored source text, stack frames and a successful exit.
+Set `PIPELANG_TEST_DEBUGGER=1` to include these checks in local packaging.
+
+The Linux x64 conditions in `shareStepRelocation` and the hosted register
+allocator select code generation optimizations. They do not gate debug
+metadata. Linux x64 LLDB 22.1.8 passed both probes. Cross-linked Windows
+PDBs are build evidence only. Native desktop and ARM64 execution and
+relocated fault stacks remain outstanding for [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96).

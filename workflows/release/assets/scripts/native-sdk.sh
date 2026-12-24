@@ -39,9 +39,13 @@ if [ "${1:-}" != --inside ]; then
         "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/zlib.tar.gz" \
             -P "$platform_directory/archive-input.cmake"
     fi
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        PIPELANG_TEST_DEBUGGER=1
+    fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
+        PIPELANG_TEST_DEBUGGER="${PIPELANG_TEST_DEBUGGER:-0}" \
         PIPELANG_NATIVE_PACKAGE_PROOF="$PIPELANG_NATIVE_PACKAGE_PROOF" PIPELANG_NATIVE_BUILD_DIRECTORY="$build" \
         PIPELANG_NATIVE_RUNNER="$runner" PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
@@ -145,7 +149,7 @@ if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-o
         library_llc=$(command -v llc)
     fi
     unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
-        "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+        "-DTEST_DEBUGGER=${PIPELANG_TEST_DEBUGGER:-0}" "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
 fi
 if [ -f "$proof/sqlite.failed" ]; then
     cat "$proof/sqlite.failed" >&2

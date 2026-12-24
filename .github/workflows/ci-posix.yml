@@ -329,6 +329,9 @@ jobs:
       - *before_download
       - *download
       - *restore
+      - name: Install the native source debugger
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends lldb
       - name: Qualify containment on the packaging runner
         run: |
           containment="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec"

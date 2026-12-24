@@ -15,7 +15,7 @@ The provider choice is fixed in the package. There is no runtime fallback.
 Capture and digest use held POSIX descriptors on Linux and macOS and relative
 handles on Windows. Use `C:/directory` syntax and forward slashes on Windows.
 Named streams, reparse points, trailing dots or spaces and embedded backslashes
-are rejected. The separate output adapters retain POSIX semantics.
+are rejected. Append uses native append access on both runner families.
 `ExclusiveOutputAdapter` requires the separate Linux CryptoStream package
 for its live writer digests. The SDK crypto profile supports capture and
 digest through `FileAdapter` and rejects the exclusive output header.
@@ -78,7 +78,9 @@ The contract does not furnish a continuously immutable staging namespace.
 ExistingFileAppend admits a caller-selected extent cap up to 8 GiB and
 appends one bounded fragment to an existing private regular file. Inspection
 returns the observed extent and revision, and each append requires that pin.
-A single O_APPEND write places the new bytes at the current end. A short
+One O_APPEND write on POSIX or FILE_APPEND_DATA write on Windows places
+the bytes at the current end. Windows requires a user-owned single-link
+file with a private ACL, then reopens it to observe the final timestamp. A short
 write or cancellation after the attempt returns Unknown with retained effects.
 The adapter does not retry a partial fragment. Stale pins refuse further
 writes, so a caller can inspect and reconcile the current stream first.

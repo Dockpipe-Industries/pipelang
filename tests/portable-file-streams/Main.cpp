@@ -1,6 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "../PrivateOwner.hpp"
 #include "Model.hpp"
 #include <pipelang/io/FileAdapter.hpp>
+#include <pipelang/io/ExistingFileAppendAdapter.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +26,43 @@ void require(bool condition, const char* message)
         throw std::runtime_error(message);
 }
 
+
+void checkAppend(const fs::path& root, const std::string& prefix)
+{
+    using Append = pipelang::io::ExistingFileAppendAdapter<api::ExistingFileAppend, api::AppendFileState,
+        api::FileIdentity, api::IoFailure, api::OutputEffect>;
+    const auto target = root / "append.bin";
+    std::ofstream(target, std::ios::binary) << "abc";
+#ifdef _WIN32
+    assignPrivateOwner(target);
+#else
+    fs::permissions(target, fs::perms::owner_read | fs::perms::owner_write);
+#endif
+    Append writer(prefix, pipelang::io::PathProfile{4096, 64, 4096});
+    const auto initial = writer.InspectAppendTarget("append.bin", 6, {});
+    require(initial.is_success() && initial.value().byteCount == 3, "append inspection");
+    const auto fragment = pipelang::model::ByteBuffer::FromUtf8("def");
+    pipelang::model::CancellationSource stop;
+    stop.cancel();
+    require(writer.AppendExistingFile("append.bin", initial.value(), 6, fragment, stop.token()).is_cancelled(),
+            "cancelled append");
+    require(writer.AppendExistingFile("append.bin", initial.value(), 5, fragment, {}).is_failure(), "append limit");
+    const auto updated = writer.AppendExistingFile("append.bin", initial.value(), 6, fragment, {});
+    require(updated.is_success() && updated.value().byteCount == 6, "append extent");
+    const auto stale = writer.AppendExistingFile("append.bin", initial.value(), 12, fragment, {});
+    require(stale.is_failure() && stale.error().code == "io.append_stale", "stale append");
+    const auto observed = writer.InspectAppendTarget("append.bin", 6, {});
+    require(observed.is_success() && observed.value().identity.revision == updated.value().identity.revision,
+            "append revision after close");
+    fs::create_hard_link(target, root / "second-name");
+    require(writer.InspectAppendTarget("append.bin", 6, {}).is_failure(), "append hard link");
+    fs::remove(root / "second-name");
+    std::ifstream stream(target, std::ios::binary);
+    std::string content;
+    std::getline(stream, content);
+    require(content == "abcdef", "unexpected append effects");
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -33,6 +72,7 @@ int main(int argc, char** argv)
         const auto input = root / u8"résumé file";
         std::ofstream(input, std::ios::binary) << std::string(131089, 'x');
         const auto prefix = root.generic_u8string();
+        checkAppend(root, std::string(prefix.begin(), prefix.end()));
         {
             auto files = std::make_shared<Files>(std::string(prefix.begin(), prefix.end()),
                 pipelang::io::PathProfile{4096, 64, 4096});

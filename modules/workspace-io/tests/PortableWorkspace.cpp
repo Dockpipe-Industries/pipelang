@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "../../../tests/PrivateOwner.hpp"
 #include <pipelang/workspace/WorkspaceIo.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -29,34 +30,6 @@ std::string utf8(const fs::path& path)
     return {value.begin(), value.end()};
 }
 
-#ifdef _WIN32
-// Elevated runners can assign new objects to the Administrators group.
-// The installed workspace requires the actual process user as owner.
-void assignPrivateOwner(const fs::path& path)
-{
-    HANDLE token = nullptr;
-    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "open process token");
-    std::unique_ptr<void, decltype(&CloseHandle)> processToken(token, CloseHandle);
-    alignas(TOKEN_USER) std::array<unsigned char, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> user{};
-    DWORD size = 0;
-    require(GetTokenInformation(token, TokenUser, user.data(), user.size(), &size), "process user");
-    const auto owner = reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid;
-
-    EXPLICIT_ACCESSW rule{};
-    rule.grfAccessPermissions = FILE_ALL_ACCESS;
-    rule.grfAccessMode = SET_ACCESS;
-    rule.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-    BuildTrusteeWithSidW(&rule.Trustee, owner);
-    PACL acl = nullptr;
-    require(SetEntriesInAclW(1, &rule, nullptr, &acl) == ERROR_SUCCESS, "private access");
-    std::unique_ptr<void, decltype(&LocalFree)> permissions(acl, LocalFree);
-
-    auto name = path.native();
-    require(SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        owner, nullptr, acl, nullptr) == ERROR_SUCCESS, "set private fixture ownership");
-}
-#endif
 
 void writeFile(const fs::path& path, const std::string& content)
 {

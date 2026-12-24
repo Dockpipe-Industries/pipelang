@@ -47,6 +47,69 @@ bool sameExponentFloating(Operation operation, Reference reference)
     return sameFloating(operation, reference);
 }
 
+#if defined(__aarch64__)
+inline std::uint64_t readFloatingControl()
+{
+    std::uint64_t control;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(control) : : "memory");
+    return control;
+}
+
+inline void writeFloatingControl(std::uint64_t control)
+{
+    __asm__ volatile("msr fpcr, %0" : : "r"(control) : "memory");
+}
+#endif
+
+template<class Query>
+bool verifyNarrowingValues()
+{
+    const double narrowValues[] = {
+        0.0, -0.0, 0x1p-1074, -0x1p-1074, 0x1p-151, -0x1p-151, 0x1p-150, -0x1p-150,
+        0x1p-149, -0x1p-149, 0x1.fffffep-127, 0x1p-126, 0x1.000001p0, -0x1.000001p0,
+        0x1.000003p0, -0x1.000003p0, 0x1.fffffep127, -0x1.fffffep127,
+        0x1.fffffe8p127, -0x1.fffffe8p127, 0x1.ffffffp127, -0x1.ffffffp127,
+        0x1p128, -0x1p128, 0x1.fffffffffffffp1023, -0x1.fffffffffffffp1023,
+        std::bit_cast<double>(UINT64_C(0x7ff0000000000000)),
+        std::bit_cast<double>(UINT64_C(0xfff0000000000000)),
+        std::bit_cast<double>(UINT64_C(0x7ff8123456789abc)),
+        std::bit_cast<double>(UINT64_C(0xfff8123456789abc)),
+        std::bit_cast<double>(UINT64_C(0x7ff0123456789abc)),
+        std::bit_cast<double>(UINT64_C(0xfff0123456789abc))
+    };
+#if defined(__aarch64__)
+    const auto control = readFloatingControl();
+#endif
+    for (const double value : narrowValues) {
+        if (!sameExponentFloating([&] { return Query::Narrow(value); }, [&] { return referenceNarrow(value); }))
+            return false;
+#if defined(__aarch64__)
+        if (readFloatingControl() != control)
+            return false;
+#endif
+    }
+    return true;
+}
+
+template<class Query>
+bool verifyActiveNarrowing()
+{
+#if defined(__aarch64__)
+    constexpr std::uint64_t flushToZero = UINT64_C(1) << 24;
+    const auto initial = readFloatingControl();
+    for (const auto control : {initial & ~flushToZero, initial | flushToZero}) {
+        writeFloatingControl(control);
+        const bool passed = readFloatingControl() == control && verifyNarrowingValues<Query>();
+        writeFloatingControl(initial);
+        if (!passed || readFloatingControl() != initial)
+            return false;
+    }
+    return true;
+#else
+    return verifyNarrowingValues<Query>();
+#endif
+}
+
 template<class Query>
 bool verifyExponentOperations()
 {
@@ -125,23 +188,8 @@ bool verifyExponentOperations()
             }))
             return false;
     }
-    const double narrowValues[] = {
-        0.0, -0.0, 0x1p-1074, -0x1p-1074, 0x1p-151, -0x1p-151, 0x1p-150, -0x1p-150,
-        0x1p-149, -0x1p-149, 0x1.fffffep-127, 0x1p-126, 0x1.000001p0, -0x1.000001p0,
-        0x1.000003p0, -0x1.000003p0, 0x1.fffffep127, -0x1.fffffep127,
-        0x1.fffffe8p127, -0x1.fffffe8p127, 0x1.ffffffp127, -0x1.ffffffp127,
-        0x1p128, -0x1p128, 0x1.fffffffffffffp1023, -0x1.fffffffffffffp1023,
-        std::bit_cast<double>(UINT64_C(0x7ff0000000000000)),
-        std::bit_cast<double>(UINT64_C(0xfff0000000000000)),
-        std::bit_cast<double>(UINT64_C(0x7ff8123456789abc)),
-        std::bit_cast<double>(UINT64_C(0xfff8123456789abc)),
-        std::bit_cast<double>(UINT64_C(0x7ff0123456789abc)),
-        std::bit_cast<double>(UINT64_C(0xfff0123456789abc))
-    };
-    for (const double value : narrowValues) {
-        if (!sameExponentFloating([&] { return Query::Narrow(value); }, [&] { return referenceNarrow(value); }))
-            return false;
-    }
+    if (!verifyActiveNarrowing<Query>())
+        return false;
     if (!sameExponentFloating([] { return Query::LiteralScale(); }, [] {
             volatile double value = 1.0;
             volatile double result = std::ldexp(value, -1075);

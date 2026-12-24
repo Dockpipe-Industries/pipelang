@@ -586,6 +586,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:DOCKPIPE_BIN --workflow-file workflows/release/exchange.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare locked documentation tools
+        shell: bash
+        run: |
+          cp -R tests/openapi/validator "$RUNNER_TEMP/openapi-validator"
+          npm ci --prefix "$RUNNER_TEMP/openapi-validator" --ignore-scripts --no-audit --no-fund
+      - name: Install Linux PipeServe socket provider
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libssl-dev openssl
+      - name: Verify installed contracts and HTML on POSIX
+        if: runner.os != 'Windows'
+        env: &api-inputs
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_OPENAPI_PROOF: ${{ runner.temp }}/openapi
+        run: |
+          PIPELANG_OPENAPI_NODE=$(command -v node)
+          export PIPELANG_OPENAPI_NODE PIPELANG_CXX=/usr/bin/c++
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/openapi.yml
+      - name: Verify installed contracts and HTML on Windows
+        if: runner.os == 'Windows'
+        env: *api-inputs
+        run: |
+          $env:PIPELANG_OPENAPI_NODE = (Get-Command node.exe).Source
+          . ./workflows/build/assets/scripts/windows-common.ps1
+          $tools = Get-Content -Raw "$env:PIPELANG_NATIVE_TOOLCHAIN_PROOF/windows-tools.json" | ConvertFrom-Json
+          Set-WindowsTools $tools
+          & $env:DOCKPIPE_BIN --workflow-file workflows/test/openapi.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   stage-dev-sdk:
     name: Verify qualified dev SDK archives
     needs: [change-scope, package-exchange, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,

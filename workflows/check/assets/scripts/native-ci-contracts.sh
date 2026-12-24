@@ -19,6 +19,10 @@ shard_guard=workflows/check/assets/scripts/verify-fixture-shards.sh
 bash "$shard_guard"
 mkdir "$workspace/workflows"
 cp .github/workflows/ci{,-posix,-windows}.yml "$workspace/workflows/"
+for missing in "producer: windows-arm64" "workflows/test/openapi.yml" "workflows/release/exchange.yml"; do
+    grep -Fv "$missing" .github/workflows/ci.yml > "$workspace/workflows/ci.yml"
+    reject bash "$shard_guard" "$workspace/workflows"
+done
 for file in ci ci-posix ci-windows; do
     sed 's/injection/unknown/g' ".github/workflows/$file.yml" > "$workspace/workflows/$file.yml"
     reject bash "$shard_guard" "$workspace/workflows"

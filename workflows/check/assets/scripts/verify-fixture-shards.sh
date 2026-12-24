@@ -19,3 +19,14 @@ jq -e --argjson required "$groups" 'sort == $required' <<< "${posix[0]}" >/dev/n
 jq -e --argjson required "$desktop" 'sort == $required' <<< "${posix[1]}" >/dev/null
 jq -eR --argjson required "$desktop" 'split(",") | map(gsub(" "; "")) | sort == $required' <<< "$windows" >/dev/null
 grep -Fxq '          PIPELANG_NATIVE_TEST_SHARD: injection' "$workflows/ci.yml"
+
+# Both consumers must run for each restored SDK. A green matrix with one
+# destination removed would otherwise still satisfy the aggregate check.
+exchange=$(sed -n '/^  package-exchange:$/,/^  stage-dev-sdk:$/p' "$workflows/ci.yml")
+destinations=$(sed -n 's/^ *- {producer: \([^,]*\),.*/\1/p' <<< "$exchange" | LC_ALL=C sort)
+expected=$(printf '%s\n' {linux,macos,windows}-{arm64,x64})
+[[ "$destinations" == "$expected" ]]
+for workflow in workflows/release/exchange.yml workflows/test/openapi.yml; do
+    [[ $(grep -Fc -- "--workflow-file $workflow" <<< "$exchange") == 2 ]]
+done
+grep -Fxq '          test "$EXCHANGE" = success' "$workflows/ci.yml"

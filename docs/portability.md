@@ -103,7 +103,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#343](https://github.com/Dockpipe-Industries/pipelang/issues/343) | Installed SQLite consumer | Path | Path | Path | Opt | Path | Path |
 | [#350](https://github.com/Dockpipe-Industries/pipelang/issues/350) | SQLite with pinned archive on separate ARM Mac job | Path | Path | Path | Opt | Path | Path |
 | [#134](https://github.com/Dockpipe-Industries/pipelang/issues/134) | Dedicated JSON and regression budget jobs | Path | Path | Due | Due | Due | Due |
-| [#172](https://github.com/Dockpipe-Industries/pipelang/issues/172) | Live OpenAPI integration | Opt | Due | Due | Due | Due | Due |
+| [#172](https://github.com/Dockpipe-Industries/pipelang/issues/172) | Live OpenAPI integration | Path | Path | Due | Due | Due | Due |
 | [#332](https://github.com/Dockpipe-Industries/pipelang/issues/332) | Package init, add, install, update and bind-host | Path | Path | Path | Path | Path | Path |
 | [#358](https://github.com/Dockpipe-Industries/pipelang/issues/358) | Package pack and describe | Path | Path | Path | Path | Path | Path |
 | [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Due | Due | Due | Due |

@@ -197,17 +197,38 @@ record of every program started during a build.
 
 ## Build and package disk measurements
 
-Each native CI build and package job checks its own containment receipt.
+The local reusable CI workflows check build and package containment receipts.
 The summary reports the sampled peak and bytes still allocated at job exit.
 Both are measured before runner cleanup. A missing receipt, wrong profile,
 invalid counts, incomplete job or violation of the 8 GiB containment limit
 fails the check. Partial measurements from a failed job remain diagnostic.
 
+For static builds, take the largest of three successful receipts. Allow 25%
+for sampled peak and 10% for retention and round each up to 32 MiB. Preserve
+the tighter existing Linux x64 package limits. Peak and retained maxima were
+equal in these receipts. Replay used [#383](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497524481),
+[#384](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497566545)
+and [#385](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497564265),
+substituting [#381](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497503737)
+for the queued #385 Intel Mac build.
+
+| Contained job | Maximum bytes | Peak MiB | Retained MiB |
+| --- | ---: | ---: | ---: |
+| Linux x64 build | 588300288 | 704 | 640 |
+| Linux x64 package | 421994496 | 448 | 416 |
+| Linux ARM64 build | 526508032 | 640 | 576 |
+| Linux ARM64 package | 447041536 | 544 | 480 |
+| macOS x64 build | 358219776 | 448 | 384 |
+
+M6 build and package maxima were 382951424 and 231034880 bytes. Its pinned
+workflow cannot enforce this new step. The additional hosted ARM64 relocation
+job checks its own package receipt. Windows, hosted Mac packaging and shared
+runtime still need repeated measurements. Post-cleanup retention outside
+the Linux consumer campaign remains unverified.
+
 The existing Linux x64 disk workflow separately measures scratch, caches,
-bootstrap and consumer costs. Its tighter regression budgets still apply
-to that series. Shared-runtime and desktop measurements need repeated clean
-runs before setting comparable regression limits. A containment limit alone
-does not establish a regression budget.
+bootstrap and consumer costs. Its regression budgets still apply.
+
 
 ## Independent evidence for #370
 

@@ -129,6 +129,8 @@ jobs:
           fi
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
       - name: Check native build disk receipt
+        env:
+          PIPELANG_DISK_SHARED: ${{ inputs.shared-runtime }}
         if: always() && steps.build_sdk.outcome != 'skipped'
         run: cmake -DPROFILE=native "-DPROOF=${{ env.PIPELANG_NATIVE_TOOLCHAIN_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake
       - &disk_report
@@ -354,6 +356,8 @@ jobs:
           fi
       - *disk_report
       - name: Check native package disk receipt
+        env:
+          PIPELANG_DISK_SHARED: ${{ inputs.shared-runtime }}
         if: always() && steps.package_sdk.outcome != 'skipped'
         run: cmake -DPROFILE=package "-DPROOF=${{ env.PIPELANG_NATIVE_PACKAGE_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake
       - name: Share the public signed package fixture

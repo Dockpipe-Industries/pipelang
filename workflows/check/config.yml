@@ -2,6 +2,10 @@ name: pipelang-check
 description: Validate repository formatting, workflow declarations and controlled toolchain contracts.
 docker_preflight: false
 steps:
+  - id: local-package-inputs
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/check/assets/scripts/local-package-inputs.cmake
   - id: check
     kind: host
     cwd: repo

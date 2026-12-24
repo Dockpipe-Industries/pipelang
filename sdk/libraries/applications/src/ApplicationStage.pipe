@@ -153,7 +153,8 @@ public Class ApplicationStage {
             string relative = "";
             for (int index = 0; index < components.Count; index = index + 1) {
                 string part = components.At(index);
-                if (!PortableName(part) || (index == 0 && Format.Fold(part) == "sha256sums"))
+                if (!PortableName(part) || Format.Fold(part) == "pipelang.local.json" ||
+                    (index == 0 && Format.Fold(part) == "sha256sums"))
                     return Result<void,string>.Failure("application.invalid_asset");
 
                 if (index != 0)

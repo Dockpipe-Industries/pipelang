@@ -1,4 +1,15 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+# The signed release includes byte counts and hashes. Write identical fixture
+# bytes on Windows and POSIX before the CLI sees the files.
+function(write_exchange_source path source)
+    file(CONFIGURE OUTPUT "${path}" CONTENT "${source}" @ONLY NEWLINE_STYLE LF)
+    string(SHA256 intended "${source}")
+    file(SHA256 "${path}" observed)
+    if(NOT observed STREQUAL intended)
+        message(FATAL_ERROR "Exchange fixture bytes differ for ${path}")
+    endif()
+endfunction()
+
 # The relocated CLI must produce descriptors using only the project's sources.
 function(check_authoring)
     if(NOT CMAKE_HOST_WIN32)
@@ -9,8 +20,9 @@ function(check_authoring)
     file(MAKE_DIRECTORY "${author}" "${standalone}")
     run_checked("${cli}" package init PortableLibrary --project-root "${author}"
         --author Team --license MIT --repository https://example.org/library)
-    file(WRITE "${author}/src/Zed.pipe" "module PortableLibrary;\npublic Class Zed {}\n")
-    file(WRITE "${author}/src/Alpha.pipe" "module PortableLibrary;\npublic Class Alpha {}\n")
+    set(zed "module PortableLibrary;\npublic Class Zed {}\n")
+    write_exchange_source("${author}/src/Zed.pipe" "${zed}")
+    write_exchange_source("${author}/src/Alpha.pipe" "module PortableLibrary;\npublic Class Alpha {}\n")
     file(SHA256 "${author}/src/Alpha.pipe" first)
     file(SHA256 "${author}/src/Zed.pipe" second)
     set(pack pack --project-root "${author}" --publisher team)
@@ -74,7 +86,7 @@ function(check_authoring)
     run_checked("${openssl}" ecparam -name prime256v1 -genkey -noout -out "${work}/author.key")
     run_checked("${openssl}" pkey -in "${work}/author.key" -pubout -out "${work}/author.pem")
     run_checked("${cli}" package pack --project-root "${signer}" --publisher team)
-    file(APPEND "${signer}/src/Zed.pipe" "// changed after review\n")
+    write_exchange_source("${signer}/src/Zed.pipe" "${zed}// changed after review\n")
     expect_package_failure("package.release_changed" ${sign})
     if(EXISTS "${signer}/release.sig")
         message(FATAL_ERROR "Signing published an unreviewed change")

@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>The publisher identifies the replaced release. Local bytes have no signature.</summary>
+public Record LocalSnapshot {
+    public string Identity;
+    public string LockedPublisher;
+    public string LockedDescriptorSha256;
+    public string Path;
+    public string LocalDescriptorSha256;
+}

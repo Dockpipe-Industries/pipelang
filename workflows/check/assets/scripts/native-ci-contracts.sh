@@ -3,6 +3,7 @@
 set -euo pipefail
 scripts="$PWD/workflows/test/assets/scripts"
 routing="$PWD/workflows/check/assets/scripts/manual-action-only.sh"
+local_inputs="$PWD/workflows/check/assets/scripts/local-package-inputs.cmake"
 workspace=$(mktemp -d)
 trap 'rm -rf -- "$workspace"' EXIT
 
@@ -52,6 +53,24 @@ export PIPELANG_CXX_RESOURCE_PROFILE=system
 export DOCKPIPE_BIN=/usr/bin/true ImageOS=fixture ImageVersion=1
 mkdir -p "$workspace/sdk-proof"/{sdk,build}
 printf '%s\n' sdk > "$workspace/sdk-proof/sdk/manifest"
+
+# Ignored inputs may exist locally. A forced addition at any depth must fail the check.
+mkdir -p "$workspace/consumer/nested/.pipelang/local"
+cp .gitignore "$workspace/consumer/"
+(
+    cd "$workspace/consumer"
+    git init -q
+    touch nested/pipelang.local.json nested/.pipelang/local/references.json
+    git check-ignore -q nested/pipelang.local.json
+    git check-ignore -q nested/.pipelang/local/references.json
+    cmake -P "$local_inputs"
+    git add -f nested/pipelang.local.json
+    reject cmake -P "$local_inputs"
+    grep -Fq nested/pipelang.local.json "$workspace/unexpected.log"
+    git add -f nested/.pipelang/local/references.json
+    reject cmake -P "$local_inputs"
+    grep -Fq nested/.pipelang/local/references.json "$workspace/unexpected.log"
+)
 
 mkdir "$workspace/source"
 cp .github/workflows/ci.yml "$workspace/ci.yml"

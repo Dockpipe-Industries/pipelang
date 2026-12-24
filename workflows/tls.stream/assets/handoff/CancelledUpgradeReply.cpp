@@ -3,7 +3,7 @@
 
 #include <chrono>
 #include <thread>
-#include <unistd.h>
+#include <pipelang/native/SocketPlatform.hpp>
 
 PIPELANG_DEFINE_DEPENDENCY_V1(tls_witness_cancelled_reply)
 {
@@ -23,7 +23,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(tls_witness_cancelled_reply)
         std::this_thread::sleep_for(5ms);
         cancelled = request->cancelled(request->cancellation_context);
     }
-    ::close(descriptor);
+    pipelang::sockets::closeStream(descriptor);
     if (!cancelled) {
         *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 2, 0};
         return;

@@ -111,6 +111,10 @@ add_library(PipeLang::ByteStreams ALIAS pipelang_byte_streams)
 set_target_properties(pipelang_byte_streams PROPERTIES EXPORT_NAME ByteStreams CXX_EXTENSIONS OFF)
 target_link_libraries(pipelang_byte_streams PUBLIC PipeLang::ModelRuntime)
 target_compile_options(pipelang_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
+if(APPLE)
+    # Installed providers link this archive alongside the native app runtime.
+    target_compile_options(pipelang_byte_streams PRIVATE -mmacosx-version-min=11.0)
+endif()
 
 # Keep the stream archive under the existing manifested SDK data root.
 install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets

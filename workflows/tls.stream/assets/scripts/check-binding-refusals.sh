@@ -4,6 +4,7 @@
 # compiler or process failure must never count as an admission refusal.
 set -euo pipefail
 
+source workflows/tls.stream/assets/scripts/binding-tools.sh
 sdk=$1
 proof=$2
 target=$3
@@ -48,14 +49,21 @@ case "$provider" in
         cp -R "$3" "$inputs/crypto"
         reject inventory 'TLS input digest mismatch:' "$target" "$inputs/rustls" "$4" "$inputs/crypto" "$2"
 
-        grep -v '  include/rustls.h$' "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
-        incomplete=$(sha256sum < "$inputs/rustls/SHA256SUMS" | cut -d' ' -f1)
+        awk '{ sub(/\r$/, "") } substr($0, 67) != "include/rustls.h"' \
+            "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
+        incomplete=$(sha256sum - < "$inputs/rustls/SHA256SUMS" | cut -d' ' -f1)
         reject missing 'Missing or ambiguous TLS input: include/rustls.h' "$target" \
             "$inputs/rustls" "$incomplete" "$inputs/crypto" "$4"
+
+        cat "$1/SHA256SUMS" "$1/SHA256SUMS" > "$inputs/rustls/SHA256SUMS"
+        duplicated=$(sha256sum - < "$inputs/rustls/SHA256SUMS" | cut -d' ' -f1)
+        reject duplicate 'Missing or ambiguous TLS input: include/rustls.h' "$target" \
+            "$inputs/rustls" "$duplicated" "$inputs/crypto" "$4"
         cp "$1/SHA256SUMS" "$inputs/rustls/SHA256SUMS"
 
         printf '\n' >> "$inputs/crypto/include/pipelang_crypto_stream.h"
         reject headers 'pipelang_crypto_stream.h: FAILED' "$target" "$inputs/rustls" "$2" "$inputs/crypto" "$4"
+        cp "$3/include/pipelang_crypto_stream.h" "$inputs/crypto/include/pipelang_crypto_stream.h"
         printf '\n' >> "$inputs/rustls/lib/librustls_ffi.a"
         reject archive 'librustls_ffi.a: FAILED' "$target" "$inputs/rustls" "$2" "$inputs/crypto" "$4"
         ;;

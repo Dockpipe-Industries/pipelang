@@ -105,7 +105,9 @@ jobs:
           cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe"
           -P tooling/bootstrap-dockpipe.cmake
       - name: Prove disconnected SDK installation and loopback package operations
-        if: runner.os == 'Linux' && inputs.architecture == 'x86_64'
+        if: runner.os == 'Linux'
+        env:
+          PIPELANG_INDEPENDENT_ARCH: ${{ inputs.architecture }}
         run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
       - name: Build and check through DockPipe
         env:

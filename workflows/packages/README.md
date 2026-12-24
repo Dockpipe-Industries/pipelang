@@ -31,7 +31,7 @@ diff before accepting rebuilt inputs. `network` runs the isolated
 with a disposable signed project, a relocated CLI and a loopback TLS peer.
 It refuses externally connected hosts. Never supply production credentials.
 
-The separate disconnected release rehearsal runs on native Linux x64 and
+The shared CI and release rehearsal runs on native Linux x64 and
 ARM64. It builds the SDK in a loopback-only container, moves the installation
 and builds its peer for the selected host. The operator uses the network role
 only. Its temporary descriptor records the actual target and freshly built

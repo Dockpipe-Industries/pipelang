@@ -16,9 +16,9 @@ Capture and digest use held POSIX descriptors on Linux and macOS and relative
 handles on Windows. Use `C:/directory` syntax and forward slashes on Windows.
 Named streams, reparse points, trailing dots or spaces and embedded backslashes
 are rejected. Append uses native append access on both runner families.
-`ExclusiveOutputAdapter` requires the separate Linux CryptoStream package
-for its live writer digests. The SDK crypto profile supports capture and
-digest through `FileAdapter` and rejects the exclusive output header.
+`ExclusiveOutputAdapter` accepts either installed provider. The SDK path
+keeps a separate digest state for each active output so interleaved appends
+cannot share byte counts or tickets.
 
 Composition admits an absolute directory as a held directory-object
 capability. Callers select canonical relative paths and a bounded native
@@ -60,7 +60,8 @@ Append, commit and close update or retire that handle. Append failure or
 cancellation consumes an admitted writer and retains any named effect.
 Close of an unfinished writer returns Unknown even when releasing its native
 resources succeeds. A recent closed handle replays its typed terminal effect.
-Commit checks the written length, syncs the file and parent directory, seals the
+Commit checks the written length, syncs the file (and the parent directory
+on POSIX), seals the
 digest, verifies the observed name and root, and closes native resources.
 Committed describes the checks at that point. The controlled workspace must
 exclude concurrent external writers for an independently stable output.

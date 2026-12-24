@@ -3,6 +3,7 @@
 #include "../PrivateOwner.hpp"
 #include <pipelang/io/AtomicReplacementAdapter.hpp>
 #include <pipelang/io/FileAdapter.hpp>
+#include <pipelang/io/ExclusiveOutputAdapter.hpp>
 #include <pipelang/io/ExistingFileAppendAdapter.hpp>
 #include <filesystem>
 #include <fstream>
@@ -101,6 +102,46 @@ void checkReplacement(const fs::path& root, const std::string& prefix)
             published.value().identity.objectId == identity.objectId, "replacement content and identity");
 }
 
+void checkExclusive(const std::string& prefix)
+{
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+    using Writer = pipelang::io::ExclusiveOutputAdapter<api::ExclusiveFileOutput, api::FileDigest,
+        api::FileIdentity, api::IoFailure, api::OutputEffect>;
+#else
+    using Writer = pipelang::io::ExclusiveOutputAdapter<api::ExclusiveFileOutput, api::FileDigest,
+        api::FileIdentity, api::IoFailure, api::OutputEffect, crypto::Sha256Streams,
+        crypto::CryptoFailure, crypto::Sha256Digest>;
+#endif
+    const pipelang::io::PathProfile profile{4096, 64, 4096};
+    Writer writer(prefix, profile);
+    Writer competitor(prefix, profile);
+    const auto output = writer.BeginExclusiveOutput("output.bin", 3, {});
+    require(output.is_success(), "create exclusive output");
+    const auto rejected = competitor.BeginExclusiveOutput("output.bin", 3, {});
+    require(rejected.is_failure() && rejected.error().code == "io.output_exists", "exclusive collision");
+    const auto fragment = pipelang::model::ByteBuffer::FromUtf8("a");
+    require(writer.AppendOutput(output.value(), fragment, {}).is_success(), "first fragment");
+    const auto other = writer.BeginExclusiveOutput("other.bin", 1, {});
+    require(other.is_success(), "second output");
+    require(writer.AppendOutput(other.value(), fragment, {}).is_success(), "interleaved fragment");
+    require(writer.AppendOutput(output.value(), pipelang::model::ByteBuffer::FromUtf8("bc"), {}).is_success(),
+            "second fragment");
+    const auto digest = writer.CommitOutput(output.value(), {});
+    require(digest.is_success() && digest.value().byteCount == 3 &&
+            digest.value().sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "exclusive output SHA-256");
+    require(writer.AppendOutput(other.value(), fragment, {}).is_failure(), "output quota");
+    const auto pending = writer.BeginExclusiveOutput("cancel.bin", 3, {});
+    require(pending.is_success(), "pending output");
+    pipelang::model::CancellationSource stop;
+    stop.cancel();
+    require(writer.AppendOutput(pending.value(), fragment, stop.token()).is_cancelled(), "output cancellation");
+    Files reader(prefix, profile);
+    const auto observed = reader.DigestFile("output.bin", 3, {});
+    require(observed.is_success() && observed.value().sha256 == digest.value().sha256 &&
+            observed.value().identity.revision == digest.value().identity.revision, "exclusive output readback");
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -112,6 +153,7 @@ int main(int argc, char** argv)
         const auto prefix = root.generic_u8string();
         checkAppend(root, std::string(prefix.begin(), prefix.end()));
         checkReplacement(root, std::string(prefix.begin(), prefix.end()));
+        checkExclusive(std::string(prefix.begin(), prefix.end()));
         {
             auto files = std::make_shared<Files>(std::string(prefix.begin(), prefix.end()),
                 pipelang::io::PathProfile{4096, 64, 4096});

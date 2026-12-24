@@ -2,12 +2,14 @@
 #pragma once
 
 #ifdef _WIN32
-#error "ExclusiveOutputAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
-#elif defined(PIPELANG_FILE_STREAMS_SDK_CRYPTO)
-#error "ExclusiveOutputAdapter requires the separate CryptoStream package. Use FileAdapter for SDK-backed capture and digest."
-#else
+#include "WindowsExclusiveFile.hpp"
+#endif
 #include "LinuxFiles.hpp"
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+#include "SdkDigest.hpp"
+#else
 #include <pipelang/crypto/StreamAdapter.hpp>
+#endif
 #include <pipelang/model/byte_buffer.hpp>
 
 #include <memory>
@@ -16,7 +18,7 @@
 namespace pipelang::io {
 
 template<class Contract, class Digest, class Identity, class Failure, class Effect,
-         class CryptoContract, class CryptoFailure, class CryptoDigest>
+         class CryptoContract = void, class CryptoFailure = void, class CryptoDigest = void>
 class ExclusiveOutputAdapter final : public Contract {
     template<class Value>
     using Result = pipelang::model::Result<Value, Failure>;
@@ -24,27 +26,35 @@ class ExclusiveOutputAdapter final : public Contract {
 
     using Token = pipelang::model::CancellationToken;
     using Bytes = pipelang::model::ByteBuffer;
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+    using Crypto = detail::SdkDigest;
+#else
     using Crypto = pipelang::crypto::StreamAdapter<CryptoContract, CryptoFailure, CryptoDigest>;
+#endif
     using Reservation = detail::Reservation;
 
     struct Pending {
-        Pending(Crypto& service, std::vector<std::string> components, std::size_t capacity,
+        Pending(std::shared_ptr<Crypto> service, std::vector<std::string> components, std::size_t capacity,
                 std::size_t maximumSystemCalls)
-            : crypto(service), names(std::move(components)), work(maximumSystemCalls),
+            : crypto(std::move(service)), names(std::move(components)), work(maximumSystemCalls),
               maximumBytes(capacity), operation(Reservation::Kind::Operation),
               descriptors(Reservation::Kind::Descriptors, names.size()) {}
 
         ~Pending() { (void)close(); }
 
-        Crypto& crypto;
+        std::shared_ptr<Crypto> crypto;
         std::vector<std::string> names;
         detail::Work work;
         std::size_t maximumBytes;
         Reservation operation;
         Reservation descriptors;
         detail::Chain parents;
+#ifdef _WIN32
+        detail::WindowsExclusiveFile leaf;
+#else
         detail::Descriptor leaf;
-        struct stat revision{};
+#endif
+        detail::Metadata revision{};
         std::int64_t hash = 0;
         std::size_t accepted = 0;
         Effect effect = Effect::NoDurableOutput;
@@ -53,7 +63,7 @@ class ExclusiveOutputAdapter final : public Contract {
             bool succeeded = true;
             if (hash != 0) {
                 try {
-                    if (!crypto.CloseSha256(std::exchange(hash, 0)).is_success())
+                    if (!crypto->CloseSha256(std::exchange(hash, 0)).is_success())
                         succeeded = false;
                 } catch (...) {
                     succeeded = false;
@@ -86,12 +96,14 @@ public:
             owner_ = std::make_unique<Reservation>(Reservation::Kind::Owner);
             rootReservation_ = std::make_unique<Reservation>(Reservation::Kind::Descriptors, names.size() + 1);
             root_.directories.reserve(names.size() + 1);
-            root_.append(AT_FDCWD, "/", {}, work);
+            root_.append(detail::volumeParent, detail::volumeName(absoluteRoot), {}, work);
             for (const auto& name : names)
                 root_.append(root_.last(), name, {}, work);
 
-            root_.verify(AT_FDCWD, {}, work);
-            crypto_ = std::make_unique<Crypto>();
+            root_.verify(detail::volumeParent, {}, work);
+#ifndef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+            crypto_ = std::make_shared<Crypto>();
+#endif
         } catch (const detail::Error& failure) {
             startupError_ = failure.what();
             retireRoot();
@@ -132,7 +144,7 @@ public:
         std::unique_ptr<Pending> pending;
         try {
             auto names = detail::components(relative, false, profile_);
-            pending = std::make_unique<Pending>(*crypto_, std::move(names),
+            pending = std::make_unique<Pending>(digestService(), std::move(names),
                 static_cast<std::size_t>(maximumBytes), profile_.maximumSystemCalls);
             const auto identifier = detail::nextIdentifier();
             prepare(*pending, token);
@@ -167,7 +179,7 @@ public:
 
             append(pending, data, token);
             if (!data.empty()) {
-                auto hashed = crypto_->UpdateSha256(pending.hash, std::move(bytes), token);
+                auto hashed = pending.crypto->UpdateSha256(pending.hash, std::move(bytes), token);
                 if (!hashed.is_success())
                     throw detail::Error("io.crypto_update");
             }
@@ -228,9 +240,19 @@ private:
     std::unique_ptr<Reservation> owner_;
     std::unique_ptr<Reservation> rootReservation_;
     detail::Chain root_;
-    std::unique_ptr<Crypto> crypto_;
+    std::shared_ptr<Crypto> crypto_;
     std::string startupError_;
     std::array<Slot, detail::operationSlots> slots_{};
+
+    std::shared_ptr<Crypto> digestService() const
+    {
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+        // Each live output has its own byte count and resource table.
+        return std::make_shared<Crypto>();
+#else
+        return crypto_;
+#endif
+    }
 
     void retireRoot() noexcept {
         (void)root_.close();
@@ -308,9 +330,9 @@ private:
     }
 
     void prepare(Pending& pending, const Token& token) {
-        root_.verify(AT_FDCWD, token, pending.work);
+        root_.verify(detail::volumeParent, token, pending.work);
         pending.parents.directories.reserve(pending.names.size() - 1);
-        int parent = root_.last();
+        detail::NativeHandle parent = root_.last();
         for (std::size_t index = 0; index + 1 < pending.names.size(); ++index) {
             pending.parents.append(parent, pending.names[index], token, pending.work);
             parent = pending.parents.last();
@@ -318,14 +340,14 @@ private:
 
         pending.parents.verify(root_.last(), token, pending.work);
         detail::checkCancelled(token);
-        auto begun = crypto_->BeginSha256(static_cast<std::int64_t>(pending.maximumBytes));
+        auto begun = pending.crypto->BeginSha256(static_cast<std::int64_t>(pending.maximumBytes));
         if (!begun.is_success())
             throw detail::Error("io.crypto_begin");
 
         pending.hash = begun.value();
     }
 
-    int parent(const Pending& pending) const {
+    detail::NativeHandle parent(const Pending& pending) const {
         if (pending.parents.directories.empty())
             return root_.last();
 
@@ -349,7 +371,18 @@ private:
     }
 
     void create(Pending& pending, const Token& token) {
-        const int directory = parent(pending);
+        const auto directory = parent(pending);
+#ifdef _WIN32
+        const auto status = pending.leaf.create(directory, pending.names.back(), token, pending.work);
+        if (status == static_cast<NTSTATUS>(0xc0000035u))
+            throw detail::Error("io.output_exists");
+        pending.effect = Effect::Unknown;
+        if (status < 0)
+            throw detail::Error("io.create_failed");
+        const auto fd = pending.leaf.get();
+        if (!detail::privateAccess(fd, pending.work))
+            throw detail::Error("io.output_mode");
+#else
         detail::checkCancelled(token);
         pending.work.attempt();
         const auto fd = ::openat(directory, pending.names.back().c_str(),
@@ -368,6 +401,7 @@ private:
         pending.leaf = detail::Descriptor(fd);
         pending.effect = Effect::Unknown;
         checkedSystemCall(pending.work, token, "io.output_mode", [&] { return ::fchmod(fd, 0600); });
+#endif
         detail::openedStat(fd, pending.revision, token, pending.work);
         if (!privateRegular(pending.revision) || pending.revision.st_size != 0)
             throw detail::Error("io.output_changed");
@@ -375,14 +409,18 @@ private:
         verifyNamed(pending, token);
     }
 
-    static bool privateRegular(const struct stat& metadata) {
+    static bool privateRegular(const detail::Metadata& metadata) {
+#ifdef _WIN32
+        return detail::isRegular(metadata) && metadata.st_nlink == 1;
+#else
         return S_ISREG(metadata.st_mode) && (metadata.st_mode & 07777) == 0600 &&
             metadata.st_nlink == 1;
+#endif
     }
 
     void verifyNamed(Pending& pending, const Token& token) {
-        struct stat opened{};
-        struct stat named{};
+        detail::Metadata opened{};
+        detail::Metadata named{};
         detail::openedStat(pending.leaf.get(), opened, token, pending.work);
         detail::namedStat(parent(pending), pending.names.back(), named, token, pending.work);
         if (!privateRegular(opened) || !privateRegular(named) ||
@@ -390,7 +428,7 @@ private:
             throw detail::Error("io.output_changed");
 
         pending.parents.verify(root_.last(), token, pending.work);
-        root_.verify(AT_FDCWD, token, pending.work);
+        root_.verify(detail::volumeParent, token, pending.work);
     }
 
     template<class Data>
@@ -400,23 +438,32 @@ private:
         while (offset < data.size()) {
             detail::checkCancelled(token);
             pending.work.attempt();
+#ifdef _WIN32
+            DWORD count = 0;
+            if (!WriteFile(pending.leaf.get(), data.data() + offset, static_cast<DWORD>(data.size() - offset),
+                           &count, nullptr))
+                throw detail::Error("io.write_failed");
+#else
             const auto count = ::write(pending.leaf.get(), data.data() + offset, data.size() - offset);
             const auto failure = errno;
+#endif
             if (count > 0) {
                 offset += static_cast<std::size_t>(count);
                 pending.accepted += static_cast<std::size_t>(count);
             }
             detail::checkCancelled(token);
+#ifndef _WIN32
             if (count < 0 && failure != EINTR)
                 throw detail::Error("io.write_failed");
+#endif
             if (count == 0)
                 throw detail::Error("io.write_progress");
         }
 
-        struct stat updated{};
+        detail::Metadata updated{};
         detail::openedStat(pending.leaf.get(), updated, token, pending.work);
         if (!privateRegular(updated) || !detail::sameObject(pending.revision, updated) ||
-                updated.st_size != static_cast<off_t>(pending.accepted))
+                updated.st_size != static_cast<std::int64_t>(pending.accepted))
             throw detail::Error("io.output_changed");
 
         pending.revision = updated;
@@ -425,15 +472,33 @@ private:
 
     Digest commit(Pending& pending, const Token& token) {
         verifyNamed(pending, token);
+#ifdef _WIN32
+        detail::checkCancelled(token);
+        pending.work.attempt();
+        if (!FlushFileBuffers(pending.leaf.get()))
+            throw detail::Error("io.file_sync");
+#else
         checkedSystemCall(pending.work, token, "io.file_sync", [&] { return ::fsync(pending.leaf.get()); });
         checkedSystemCall(pending.work, token, "io.directory_sync", [&] { return ::fsync(parent(pending)); });
-        auto sealed = crypto_->FinishSha256(pending.hash, token);
+#endif
+        auto sealed = pending.crypto->FinishSha256(pending.hash, token);
         if (!sealed.is_success())
             throw detail::Error("io.crypto_finish");
         if (sealed.value().byteCount != static_cast<std::int64_t>(pending.accepted))
             throw detail::Error("io.crypto_count");
 
         verifyNamed(pending, token);
+#ifdef _WIN32
+        // Last-write metadata may change when the last writer closes.
+        if (!pending.leaf.close())
+            throw detail::Error("io.close_failed");
+        detail::Metadata published{};
+        detail::namedStat(parent(pending), pending.names.back(), published, token, pending.work);
+        if (!privateRegular(published) || !detail::sameObject(pending.revision, published) ||
+            pending.revision.st_size != published.st_size)
+            throw detail::Error("io.output_changed");
+        pending.revision = published;
+#endif
         Digest result;
         result.byteCount = sealed.value().byteCount;
         result.sha256 = sealed.value().lowercaseHex;
@@ -442,16 +507,13 @@ private:
         return result;
     }
 
-    static Identity identity(const struct stat& value) {
+    static Identity identity(const detail::Metadata& value) {
         Identity result;
         result.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        result.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
-            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
-            std::to_string(detail::changed(value).tv_nsec);
+        result.revision = detail::revision(value);
         result.linkCount = value.st_nlink;
         return result;
     }
 };
 
 } // namespace pipelang::io
-#endif

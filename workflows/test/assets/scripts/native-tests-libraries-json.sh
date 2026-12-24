@@ -42,6 +42,12 @@ case " $fixture_selection " in
             if [ "$json_mode" = normal ]; then
                 unit_with_deadline 60 json-library-large-array-run \
                     "$json_build/json_maximum_input_contracts" --large
+                if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
+                    unit json-profile-build "$PIPELANG_CMAKE" --build "$json_build" --parallel 1 \
+                        --target json_installed_profiles
+                    unit_with_deadline 600 json-profile-run "$PIPELANG_CMAKE" "-DBUILD=$json_build" \
+                        -P "$platform_directory/json-installed-profile.cmake"
+                fi
             fi
         done
         ;;

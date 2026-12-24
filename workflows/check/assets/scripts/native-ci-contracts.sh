@@ -476,6 +476,17 @@ for mode in normal sanitizer; do
 done
 reject json_receipts Linux-x86_64
 echo 'host,shard,json-library-large-array-run,default,completed,1' >> "$workspace/json.csv"
+reject json_receipts macOS-arm64
+profile="$workspace/json-library/normal/installed-profile.txt"
+echo 'host,shard,json-profile-run,default,completed,1' >> "$workspace/json.csv"
+for workload in native-small native-large native-boundary native-text typed-73 typed-131072 typed-1048576; do
+    for attempt in 1 2 3 4 5; do
+        echo "$workload-installed-$attempt parse_us=1 peak_rss_kib=10" >> "$profile"
+    done
+done
+sed -i 's/native-text-installed-5/native-text-installed-4/' "$profile"
+reject json_receipts macOS-arm64
+sed -i '20s/native-text-installed-4/native-text-installed-5/' "$profile"
 json_receipts macOS-arm64
 reject json_receipts Windows-ARM64
 for contract in json_native_contracts json_string_index_contracts; do

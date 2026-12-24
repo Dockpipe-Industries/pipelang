@@ -106,6 +106,10 @@ if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'json_li
         if ($jsonMode -eq 'normal') {
             $maximumInput = Join-Path $jsonBuild 'json_maximum_input_contracts.exe'
             Invoke-Unit 'json-library-large-array-run' $maximumInput @('--large') -Timeout 60
+            Invoke-Unit 'json-profile-build' $tools.cmake @(
+                '--build', $jsonBuild, '--parallel', '1', '--target', 'json_installed_profiles')
+            Invoke-Unit 'json-profile-run' $tools.cmake @(
+                "-DBUILD=$jsonBuild", '-P', (Join-Path $PSScriptRoot 'json-installed-profile.cmake')) -Timeout 600
         }
     }
 }

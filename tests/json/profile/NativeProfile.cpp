@@ -1,9 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "ResidentMemory.hpp"
+
 #include <pipelang/json/DocumentWriter.hpp>
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -11,24 +12,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/resource.h>
-#include <unistd.h>
 
 namespace {
 using Clock = std::chrono::steady_clock;
 using pipelang::json::DocumentWriter;
 using pipelang::json::Reader;
-
-long residentKiB() {
-    std::FILE* file = std::fopen("/proc/self/statm", "r");
-    long virtualPages = 0;
-    long residentPages = 0;
-    if (!file || std::fscanf(file, "%ld %ld", &virtualPages, &residentPages) != 2)
-        throw std::runtime_error("statm unavailable");
-    std::fclose(file);
-    return residentPages * ::sysconf(_SC_PAGESIZE) / 1024;
-}
-
 
 std::span<const std::uint8_t> asBytes(std::string_view bytes) {
     return {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
@@ -44,7 +32,7 @@ void repeat(std::string_view mode, const std::string& input, std::size_t values,
     Duration cleanup{};
     std::size_t totalBytes = 0;
     std::size_t retained = 0;
-    long residentAfterParse = 0;
+    std::uint64_t residentAfterParse = 0;
     Reader reader;
     const auto sink = [&](std::span<const std::uint8_t> bytes) {
         totalBytes += bytes.size();
@@ -81,7 +69,7 @@ void repeat(std::string_view mode, const std::string& input, std::size_t values,
         const auto beforeCleanup = Clock::now();
         if (iteration == iterations - 1) {
             retained = reader.retainedCapacity(document);
-            residentAfterParse = residentKiB();
+            residentAfterParse = json_profile::residentKiB();
         }
         const auto cleanupStart = Clock::now();
         reader.close(document);
@@ -98,16 +86,14 @@ void repeat(std::string_view mode, const std::string& input, std::size_t values,
     const auto average = [&](Duration duration) {
         return std::chrono::duration<double, std::micro>(duration).count() / iterations;
     };
-    rusage usage{};
-    if (::getrusage(RUSAGE_SELF, &usage) != 0)
-        throw std::runtime_error("rusage unavailable");
+    const auto peakKiB = json_profile::peakResidentKiB();
 
     std::cout << mode << " bytes=" << input.size() << " iterations=" << iterations
               << " setup_us=" << average(setup) << " parse_us=" << average(parse)
               << " render_us=" << average(render) << " writer_us=" << average(writer)
               << " cleanup_us=" << average(cleanup) << " reserved_bytes=" << retained
-              << " active_rss_kib=" << residentAfterParse << " peak_rss_kib=" << usage.ru_maxrss
-              << " post_cleanup_rss_kib=" << residentKiB() << " sink_bytes=" << totalBytes << '\n';
+              << " active_rss_kib=" << residentAfterParse << " peak_rss_kib=" << peakKiB
+              << " post_cleanup_rss_kib=" << json_profile::residentKiB() << " sink_bytes=" << totalBytes << '\n';
 }
 }
 

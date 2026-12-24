@@ -18,7 +18,14 @@ and sanitizer modes and run the normal large-array boundary. CI compares the
 CMake registrations with [the inventory](../tests/json/portable-contracts.txt)
 and requires a completed receipt per execution. Windows splits two sanitizer
 workloads into operations and aggregate phases. The calibrated Linux x64
-resource regression and Linux ARM64 profiling still need desktop equivalents.
+resource regression and Linux ARM64 paired comparison retain their own budgets.
+Desktop jobs require five installed samples each of four native and three
+generated codec workloads. Each sample has a 45-second deadline and the
+full profile has a 600-second cap. The host library shard limits still apply.
+Windows measures the process working set and macOS reports resident memory
+in KiB. The CI timings step prints each sample and rejects missing, duplicate
+or incomplete profiles. Desktop paired baselines and per-metric calibration
+remain pending.
 
 The installed authoring test verifies a detached signature and rejects edits
 between review and signing. Local registry tests cover initialization, owner binding, staging, mirrored

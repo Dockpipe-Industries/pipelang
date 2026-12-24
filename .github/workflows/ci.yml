@@ -87,7 +87,9 @@ jobs:
               # Even dev can be an intermediate branch in a promotion stack.
               pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
               target=$(jq -er --arg base "$BASE_REF" '
-                select(.base.ref == $base) |
+                # Stack events can name the landing branch while the API
+                # reports the immediate parent of this layer.
+                select(.base.ref == $base or (.stack != null and .stack.base.ref == $base)) |
                 if .stack == null then $base else .stack.base.ref end
               ' <<< "$pull")
               case "$target" in

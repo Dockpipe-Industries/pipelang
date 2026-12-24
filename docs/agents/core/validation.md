@@ -77,6 +77,35 @@ runs always qualify all six hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
 
+### Native PR stacks targeting dev
+
+Only the top PR runs the native matrix during review when the merge queue
+protects every landing candidate. CodeQL stays independent on every PR.
+The pinned shared classifier reads the event. The scope job checks the live
+PR head, stack position, size and landing revision before deferring a lower
+layer. A changed stack triggers another decision through the `stacked` event.
+A missing rule or failed API lookup retains full native CI for a stacked PR.
+
+Deferral requires the effective `dev` rules to require PRs, an `ALLGREEN`
+merge queue and the four GitHub Actions checks `test`, `test-windows`,
+`CodeQL (Actions)` and `CodeQL (C/C++)`. Keep the rules free of bypass actors.
+The two native checks explicitly report intermediate eligibility. They do
+not certify a build of that revision. A tip compares against the stack base
+so a prose-only final layer cannot hide a TLS change lower in the stack.
+
+Each `merge_group` runs native CI and CodeQL on the queue candidate, including
+a lower layer selected for landing alone. Both native checks require the
+candidate checkout, all platform results and SDK archive verification.
+A queued candidate never publishes the dev SDK. GitHub can request several
+candidates when landing a stack. Budget for those builds separately from
+PR review. Standalone PRs keep their existing path filters.
+
+Before removing the queue, first disable deferral, refresh all outstanding
+deferred checks with full runs and verify the results on current heads.
+Removing a rule alone cannot invalidate green checks already reported.
+Run `bash workflows/check/assets/scripts/native-ci-contracts.sh` to exercise
+routing, candidate checkout and required checks without credentials.
+
 GitHub Actions keeps disposable native SDK archives, toolchains, installed SDKs,
 and build, test, check, JSON, and package proofs under the runner's job temp
 directory. Workflows pass it to fallback temporary-file operations through

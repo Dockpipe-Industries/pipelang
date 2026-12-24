@@ -15,6 +15,8 @@ reject() {
     fi
 }
 
+bash workflows/check/assets/scripts/test-stack-ci.sh
+
 # Synthetic archive contents exercise the inventory only. Native execution
 # and binary architecture checks belong to the package and staging jobs.
 bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"

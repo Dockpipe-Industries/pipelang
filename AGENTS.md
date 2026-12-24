@@ -192,3 +192,13 @@ build and verify it before use. Compare old and new plans, including headers,
 signature sidecars, dry runs and failure paths. A failed payload receipt or
 a change to any metadata file must block every metadata write. Test the
 installed artifact outside the source checkout before retiring the old path.
+
+## Native CI targets
+
+Use the landing branch for native CI, including upper GitHub stack layers and
+merge groups. Keep dev at five targets (Linux and Windows x64 and ARM64,
+macOS ARM64). Require native Intel macOS too for staging, master and full
+manual qualification. Preserve the independent nightly Intel regression.
+Keep producer, provider, archive and aggregate checks aligned with the
+selected targets. Only dev pushes may publish the five-target dev SDK.
+See [native validation](docs/agents/core/validation.md).

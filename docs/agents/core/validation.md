@@ -18,6 +18,22 @@ ASan/UBSan counterparts. Packaging verifies the installed manifest, writes a
 bounded deterministic archive, extracts by exact checksum, and qualifies relocated
 tools and an installed CMake consumer. Publication is separate.
 
+Native CI selects the inventory by landing branch for pushes, PRs (including
+the base of a native stack) and merge groups. A dev run requires Linux x64
+and ARM64, Windows x64 and ARM64 and macOS ARM64. Intel build and TLS jobs
+are skipped before runner allocation. Staging, master and full manual runs
+require all six, including native macOS x64. Desktop TLS, when selected,
+requires three dev results or four full results. The required `test` job
+checks scope, each selected producer and the matching verified archives.
+Forks verify the same archives. Only a dev push in Dockpipe-Industries/pipelang
+can retain the release for publication and publish it. The Linux-only package candidate workflow
+does not qualify a full release.
+
+The independent Intel workflow runs at 04:23 UTC on GitHub's default branch
+once it reaches master. Failures remain visible without gating dev.
+Run `bash workflows/check/assets/scripts/native-ci-contracts.sh` on Linux
+for offline routing, aggregate, TLS and archive inventory fixtures.
+
 Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64 and ARM64,
 and macOS 26 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
@@ -34,14 +50,14 @@ runner. Each platform check requires its build, tests and package to succeed.
 The manual `desktop_replay` mode of Native PipeLang restores a selected
 same-repository SDK artifact to diagnose application and TLS failures on one
 host. Follow [the installed provider guide](../../../workflows/tls.stream/README.md)
-for inputs. This mode skips staging and publication. Keep the ordinary
-six-host matrix and independent provider results as the qualification gate.
+for inputs. This mode skips staging and publication. Keep the selected
+host matrix and independent provider results as the qualification gate.
 
 For every dev SDK, the package job verifies the producer SHA-256 on a separate
 runner, extracts and relocates the installed SDK and builds and runs the
 multi-file `tests/sdk-source-set-consumer` through the exact installed CMake
 package. Staging records the same producer digest, compares the SDK tree with
-the unpacked release archive and independently verifies all six manifest and
+the unpacked release archive and independently verifies all five dev manifest and
 archive identities against the generated checksum list. The runner label is a
 target selection. Use the Actions job log to distinguish hosted and physical
 runs, including the pinned M6 lane. See the [original source debugger evidence](../../concepts/pipelang-direct-native.md).
@@ -64,15 +80,15 @@ Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
 generation, SDK checks and the full CTest inventory always run. See the
 [native CI measurements and trust rules](../../research/native-ci-qualification.md).
 
-For pull requests and pushes on protected branches other than `staging` and
-`master`, the path filter allows only the prose and CodeQL paths listed in
+For pull requests and pushes landing on `dev`, the path filter allows
+only the prose and CodeQL paths listed in
 `ci.yml`. A PR into `dev` may also change just the pinned revision of the
 manual analyzer upload. Every other byte of the native workflow must match.
-The existing identical-tree rule still applies. Unverified comparisons require
+Dev retains the identical-tree exclusion. Unverified comparisons require
 fresh validation. GitHub supplies the protection status for
 pushes. Pull requests into other branches check the target through the GitHub
-API and run the full matrix if the lookup fails. Pull request edits recompute
-scope, including when the base branch changes without a new commit. Manual
+API. A failed lookup fails the required check. Pull request edits recompute
+scope, including when the base branch changes without a new commit. Full manual
 runs always qualify all six hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
@@ -95,7 +111,7 @@ so a prose-only final layer cannot hide a TLS change lower in the stack.
 
 Each `merge_group` runs native CI and CodeQL on the queue candidate, including
 a lower layer selected for landing alone. Both native checks require the
-candidate checkout, all platform results and SDK archive verification.
+candidate checkout, all selected platform results and SDK archive verification.
 A queued candidate never publishes the dev SDK. GitHub can request several
 candidates when landing a stack. Budget for those builds separately from
 PR review. Standalone PRs keep their existing path filters.

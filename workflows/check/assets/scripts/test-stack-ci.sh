@@ -80,12 +80,11 @@ GITHUB_EVENT_NAME=push route ''
 jq '.stack.base.ref = "staging" | {pull_request: .}' "$directory/original" > "$GITHUB_EVENT_PATH"
 route '' '.stack.base.ref = "staging"'
 
-# Execute the actual shared required-check step with Actions' fail-fast shell.
+# Execute the Windows required check with Actions' fail-fast shell.
 workflow=.github/workflows/ci.yml
-sed -n '/^        run: \&require-native |$/,/^  linux-arm64:$/p' "$workflow" |
-    sed '1d;$d;s/^          //' > "$directory/gate"
+sed -n '/^  test-windows:$/,/^  # This manual diagnostic/p' "$workflow" |
+    sed '1,/^        run: |$/d;$d;s/^          //' > "$directory/gate"
 test -s "$directory/gate"
-grep -Fxq '        run: *require-native' "$workflow"
 export SCOPE=success STACKED=true DEFERRED=true IDENTICAL_TREE=false
 export NATIVE_RESULT=skipped ARCHIVES=skipped
 gate() {
@@ -125,7 +124,7 @@ test -s "$directory/scope"
     export GIT_AUTHOR_NAME=fixture GIT_COMMITTER_NAME=fixture
     export GIT_AUTHOR_EMAIL=ci@example.invalid GIT_COMMITTER_EMAIL=ci@example.invalid
     git commit -qm base --allow-empty
-    export BASE_SHA HEAD_SHA QUEUE_SHA
+    export BASE_SHA HEAD_SHA QUEUE_SHA MATRIX=dev
     BASE_SHA=$(git rev-parse HEAD)
     mkdir -p modules/tls
     echo change > modules/tls/fixture

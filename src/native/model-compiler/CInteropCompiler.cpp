@@ -595,7 +595,7 @@ private:
 #include <memory>
 #include <new>
 #include <limits>
-#ifdef _WIN32
+#if defined(_WIN32) && defined(PIPELANG_C_INTEROP_ULONG_OWNER)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -625,7 +625,7 @@ private:
 static_assert(sizeof(short) == 2 && sizeof(int) == 4 && sizeof(unsigned int) == 4 && std::numeric_limits<unsigned char>::digits == 8);
 static_assert(sizeof(void*) == 8);
 #ifdef _WIN32
-#ifndef __MINGW64__
+#if !defined(__MINGW64__) && !defined(PIPELANG_C_INTEROP_ULONG_OWNER)
 #error Checked Windows C interop requires a 64-bit MinGW compiler
 #endif
 static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4);
@@ -638,7 +638,8 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 namespace {
 struct pl_invalid_access {};
 
-#if defined(_WIN32) || defined(__APPLE__)
+// Portable exports pass an unsigned long. Ordinary object callers use pthread_t.
+#ifdef PIPELANG_C_INTEROP_ULONG_OWNER
 using pl_thread_id = unsigned long;
 #else
 using pl_thread_id = pthread_t;
@@ -1658,9 +1659,9 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if (outputBytes_)
             output_ << ", unsigned char (*pl_reply)[" << outputBytes_ << "], std::size_t* pl_length";
         output_ << R"CPP() noexcept {
-#ifdef _WIN32
+#if defined(PIPELANG_C_INTEROP_ULONG_OWNER) && defined(_WIN32)
     if (pl_owner != GetCurrentThreadId())
-#elif defined(__APPLE__)
+#elif defined(PIPELANG_C_INTEROP_ULONG_OWNER) && defined(__APPLE__)
     if (pl_owner != reinterpret_cast<unsigned long>(pthread_self()))
 #else
     if (!pthread_equal(pl_owner, pthread_self()))

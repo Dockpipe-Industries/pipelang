@@ -27,6 +27,8 @@ function(pipelang_stage_desktop_runtime destination expected)
         --manifest "${model}/sdk-manifest.json" --sha256 "${expected}"
         TIMEOUT 90 COMMAND_ERROR_IS_FATAL ANY)
     set(source "${runtime}/${name}")
+    include("${runtime}/NativeMachine.cmake")
+    require_native_machine("${source}" "@sdk_native_target@")
     set(target "${destination}/${name}")
     file(SHA256 "${source}" digest)
     if(NOT EXISTS "${target}" AND NOT IS_SYMLINK "${target}")

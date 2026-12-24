@@ -175,7 +175,9 @@ if(TARGET pipelang_native_app_runtime)
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
 endif()
 if(TARGET pipelang_desktop_runtime)
-    install(FILES native/StageDesktopRuntime.cmake DESTINATION "${model_native_application_directory}")
+    configure_file(native/StageDesktopRuntime.cmake.in StageDesktopRuntime.cmake @ONLY)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/StageDesktopRuntime.cmake" native/NativeMachine.cmake
+        DESTINATION "${model_native_application_directory}")
     install(TARGETS pipelang_desktop_runtime pipelang_desktop_entry
         LIBRARY DESTINATION "${model_native_application_directory}" NAMELINK_SKIP
         RUNTIME DESTINATION "${model_native_application_directory}"

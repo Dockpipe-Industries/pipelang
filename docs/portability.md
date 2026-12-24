@@ -39,7 +39,8 @@ existing physical directory. Link each generated object with
 `${PIPELANG_DESKTOP_RUNTIME_LINK}` using the SDK's native C++ toolchain.
 Move the executables together with `${PIPELANG_DESKTOP_RUNTIME_NAME}`.
 The entry archive belongs to each program. The versioned library is common
-to all programs built from the same SDK. Staging refuses an existing library
+to all programs built from the same SDK. Staging checks the library CPU against
+the configured SDK target before writing and refuses an existing library
 whose bytes differ. Static applications retain their independent entry point.
 
 The installed library campaign exercises two applications after relocation,

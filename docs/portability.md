@@ -155,7 +155,9 @@ to required job receipts.
 
 Injection requires each consumer in header-only, compiled and instrumented
 compiled modes. Its 18 executions share the original 1800-second campaign
-budget. Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
+budget. The Linux ARM64 integration sanitizer keeps the four-second limit,
+all 2,200 scope iterations and leak detection. Allocation histories use
+four frames for this test only. Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
 focused installed project variants need independent results.
 
 A Linux x64 test with Qt 6.10.3 and SDK manifest
@@ -238,17 +240,19 @@ The macOS x64 package series uses successful package jobs at
 [#377](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489368661/job/159166737011) and
 [#378](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489369611/job/159150112846).
 
-The Windows static build limits use three completed native builds per
+The Windows limits use three completed jobs per profile and
 architecture. The table lists runs in order of increasing revision date.
 
-| Target | Recorded builds | Peak bytes | Retained bytes | Peak MiB limit | Retained MiB limit |
+| Target | Recorded jobs | Peak bytes | Retained bytes | Peak MiB limit | Retained MiB limit |
 |---|---|---:|---:|---:|---:|
 | Windows x64 | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51529295278/job/159251682936), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51538062930/job/159280130475), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159300584175) | 365419088 | 346540584 | 448 | 384 |
 | Windows ARM64 | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51529295278/job/159251683177), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51538062930/job/159280130420), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159300584219) | 330946728 | 310875264 | 416 | 352 |
+| Windows x64 package | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51529295278/job/159266133836), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159316705332), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51623538038/job/159580718905) | 413989144 | 292561200 | 512 | 320 |
+| Windows ARM64 package | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51538062930/job/159288252688), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159315182289), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51623538038/job/159574291685) | 379703544 | 267004176 | 480 | 288 |
 
 M6 build and package maxima were 382951424 and 231034880 bytes. Its pinned
 workflow cannot enforce this new step. The additional hosted ARM64 relocation
-job checks its own package receipt. Windows packaging, hosted Mac ARM64 packaging and shared
+job checks its own package receipt. Hosted Mac ARM64 packaging and shared
 runtime still need repeated measurements. Post-cleanup retention outside
 the Linux consumer campaign remains unverified.
 

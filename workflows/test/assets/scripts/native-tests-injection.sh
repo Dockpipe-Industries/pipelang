@@ -29,8 +29,17 @@ for suite in di lifecycle; do
         for consumer in $di_consumers; do
             di_program="$di_build/pipelang-$suite-$consumer"
             if [ "$profile" = sanitizer ]; then
+                asan_options=detect_leaks=0:halt_on_error=1
+                if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+                    asan_options=detect_leaks=1:halt_on_error=1
+                    if [ "$suite-$consumer" = di-integration ] && [ "$(uname -m)" = aarch64 ]; then
+                        # The scope churn test makes over 200,000 allocations. Bound
+                        # allocation trace depth while retaining error stacks and LSan.
+                        asan_options="$asan_options:fast_unwind_on_malloc=1:malloc_context_size=4"
+                    fi
+                fi
                 unit_with_deadline 4 "$suite-$consumer-sanitizer-run" /usr/bin/env \
-                    ASAN_OPTIONS=detect_leaks="$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0)":halt_on_error=1 \
+                    ASAN_OPTIONS="$asan_options" \
                     UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$di_program"
             else
                 unit_with_deadline 2 "$suite-$consumer-$profile-run" "$di_program"

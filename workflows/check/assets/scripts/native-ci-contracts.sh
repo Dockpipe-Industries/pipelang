@@ -129,23 +129,26 @@ GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/s
     done
     mv "$proof/job.json" "$workspace/valid-disk"
     export RUNNER_OS=Windows PIPELANG_DISK_SHARED=false
-    for RUNNER_ARCH in X64 ARM64; do
-        case "$RUNNER_ARCH" in
-            X64) peak=448; retained=384 ;;
-            ARM64) peak=416; retained=352 ;;
-        esac
-        jq --argjson peak "$peak" --argjson retained "$retained" '
+    check_windows_budget() {
+        local profile=$1 arch=$2 owner=$3 peak=$4 retained=$5
+        export RUNNER_ARCH="$arch"
+        jq --arg owner "$owner" --argjson peak "$peak" --argjson retained "$retained" '
+            .command = ["/workflows/" + $owner + "/assets/scripts/windows.ps1", "--inside"] |
             .peak_allocated_bytes = ($peak * 1048576) |
             .allocated_bytes = ($retained * 1048576)
         ' "$workspace/valid-disk" > "$workspace/windows-limit"
         cp "$workspace/windows-limit" "$proof/job.json"
-        cmake -DPROFILE=native "-DPROOF=$proof" -P "$report"
+        cmake "-DPROFILE=$profile" "-DPROOF=$proof" -P "$report"
         for counter in peak_allocated_bytes allocated_bytes; do
             jq --arg counter "$counter" '.[$counter] += 1' "$workspace/windows-limit" > "$proof/job.json"
-            reject cmake -DPROFILE=native "-DPROOF=$proof" -P "$report"
+            reject cmake "-DPROFILE=$profile" "-DPROOF=$proof" -P "$report"
             grep -Fq 'exceeded budget' "$workspace/unexpected.log"
         done
-    done
+    }
+    check_windows_budget native X64 build 448 384
+    check_windows_budget native ARM64 build 416 352
+    check_windows_budget package X64 release 512 320
+    check_windows_budget package ARM64 release 480 288
     export RUNNER_OS=Linux RUNNER_ARCH=ARM64 PIPELANG_DISK_SHARED=false
     jq '.command = ["/workflows/build/assets/scripts/native-toolchain.sh", "--inside"]
         | .peak_allocated_bytes = (640 * 1048576)

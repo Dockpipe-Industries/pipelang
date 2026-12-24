@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "compiler.hpp"
 #include "XmlViewParser.hpp"
+#include "ViewConversion.hpp"
 #include "../lexer/lexer.hpp"
 #include <algorithm>
 #include <charconv>
@@ -16,6 +17,7 @@ struct Failure {
     std::string message;
     std::size_t start;
     std::size_t end;
+    std::string code = "PMV1001";
 };
 bool safeName(const std::string &name)
 {
@@ -89,8 +91,48 @@ void boundedArray(const Json &array)
 class Parser {
 public:
     Parser(std::vector<Token> tokens, const Json &manifest) : tokens_(std::move(tokens)), manifest_(manifest) {}
-    View parse(std::string nameSpace, std::string modelHeader)
+    static std::vector<Token> libraryTokens(const std::string &source, const std::string &format)
     {
+        if (format != "pxml" && format != "pview")
+            throw std::runtime_error("expected a .pxml or .pview component library");
+        auto result = format == "pxml" ? XmlViewParser(source).library() : pipelang::native::lex(source);
+        if (result.failure && format == "pxml")
+            throw Failure{result.failure->message, result.failure->start, result.failure->end, result.failure->code};
+        if (result.failure)
+            throw Failure{result.failure->message, result.failure->start, result.failure->end};
+        return std::move(result.tokens);
+    }
+
+    static Json convertLibrary(const Json &request)
+    {
+        members(request, {"protocol", "source_kind", "source", "source_format", "convert_to"});
+        if (text(request, "protocol") != "pipelang.native-model-view.v1" || text(request, "source_kind") != "library")
+            throw std::runtime_error("unsupported component library request");
+        const auto format = text(request, "source_format");
+        const auto target = text(request, "convert_to");
+        if (target == format || (target != "pxml" && target != "pview"))
+            throw std::runtime_error("convert_to must select the other typed library format");
+        const auto tokens = libraryTokens(text(request, "source"), format);
+        const Json emptyModel = Json::object();
+        Parser parser(tokens, emptyModel);
+        styles::parse(parser.tokens_, parser.index_);
+        parser.definitions("Library");
+        const auto converted = target == "pxml" ? conversion::XmlWriter(tokens).library()
+                                                 : conversion::declarative(tokens);
+        if (converted.size() > 65536)
+            throw std::runtime_error("converted library exceeds 65536 bytes");
+        const auto checked = libraryTokens(converted, target);
+        if (!std::equal(tokens.begin(), tokens.end(), checked.begin(), checked.end(),
+                [](const Token &left, const Token &right) {
+                    return left.kind == right.kind && left.literal == right.literal;
+                }))
+            throw std::runtime_error("converted library changed component or style declarations");
+        return {{"protocol", request.at("protocol")}, {"ok", true}, {"converted_source", converted}};
+    }
+
+    View parse(std::string nameSpace, std::string modelHeader, const Json &request)
+    {
+        imports(request);
         const auto styleDeclarations = styles::parse(tokens_, index_);
         word("view");
         View view;
@@ -109,6 +151,17 @@ public:
         }
         take("rparen");
         view.style = styles::selection(styleDeclarations, tokens_, index_);
+        if (peek().literal == "theme") {
+            if (view.style)
+                fail("a form theme cannot be combined with a local style");
+            word("theme");
+            take("lparen");
+            auto light = palette("light");
+            take("comma");
+            auto dark = palette("dark");
+            take("rparen");
+            view.theme = FormTheme{std::move(light), std::move(dark)};
+        }
         for (const auto &item : manifest_.at("classes")) {
             if (item.at("name") == view.model)
                 model_ = &item;
@@ -117,6 +170,8 @@ public:
             fail("view model must resolve a public model class");
         take("lbrace");
         view.root = element(1);
+        if (view.theme && view.root.kind != "Column" && view.root.kind != "Row")
+            fail("a form theme requires a Column or Row");
         take("rbrace");
         take("eof");
         return view;
@@ -184,10 +239,12 @@ private:
             if (!getter || !getter->at("pure").get<bool>() || getter->at("async").get<bool>()
                 || !getter->at("parameters").empty() || !scalar(getter->at("returnType").get<std::string>()))
                 fail("binding requires a public pure zero-argument scalar getter");
+            binding.sourceExpression = "instance." + name + "()";
             binding.expression = "model_." + name + "()";
             binding.type = getter->at("returnType");
         } else {
             const Json *owner = model_;
+            binding.sourceExpression = "instance";
             binding.expression = "snapshot";
             std::size_t depth = 0;
             while (true) {
@@ -200,6 +257,7 @@ private:
                 }
                 if (!field)
                     fail("unknown public typed model field: " + name);
+                binding.sourceExpression += "." + name;
                 binding.expression += "." + name;
                 binding.type = field->at("type");
                 if (peek().kind != "dot")
@@ -232,6 +290,7 @@ private:
             fail("event requires a public effect method");
         result.asynchronous = declaration->at("async").get<bool>();
         const auto returnType = declaration->at("returnType").get<std::string>();
+        result.returnType = returnType;
         if (result.asynchronous && (returnType.rfind("Task<Result<", 0) != 0
             || returnType.size() < 21 || returnType.substr(returnType.size() - 9) != ",string>>"))
             fail("async event action must return Task<Result<T,string>>");
@@ -254,21 +313,154 @@ private:
         }
         return result;
     }
+    // A component exposes named arguments for a single typed primitive.
+    // Values and actions are resolved against the consumer model at the call site.
+    struct Component {
+        Node defaults;
+        std::map<std::string, std::string> arguments;
+    };
+    std::map<std::string, Component> components_;
+    std::set<std::string> aliases_;
+    styles::StyleSet importedStyles_;
+
+    styles::ResolvedStyle palette(const std::string &mode)
+    {
+        word(mode);
+        take("colon");
+        const auto alias = identifier();
+        take("dot");
+        const auto name = alias + "." + identifier();
+        const auto found = importedStyles_.find(name);
+        if (found == importedStyles_.end())
+            fail("unknown imported form palette: " + name);
+        const auto &properties = found->second.properties;
+        if (properties.size() != 6)
+            fail("form palette requires exactly background, text, focus, control, field and border");
+        for (const auto *role : {"background", "text", "focus", "control", "field", "border"}) {
+            const auto entry = properties.find(role);
+            if (entry == properties.end() || entry->second.kind != styles::ValueKind::Color ||
+                entry->second.color.find_first_not_of("fF", 7) != std::string::npos)
+                fail(std::string("expected an opaque form color for ") + role);
+        }
+        return found->second;
+    }
+
+    void definitions(const std::string &alias)
+    {
+        static const std::map<std::string, std::set<std::string>> required{
+            {"Button", {"label", "clicked"}},
+            {"Link", {"label", "target"}},
+            {"TextField", {"label", "value", "changed"}},
+            {"Toggle", {"label", "value", "changed"}},
+            {"Label", {"value"}}
+        };
+        if (peek().kind == "eof")
+            fail("empty component library");
+        while (peek().kind != "eof") {
+            word("component");
+            const auto name = alias + "." + identifier();
+            take("colon");
+            Component component;
+            auto &kind = component.defaults.kind;
+            kind = identifier();
+            if (!required.contains(kind))
+                fail("unsupported component primitive");
+            auto missing = required.at(kind);
+            std::set<std::string> properties;
+            take("lparen");
+            while (true) {
+                const auto property = identifier();
+                if (!properties.insert(property).second)
+                    fail("duplicate component property");
+                take("colon");
+                if (kind == "Button" && property == "secondary") {
+                    component.defaults.secondary = take("boolean").literal == "true";
+                } else if (kind == "TextField" && property == "maxLength") {
+                    const auto value = take("integer").literal;
+                    int length = 0;
+                    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), length);
+                    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || length < 1 || length > 128)
+                        fail("component maxLength must be between 1 and 128");
+                    component.defaults.maxLength = length;
+                } else {
+                    if (!missing.erase(property) && !(kind == "TextField" && property == "describedBy"))
+                        fail("unknown component property");
+                    const auto parameter = identifier();
+                    if (parameter == "id" || !component.arguments.emplace(parameter, property).second)
+                        fail("duplicate or reserved component parameter");
+                }
+                if (peek().kind != "comma")
+                    break;
+                take("comma");
+            }
+            take("rparen");
+            take("semicolon");
+            if (!missing.empty())
+                fail("missing primitive property: " + *missing.begin());
+            if (components_.size() >= 128 || !components_.emplace(name, std::move(component)).second)
+                fail("duplicate component or component limit exceeded");
+        }
+    }
+
+    void imports(const Json &request)
+    {
+        while (peek().literal == "use") {
+            word("use");
+            const auto alias = identifier();
+            word("from");
+            const auto path = take("text").literal;
+            take("semicolon");
+            if (!aliases_.insert(alias).second || aliases_.size() > 32)
+                fail("duplicate component alias or import limit exceeded");
+            if (!request.contains("components") || !request.at("components").is_object() ||
+                !request.at("components").contains(path))
+                fail("missing verified component library: " + path);
+            const auto extension = path.rfind('.');
+            if (extension == std::string::npos)
+                fail("component library requires an explicit format");
+            Parser declarations(libraryTokens(text(request.at("components"), path.c_str()),
+                path.substr(extension + 1)), manifest_);
+            auto palettes = styles::parse(declarations.tokens_, declarations.index_);
+            if (importedStyles_.size() + palettes.size() > 32)
+                fail("imported style limit exceeded");
+            for (auto &[name, style] : palettes)
+                importedStyles_.emplace(alias + "." + name, std::move(style));
+            declarations.definitions(alias);
+            components_.merge(declarations.components_);
+            if (components_.size() > 128)
+                fail("component limit exceeded");
+        }
+    }
+
     Node element(std::size_t depth)
     {
         if (depth > 8 || ++nodes_ > 128)
             fail("view node or depth capacity exceeded");
         Node node;
         node.kind = identifier();
+        const Component *component = nullptr;
+        if (peek().kind == "dot") {
+            take("dot");
+            const auto name = node.kind + "." + identifier();
+            if (!components_.contains(name) || depth < 2)
+                fail("expected an imported component in a form");
+            component = &components_.at(name);
+            node = component->defaults;
+        }
         static const std::set<std::string> kinds = {"Column", "Row", "Label", "Button", "Toggle", "TextField", "PercentStepper"};
-        if (!kinds.count(node.kind))
+        if (!component && !kinds.count(node.kind))
             fail("unsupported control kind");
         const bool container = node.kind == "Column" || node.kind == "Row";
         take("lparen");
         std::set<std::string> properties;
         std::string eventProperty;
         while (peek().kind != "rparen") {
-            const auto property = identifier();
+            auto property = identifier();
+            if (component && property != "id") {
+                if (!component->arguments.contains(property))
+                    fail("unknown component argument: " + property);
+                property = component->arguments.at(property);
+            }
             if (!properties.insert(property).second)
                 fail("duplicate control property");
             take("colon");
@@ -281,8 +473,14 @@ private:
                         || (character >= '0' && character <= '9') || character == '_' || character == '-' || character == '.'))
                         fail("invalid control identity");
                 }
+            } else if (component && property == "target") {
+                node.target = take("text").literal;
+            } else if (component && property == "describedBy") {
+                node.description = take("text").literal;
+                if (node.description.empty())
+                    fail("description requires a status ID");
             } else if (property == "label" || property == "text") {
-                if (container || node.kind == "TextField")
+                if (container || (!component && node.kind == "TextField"))
                     fail("text property is inactive for this control");
                 if (properties.count(property == "label" ? "text" : "label"))
                     fail("duplicate label/text property");
@@ -302,11 +500,13 @@ private:
                     fail("enabled is inactive on layout containers");
                 if (peek().kind == "boolean") {
                     node.enabledExpression = take("boolean").literal;
+                    node.enabledSource = node.enabledExpression;
                 } else {
                     const auto enabled = read();
                     if (enabled.type != "bool")
                         fail("enabled binding requires bool");
                     node.enabledExpression = enabled.expression;
+                    node.enabledSource = enabled.sourceExpression;
                 }
             } else if (property == "changed" || property == "clicked") {
                 const bool editControl = node.kind == "Toggle" || node.kind == "TextField" || node.kind == "PercentStepper";
@@ -334,6 +534,8 @@ private:
                 fail("trailing property comma is unsupported");
         }
         take("rparen");
+        if (component && properties.size() != component->arguments.size() + 1)
+            fail("missing component argument");
         if (node.identity.empty() || !identities_.insert(node.identity).second)
             fail("control identities must be explicit and unique");
         const bool editable = node.kind == "Toggle" || node.kind == "TextField" || node.kind == "PercentStepper";
@@ -517,7 +719,12 @@ Json decode(const std::string &input)
 Json compile(const Json &request)
 {
     try {
-        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format"});
+        if (request.contains("source_kind"))
+            return Parser::convertLibrary(request);
+        members(request, {"protocol", "source", "model_manifest", "model_header"}, {"namespace", "style_inspection", "source_format", "backend", "components", "convert_to"});
+        const auto backend = request.contains("backend") ? text(request, "backend") : "forgepipe";
+        if (backend != "forgepipe" && backend != "native" && backend != "qt" && backend != "html")
+            throw std::runtime_error("unknown view backend");
         const bool inspectStyle = request.contains("style_inspection");
         if (inspectStyle && text(request, "style_inspection") != styleDescriptorProtocol)
             throw std::runtime_error("unsupported style inspection protocol");
@@ -549,12 +756,33 @@ Json compile(const Json &request)
             throw Failure{lexed.failure->message, lexed.failure->start, lexed.failure->end};
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
-        const auto view = parser.parse(nameSpace, header);
-        Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", emit(view)},
+        if (request.contains("components") && backend == "forgepipe")
+            throw std::runtime_error("packaged components require a native, Qt or HTML view");
+        const auto view = parser.parse(nameSpace, header, request);
+        const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
+        Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},
             {"manifest", {{"protocol", "pipelang.native-model-view-manifest.v1"}, {"name", view.name},
                 {"adapter", view.name + "Adapter"}, {"model", view.model}, {"namespace", nameSpace}}}};
+        if (backend == "html")
+            response["pipe_source"] = emitHtmlSource(view);
         if (inspectStyle)
             response["style_descriptor"] = styleDescriptor(view);
+        if (request.contains("convert_to")) {
+            const auto target = text(request, "convert_to");
+            if (target == sourceFormat || (target != "pxml" && target != "pview"))
+                throw std::runtime_error("convert_to must select the other typed view format");
+            const auto converted = target == "pxml" ? conversion::XmlWriter(lexed.tokens).write()
+                                                     : conversion::declarative(lexed.tokens);
+            if (converted.size() > 65536)
+                throw std::runtime_error("converted view exceeds 65536 bytes");
+            auto check = request;
+            check.erase("convert_to");
+            check["source_format"] = target;
+            check["source"] = converted;
+            if (compile(check) != response)
+                throw std::runtime_error("converted view did not reproduce the selected compiler outputs");
+            response["converted_source"] = converted;
+        }
         return response;
     } catch (const styles::Failure &failure) {
         return {{"protocol", "pipelang.native-model-view.v1"}, {"ok", false},
@@ -562,7 +790,7 @@ Json compile(const Json &request)
                 {"start", failure.start}, {"end", failure.end}}})}};
     } catch (const Failure &failure) {
         return {{"protocol", "pipelang.native-model-view.v1"}, {"ok", false},
-            {"diagnostics", Json::array({{{"code", "PMV1001"}, {"message", failure.message},
+            {"diagnostics", Json::array({{{"code", failure.code}, {"message", failure.message},
                 {"start", failure.start}, {"end", failure.end}}})}};
     }
 }

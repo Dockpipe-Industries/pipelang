@@ -176,3 +176,149 @@ See [the native dependency contract](../../native-dependencies/README.md). These
 optional profiles add no required Rust/Go/.NET toolchain to the compiler itself.
 Only a C ABI crosses this boundary; `.pipe` is still compiled by the native
 PipeLang compiler, not translated into another language by these profiles.
+
+### Experimental view backend selection
+
+`pipelang_add_model_bindings` accepts `VIEW_BACKEND` (SDK tool
+`bindings --view-backend`). Omission preserves the existing `forgepipe`
+adapter. The separate `native` and `html` outputs share the checked view
+parser and typed model resolution. Use distinct output directories and
+targets. Each emits a different ModelView.hpp for the selected host.
+
+The [button example](../../../examples/pipeview-button/README.md) covers one
+root Button with a nonempty label, explicit width and height of at least
+12, no sensitive flag or selected style and a synchronous zero-argument clicked action.
+Unsupported views and backend names fail generation. Native emits drawing
+calls and input methods. HTML emits a semantic submit button. Neither links
+ForgePipe, GTK or Qt. Existing [Qt bindings](../../../docs/concepts/pipelang-qt-model-bindings.md)
+wrap a model manifest in a QObject.
+
+For [settings forms](../../../examples/pipeview-settings/README.md),
+select `--view-backend qt` to generate a Qt 6 Widgets adapter. Construct
+the adapter with a model reference that outlives it and an optional parent.
+Use `refresh()` after external model edits and `setDark(bool)` for Filament.
+For a standalone Linux x64 window use `pipelang_add_desktop_form` with
+`BACKEND qt` or `BACKEND native` and the same MODEL, VIEW, NAMESPACE and
+CACHE arguments. Only Qt selection discovers Qt Widgets and D-Bus.
+Qt forms use nested QHBoxLayout and QVBoxLayout groups. The root must be
+a Row or Column. A standalone Button remains outside the Qt form profile.
+
+For a single native button, compiling the generated ModelView.hpp once with
+`PIPELANG_NATIVE_BUTTON_MAIN` supplies an entry point and the C ABI in
+`pipelang/pipeview/button.h`. The generated code owns the model and lends the
+button to `pipelang_button_run` on the owner thread. A PipeLang host can copy
+the label and arguments, project colors and geometry, hit-test, set focus and
+dispatch the resolved action. The button handle expires when the host returns.
+
+The Linux x64 example uses checked binary64 addition, subtraction and
+multiplication in C interop. Nonfinite results fail the entry. A scoped
+acquisition may take a non-null secondary handle directly from a lookup on
+its first owner, as in the Xlib visual used to create a Cairo surface. The
+lookup's remaining arguments and the acquisition's other arguments must be
+scalars. The secondary handle cannot be saved as a local.
+
+For HTML, compile the separate generated ModelView.hpp once with
+`PIPELANG_HTML_BUTTON_MAIN`. The same owner-thread entry contract supplies
+a fresh model per invocation. The host uses `pipelang/pipeview/form.h` to read
+arguments, submit the exact ID suffix of a form field and copy the escaped
+button markup. For each public `int` field, the compiler emits a
+`PipeViewInteger_<field>` function that copies its current decimal value
+into a caller-owned buffer. The example's Html.h declares the one symbol
+it uses. The Linux x64 PipeLang host writes a complete page to stdout.
+HTTP transport remains the caller's responsibility.
+
+HTML resolution also produces `ModelView.pipe` and records its digest in
+`bindings.json`. To render in an ordinary PipeLang application, include
+that file and the original model in the project. Name the model file after
+the model class so its implicit module matches the generated import.
+Import `PipeView.Generated.<view>` and call `<view>Adapter.Html(instance)`
+for the escaped control. `Submit(instance, body)` accepts the complete
+form as a ByteBuffer. It compares the exact field and checks availability
+before dispatch. Unknown or disabled actions return success with false.
+Action cancellation and failure propagate through the result. The
+[PipeServe example](../../../examples/pipeview-button/serve/README.md)
+compiles both sources into one listener.
+
+## Native form executable on Linux x64
+
+The installed package exposes an opt-in Linux Cairo form host. Only targets
+using this helper need the X11, GIO and Cairo development files and pkg-config.
+With SDL2 2.26 or newer available through pkg-config, the helper also
+builds the Wayland loop. Set PIPEVIEW_WAYLAND to OFF for X11 alone.
+With both transports built, a nonempty WAYLAND_DISPLAY or WAYLAND_SOCKET
+selects Wayland. A failed Wayland initialization returns an error.
+Otherwise Xlib handles the window. The Wayland loop uses a resizable
+SDL window. A small C inline helper checks the borrowed framebuffer's
+pixel layout and exposes it to Cairo for one paint. Both loops use the
+same PipeLang control behavior and Cairo drawing. The compiler generates
+the adapter and model dispatch.
+
+```cmake
+find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
+pipelang_add_native_form(profile
+    MODEL Settings.pipe VIEW Settings.pview
+    NAMESPACE settings_app CACHE "${PIPEKIT_CACHE}")
+```
+
+Supply the project manifest and lock in the current source directory and
+an absolute path to the restored cache. Each target gets its own build
+directory. Binding generation verifies cached sources offline on every
+build. The first static label supplies the window title when it is the
+first row. Otherwise the title is PipeView.
+
+PipeView owns the [responsive layout](../../../docs/concepts/pipeview-native-xml.md#nested-form-layout),
+Cairo drawing, keyboard and pointer
+handling, focus and activation. PipeKit supplies component declarations and
+selects control variants. The application supplies the view and typed model.
+See the [installed consumer](../../../examples/pipeview-settings) for input
+tests, package setup and the separate HTML backend.
+
+### Short form windows
+
+The Native host keeps the viewport height and vertical offset in
+`FormState`. It scrolls one line per wheel event. Focus traversal, links
+and window resizes bring the focused row into view. Scrolling or resizing
+cancels a pending press. A pointer release uses the same offset as drawing
+before revealing its target. Resizing preserves the requested height,
+including when rows stack.
+
+The Qt adapter is a QScrollArea. It lets Qt handle wheel and scrollbar
+input and reveals focused child widgets, including space for an editor
+caption. Neither host rebuilds the model or the control tree when scrolling.
+The HTML renderer relies on browser focus navigation and document scrolling.
+
+### Shared form colors
+
+A component package can declare named styles before its components.
+Select both styles on a form with
+`view Profile(model: Settings) theme(light: Kit.Day, dark: Kit.Night)`.
+Each imported style must resolve exactly six opaque #RRGGBBAA colors.
+Inheritance and token references use the existing PipeView style rules.
+
+| Property | Use |
+| --- | --- |
+| background | Window and primary action text |
+| text | Labels and editor text |
+| focus | Keyboard focus, links, checkmarks and primary actions |
+| control | Secondary actions |
+| field | Editor surface |
+| border | Editor edge |
+
+Native compiles the styles into constant palettes. X11 waits in GLib for input and theme changes. Wayland processes GLib
+notifications between SDL events with a 50 ms maximum event wait in
+automatic mode. Both receive notifications from the [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)
+and GSettings. With no argument or `--theme=system`, PipeView reads
+`org.freedesktop.appearance` through ReadAll and follows SettingChanged.
+The initial read has a 350 ms timeout. A replacement service triggers an
+asynchronous refresh. An intervening signal supersedes a pending reply.
+
+The portal values 1 and 2 select dark and light respectively. With no
+preference, an unknown value or a missing provider, PipeView consults
+`org.gnome.desktop.interface color-scheme`. Only `prefer-dark` selects dark.
+Missing schemas and keys fall back to light. The explicit `--theme=light`
+and `--theme=dark` options bypass both providers.
+
+The generated HTML adapter's
+`Palette()` supplies a CSS root rule with variables such as
+`--light-background` and `--dark-background`. Include it before the
+component stylesheet so the browser can switch modes without a script.

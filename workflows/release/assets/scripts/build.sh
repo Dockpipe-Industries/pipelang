@@ -31,6 +31,7 @@ if [ "${PIPELANG_ISOLATE_APPLICATION:-0}" = 1 ]; then
     cmp examples/native/application/data/core-tools.v1.json "$PIPELANG_NATIVE_PACKAGE_PROOF/isolated-output"
 fi
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    "$PIPELANG_CMAKE" "-DPROOF=$PIPELANG_NATIVE_PACKAGE_PROOF" -P "$script_directory/verify-installed-probes.cmake"
     cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256"
     if [ -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
         cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred"

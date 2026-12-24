@@ -15,7 +15,31 @@ reject() {
     fi
 }
 
-bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
+# A receipt must include all relocated consumers and their exact SDK.
+probe_root="$workspace/probes"
+probe_checker=workflows/release/assets/scripts/verify-installed-probes.cmake
+mkdir -p "$probe_root/relocated-sdk/share/pipelang-model" "$probe_root/libraries"
+manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
+echo fixture > "$manifest"
+hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
+for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
+        peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release \
+        interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
+        interop/provider-debug/consumer interop/provider-release/consumer \
+        encoding workspace-ownership workspace-consumer/installed-consumer \
+        workspace-consumer/portable-workspace stream-consumer/portable-file-streams; do
+    printf '%s  %s\n' "$hash" "$name"
+done > "$workspace/complete"
+receipt="$probe_root/libraries/qualified.sha256"
+cp "$workspace/complete" "$receipt"
+cmake "-DPROOF=$probe_root" -P "$probe_checker"
+for mutation in '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+    sed "$mutation" "$workspace/complete" > "$receipt"
+    reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
+done
+
 # Reuse the producer checks from the composite action used by CI and release.
 awk '
     /- name: Require distinct successful SDK producers/ { selected = 1 }
@@ -32,6 +56,20 @@ producers=$(jq -n '
     }}) | from_entries')
 export SDK_MATRIX=full
 PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+report=workflows/release/assets/scripts/portability-report.sh
+(
+    export PRODUCERS="$producers" GITHUB_SHA=fixture GITHUB_RUN_ID=1
+    bash "$report" docs/portability.md > "$workspace/report"
+    test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/report")" = 6
+    for mutation in '/issues\/354)/d' '/issues\/358)/p' '/issues\/359)/s/ | Gap |$/ |/' '/issues\/360)/s/Due/Pass/'; do
+        sed "$mutation" docs/portability.md > "$workspace/invalid.md"
+        if cmp -s docs/portability.md "$workspace/invalid.md"; then
+            echo "Portability fixture did not change the register" >&2
+            exit 1
+        fi
+        reject bash "$report" "$workspace/invalid.md"
+    done
+)
 for mutation in 'del(.["linux-arm64"])' '.["windows-x64"].result = "skipped"' \
     '.["macos-x64"].outputs["archive-id"] = "4"' '.["windows-arm64"].outputs["archive-sha256"] = "invalid"'; do
     invalid=$(jq "$mutation" <<< "$producers")
@@ -43,6 +81,9 @@ done
     export PRODUCERS
     PRODUCERS=$(jq '.["macos-x64"] = {result:"skipped"}' <<< "$producers")
     bash -eu "$workspace/producer-check.sh"
+    bash "$report" docs/portability.md > "$workspace/dev-report"
+    test "$(grep -c '^| .* | `[a-f0-9]\{64\}` |$' "$workspace/dev-report")" = 5
+    reject grep -F '| macos-x64 |' "$workspace/dev-report"
     reject env PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
     reject env SDK_MATRIX=full bash -eu "$workspace/producer-check.sh"
     for mutation in 'del(.["windows-arm64"])' '.["macos-x64"].result = "cancelled"' \

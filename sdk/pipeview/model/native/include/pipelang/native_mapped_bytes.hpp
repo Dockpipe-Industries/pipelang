@@ -55,7 +55,7 @@ public:
     {
         if (attemptedSuccess_)
             return RetainedSlotsError::AlreadyAllocated;
-        if (length == 0 || length > std::numeric_limits<std::size_t>::max())
+        if (length == 0 || !std::in_range<std::size_t>(length))
             return RetainedSlotsError::InvalidCount;
 
         void* address = nullptr;

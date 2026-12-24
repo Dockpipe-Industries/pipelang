@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "LinkedRuntimeFixture.hpp"
+#include "RelocateFixture.hpp"
 #include "../../src/native/support/support.hpp"
 
 #include <chrono>
@@ -366,7 +367,7 @@ void prepareLinkedRuntimeFixture(const std::filesystem::path& sdk,
     verifyProducerPolicy(build, sanitizer);
     invoke({nativeTool("cmake").string(), "--build", build.string(), "--parallel", "1"});
     invoke({nativeTool("cmake").string(), "--install", build.string()});
-    fs::rename(installed, relocated);
+    pipelang::tests::relocateFixture(installed, relocated);
     std::size_t headers = 0;
     std::size_t archives = 0;
     for (const auto& entry : fs::recursive_directory_iterator(relocated)) {
@@ -413,8 +414,8 @@ void prepareLinkedRuntimeFixture(const std::filesystem::path& sdk,
         {"Unsupported dynamic linked runtime policy dependency:"});
     verifyRefusal(producer, output, sdk, sanitizer, "header-runtime",
         {"RUNTIME_TARGET requires COMPILATION COMPILED"});
-    fs::rename(producer, output / "retained-producer");
-    fs::rename(build, output / "retained-producer-build");
+    pipelang::tests::relocateFixture(producer, output / "retained-producer");
+    pipelang::tests::relocateFixture(build, output / "retained-producer-build");
     auto consumerCommand = configure(consumer, consumerBuild, relocated, sanitizer);
     consumerCommand.push_back("-DCMAKE_DISABLE_FIND_PACKAGE_PipeLangModel=TRUE");
     invoke(consumerCommand);

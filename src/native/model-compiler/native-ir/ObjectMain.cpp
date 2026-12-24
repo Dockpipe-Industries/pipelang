@@ -227,8 +227,6 @@ static int runCommand(int argc, char** argv)
                 tools::require(models::validNativeOperation(operation), "invalid native dependency operation");
             tools::require(targetName == models::native_ir::hostTargetName(),
                 "C interop requires the native host target");
-            tools::require(targetName == "linux-x64" || (operation.empty() && module.empty() && !borrowed.enabled),
-                "C interop operation, module and borrowed identifier profiles require Linux x64");
             tools::require(!sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
                 modelExports.empty() && !runtime && !sourceTrace && requestedLlc.empty() &&
                 numericSymbols.empty() && numericEnvironments.empty() && hostSymbol.empty() &&

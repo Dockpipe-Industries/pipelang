@@ -4,7 +4,14 @@
 #include "checked_operation.hpp"
 
 #include <algorithm>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 namespace pipelang::native::checked {
 
@@ -14,7 +21,21 @@ inline constexpr std::int64_t missingSymbol = missingModule + 1;
 class ModuleReference final {
 public:
     explicit ModuleReference(const char* soname) noexcept
+#ifdef _WIN32
+        : handle_(LoadLibraryExA(soname, nullptr, LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)) {}
+#elif defined(__APPLE__)
+    {
+        constexpr char prefix[] = "@loader_path/";
+        char path[sizeof(prefix) + 128]{};
+        if (std::strlen(soname) > 128)
+            return;
+        std::memcpy(path, prefix, sizeof(prefix) - 1);
+        std::memcpy(path + sizeof(prefix) - 1, soname, std::strlen(soname));
+        handle_ = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    }
+#else
         : handle_(dlopen(soname, RTLD_NOW | RTLD_LOCAL)) {}
+#endif
 
     ~ModuleReference()
     {
@@ -26,7 +47,14 @@ public:
     ModuleReference& operator=(const ModuleReference&) = delete;
 
     bool loaded() const noexcept { return handle_ != nullptr; }
-    void* lookup(const char* name) const noexcept { return dlsym(handle_, name); }
+    void* lookup(const char* name) const noexcept
+    {
+#ifdef _WIN32
+        return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(handle_), name));
+#else
+        return dlsym(handle_, name);
+#endif
+    }
 
     static bool missing(Reply* reply) noexcept
     {
@@ -51,8 +79,15 @@ public:
     }
 
 private:
-    static void close(void* handle) noexcept { dlclose(handle); }
-    void* handle_;
+    static void close(void* handle) noexcept
+    {
+#ifdef _WIN32
+        FreeLibrary(static_cast<HMODULE>(handle));
+#else
+        dlclose(handle);
+#endif
+    }
+    void* handle_ = nullptr;
 };
 
 template<std::size_t Size>

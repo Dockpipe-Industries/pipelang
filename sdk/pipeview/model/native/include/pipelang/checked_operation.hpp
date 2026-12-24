@@ -3,6 +3,9 @@
 
 #include "native/dependency_resource_v1.h"
 #include "native_lease.hpp"
+#ifdef _WIN32
+#include "StartupThreadMarker.hpp"
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -12,7 +15,9 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 namespace pipelang::native::checked {
 
@@ -184,6 +189,17 @@ private:
     std::size_t reserved_ = 0;
 };
 
+inline bool onApplicationThread() noexcept
+{
+#ifdef _WIN32
+    return startupThread;
+#elif defined(__APPLE__)
+    return pthread_main_np() != 0;
+#else
+    return gettid() == getpid();
+#endif
+}
+
 /// Validate the packet before touching a resource. Native.CallAsync runs on
 /// another thread and cannot own a lease disposed at application shutdown.
 inline bool admit(const Request* request, Reply* reply, std::size_t input, std::size_t output) noexcept
@@ -195,7 +211,7 @@ inline bool admit(const Request* request, Reply* reply, std::size_t input, std::
     if (request->output_capacity > 1048576 || request->size != input || (input && !request->bytes) ||
         request->output_capacity < output || (output && !request->output) || !request->cancelled)
         return false;
-    if (gettid() != getpid() && !OperationScope::onHostedOwner(request)) {
+    if (!onApplicationThread() && !OperationScope::onHostedOwner(request)) {
         reply->scalar = wrongThread;
         return false;
     }

@@ -66,9 +66,6 @@ public Class NativeProjectFiles : IProjectFiles {
         if (!result.IsSuccess)
             return Result<void,string>.Failure("package.invalid_directory");
 
-        string kind = try Host.Execute("find", [path, "-maxdepth", "0", "-printf", "%y"], token);
-        if (kind != "d")
-            return Result<void,string>.Failure("package.invalid_cache_entry");
         return Result<void,string>.Success();
     }
 

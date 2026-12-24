@@ -365,7 +365,9 @@ PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::collect(const std::vector<Objec
         }
         std::array<bool, maximumCells> marked{};
         std::vector<ObjectId> pending;
-        pending.reserve(maximumCells);
+        // Each live cell can be marked only once, even when savepoints
+        // and application roots reach the same object. Reserve before tracing.
+        pending.reserve(liveCells_);
         const auto mark = [&](ObjectId id) {
             if (id.isNull())
                 return;

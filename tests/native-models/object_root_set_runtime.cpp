@@ -10,6 +10,7 @@
 thread_local int gcAllocationCountdown = -1;
 thread_local bool gcFailAfterScratch = false;
 thread_local bool gcSawScratch = false;
+thread_local std::size_t gcScratchBytes = 0;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define GC_TEST_NOINLINE __attribute__((noinline))
@@ -24,7 +25,7 @@ GC_TEST_NOINLINE void* operator new(std::size_t bytes) {
     if (gcFailAfterScratch) {
         if (gcSawScratch)
             throw std::bad_alloc();
-        if (bytes == pipelang::model::ObjectDomain::maximumCells * sizeof(pipelang::model::ObjectId))
+        if (bytes == gcScratchBytes)
             gcSawScratch = true;
     }
     if (void* memory = std::malloc(bytes == 0 ? 1 : bytes))
@@ -328,6 +329,7 @@ void failureRestoreAndTemporaryCandidate() {
     candidate.edge = identity;
     candidate.payload.resize(ObjectDomain::maximumBytes / 2);
     GraphTransaction construction(owner.domain());
+    gcScratchBytes = owner.domain()->liveCount() * sizeof(ObjectId);
     gcSawScratch = false;
     gcFailAfterScratch = true;
     bool refused = false;

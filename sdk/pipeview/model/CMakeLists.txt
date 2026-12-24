@@ -226,8 +226,22 @@ install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
 
 # Bootstrap the self-hosted client against the installed SDK, then seal the
 # inventory again so consumers verify the actual packaged binary as well.
-if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND
-    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND NOT CMAKE_CROSSCOMPILING)
+    add_library(pipelang_platform STATIC
+        "${PIPELANG_MODEL_SOURCE_ROOT}/modules/platform/native-binding/Platform.cpp"
+        $<TARGET_OBJECTS:pipelang_toolchain_sha256>)
+    target_compile_features(pipelang_platform PRIVATE cxx_std_20)
+    target_compile_definitions(pipelang_platform PRIVATE PIPELANG_APPLICATION_PROVIDER)
+    target_include_directories(pipelang_platform PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/native/include"
+        "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/support/hash")
+    if(APPLE)
+        target_compile_options(pipelang_platform PRIVATE -mmacosx-version-min=11.0)
+        target_compile_options(pipelang_toolchain_sha256 PRIVATE -mmacosx-version-min=11.0)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_options(pipelang_platform PRIVATE -ffunction-sections -fdata-sections)
+    endif()
+
     configure_file(cmake/InstallPackageClient.cmake.in
         "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")

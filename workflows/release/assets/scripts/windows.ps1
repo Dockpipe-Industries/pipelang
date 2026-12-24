@@ -27,6 +27,11 @@ Invoke-Unit 'independent-archive-reader' $tools.cmake @('-E', 'tar', 'tf', (Join
 $packageManifest = Join-Path $package 'sdk-package.json'
 $relocated = Join-Path $proof 'relocated-sdk'
 Invoke-Unit 'extract' $tool @('sdk-extract', '--manifest', $packageManifest, '--sha256', (Get-Sha256 $packageManifest), '--output', $relocated)
+if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
+    Invoke-Unit 'relocated-application' $tools.cmake @("-Dsdk=$relocated", "-Dwork=$proof/application",
+        "-Dcompiler=$($tools.cxx)", "-Dexpected=$expected", '-P',
+        (Join-Path $PSScriptRoot 'test-portable-application.cmake'))
+}
 Invoke-Unit 'relocated-sdk-consumer' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'consumer'))
 $legacy = Join-Path $relocated 'bin/pipelang-native.exe'
 Invoke-Unit 'relocated-legacy-cli' (Join-Path $build 'legacy-compiler/pipelang-legacy-compiler-tests.exe') @($script:SourceRoot, (Join-Path $proof 'legacy-cli'), $legacy)

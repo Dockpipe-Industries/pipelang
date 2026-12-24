@@ -1,0 +1,24 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Host file operations required for locked SDK projects.</summary>
+public source Interface IProjectFiles {
+    /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
+    /// <param name="path">Absolute path to a regular input.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>The lowercase digest or a read failure.</returns>
+    Result<string,string> Digest(string path, CancellationToken token);
+
+    /// <summary>Distinguish a missing input from an unsafe file.</summary>
+    /// <param name="directory">Leased project directory.</param>
+    /// <param name="name">Literal member name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>True for a regular file, false for absence or a failure for an unsafe input.</returns>
+    Result<bool,string> Exists(string directory, string name, CancellationToken token);
+
+    /// <summary>Create or validate the physical source directory.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>Success for a directory or a failure for a link or conflicting file.</returns>
+    Result<void,string> EnsureSource(string project, CancellationToken token);
+}

@@ -18,20 +18,12 @@ bash "$repo/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
     "$stage/link" "$stage/compiler" "$sdk/bin/pipelang-sdk-tool"
 
 # Resolve the shipped library through the same pinned SDK contract as consumers.
-# Build the platform binding from this distribution only. Install it after
-# compilation so verification still sees the exact initial SDK inventory.
-"$3" -std=c++20 -O2 -DPIPELANG_APPLICATION_PROVIDER -ffunction-sections -fdata-sections -I"$sdk/include" \
-    -c "$repo/modules/platform/native-binding/Platform.cpp" -o "$stage/Platform.o"
-/usr/bin/ar rcs "$stage/libpipelang_platform.a" "$stage/Platform.o"
-jq -n --arg target "$target" --arg digest "$(sha256sum < "$stage/libpipelang_platform.a" | cut -d' ' -f1)" \
-    '{abi: "pipelang.native-dependency.v1", target: $target,
-      archives: [{path: "libpipelang_platform.a", sha256: $digest,
-        operations: ["archive_program", "copy_exclusive", "current_executable", "environment_value",
-          "executable_target", "host_target", "physical_directory", "physical_files", "physical_member",
-          "physical_stat", "release_directory", "release_tree", "rename_exclusive", "resolve_ipv4",
-          "same_tree", "scratch_tree", "system_root", "temporary_directory", "unique_directory",
-          "unlink_regular", "wait_milliseconds", "write_stderr", "write_stdout"]}],
-      cleanup_operations: ["release_tree"]}' > "$stage/platform.json"
+# Consume only the platform archive just built by this SDK, including the
+# same verified digest implementation as the compiler.
+install -m 0644 "$4" "$stage/libpipelang_platform.a"
+jq --arg target "$target" --arg digest "$(sha256sum < "$stage/libpipelang_platform.a" | cut -d' ' -f1)" \
+    '.target = $target | .archives[0].sha256 = $digest' \
+    "$repo/tooling/packages/platform.json" > "$stage/platform.json"
 
 manifest="$model/sdk-manifest.json"
 digest=$(sha256sum "$manifest" | cut -d' ' -f1)

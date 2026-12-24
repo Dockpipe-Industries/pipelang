@@ -55,6 +55,23 @@ public Class Assertions {
 )pipe";
 
 void contracts() {
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Number : ISource<int> { public pure int Read() => 42; }
+public Class Use { public pure int Read(IReader<int> reader) => reader.Read(); }
+)pipe").at("ok") == true, "closed source interface inheritance was rejected");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<string> { public pure int Read() => 42; }
+)pipe", "exact source interface contract");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<int, string> {}
+)pipe", "generic argument count mismatch");
+
     require(accept(equality + R"pipe(
 public Class Use {
     public pure bool Check(Assertions assertions) => assertions.Equal<int>(1, 1, "int");

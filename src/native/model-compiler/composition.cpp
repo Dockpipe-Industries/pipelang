@@ -129,8 +129,12 @@ public:
             statement(child, offset, module);
     }
 
-    void record(const Declaration& value, std::size_t offset, const std::string& module) {
+    void genericType(const Declaration& value, std::size_t offset, const std::string& module) {
         claim(offset, module);
+        for (const auto& base : value.interfaces)
+            type(base, offset, module);
+        for (const auto& signature : value.methods)
+            method(signature, offset, module);
         for (const auto& member : value.fields)
             field(member, offset, module);
         for (const auto& member : value.constants)
@@ -960,10 +964,23 @@ public:
             DiagnosticOriginScope origin(declaration.originPath);
             validateParameters(declaration.typeParameters, declaration.offset, declaration.module);
             if (!declaration.typeParameters.empty()) {
+                if (declaration.sourceInterface) {
+                    if (!declaration.fields.empty() || !declaration.constants.empty())
+                        fail("generic source interfaces declare methods only", declaration.offset, declaration.module);
+                    for (const auto& method : declaration.methods) {
+                        if (!method.typeParameters.empty())
+                            fail("generic interface methods are not supported", method.offset, declaration.module);
+                    }
+                    const auto name = declaration.name;
+                    if (genericTypes_.contains(name))
+                        fail("duplicate generic type", declaration.offset, declaration.module);
+                    genericTypes_.emplace(name, std::move(declaration));
+                    continue;
+                }
                 if (program_.projectEnabled)
                     program_.projectGenericRecords.emplace(declaration.sourceName, declaration.typeParameters.size());
                 if (declaration.kind != "Record")
-                    fail("user generic declarations currently require Record", declaration.offset, declaration.module);
+                    fail("user generic declarations currently require Record or source Interface", declaration.offset, declaration.module);
                 if (!declaration.methods.empty())
                     fail("generic records declare owned value fields only", declaration.offset, declaration.module);
                 std::set<std::string> fieldNames;
@@ -974,7 +991,7 @@ public:
                 const auto name = declaration.name;
                 const auto offset = declaration.offset;
                 const auto module = declaration.module;
-                if (!records_.emplace(name, std::move(declaration)).second)
+                if (!genericTypes_.emplace(name, std::move(declaration)).second)
                     fail("duplicate generic record", offset, module);
             } else {
                 if (program_.projectEnabled && declaration.kind == "Class" && declaration.interfaces.empty())
@@ -986,7 +1003,7 @@ public:
         program_.declarations = std::move(concrete);
         for (auto& declaration : program_.declarations) {
             DiagnosticOriginScope origin(declaration.originPath);
-            if (records_.contains(declaration.name))
+            if (genericTypes_.contains(declaration.name))
                 fail("generic and ordinary type names collide", declaration.offset, declaration.module);
             std::vector<Method> methods;
             for (auto& method : declaration.methods) {
@@ -1012,6 +1029,8 @@ public:
             currentModule_ = declaration.module;
             typeNestingLimit_ = typeNestingLimit(declaration);
             DiagnosticOriginScope origin(declaration.originPath);
+            for (auto& base : declaration.interfaces)
+                normalizeType(base, {}, declaration.offset);
             for (Field& field : fieldsAndConstants(declaration)) {
                 normalizeType(field.type, {}, field.offset);
                 normalizeExpression(field.initializer, declaration.name, {});
@@ -1537,31 +1556,33 @@ private:
         }
         for (auto& argument : type.arguments)
             normalizeType(argument, substitutions, offset, depth + 1);
-        const auto found = records_.find(type.name);
-        if (found == records_.end())
+        const auto found = genericTypes_.find(type.name);
+        if (found == genericTypes_.end())
             return;
-        const auto& record = found->second;
+        const auto& definition = found->second;
         const auto& arguments = type.arguments;
-        const auto canonical = appliedName(authoredName(record), arguments);
-        if (const auto existing = recordInstances_.find(canonical); existing != recordInstances_.end()) {
+        const auto canonical = appliedName(authoredName(definition), arguments);
+        if (const auto existing = typeInstances_.find(canonical); existing != typeInstances_.end()) {
             type = {existing->second, {}, canonical};
             return;
         }
-        const auto bindings = bind(record.typeParameters, arguments, offset);
-        if (activeRecords_.contains(record.name))
-            fail("expanding recursive generic record instantiation", offset, currentModule_);
-        if (recordInstances_.size() >= resourceBudget().genericInstances ||
+        const auto bindings = bind(definition.typeParameters, arguments, offset);
+        if (activeTypes_.contains(definition.name))
+            fail(definition.sourceInterface ? "expanding recursive generic interface instantiation" :
+                    "expanding recursive generic record instantiation", offset, currentModule_);
+        if (typeInstances_.size() >= resourceBudget().genericInstances ||
             program_.declarations.size() >= resourceBudget().declarations)
             fail("closed generic type limit exceeded", offset, currentModule_);
-        const auto nativeName = "pl_generic_record_" + std::to_string(recordInstances_.size());
-        recordInstances_[canonical] = nativeName;
-        activeRecords_.insert(record.name);
-        budget_.record(record, offset, currentModule_);
-        Declaration specialized = record;
+        const auto prefix = definition.sourceInterface ? "pl_generic_interface_" : "pl_generic_record_";
+        const auto nativeName = prefix + std::to_string(typeInstances_.size());
+        typeInstances_[canonical] = nativeName;
+        activeTypes_.insert(definition.name);
+        budget_.genericType(definition, offset, currentModule_);
+        Declaration specialized = definition;
         specialized.name = nativeName;
         specialized.sourceName = canonical;
         if (program_.projectEnabled) {
-            specialized.genericSourceName = authoredName(record);
+            specialized.genericSourceName = authoredName(definition);
             specialized.genericArguments = arguments;
         }
         specialized.typeParameters.clear();
@@ -1573,15 +1594,22 @@ private:
                     : target(current), previous(current) { target = module; }
                 ~ModuleScope() { target = std::move(previous); }
             };
-            ModuleScope moduleScope(currentModule_, record.module);
-            DiagnosticOriginScope origin(record.originPath);
+            ModuleScope moduleScope(currentModule_, definition.module);
+            DiagnosticOriginScope origin(definition.originPath);
+            for (auto& base : specialized.interfaces)
+                normalizeType(base, bindings, specialized.offset, depth + 1);
+            for (auto& signature : specialized.methods) {
+                normalizeType(signature.result, bindings, signature.offset, depth + 1);
+                for (auto& parameter : signature.parameters)
+                    normalizeType(parameter.type, bindings, parameter.offset, depth + 1);
+            }
             for (Field& field : fieldsAndConstants(specialized)) {
                 field.initializer = cloneExpression(field.initializer);
                 normalizeType(field.type, bindings, field.offset, depth + 1);
                 normalizeExpression(field.initializer, {}, bindings);
             }
         }
-        activeRecords_.erase(record.name);
+        activeTypes_.erase(definition.name);
         program_.declarations.push_back(std::move(specialized));
         type = {nativeName, {}, canonical};
     }
@@ -1716,7 +1744,7 @@ private:
                 expression->text = expression->type.name;
                 expression->typeArguments.clear();
             }
-            if (records_.contains(expression->text)) {
+            if (genericTypes_.contains(expression->text) && !genericTypes_.at(expression->text).sourceInterface) {
                 for (const auto& argument : expression->typeArguments)
                     budget_.type(argument, expression->offset, currentModule_);
                 Type type{expression->text, expression->typeArguments};
@@ -1764,14 +1792,14 @@ private:
     Program& program_;
     SpecializationBudget budget_;
     unsigned typeNestingLimit_ = authoredTypeNestingLimit;
-    std::map<std::string, Declaration> records_;
+    std::map<std::string, Declaration> genericTypes_;
     std::map<std::string, std::map<std::string, std::vector<Method>>> templates_;
-    std::map<std::string, std::string> recordInstances_;
+    std::map<std::string, std::string> typeInstances_;
     std::map<std::string, std::string> methodInstances_;
     std::map<std::string, std::string> methodNames_;
     std::map<std::string, std::vector<Method>> generatedMethods_;
     std::set<std::string> directProjectClasses_;
-    std::set<std::string> activeRecords_;
+    std::set<std::string> activeTypes_;
     std::set<std::string> activeMethods_;
     std::map<std::string, std::pair<std::string, std::string>> declarationOrigins_;
     std::string currentModule_;

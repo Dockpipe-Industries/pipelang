@@ -67,7 +67,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |
 | [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Dedicated analyzer SARIF campaign | Opt | Due | Due | Due | Due | Due |
 | [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
-| [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Opt | Opt | Gap | Gap | Gap | Gap |
+| [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Path | Path | Path | Path | Path | Path |
 | [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Due | Due | Due | Due | Due | Due |
 | [#363](https://github.com/Dockpipe-Industries/pipelang/issues/363) | Leak and address checking equivalence | Due | Due | Due | Due | Due | Due |
 | [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Build and containment evidence comparison | Due | Due | Due | Due | Due | Due |

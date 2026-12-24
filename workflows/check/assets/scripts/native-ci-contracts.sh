@@ -27,14 +27,14 @@ for name in sdk-manifest.json files file-probe networking tcp-probe interop/debu
         peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release \
         interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
         interop/provider-debug/consumer interop/provider-release/consumer \
-        encoding workspace-ownership workspace-consumer/installed-consumer \
+        encoding docs-renderer workspace-ownership workspace-consumer/installed-consumer \
         workspace-consumer/portable-workspace stream-consumer/portable-file-streams; do
     printf '%s  %s\n' "$hash" "$name"
 done > "$workspace/complete"
 receipt="$probe_root/libraries/qualified.sha256"
 cp "$workspace/complete" "$receipt"
 cmake "-DPROOF=$probe_root" -P "$probe_checker"
-for mutation in '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+for mutation in '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
 done

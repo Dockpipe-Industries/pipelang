@@ -122,6 +122,7 @@ set(probes files file-probe networking tcp-probe interop/debug interop/release
     interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
     interop/provider-debug/consumer interop/provider-release/consumer)
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/installed-renderer.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/installed-networking.cmake")
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the
@@ -142,7 +143,10 @@ if(CMAKE_HOST_WIN32)
     # stay inside the disposable proof and outside the owned workspace.
     file(MAKE_DIRECTORY "${scratch}/caller-owned")
     foreach(link linked-scratch outside-link)
-        run(cmd.exe /d /c mklink /J "ownership-scratch\\${link}" "ownership-scratch\\caller-owned")
+        run("$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+            -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass
+            -File "${CMAKE_CURRENT_LIST_DIR}/create-test-junction.ps1"
+            -Link "${scratch}/${link}" -Destination "${scratch}/caller-owned")
     endforeach()
 else()
     file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)

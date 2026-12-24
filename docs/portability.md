@@ -219,10 +219,16 @@ for the queued #385 Intel Mac build.
 | Linux ARM64 build | 526508032 | 640 | 576 |
 | Linux ARM64 package | 447041536 | 544 | 480 |
 | macOS x64 build | 358219776 | 448 | 384 |
+| macOS x64 package | 201777152 | 256 | 224 |
+
+The macOS x64 package series uses successful package jobs at
+[dev 76c2e49a](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51474259189/job/159092830117),
+[#377](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489368661/job/159166737011) and
+[#378](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489369611/job/159150112846).
 
 M6 build and package maxima were 382951424 and 231034880 bytes. Its pinned
 workflow cannot enforce this new step. The additional hosted ARM64 relocation
-job checks its own package receipt. Windows, hosted Mac packaging and shared
+job checks its own package receipt. Windows, hosted Mac ARM64 packaging and shared
 runtime still need repeated measurements. Post-cleanup retention outside
 the Linux consumer campaign remains unverified.
 

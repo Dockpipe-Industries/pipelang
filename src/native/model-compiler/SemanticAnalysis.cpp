@@ -123,8 +123,7 @@ private:
             if (sourceTokens_.contains(origin))
                 throw Diagnostic("semantic source origin is ambiguous", 0);
 
-            auto lexical = native::lex(source.source, native::NumericSyntax::Binary64,
-                                      resourceBudget().tokens);
+            auto lexical = native::lexModel(source.source, resourceBudget().tokens);
             if (lexical.failure)
                 throw Diagnostic(lexical.failure->message, lexical.failure->start);
 
@@ -412,7 +411,7 @@ private:
         auto close = open + 1;
         for (; close < tokens_->size(); ++close) {
             const auto& token = tokens_->at(close);
-            if (token.kind == "text")
+            if (token.isTextSegment())
                 continue;
             if (token.literal == "(")
                 ++depth;
@@ -430,7 +429,7 @@ private:
             auto separator = static_cast<std::size_t>(next - tokens_->begin());
             while (separator > separators.back() + 1) {
                 --separator;
-                if (tokens_->at(separator).literal == "," && tokens_->at(separator).kind != "text")
+                if (tokens_->at(separator).literal == "," && !tokens_->at(separator).isTextSegment())
                     break;
             }
             if (separator <= separators.back() || tokens_->at(separator).literal != ",")

@@ -8,6 +8,7 @@
 #include <exception>
 #include <cstdint>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -301,6 +302,32 @@ inline std::string concatenate(std::string_view left, std::string_view right) {
     joined.append(left);
     joined.append(right);
     return joined;
+}
+
+// All expressions have already run. Inspect stable parts before allocating
+// the final string, so no intermediate prefix enters the text arena.
+template<class PartAt>
+std::string joinText(std::size_t count, PartAt partAt) {
+    std::size_t bytes = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        const std::string_view part = partAt(index);
+        validateText(part);
+        if (part.size() > maximumStringBytes - bytes)
+            throw ExecutionFailure("string byte limit exceeded");
+        bytes += part.size();
+    }
+
+    std::string result;
+    result.reserve(bytes);
+    for (std::size_t index = 0; index < count; ++index)
+        result.append(partAt(index));
+    return result;
+}
+
+inline std::string joinText(std::initializer_list<std::string> parts) {
+    return joinText(parts.size(), [&](std::size_t index) -> std::string_view {
+        return parts.begin()[index];
+    });
 }
 
 inline bool isUtf8Boundary(std::string_view value, std::size_t offset) {

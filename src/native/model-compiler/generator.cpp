@@ -1958,6 +1958,19 @@ private:
             return "std::int64_t{" + value->text + "}";
         if (value->kind == "text")
             return cppTextValue(value->text);
+        if (value->kind == "interpolation") {
+            // Braced initialization sequences and snapshots the fields left to right.
+            std::string result = "pipelang::model::joinText({";
+            for (const auto& part : value->children) {
+                auto emitted = expression(part);
+                if (part->type.name == "bool")
+                    emitted = "((" + emitted + ") ? \"true\" : \"false\")";
+                else if (part->type.name != "string")
+                    emitted = "pipelang::model::stringFromInt(" + emitted + ")";
+                result += emitted + ", ";
+            }
+            return result + "})";
+        }
         if (value->kind == "boolean")
             return value->text;
         if (value->kind == "name" || value->kind == "model_member") {

@@ -1,0 +1,16 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+public Class App {
+    private int count = 0;
+
+    private int Next() {
+        count = count + 1;
+        return count;
+    }
+
+    public string Ordered() => "${Next()}-${Next()}-${count}";
+
+    public pure string Describe(string text, int number, uint32 index, bool active) =>
+        "λ ${text}: ${number + 1}/${index} (${active}) \${literal}";
+
+    public pure string Suffix(string text) => "${text}!";
+}

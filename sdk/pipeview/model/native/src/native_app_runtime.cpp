@@ -3937,6 +3937,17 @@ void applyTextOperation(TextOperation operation, const TextView* first, const Te
     case TextOperation::Concatenate:
         store(retain(concatenate(borrowText(first), borrowText(second))));
         return;
+    case TextOperation::FromBool:
+        store(index ? TextView{"true", 4} : TextView{"false", 5});
+        return;
+    case TextOperation::Join:
+        // At most 64 fields and 65 intervening literal segments.
+        if (!first || index < 1 || index > 129)
+            throw ExecutionFailure("invalid interpolation part count");
+        store(retain(joinText(static_cast<std::size_t>(index), [&](std::size_t part) {
+            return borrowText(first + part);
+        })));
+        return;
     case TextOperation::ByteLengthIs:
         store(static_cast<std::int64_t>(byteLengthIs(borrowText(first), index)));
         return;

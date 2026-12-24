@@ -34,7 +34,7 @@ public:
         record(name, request, "admitted");
         return response;
     }
-    void refused(const std::string& name, const Json& request, bool view = false, const std::string& expected = {}) {
+    Json refused(const std::string& name, const Json& request, bool view = false, const std::string& expected = {}) {
         const auto response = invoke(request, view);
         require(response.at("ok") == false && !response.contains("header") && !response.contains("manifest") &&
             response.at("diagnostics").is_array() && !response.at("diagnostics").empty(), "expected refusal " + name + ": " + response.dump());
@@ -47,6 +47,7 @@ public:
             require(position >= 0, "negative source diagnostic position");
         }
         record(name, request, "refused");
+        return response;
     }
     std::string source(const std::string& path) const { return readFile(root_ / path, 65536); }
     void finish() const {
@@ -516,6 +517,24 @@ public Class App {
         "public Class App { public pure int Read() => string.Utf8IndexOf(\"x\", \"x\", false); }", "utf8_search_start"));
     oracle.refused("utf8-search-wrong-arity", sourceRequest(
         "public Class App { public pure int Read() => string.Utf8IndexOf(\"x\", \"x\"); }", "utf8_search_arity"));
+    oracle.admitted("Interpolation", sourceRequest(oracle.source("tests/native-models/Interpolation.pipe"), "interpolation"));
+    const auto rejectInterpolation = [&](const std::string& name, const std::string& literal, const std::string& expected) {
+        oracle.refused("interpolation-" + name, sourceRequest(
+            "public Class App { public pure string Read() => " + literal + "; }", "interpolation"), false, expected);
+    };
+    rejectInterpolation("empty", R"("${}")", "expected an expression");
+    rejectInterpolation("unterminated", R"("${1")", "unterminated interpolation");
+    rejectInterpolation("malformed", R"("${1 2}")", "expected '}'");
+    const std::string multiline = R"(public Class App { public pure string Read() => "λ
+        ${1.5}"; })";
+    const auto unsupported = oracle.refused("interpolation-float", sourceRequest(multiline, "interpolation"),
+                                            false, "interpolation requires");
+    require(unsupported.at("diagnostics").front().at("offset") == multiline.find("1.5"),
+            "interpolation diagnostic must point at the original expression byte offset");
+    std::string fields;
+    for (int index = 0; index < 65; ++index)
+        fields += "${1}";
+    rejectInterpolation("limit", "\"" + fields + "\"", "exceeds 64 fields");
     oracle.refused("integer-text-wrong-type", sourceRequest(
         "public Class App { public pure string Read() => string.FromInt(1u); }", "integer_text_type"));
     oracle.refused("integer-text-wrong-arity", sourceRequest(

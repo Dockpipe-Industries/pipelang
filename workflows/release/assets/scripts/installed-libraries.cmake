@@ -74,6 +74,20 @@ function(build_consumer name entry)
     run("${CXX}" ${flags} ${runtime_link} "${object}" "${archive}" ${libraries} -o "${WORK}/${name}${suffix}")
 endfunction()
 
+file(COPY "${assets}/Interpolation.pipe" DESTINATION "${WORK}")
+build_consumer(interpolation Portable.Interpolation.Entry.Run --source "${WORK}/Interpolation.pipe")
+run("${WORK}/interpolation${suffix}" "雪")
+file(READ "${WORK}/Interpolation.pipe" interpolation_source)
+string(REPLACE [[${-7}]] [[${1.5}]] invalid_source "${interpolation_source}")
+file(WRITE "${WORK}/Rejected.pipe" "${invalid_source}")
+execute_process(COMMAND "${objectc}" --runtime --profile release --target host --llc "${emitter}"
+    --entry Portable.Interpolation.Entry.Run --source "${WORK}/Rejected.pipe"
+    --output "${WORK}/rejected${extension}" WORKING_DIRECTORY "${WORK}"
+    RESULT_VARIABLE status ERROR_VARIABLE diagnostic TIMEOUT 120)
+if(status EQUAL 0 OR EXISTS "${WORK}/rejected${extension}" OR NOT diagnostic MATCHES "interpolation requires")
+    message(FATAL_ERROR "Expected a checked interpolation diagnostic, received ${diagnostic}")
+endif()
+
 file(MAKE_DIRECTORY "${WORK}/blocked")
 if(CMAKE_HOST_WIN32)
     # A junction is a reparse point and needs no symlink privilege.

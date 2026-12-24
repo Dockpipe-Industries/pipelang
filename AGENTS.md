@@ -172,3 +172,9 @@ build and verify it before use. Compare old and new plans, including headers,
 signature sidecars, dry runs and failure paths. A failed payload receipt or
 a change to any metadata file must block every metadata write. Test the
 installed artifact outside the source checkout before retiring the old path.
+
+Prefer [checked string interpolation](docs/concepts/pipelang-direct-native.md#checked-string-interpolation)
+for readable PipeLang messages with several values, such as
+`"Loaded ${count} files from ${directory}"`. Keep structured writers for
+serialized data and bounded builders for repeated appends. Escape literal
+`${` as `\${` when emitting PipeLang source.

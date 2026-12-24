@@ -23,8 +23,7 @@ struct DocumentationSource {
     explicit DocumentationSource(const ModuleSource& fragment)
         : fragment(fragment), imports(parseModuleHeader(fragment.source).imports)
     {
-        auto lexical = native::lex(fragment.source, native::NumericSyntax::Binary64,
-                                   resourceBudget().tokens, true);
+        auto lexical = native::lexModel(fragment.source, resourceBudget().tokens, true);
         if (lexical.failure)
             throw Diagnostic(lexical.failure->message, lexical.failure->start);
         const auto source = std::string_view(fragment.source);

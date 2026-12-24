@@ -17,7 +17,7 @@ void nativeStructuredValueContracts(const std::filesystem::path& prefix,
                                     const std::filesystem::path& output)
 {
     fs::create_directories(output / "src");
-    atomicWrite(output / "src/Queries.pipe", R"pipe(module ClosedValues;
+    atomicWrite(output / "src/Protocol.pipe", R"pipe(module ClosedValues;
 public Enum Code { None, Rejected, Interrupted }
 public Enum Cause { None, First, Second }
 public Record ZLeaf {
@@ -45,6 +45,8 @@ public Record DynamicError {
 public Record UnsafeDefaultError {
     public int Number = List<int>.Empty().At(0);
 }
+)pipe");
+    atomicWrite(output / "src/Queries.pipe", R"pipe(module ClosedValues;
 public model Class Queries {
     private pure BError CreateError(Code code, Cause? origin, int number, uint32 bits)
         => new BError { Code = code, Context = new AContext {
@@ -120,6 +122,27 @@ public model Class Queries {
     public pure BError CopyError(BError value) => value;
     public pure Payload CopyPayload(Payload value) => value;
 
+    public pure Cause MatchOrigin(AContext? context) {
+        switch (context) {
+            case null:
+                return Cause.None;
+            case some(details):
+                switch (details.Origin) {
+                    case some(origin):
+                        return origin;
+                    case null:
+                        return Cause.Second;
+                }
+        }
+    }
+    public pure int MatchResponse(int? request) {
+        switch (request) {
+            case some(number):
+                return number;
+            case null:
+                return 0;
+        }
+    }
     public pure Cause Unsafe(Cause? value) => value.Value;
     public pure Cause Joined(Cause? value, bool enabled) {
         if (enabled && value.HasValue) {
@@ -153,7 +176,7 @@ public model Class Queries {
     }
     const std::set<std::string> expected{"Make", "Forward", "Convert", "Complete", "Checked", "ErrorCause",
         "PayloadCause", "Coalesce", "Both", "AbsentOrFirst", "Nested", "Lift", "ArrayLift", "ReadNumber",
-        "CopyOptional", "CopyError", "CopyPayload", "DefaultSuccess", "DefaultCancelled"};
+        "MatchOrigin", "MatchResponse", "CopyOptional", "CopyError", "CopyPayload", "DefaultSuccess", "DefaultCancelled"};
     require(methods == expected, "structured projection admitted an unsafe read/default or omitted a proved closed value: " + canonical(methods));
     admitModel(model, "structured_header");
     for (const auto& replacement : {"List<int>", "UnknownError", "ClosedValues.BError"}) {
@@ -319,6 +342,7 @@ bool verifyStructuredValues()
                 }
                 const auto optional = Query::Lift(state, hasCause);
                 if (optional.has_value() != hasCause || Query::ReadNumber(optional) != (hasCause ? state : 0)
+                    || Query::MatchResponse(optional) != (hasCause ? state : 0)
                     || Query::CopyOptional(optional).has_value() != hasCause)
                     return false;
                 if (hasCause && Query::CopyOptional(optional).value() != state)
@@ -336,6 +360,11 @@ bool verifyStructuredValues()
                 if (hasCause)
                     nested = pipelang::model::Optional<Context>::Some(Context{{state, bits}, cause});
                 if (Query::Nested(nested) != (hasCause ? Cause::First : Cause::None))
+                    return false;
+                if (Query::MatchOrigin(nested) != (hasCause ? Cause::First : Cause::None))
+                    return false;
+                nested = pipelang::model::Optional<Context>::Some(Context{{state, bits}, {}});
+                if (Query::MatchOrigin(nested) != Cause::Second)
                     return false;
                 ++structuredChecks;
             }

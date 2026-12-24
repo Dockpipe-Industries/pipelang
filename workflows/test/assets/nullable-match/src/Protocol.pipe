@@ -1,0 +1,77 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MatchProof.Protocol;
+
+public Record Reply {
+    public string request;
+    public int? status;
+}
+
+public Class Channel {
+    private Reply? queuedReply;
+    public int reads = 0;
+
+    public void Send(Reply reply) {
+        queuedReply = reply;
+    }
+
+    private Reply? Receive() {
+        reads = reads + 1;
+        var reply = queuedReply;
+        queuedReply = null;
+        return reply;
+    }
+
+    public int Status(string request) {
+        switch (Receive()) {
+            case null:
+                return -1;
+            case some(reply):
+                if (reply.request != request)
+                    throw Error("wrong request");
+                switch (reply.status) {
+                    case some(code):
+                        return code;
+                    case null:
+                        return -2;
+                }
+        }
+    }
+}
+
+public Enum Delivery { Delivered, Rejected, Interrupted }
+
+public Class Transport {
+    public int attempts = 0;
+
+    private Result<Reply,string> Fetch(Delivery delivery) {
+        attempts = attempts + 1;
+        switch (delivery) {
+            case Delivery.Interrupted:
+                return Result<Reply,string>.Cancelled("disconnect");
+            case Delivery.Delivered:
+                return Result<Reply,string>.Success(Reply("fetch", 42));
+            case Delivery.Rejected:
+                return Result<Reply,string>.Failure("denied");
+        }
+    }
+
+    public int Check(Delivery delivery) {
+        switch (Fetch(delivery)) {
+            case Failure(reason):
+                if (reason != "denied")
+                    throw Error("lost failure detail");
+                return -1;
+            case Cancelled(reason):
+                if (reason != "disconnect")
+                    throw Error("lost cancellation detail");
+                return -2;
+            case Success(reply):
+                switch (reply.status) {
+                    case some(code):
+                        return code;
+                    case null:
+                        throw Error("missing status");
+                }
+        }
+    }
+}

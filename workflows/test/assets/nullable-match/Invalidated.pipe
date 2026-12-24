@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MatchProof;
+
+public Class Entry {
+    private int? status = 42;
+
+    private void Reset() {
+        status = null;
+    }
+
+    public int Read() {
+        switch (status) {
+            case some(code):
+                Reset();
+                return status;
+            case null:
+                return 0;
+        }
+    }
+
+    public static int Run() {
+        var entry = new Entry();
+        return entry.Read();
+    }
+}

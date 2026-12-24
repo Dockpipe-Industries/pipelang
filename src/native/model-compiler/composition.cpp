@@ -851,7 +851,7 @@ private:
     void rewriteStatements(std::vector<Statement>& statements, const std::set<std::string>& parameters,
                            std::set<std::string> values) {
         for (auto& statement : statements) {
-            if (statement.type.name.empty() && (statement.kind == "local" ||
+            if (statement.patternLocal == PatternLocal::None && statement.type.name.empty() && (statement.kind == "local" ||
                 statement.kind == "foreach" || statement.kind == "parallel_foreach")) {
                 const auto contextual = resolve("var", statement.offset, false);
                 if (parameters.contains("var") || !contextual.empty())
@@ -1746,7 +1746,7 @@ private:
     void normalizeStatements(std::vector<Statement>& statements, const std::string& owner,
                              const Substitutions& substitutions) {
         for (auto& statement : statements) {
-            if (statement.type.name.empty() && substitutions.contains("var") &&
+            if (statement.patternLocal == PatternLocal::None && statement.type.name.empty() && substitutions.contains("var") &&
                 (statement.kind == "local" || statement.kind == "foreach" || statement.kind == "parallel_foreach"))
                 statement.type = {"var", {}};
 

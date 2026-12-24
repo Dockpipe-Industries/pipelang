@@ -1,0 +1,26 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MatchProof;
+import MatchProof.Protocol;
+
+public Class Entry {
+    public static int Run() {
+        var channel = new Channel();
+        channel.Send(Reply("fetch", 42));
+        int code = channel.Status("fetch");
+        if (code != 42 || channel.reads != 1)
+            throw Error("lost reply or repeated read");
+        if (channel.Status("fetch") != -1 || channel.reads != 2)
+            throw Error("missing reply");
+        channel.Send(Reply("fetch", null));
+        if (channel.Status("fetch") != -2 || channel.reads != 3)
+            throw Error("missing status");
+        var transport = new Transport();
+        if (transport.Check(Delivery.Delivered) != code || transport.attempts != 1)
+            throw Error("wrong delivered reply");
+        if (transport.Check(Delivery.Rejected) != -1 || transport.attempts != 2)
+            throw Error("wrong rejection");
+        if (transport.Check(Delivery.Interrupted) != -2 || transport.attempts != 3)
+            throw Error("wrong cancellation");
+        return code;
+    }
+}

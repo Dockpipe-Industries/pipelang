@@ -539,7 +539,7 @@ private:
 
             expression(statement.expression, bindings);
             expression(statement.target, bindings);
-            if (statement.kind == "local") {
+            if (statement.kind == "local" && statement.patternLocal != PatternLocal::Subject) {
                 local(statement, bindings, statement.nameOffset, scopeEnd);
                 continue;
             }

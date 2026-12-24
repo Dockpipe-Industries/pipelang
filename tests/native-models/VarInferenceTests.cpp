@@ -288,6 +288,15 @@ public Class Extra {
 import Shared;
 // café 😀: symbol positions below are UTF-8 byte offsets.
 public model Class App {
+    public pure int ReadReply(int? status) {
+        switch (status) {
+            case some(code):
+                return code;
+            case null:
+                int fallback = 0;
+                return fallback;
+        }
+    }
     public pure int Run() {
         var count = Utility.Read() + Extra.Read();
         {
@@ -323,6 +332,8 @@ public model Class App {
         {"lib/Utility.pipe", utility}, {"lib/Extra.pipe", extra}, {"app/App.pipe", source}};
     std::map<std::string, std::size_t> countDeclarations;
     std::size_t inferredKeywords = 0;
+    bool payloadScope = false;
+    bool missingScope = false;
     bool nestedScope = false;
     bool forScope = false;
     for (const auto& symbol : analysis.at("symbols")) {
@@ -345,6 +356,17 @@ public model Class App {
         if (path != "app/App.pipe")
             continue;
 
+        if (name == "code" && symbol.at("declaration") == true) {
+            require(symbol.at("type") == "int" && symbol.at("scope_end") == source.find("case null"),
+                "nullable payload escaped its present arm");
+            payloadScope = true;
+        }
+        if (name == "fallback" && symbol.at("declaration") == true) {
+            const auto end = symbol.at("scope_end").get<std::size_t>();
+            require(end > source.find("return fallback") && end < source.find("public pure int Run"),
+                "absent arm lost its own source range");
+            missingScope = true;
+        }
         if (name == "nested" && symbol.at("declaration") == true) {
             require(symbol.at("scope_end").get<std::size_t>() <= source.find("for ("),
                 "nested local symbol escaped its lexical block");
@@ -362,6 +384,7 @@ public model Class App {
             require(symbol.at("declaration_path") == path, "local definition crossed source fragments");
         }
     }
+    require(payloadScope && missingScope, "missing nullable arm symbols");
     require(inferredKeywords == 6 && nestedScope && forScope,
         "semantic analysis lost var keywords or lexical scopes");
     require(countDeclarations.size() == 3 && countDeclarations.at("lib/Utility.pipe") == 1 &&

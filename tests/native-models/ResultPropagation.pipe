@@ -61,8 +61,55 @@ public Class ResultPropagation {
 
     public Result<int?,FailureData> NullableChoice(bool choose, int mode) {
         trace = 0;
+        return ReadOptional(choose, mode);
+    }
+
+    private Result<int?,FailureData> ReadOptional(bool choose, int mode) {
         int? result = choose ? try Read(1, mode) : null;
         return Result<int?,FailureData>.Success(result);
+    }
+
+    public Result<int,FailureData> MatchOutcome(int mode) {
+        trace = 0;
+        switch (Read(7, mode)) {
+            case Cancelled(detail):
+                return Result<int,FailureData>.Cancelled(detail);
+            case Success(number):
+                return Result<int,FailureData>.Success(number);
+            case Failure(detail):
+                switch (detail.code) {
+                    case FailureCode.Conflict:
+                        return Result<int,FailureData>.Failure(detail);
+                    case FailureCode.Missing:
+                        return Result<int,FailureData>.Success(0);
+                }
+        }
+    }
+
+    public int MatchCompletion(int mode) {
+        Result<void,string> completion = Result<void,string>.Success();
+        if (mode == 1)
+            completion = Result<void,string>.Failure("failed");
+        if (mode == 2)
+            completion = Result<void,string>.Cancelled("stopped");
+        switch (completion) {
+            case Failure:
+                return 1;
+            case Cancelled:
+                return 2;
+            case Success:
+                return 0;
+        }
+    }
+
+    public Result<int,FailureData> MatchRead(bool choose, int mode) {
+        trace = 0;
+        switch (try ReadOptional(choose, mode)) {
+            case some(number):
+                return Result<int,FailureData>.Success(number);
+            case null:
+                return Result<int,FailureData>.Success(0);
+        }
     }
 
     public Result<int,FailureData> Condition(int mode) {

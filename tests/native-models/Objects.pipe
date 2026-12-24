@@ -121,6 +121,17 @@ public Class App {
         return first.Read() + alias.Read() + group.At(1).Read();
     }
 
+    public bool MatchOwner() {
+        first.LinkSelf();
+        switch (first.Next) {
+            case some(owner):
+                alias.Next = null;
+                return owner == first && !first.Next.HasValue;
+            case null:
+                return false;
+        }
+    }
+
     public bool Cycles() {
         first.LinkSelf();
         ICounter view = alias;

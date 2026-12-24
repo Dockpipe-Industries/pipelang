@@ -207,10 +207,51 @@ public Class App {
         "public Record Leaf { public int value; } "
         "public Record Pair { public Leaf first; public Leaf second; } "
         "public Interface Host { pure Pair Read(); }", "pure_host_shared_record"));
+    const auto refuseSwitch = [&](const std::string& name, const std::string& type,
+                                  const std::string& cases, const std::string& diagnostic) {
+        const auto source = "public Enum Status { Ready, Busy } public Enum Other { Ready } "
+            "public Class App { public pure int Read(" + type + " input) { switch (input) { " + cases + " } } }";
+        oracle.refused("switch-" + name, sourceRequest(source, "switch_refusal"), false, diagnostic);
+    };
+    refuseSwitch("missing-cancellation", "Result<int,string>",
+        "case Success(value): return value; case Failure: return 0;", "missing Cancelled arm");
+    refuseSwitch("duplicate-success", "Result<int,string>",
+        "case Success(n): case Success(m):", "unreachable duplicate Success arm");
+    refuseSwitch("void-payload", "Result<void,string>",
+        "case Success(n): case Failure: case Cancelled:", "void Success has no payload");
+    refuseSwitch("failure-scope", "Result<int,string>",
+        "case Success(n): return n; case Failure(error): return 1; case Cancelled: return error;",
+        "unknown value 'error'");
+    refuseSwitch("wrong-error-type", "Result<int,string>",
+        "case Success(n): return n; case Failure(error): return error; case Cancelled: return 0;",
+        "expected int, got string");
+    refuseSwitch("missing-enum", "Status", "case Status.Ready: return 1;", "missing Busy arm");
+    refuseSwitch("duplicate-enum", "Status", "case Status.Busy: case Status.Busy:",
+        "unreachable duplicate Busy arm");
+    refuseSwitch("foreign-enum", "Status", "case Other.Ready: case Status.Busy:", "expected an enum member of Status");
+    refuseSwitch("invalid-enum", "Status", "case Status.Unknown:", "unknown enum value");
+    refuseSwitch("mixed", "Status", "case Success: case Status.Busy:", "invalid pattern for Status");
+    refuseSwitch("mixed-result", "Result<int,string>", "case null:", "invalid pattern for Result");
     const auto nullable = [&](const std::string& name, const std::string& body,
                               const std::string& expected) {
         oracle.refused("nullable-" + name, sourceRequest("public Class App { " + body + " }", "nullable_refusal"), false, expected);
     };
+    nullable("missing-null", "public pure int Read(int? x) { switch (x) { case some(n): return n; } }",
+             "missing null arm");
+    nullable("missing-some", "public pure int Read(int? x) { switch (x) { case null: return 0; } }",
+             "missing some arm");
+    nullable("duplicate-null", "public pure int Read(int? x) { switch (x) { case null: case null: } }",
+             "unreachable duplicate null arm");
+    nullable("duplicate-some", "public pure int Read(int? x) { switch (x) { case some(n): case some(m): } }",
+             "unreachable duplicate some arm");
+    nullable("missing-binding", "public pure int Read(int? x) { switch (x) { case some(): case null: } }",
+             "expected identifier");
+    nullable("wrong-input", "public pure int Read(int x) { switch (x) { case some(n): return n; case null: return 0; } }",
+             "switch requires a nullable, Result or enum input");
+    nullable("wrong-arm", "public pure int Read(int? x) { switch (x) { case some(n): return n; case null: return n; } }",
+             "unknown value 'n'");
+    nullable("escaped-binding", "public pure int Read(int? x) { switch (x) { case some(n): case null: } return n; }",
+             "unknown value 'n'");
     nullable("old-type", "public Optional<int> Value;", "replaced by T?");
     nullable("old-constructor", "public pure int? Read() => Optional<int>.None();", "replaced by T?");
     nullable("suffix-constructor", "public pure int? Read() => int?.Some(1);", "typed values or null");

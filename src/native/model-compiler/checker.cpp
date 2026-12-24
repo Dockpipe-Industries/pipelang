@@ -2969,14 +2969,81 @@ private:
         statement.faultRecord = record->sourceName.empty() ? record->name : record->sourceName;
     }
 
+    void lowerSwitch(Statement& cases) {
+        const auto& input = locals_.at(cases.name);
+        const auto* owner = declaration(input.name);
+        const bool enumeration = owner && owner->kind == "Enum";
+        std::vector<std::string> required;
+        if (enumeration)
+            required = owner->values;
+        else if (input.name == "Result")
+            required = {"Success", "Failure", "Cancelled"};
+        else if (input.name == "Optional")
+            required = {"some", "null"};
+        else
+            fail("switch requires a nullable, Result or enum input", cases.offset);
+
+        std::map<std::string, Statement*> arms;
+        for (auto& arm : cases.body) {
+            auto key = arm.kind;
+            if (arm.kind == "enum_case") {
+                const auto& label = arm.expression->children.at(1);
+                if (!enumeration || expression(label) != input || label->resolution != "enum")
+                    fail("expected an enum member of " + input.displayText(), arm.offset);
+                key = label->text;
+            } else if (enumeration || std::find(required.begin(), required.end(), key) == required.end()) {
+                fail("invalid pattern for " + input.displayText(), arm.offset);
+            }
+            if (!arms.emplace(key, &arm).second)
+                fail("unreachable duplicate " + key + " arm", arm.offset);
+            if (arm.kind == "Success" && input.arguments.front() == voidType &&
+                !arm.body.empty() && arm.body.front().patternLocal == PatternLocal::Payload)
+                fail("void Success has no payload to bind", arm.offset);
+        }
+        for (const auto& key : required) {
+            if (!arms.contains(key))
+                fail("non-exhaustive switch: missing " + key + " arm", cases.offset);
+        }
+
+        // The last arm is unconditional only after proving exact coverage.
+        // Test presence and success before extracting their checked payloads.
+        Statement continuation;
+        for (auto key = required.rbegin(); key != required.rend(); ++key) {
+            auto& arm = *arms.at(*key);
+            auto condition = std::move(arm.expression);
+            arm.kind = "block";
+            if (key == required.rbegin()) {
+                continuation = std::move(arm);
+                continue;
+            }
+            Statement branch;
+            branch.kind = "if";
+            branch.offset = arm.offset;
+            branch.endOffset = cases.endOffset;
+            branch.expression = std::move(condition);
+            branch.body.push_back(std::move(arm));
+            branch.alternative.push_back(std::move(continuation));
+            continuation = std::move(branch);
+        }
+        cases = std::move(continuation);
+    }
+
     unsigned statements(std::vector<Statement>& body) {
         unsigned flow = Fallthrough;
         for (auto& statement : body) {
             if ((flow & Fallthrough) == 0)
                 fail("unreachable statement", statement.offset);
+            // Bound the combined depth of generated branches along a path.
+            const auto previousDepth = switchDepth_;
+            if (statement.kind == "switch") {
+                switchDepth_ += statement.body.size();
+                if (switchDepth_ > 96)
+                    fail("switch branch nesting limit exceeded", statement.offset);
+                lowerSwitch(statement);
+            }
             unsigned next = Fallthrough;
             if (statement.kind == "local") {
-                if (statement.type.name.empty()) {
+                if (statement.type.name.empty() && statement.patternLocal == PatternLocal::None) {
                     if (const auto* named = declaration("var"))
                         statement.type = nominal(*named);
                 }
@@ -3203,6 +3270,7 @@ private:
             } else {
                 fail("unsupported statement", statement.offset);
             }
+            switchDepth_ = previousDepth;
             flow = (flow & ~Fallthrough) | next;
         }
         return flow;
@@ -3407,6 +3475,7 @@ private:
     Declaration* owner_ = nullptr;
     Method* method_ = nullptr;
     std::map<std::string, Type> locals_;
+    std::size_t switchDepth_ = 0;
     std::string inferringLocal_;
     unsigned loopDepth_ = 0;
     unsigned finallyDepth_ = 0;

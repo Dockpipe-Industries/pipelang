@@ -155,9 +155,10 @@ to required job receipts.
 
 Injection requires each consumer in header-only, compiled and instrumented
 compiled modes. Its 18 executions share the original 1800-second campaign
-budget. The Linux ARM64 integration sanitizer keeps the four-second limit,
-all 2,200 scope iterations and leak detection. Allocation histories use
-four frames for this test only. Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
+budget. Linux ARM64 uses GNU C++ for header-only and compiled consumers
+and Clang 18 with ASan, UBSan and leak detection for sanitizer builds.
+The four-second deadline and 2,200 scope iterations are unchanged.
+Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
 focused installed project variants need independent results.
 
 A Linux x64 test with Qt 6.10.3 and SDK manifest

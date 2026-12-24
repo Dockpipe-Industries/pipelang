@@ -220,6 +220,9 @@ jobs:
         env:
           PIPELANG_CI_SDK_SHA256: ${{ needs.build.outputs.archive-sha256 }}
         run: sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+      - name: Install ARM64 compiler-rt for the injection sanitizer profile
+        if: runner.os == 'Linux' && runner.arch == 'ARM64' && matrix.shard == 'injection'
+        run: sudo apt-get install --yes --no-install-recommends clang-18 libclang-rt-18-dev
       - name: Identify exact inputs for ${{ matrix.shard }}
         id: evidence
         if: runner.os == 'Linux' && inputs.dev-evidence

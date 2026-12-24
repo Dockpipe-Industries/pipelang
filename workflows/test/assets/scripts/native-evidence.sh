@@ -42,6 +42,9 @@ fingerprint() {
         "$PWD" "$proof" "${PIPELANG_JSON_TEST_PROOF:-}"
     uname -sm
     sha256sum /usr/bin/cmake /usr/bin/c++ /usr/bin/ld "${DOCKPIPE_BIN:?}"
+    if [[ $scope == injection && $(uname -m) == aarch64 ]]; then
+        sha256sum /usr/bin/clang++-18
+    fi
     dpkg-query -W -f='${binary:Package}\t${Version}\n' | LC_ALL=C sort
     git ls-files --stage -z -- "${paths[@]}"
     git ls-files -z -- "${paths[@]}" | xargs -0 -r sha256sum --zero --

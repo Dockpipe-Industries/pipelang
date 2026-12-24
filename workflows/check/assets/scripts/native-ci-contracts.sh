@@ -16,42 +16,24 @@ reject() {
 }
 
 bash workflows/check/assets/scripts/portable-fixture-contracts.sh
-# Run the actual required-check body with synthetic upstream job results.
-awk '
-    /- name: Require all native targets and verified PR archives/ { selected = 1 }
-    selected && /run: \|/ { copying = 1; next }
-    copying && /^      - name:/ { exit }
-    copying { sub(/^          /, ""); print }
-' .github/workflows/ci.yml > "$workspace/required-check.sh"
-test -s "$workspace/required-check.sh"
-(
-    export GITHUB_EVENT_NAME=pull_request GITHUB_STEP_SUMMARY="$workspace/summary"
-    export SCOPE_RESULT=success SKIP_NATIVE=false ARCHIVES=success
-    export LINUX_X64=success LINUX_ARM64=success MACOS_X64=success MACOS_ARM64=success
-    export WINDOWS_X64=success WINDOWS_ARM64=success
-    bash -eu "$workspace/required-check.sh"
-    for result in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 ARCHIVES SCOPE_RESULT; do
-        for state in skipped cancelled failure; do
-            reject env "$result=$state" bash -eu "$workspace/required-check.sh"
-        done
-    done
-    SKIP_NATIVE=true ARCHIVES=skipped bash -eu "$workspace/required-check.sh"
-    export GITHUB_EVENT_NAME=merge_group SCOPE_RESULT=skipped ARCHIVES=skipped
-    bash -eu "$workspace/required-check.sh"
-    reject env MACOS_X64=skipped bash -eu "$workspace/required-check.sh"
-)
-
+bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
 
 # Synthetic archive contents exercise the inventory only. Native execution
 # and binary architecture checks belong to the package and staging jobs.
 bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"
 
 gate=workflows/release/assets/scripts/require-desktop-tls.sh
-bash "$gate" true success success success success
-bash "$gate" false skipped skipped skipped skipped
-reject bash "$gate" true success failure success success
-reject bash "$gate" true success success skipped success
-reject bash "$gate" true success success success cancelled
+bash "$gate" dev true success skipped success success
+bash "$gate" dev false skipped skipped skipped skipped
+reject bash "$gate" dev true success success success success
+reject bash "$gate" dev true skipped skipped success success
+reject bash "$gate" dev true success skipped failure success
+reject bash "$gate" dev true success skipped success cancelled
+bash "$gate" full true success success success success
+bash "$gate" full false skipped skipped skipped skipped
+reject bash "$gate" full true success failure success success
+reject bash "$gate" full true success success skipped success
+reject bash "$gate" full true success success success cancelled
 
 check_replay() {
     jq -n --arg name "$1" '{name:$name, expired:false, workflow_run:{id:7, head_repository_id:11}}' |

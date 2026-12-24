@@ -40,7 +40,7 @@ public Class Admission {
         if (!Format.Identity(identity) || !Format.Safe(publisher) || !Format.Hash(sdk))
             return Result<void,string>.Failure("package.invalid_release");
 
-        var collected = try Inventory.CollectWithFiles(directory + "/src", files, listing, token);
+        var collected = try Inventory.CollectWithListing(directory + "/src", files, listing, token);
         string inventory = collected.Row;
         string descriptor = directory + "/library.json";
         var encoded = try LibraryMetadata.Encode(identity, collected.Sources, token);

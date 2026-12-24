@@ -108,7 +108,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#358](https://github.com/Dockpipe-Industries/pipelang/issues/358) | Package pack and describe | Path | Path | Path | Path | Path | Path |
 | [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Due | Due | Due | Due |
 | [#360](https://github.com/Dockpipe-Industries/pipelang/issues/360) | Independent disconnected installation | Path | Path | Due | Due | Due | Due |
-| [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
+| [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated local package overrides | Path | Path | Path | Path | Path | Path |
 | [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |
 | [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Installed SARIF corpus and clean controls | Path | Path | Path | Path | Path | Path |
 | [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen interaction parity | Due | Due | Due | Due | Due | Due |
@@ -254,9 +254,12 @@ references and the pinned build after disabling local selection.
 | [Windows x64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159112588018) | LLVM-MinGW 20260616 UCRT |
 | [Windows ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159115974918) | LLVM-MinGW 20260616 UCRT |
 
-These results belong to the open PR. They do not qualify dev or the
-portability stack. Linked roots, case collisions, tampered receipts and
-cache isolation still need equivalent six-host evidence. The separate
+PR #353 landed in dev at 866aa867. The stack additionally rejects linked
+roots and case-changed identities, checks duplicate source names on
+case-sensitive volumes and replaces stale receipts after each edit. It
+checks the original lock, references, cached blob and materialized source
+before returning to a pinned build. Native results for the new cases are
+still required on each target. The separate
 [macOS x64 language job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159151589949)
 failed on the first attempt. The [second attempt](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/attempts/2)
 passed all six package jobs again.

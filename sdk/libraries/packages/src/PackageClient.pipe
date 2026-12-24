@@ -31,7 +31,9 @@ public Class PackageClient {
 
         if (args.Count > 0 && args.At(0) == "operator")
             return Publishing.Run(args, network, token);
-        if (args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
+        bool local = args.Count == 10 && args.At(0) == "install" &&
+            string.StartsWith(args.At(9), "pending.") && Format.Safe(args.At(9));
+        if (!local && args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
             !(args.Count == 13 && args.At(0) == "init") &&
             !(args.Count == 9 && args.At(0) == "add" && args.At(8) == "bind-host"))
             return Result<void,string>.Failure("package.invalid_request");
@@ -87,7 +89,7 @@ public Class PackageClient {
             foreach (string name in selection.SdkImports.Value.Libraries)
                 references.Add(LibraryReference(null, null, null, name, sdk));
         }
-        if (selection.Dependencies.Count == 0) {
+        if (!local && selection.Dependencies.Count == 0) {
             if (try files.Exists(project, "pipelang.lock.json", token)) {
                 var checked = try LockedWithFiles(project, selection, files, token);
             }
@@ -97,17 +99,26 @@ public Class PackageClient {
 
         string pinned = try LockedWithFiles(project, selection, files, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
-        if (args.Count == 9) {
-            if (!string.StartsWith(args.At(8), "/proc/"))
+        if (args.Count == 9 || local) {
+            if (!string.StartsWith(args.At(8), "/proc/") && !(local && args.At(8) == cache))
                 return Result<void,string>.Failure("package.invalid_location");
-            try Storage.EnsureDirectory(args.At(8), selection.Registry, token);
-            return store.InstallLeased(args.At(8) + "/" + selection.Registry, pinned, project, references, token);
+            if (string.StartsWith(args.At(8), "/proc/"))
+                try Storage.EnsureDirectory(args.At(8), selection.Registry, token);
+
+            string leased = args.At(8) + "/" + selection.Registry;
+            if (local) {
+                string destination = project + "/.pipelang/local/" + args.At(9);
+                return store.InstallLocalWithFiles(leased, pinned, project, destination, references, sdk, files, token);
+            }
+
+            return store.InstallLeased(leased, pinned, project, references, token);
         }
 
         return store.InstallToWithFiles(pinned, project, project + "/.pipelang", references, files, token);
     }
 
-    private static bool Absolute(string path) {
+    /// <summary>Recognize POSIX roots and Windows drive roots in portable package paths.</summary>
+    public static bool Absolute(string path) {
         if (string.StartsWith(path, "/"))
             return true;
 

@@ -61,7 +61,7 @@ public Class Registry {
             var metadata = try ReleaseMetadata.VerifyWithFiles(source + "/release.json", identity, row.At(6), provider, token);
         }
 
-        var collected = try Inventory.CollectWithFiles(source + "/src", provider, listing, token);
+        var collected = try Inventory.CollectWithListing(source + "/src", provider, listing, token);
         string inventory = collected.Row;
         if (inventory != row.At(5))
             return Result<void,string>.Failure("registry.source_inventory");

@@ -98,7 +98,7 @@ public Class ProjectAuthoring {
             !Format.Identity(identity))
             return Result<void,string>.Failure("package.invalid_descriptor");
 
-        var inventory = try Inventory.CollectWithFiles(project + "/src", files, listing, token);
+        var inventory = try Inventory.CollectWithListing(project + "/src", files, listing, token);
         string descriptor = try LibraryMetadata.Encode(identity, inventory.Sources, token);
         return Host.Write(path, descriptor, token);
     }

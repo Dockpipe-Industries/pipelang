@@ -21,7 +21,7 @@ bash "$shard_guard"
 mkdir "$workspace/workflows"
 cp .github/workflows/ci{,-posix,-windows}.yml "$workspace/workflows/"
 for missing in "debugger/verified.txt" '"windows-arm64"]' "workflows/test/openapi.yml" "workflows/release/exchange.yml" \
-        "workflows/release/settings.yml"; do
+        "workflows/release/settings.yml" "shell: powershell"; do
     grep -Fv "$missing" .github/workflows/ci.yml > "$workspace/workflows/ci.yml"
     reject bash "$shard_guard" "$workspace/workflows"
 done

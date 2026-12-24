@@ -728,6 +728,8 @@ jobs:
           export PIPELANG_OPENAPI_NODE PIPELANG_CXX=/usr/bin/c++
           "$DOCKPIPE_BIN" --workflow-file workflows/test/openapi.yml
       - name: Verify installed contracts and HTML on Windows
+        # Set-WindowsTools keeps only the invoking shell directory for DockPipe.
+        shell: powershell
         if: runner.os == 'Windows'
         env: *api-inputs
         run: |

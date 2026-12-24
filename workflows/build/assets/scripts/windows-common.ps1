@@ -3,8 +3,7 @@ Set-StrictMode -Version Latest
 $script:SourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $script:PowerShell = Join-Path $PSHOME 'powershell.exe'
 
-# Select the SDK for the operating system even when the pinned DockPipe CLI
-# launches this workflow through Windows x64 emulation.
+# Match the SDK and toolchain to the native Windows host.
 switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
     'Arm64' {
         # LLVM-MinGW only ships UBSan for Windows ARM64.

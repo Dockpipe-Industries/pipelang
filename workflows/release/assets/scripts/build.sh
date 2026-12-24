@@ -14,6 +14,11 @@ if [ -z "${PIPELANG_NATIVE_PACKAGE_PROOF:-}" ]; then
 fi
 export PIPELANG_NATIVE_TOOLCHAIN_PROOF PIPELANG_NATIVE_PACKAGE_PROOF PIPELANG_NATIVE_RUNNER PIPELANG_NATIVE_RUNNER_SHA256
 sh "$script_directory/native-sdk.sh"
+if [ -x "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    # Retain native consumer identities in the job log after scratch cleanup.
+    tail -n 3 "$PIPELANG_NATIVE_PACKAGE_PROOF/units/relocated-crypto.output"
+    tail -n 3 "$PIPELANG_NATIVE_PACKAGE_PROOF/units/relocated-application.output"
+fi
 if [ "${PIPELANG_ISOLATE_APPLICATION:-0}" = 1 ]; then
     # Only the relocated tree crosses this boundary. The SDK, source,
     # registry and caches are absent even if the program tries absolute paths.

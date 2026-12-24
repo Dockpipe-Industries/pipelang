@@ -5,6 +5,9 @@ set -euo pipefail
 : "${PIPELANG_TLS_SDK_PREFIX:?Select the integrated SDK install}"
 : "${PIPELANG_TLS_SDK_SHA256:?Pin the SDK manifest}"
 : "${PIPELANG_TLS_RUNNER_SHA256:?Pin the installed containment runner}"
+if [[ "$(uname -s)" != Linux ]]; then
+    exec /bin/bash workflows/tls.stream/assets/scripts/portable-handoff.sh "$@"
+fi
 : "${PIPELANG_TLS_LLC:?Select the absolute llc executable}"
 : "${PIPELANG_TLS_STREAM_PROOF:?Select the absolute proof directory}"
 
@@ -146,6 +149,10 @@ cp "$assets/handoff/Entry.pipe" "$proof/project/src/Entry.pipe"
 printf '%s\n' /usr/bin/c++ > "$proof/cxx"
 unit link-sdk /bin/bash "$PWD/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
     "$runtime/pipelang-objectc" "$runtime/libpipelang_native_app_runtime.a" "$proof/link-sdk" "$proof/cxx" "$tool"
+unit production-consumer /bin/bash "$assets/scripts/stage-production.sh" \
+    "$sdk" "$proof" "$provider_manifest" "$PIPELANG_TLS_SDK_SHA256" '' \
+    --profile release --target "$target" --llc "$PIPELANG_TLS_LLC" --linker "$linker" \
+    --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")"
 if [[ "$provider" == openssl ]]; then
     unit installed-binding /bin/bash "$PWD/workflows/native.debug/assets/scripts/verify-installed-binding.sh" \
         "$sdk" "$proof/link-sdk" "$PIPELANG_TLS_LLC" /usr/bin/c++ "$proof/installed-binding"

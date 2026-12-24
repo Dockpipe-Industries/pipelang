@@ -94,8 +94,12 @@ package_hash=$(sha256sum "$package_manifest" | cut -d' ' -f1)
 unit extract "$tool" sdk-extract --manifest "$package_manifest" --sha256 "$package_hash" --output "$proof/relocated-sdk"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    llc=/usr/bin/llc
+    if [ -n "${PIPELANG_NATIVE_TOOL_PATH:-}" ]; then
+        llc=$(command -v llc)
+    fi
     unit relocated-packages /bin/bash "$platform_directory/test-installed-packages.sh" \
-        "$PWD" "$proof/relocated-sdk" "$proof/package-consumer" "$PIPELANG_CXX" "$expected"
+        "$PWD" "$proof/relocated-sdk" "$proof/package-consumer" "$PIPELANG_CXX" "$expected" "$llc"
 
     # A post-commit cleanup error must leave a successful, verifiable publication.
     application="$proof/package-consumer/application"
@@ -108,7 +112,20 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     cmp "$application/relocated/SHA256SUMS" "$application/published/SHA256SUMS"
     (cd "$application/published" && sha256sum --check --strict SHA256SUMS)
 fi
-unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
+if [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
+    unit relocated-crypto "$PIPELANG_CMAKE" "-Dsdk=$proof/relocated-sdk" "-Dexpected=$expected" \
+        "-Dcompiler=$PIPELANG_CXX" "-Dwork=$proof/crypto" "-Dllc=${llc:-}" \
+        -P "$platform_directory/test-installed-crypto.cmake"
+    unit relocated-application "$PIPELANG_CMAKE" "-Dsdk=$proof/relocated-sdk" "-Dwork=$proof/application" \
+        "-Dcompiler=$PIPELANG_CXX" "-Dexpected=$expected" "-Dllc=${llc:-}" \
+        -P "$platform_directory/test-portable-application.cmake"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        # Both consumers have completed. Keep their receipts and relocated
+        # application, but release the private static link inputs before the
+        # separate installed SDK suite builds its own test executables.
+        rm -r -- "$proof/package-consumer/link"
+    fi
+fi
 unit relocated-legacy-cli "$build/legacy-compiler/pipelang-legacy-compiler-tests" "$PWD" "$proof/legacy-cli" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-materializer "$build/legacy-compiler/pipelang-materialize-tests" "$proof/materializer" "$proof/relocated-sdk/bin/pipelang-native"
 unit relocated-diagnostics "$build/legacy-compiler/pipelang-diagnostic-tests" "$proof/diagnostics" "$proof/relocated-sdk/bin/pipelang-native"
@@ -117,8 +134,6 @@ unit relocated-scalars "$build/scalar-compiler/pipelang-scalar-tests" "$PWD" "$p
 unit relocated-scalar-build "$PIPELANG_CXX" -std=c++17 -Wall -Wextra -Werror -O2 "$proof/scalars/generated/runtime.cpp" -o "$proof/scalars/generated/test"
 unit relocated-scalar-run "$proof/scalars/generated/test"
 unit relocated-extended "$build/sdk-tools/pipelang-extended-tests" "$PWD" "$proof/relocated-sdk" "$proof/extended"
-unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/relocated-sdk" \
-    --manifest "$proof/relocated-sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$expected"
 if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
     library_llc=/usr/bin/llc
     if [ -n "${PIPELANG_NATIVE_TOOL_PATH:-}" ] && [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
@@ -135,6 +150,12 @@ if [ -f "$proof/sqlite.zip" ]; then
     unit installed-sqlite "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
         "-DWORK=$proof" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-sqlite.cmake"
 fi
+# The SDK consumer retains multiple installed copies for its rejection
+# cases. Run it after the library and SQLite probes release their builds
+# so the two sets of disposable binaries never share the disk peak.
+unit relocated-sdk-consumer "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/relocated-sdk" "$proof/consumer"
+unit relocated-sdk-verify "$proof/relocated-sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/relocated-sdk" \
+    --manifest "$proof/relocated-sdk/share/pipelang-model/sdk-manifest.json" --sha256 "$expected"
 for trace in "$proof"/units/*.exec; do
     test -f "$trace" || continue
     audit_name=$(basename "$trace" .exec)

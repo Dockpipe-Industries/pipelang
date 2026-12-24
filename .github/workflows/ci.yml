@@ -2,6 +2,24 @@ name: Native PipeLang
 on:
   workflow_dispatch:
     inputs:
+      desktop_replay:
+        description: Recheck only the installed consumers using a previous verified SDK
+        type: choice
+        options: [none, windows-arm64, windows-x64, macos-arm64, macos-x64]
+        default: none
+      sdk_run:
+        description: Native SDK producer Actions run ID for a replay
+        type: string
+      sdk_artifact:
+        description: SDK artifact ID for a replay
+        type: string
+      sdk_sha256:
+        description: Native SDK tarball SHA-256 from the producer for a replay
+        type: string
+      portable_tls:
+        description: Qualify both installed TLS providers on all four desktop targets
+        type: boolean
+        default: false
       dockpipe_m6:
         description: Run the macOS ARM64 jobs on the Dockpipe M6 runner
         type: boolean
@@ -47,6 +65,7 @@ jobs:
     outputs:
       skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
+      portable_tls: ${{ steps.diff.outputs.portable_tls }}
     steps:
       - name: Check pull request target protection
         if: >-
@@ -105,6 +124,11 @@ jobs:
             exit 0
           fi
 
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- modules/tls workflows/tls.stream \
+              .github/workflows/ci-portable-tls.yml; then
+            echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
+          fi
+
           case "$TARGET_BRANCH" in
             staging|master)
               echo 'Full native CI required for changes on staging and master.' >> "$GITHUB_STEP_SUMMARY"
@@ -148,7 +172,8 @@ jobs:
   linux-x64:
     needs: change-scope
     if: &run-native >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
     uses: ./.github/workflows/ci-posix.yml
@@ -162,7 +187,7 @@ jobs:
     name: Upload PipeLang analyzer qualification
     needs: linux-x64
     if: >-
-      ${{ github.event_name == 'workflow_dispatch' && inputs.upload_analyzer_fixture &&
+      ${{ github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' && inputs.upload_analyzer_fixture &&
       github.ref_type == 'branch' && github.ref_protected }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -254,7 +279,8 @@ jobs:
     name: macos-arm64
     needs: change-scope
     if: >-
-      ${{ !cancelled() && (github.event_name != 'push' || github.ref_protected ||
+      ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      (github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name)) &&
       (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') &&
       !(github.event_name == 'workflow_dispatch' && !inputs.dockpipe_m6 &&
@@ -319,7 +345,7 @@ jobs:
   macos-arm64-hosted-performance:
     needs: change-scope
     if: >-
-      ${{ !cancelled() && github.event_name == 'workflow_dispatch' &&
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
       (inputs.compiler_performance || inputs.compiler_compare_go) }}
     uses: ./.github/workflows/ci-posix.yml
     with:
@@ -343,13 +369,7 @@ jobs:
           [[ "$HOSTED_RESULT" == success || "$HOSTED_RESULT" == skipped ]]
   macos-x64:
     needs: change-scope
-    if: >-
-      ${{ !cancelled() &&
-      (github.base_ref == 'staging' || github.base_ref == 'master' ||
-      github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/master' ||
-      github.event.merge_group.base_ref == 'refs/heads/staging' ||
-      github.event.merge_group.base_ref == 'refs/heads/master') &&
-      (needs.change-scope.result != 'success' || needs.change-scope.outputs.skip_native != 'true') }}
+    if: *run-native
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: macos-26-intel
@@ -386,12 +406,78 @@ jobs:
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         run: *require-native-or-identical-tree
 
+  # This manual diagnostic never satisfies the PR matrix or stages an SDK.
+  replay-desktop:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_replay != 'none'
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: >-
+        ${{ fromJSON('{"windows-x64":"windows-2022","windows-arm64":"windows-11-arm","macos-x64":"macos-26-intel","macos-arm64":"macos-26"}')[inputs.desktop_replay] }}
+      target: ${{ inputs.desktop_replay }}
+      producer-run: ${{ inputs.sdk_run || 'invalid' }}
+      archive-id: ${{ inputs.sdk_artifact }}
+      archive-sha256: ${{ inputs.sdk_sha256 }}
+
+  tls-macos-arm64:
+    needs: [change-scope, macos-arm64, macos-arm64-hosted-performance]
+    if: &qualify-desktop-tls >-
+      ${{ !cancelled() && ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
+      needs.change-scope.outputs.portable_tls == 'true') }}
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: macos-26
+      target: macos-arm64
+      # Only a performance dispatch without M6 skips the ordinary producer.
+      archive-id: >-
+        ${{ needs.macos-arm64.result == 'skipped' && needs.macos-arm64-hosted-performance.outputs.archive-id ||
+        needs.macos-arm64.outputs.archive-id }}
+      archive-sha256: >-
+        ${{ needs.macos-arm64.result == 'skipped' && needs.macos-arm64-hosted-performance.outputs.archive-sha256 ||
+        needs.macos-arm64.outputs.archive-sha256 }}
+
+  tls-macos-x64:
+    needs: [change-scope, macos-x64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: macos-26-intel
+      target: macos-x64
+      archive-id: ${{ needs.macos-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.macos-x64.outputs.archive-sha256 }}
+
+  tls-windows-arm64:
+    needs: [change-scope, windows-arm64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: windows-11-arm
+      target: windows-arm64
+      archive-id: ${{ needs.windows-arm64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-arm64.outputs.archive-sha256 }}
+
+  tls-windows-x64:
+    needs: [change-scope, windows-x64]
+    if: *qualify-desktop-tls
+    uses: ./.github/workflows/ci-portable-tls.yml
+    with:
+      runner: windows-2022
+      target: windows-x64
+      archive-id: ${{ needs.windows-x64.outputs.archive-id }}
+      archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}
+
   stage-dev-sdk:
     name: Verify qualified dev SDK archives
-    needs: [linux-x64, linux-arm64, macos-arm64, windows-x64, windows-arm64]
+    needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,
+            tls-macos-arm64, tls-macos-x64, tls-windows-arm64, tls-windows-x64]
     if: >-
-      ${{ success() && github.repository == 'Dockpipe-Industries/pipelang' &&
-      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) }}
+      ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
+      needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
+      needs.macos-x64.result == 'success' && needs.macos-arm64.result == 'success' &&
+      needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.change-scope.result == 'success') &&
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
+      !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -400,6 +486,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Require all selected desktop TLS qualifications
+        env:
+          TLS_REQUIRED: ${{ inputs.portable_tls || needs.change-scope.outputs.portable_tls == 'true' }}
+        run: |
+          bash workflows/release/assets/scripts/require-desktop-tls.sh "$TLS_REQUIRED" \
+            "${{ needs.tls-macos-arm64.result }}" "${{ needs.tls-macos-x64.result }}" \
+            "${{ needs.tls-windows-arm64.result }}" "${{ needs.tls-windows-x64.result }}"
       - name: Download the qualified linux-x64 SDK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -410,15 +503,27 @@ jobs:
         with:
           artifact-ids: ${{ needs.linux-arm64.outputs.archive-id }}
           path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04-arm
-      - name: Require the qualified macOS ARM64 artifact and checksum
+      - name: Require both macOS producer identities
         env:
+          INTEL_ID: ${{ needs.macos-x64.outputs.archive-id }}
+          INTEL_SHA256: ${{ needs.macos-x64.outputs.archive-sha256 }}
           ARCHIVE_ID: ${{ needs.macos-arm64.outputs.archive-id }}
           ARCHIVE_SHA256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
         run: |
+          if [[ ! "$INTEL_ID" =~ ^[1-9][0-9]*$ || ! "$INTEL_SHA256" =~ ^[0-9a-f]{64}$ || "$INTEL_ID" == "$ARCHIVE_ID" ]]; then
+            echo "Missing or invalid macOS Intel producer outputs" >&2
+            exit 1
+          fi
           if [[ ! "$ARCHIVE_ID" =~ ^[1-9][0-9]*$ || ! "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "Missing or invalid macOS ARM64 producer outputs" >&2
             exit 1
           fi
+      - name: Download the qualified macos-x64 SDK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.macos-x64.outputs.archive-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/dev-sdk-input/macos-26-intel
       - name: Download the qualified macos-arm64 SDK
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -439,6 +544,7 @@ jobs:
         env:
           LINUX_X64_SHA256: ${{ needs.linux-x64.outputs.archive-sha256 }}
           LINUX_ARM64_SHA256: ${{ needs.linux-arm64.outputs.archive-sha256 }}
+          MACOS_X64_SHA256: ${{ needs.macos-x64.outputs.archive-sha256 }}
           MACOS_ARM64_SHA256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
           WINDOWS_X64_SHA256: ${{ needs.windows-x64.outputs.archive-sha256 }}
           WINDOWS_ARM64_SHA256: ${{ needs.windows-arm64.outputs.archive-sha256 }}

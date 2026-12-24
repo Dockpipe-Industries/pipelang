@@ -9,8 +9,8 @@ the installed native object compiler and a checksum-pinned link SDK. Native
 compile and link failures surface directly. Select `pipelang-modelc` for C++
 model generation and its existing generated-header integration contracts.
 
-On Linux x64 and ARM64, [build and relocate a service](../../examples/native/application/README.md)
-with `--process-entry` for cooperative SIGINT and SIGTERM and explicit exit
+On Linux, Windows and macOS x64 and ARM64, [build and relocate a service](../../examples/native/application/README.md)
+with `--process-entry` for cooperative signal or console shutdown and explicit exit
 status. Use `--stage application.json` to ship a locked project with its
 declared assets. The options are independent.
 

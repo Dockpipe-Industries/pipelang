@@ -22,13 +22,30 @@ public Class Catalog {
         string origin,
         IRegistryTransport network,
         CancellationToken token) {
+        return ReadWithFiles(project, registry, origin, network, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Authenticate the selected registry index and enforce the project sequence floor.</summary>
+    /// <param name="project">Directory containing the project manifest.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="files">Host operations for the leased project and cache.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Signed index text after trust, sequence and expiry checks.</returns>
+    public static Result<string,string> ReadWithFiles(string project,
+        string registry,
+        string origin,
+        IRegistryTransport network,
+        IProjectFiles files,
+        CancellationToken token) {
         string trust = project + "/" + registry;
         string state = project + "/.pipelang";
-        string directory = try Host.Execute("mkdir", ["-p", state], token);
+        try files.EnsureDirectory(state, token);
         string current = origin + "/current";
         if (origin == "public-https") {
             current = state + "/remote.current";
-            try Transport.Fetch(network, registry, trust, "current", current, false, token);
+            try Transport.FetchWithFiles(network, registry, trust, "current", current, false, files, token);
         }
 
         string pointer = try Host.Read(current, token);
@@ -38,13 +55,13 @@ public Class Catalog {
         string path = origin + "/indexes/" + pointer;
         if (origin == "public-https") {
             path = state + "/remote.index";
-            try Transport.Fetch(network, registry, trust, "indexes/" + pointer, path, false, token);
-            try Transport.Fetch(network, registry, trust, "indexes/" + pointer + ".sig", path + ".sig", false, token);
+            try Transport.FetchWithFiles(network, registry, trust, "indexes/" + pointer, path, false, files, token);
+            try Transport.FetchWithFiles(network, registry, trust, "indexes/" + pointer + ".sig", path + ".sig", false, files, token);
         }
 
-        try OfficialTrust.Channel(registry, trust + ".pem", token);
-        string index = try Host.Verified(path, trust + ".pem", state, token);
-        if (try Host.Digest(state + "/catalog.snapshot", token) != pointer)
+        try OfficialTrust.ChannelWithFiles(registry, trust + ".pem", files, token);
+        string index = try Host.VerifiedWithFiles(path, trust + ".pem", state, files, token);
+        if (try files.Digest(state + "/catalog.snapshot", token) != pointer)
             return Result<string,string>.Failure("package.index_digest");
 
         var header = Format.Fields(Format.Fields(index, "\n").At(0), " ");
@@ -53,7 +70,7 @@ public Class Catalog {
 
         int sequence = try Storage.Number(header.At(2));
         int expires = try Storage.Number(header.At(3));
-        int now = try Clock(token);
+        int now = try files.UnixTime(token);
         if (expires <= now || expires - now > 86400)
             return Result<string,string>.Failure("package.expired");
 

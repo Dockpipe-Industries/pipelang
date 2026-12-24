@@ -4,13 +4,13 @@ set -euo pipefail
 application=$1
 credentials=$2
 scenario=$3
+source workflows/tls.stream/assets/scripts/peer-result.sh
 cd "$credentials"
 printf %s "$scenario" > mode
 
 if [[ "$scenario" == mismatch || "$scenario" == malformed ]]; then
     # The only output must be the final result. A readiness line is a failure.
-    output=$("$application" 0)
-    test "$output" = 0
+    run_peer_result "$application" 0
     exit 0
 fi
 
@@ -39,7 +39,8 @@ elif [[ "$scenario" == *-cancel ]]; then
 fi
 
 : > async-server.stdout
-"$application" 0 "${cancel[@]}" > async-server.stdout 2> async-server.stderr &
+# macOS ships Bash 3.2, where an empty array is unset under nounset.
+"$application" 0 ${cancel[@]+"${cancel[@]}"} > async-server.stdout 2> async-server.stderr &
 server=$!
 server_line() {
     local number=$1
@@ -95,7 +96,7 @@ case "$scenario" in
     handshake-timeout)
         exec 8<>"/dev/tcp/127.0.0.1/$port"
         read_status=0
-        IFS= read -r -t 4 -n 1 byte <&8 || read_status=$?
+        IFS= read -r -t 4 -n 1 _ <&8 || read_status=$?
         if [[ "$read_status" != 1 ]]; then
             echo 'Stalled handshake peer received unexpected data' >&2
             exit 1
@@ -108,7 +109,7 @@ case "$scenario" in
             -verify_ip 127.0.0.1 -verify_return_error -quiet </dev/null > async-client.stdout 2> async-client.stderr || true
         ;;
     exchange|read-timeout|close-timeout)
-        test "$("$application" "$port")" = 0
+        run_peer_result "$application" "$port"
         ;;
     read-cancel)
         "$application" "$port" > async-client.stdout 2> async-client.stderr &
@@ -120,7 +121,7 @@ case "$scenario" in
             exit 1
         fi
         client=''
-        test "$(cat async-client.stdout)" = 0
+        check_peer_result < async-client.stdout
         ;;
     *) exit 2 ;;
 esac
@@ -130,5 +131,5 @@ if ! wait "$server"; then
     exit 1
 fi
 server=''
-test "$(tail -n 1 async-server.stdout)" = 0
+tail -n 1 async-server.stdout | check_peer_result
 printf '%s\n' "Installed async source TLS scenario passed ($scenario)"

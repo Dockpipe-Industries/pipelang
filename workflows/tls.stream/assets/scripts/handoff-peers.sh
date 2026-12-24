@@ -3,6 +3,7 @@
 set -euo pipefail
 application=$1
 credentials=$2
+source workflows/tls.stream/assets/scripts/peer-result.sh
 cd "$credentials"
 printf %s "${3:-exact}" > mode
 
@@ -29,8 +30,7 @@ if [[ "${4:-}" == external-server ]]; then
         sleep 0.02
     done
     test "$port" -le 65535
-    output=$("$application" "$port")
-    test "$output" = 0
+    run_peer_result "$application" "$port"
     wait "$server"
     server=""
     exit 0
@@ -62,17 +62,19 @@ case "${3:-exact}" in
         fi
         wait "$server"
         server=""
-        test "$(tail -n 1 server.stdout)" = 0
+        tail -n 1 server.stdout | check_peer_result
         exit 0
         ;;
 esac
 if [[ "${3:-exact}" == cancel || "${3:-exact}" == cancel-upgrade || "${3:-exact}" == cancel-reply || "${3:-exact}" == late-progress ]]; then
-    output=$("$application" "$port" --cancel-body-after-ms=1500)
+    run_peer_result "$application" "$port" --cancel-body-after-ms=1500
 else
-    output=$("$application" "$port")
+    run_peer_result "$application" "$port"
 fi
-test "$output" = 0
-wait "$server"
+if ! wait "$server"; then
+    cat server.stderr >&2
+    exit 1
+fi
 server=''
-test "$(tail -n 1 server.stdout)" = 0
+tail -n 1 server.stdout | check_peer_result
 printf '%s\n' 'Installed source TLS peers completed the scenario'

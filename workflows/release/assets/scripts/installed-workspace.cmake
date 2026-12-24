@@ -5,12 +5,21 @@ set(settings "-DCMAKE_CXX_COMPILER:FILEPATH=${CXX}" "-DCMAKE_PREFIX_PATH=${SDK}"
 if(CMAKE_HOST_WIN32)
     list(APPEND settings -G Ninja "-DCMAKE_MAKE_PROGRAM:FILEPATH=${NINJA}"
         "-DCMAKE_RC_COMPILER:FILEPATH=${RC}" "-DCMAKE_EXE_LINKER_FLAGS=-static")
+elseif(CMAKE_HOST_APPLE)
+    # Resolve the developer tool once. The /usr/bin/git shim can spend the
+    # repository inspection budget selecting Xcode on a fresh runner.
+    execute_process(COMMAND /usr/bin/xcrun --find git
+        OUTPUT_VARIABLE GIT OUTPUT_STRIP_TRAILING_WHITESPACE
+        TIMEOUT 30 COMMAND_ERROR_IS_FATAL ANY)
 else()
     set(GIT /usr/bin/git)
 endif()
 if(NOT IS_ABSOLUTE "${GIT}" OR NOT EXISTS "${GIT}")
     message(FATAL_ERROR "Select an installed Git executable for workspace qualification")
 endif()
+
+# Complete first-launch checks outside the bounded three-query inspection.
+run("${GIT}" --version)
 
 function(move_package name module)
     set(build "${WORK}/${name}-build")

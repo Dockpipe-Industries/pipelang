@@ -2,6 +2,10 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
+if [[ $(uname -s) != Linux ]]; then
+    exec /bin/bash workflows/tls.stream/assets/scripts/installed-portable.sh
+fi
+
 digest() {
     sha256sum < "$1" | cut -d' ' -f1
 }

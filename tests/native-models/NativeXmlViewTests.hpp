@@ -21,6 +21,31 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
         source.replace(position, before.size(), after);
         return source;
     };
+    Json library{{"protocol", "pipelang.native-model-view.v1"}, {"source_kind", "library"},
+                 {"source_format", "pview"}, {"convert_to", "pxml"},
+                 {"source", "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
+    const auto convertedLibrary = oracle.invoke(library, true);
+    require(convertedLibrary.at("ok") == true, "component XML conversion failed");
+    const auto xmlLibrary = convertedLibrary.at("converted_source").template get<std::string>();
+    library["source_format"] = "pxml";
+    library["convert_to"] = "pview";
+    library["source"] = xmlLibrary;
+    const auto restoredLibrary = oracle.invoke(library, true);
+    require(restoredLibrary.at("ok") == true, "component declarative conversion failed");
+    library["source_format"] = "pview";
+    library["convert_to"] = "pxml";
+    library["source"] = restoredLibrary.at("converted_source");
+    require(oracle.invoke(library, true) == convertedLibrary, "component round trip changed the declaration");
+
+    library["source_format"] = "pxml";
+    library["convert_to"] = "pview";
+    for (const auto *invalid : {"maxLength=\"129\"", "maxLength=\"-1\"", "unknown=\"text\"", "label=\"again\""}) {
+        library["source"] = replace(xmlLibrary, "maxLength=\"40\"", invalid);
+        const auto rejected = oracle.invoke(library, true);
+        require(rejected.at("ok") == false && !rejected.contains("converted_source"),
+            "invalid XML component returned converted source");
+    }
+
     const auto source = oracle.source("tests/native-model-views/Fixture.pxml");
     auto xml = declarativeRequest;
     xml["source_format"] = "pxml";
@@ -47,14 +72,29 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     require(themed == oracle.admitted("XmlEquivalentDeclarativeStyle", styledDeclarative, true),
         "XML style inheritance, overrides or descriptor differ from declarative styles");
 
+    const auto convert = [&](Json request, const std::string &target, const Json &expected) {
+        request["convert_to"] = target;
+        const auto converted = oracle.invoke(request, true);
+        require(converted.at("ok") == true && converted.contains("converted_source"),
+            "typed view conversion failed: " + converted.dump());
+        request.erase("convert_to");
+        request["source_format"] = target;
+        request["source"] = converted.at("converted_source");
+        require(oracle.invoke(request, true) == expected, "conversion changed typed outputs: " + target);
+    };
+    convert(styledXml, "pview", themed);
+    convert(styledDeclarative, "pxml", themed);
+
     const auto parity = [&](const std::string &id, const std::string &xmlSource,
                              const std::string &declarativeSource) {
         auto markup = xml;
         markup["source"] = xmlSource;
         auto text = declarativeRequest;
         text["source"] = declarativeSource;
-        require(oracle.admitted("Xml" + id, markup, true)
-            == oracle.admitted("Declarative" + id, text, true), "XML parity failed: " + id);
+        const auto expected = oracle.admitted("Xml" + id, markup, true);
+        convert(markup, "pview", expected);
+        convert(text, "pxml", expected);
+        require(expected == oracle.admitted("Declarative" + id, text, true), "XML parity failed: " + id);
     };
     const auto declarativeSource = declarativeRequest.at("source").template get<std::string>();
     parity("Escaping", replace(source, "label=\"Save\"",

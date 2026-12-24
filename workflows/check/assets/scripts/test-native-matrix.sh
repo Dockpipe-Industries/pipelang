@@ -63,6 +63,7 @@ for branch in dev staging master; do
         route "$event" "$branch" "$expected"
     done
     route pull_request feature "$expected" "$branch"
+    IMMEDIATE_BASE=feature route pull_request "$branch" "$expected" "$branch"
 done
 route pull_request dev full staging
 route pull_request dev full master
@@ -70,6 +71,26 @@ route pull_request staging dev dev
 # Native stacks can expose the landing branch as github.base_ref.
 IMMEDIATE_BASE=feature route pull_request dev dev dev
 route workflow_dispatch dev full
+
+# A stale event must match neither an unrelated PR nor a different stack.
+for landing in "" dev; do
+    : > "$GITHUB_OUTPUT"
+    if GITHUB_EVENT_NAME=pull_request BASE_REF=master IMMEDIATE_BASE=feature LANDING="$landing" \
+        bash -eo pipefail "$workspace/route"; then
+        echo 'Unrelated event base permitted native routing' >&2
+        exit 1
+    fi
+    test ! -s "$GITHUB_OUTPUT"
+done
+
+# Unavailable stack metadata must never grant an exemption or select dev.
+: > "$GITHUB_OUTPUT"
+if GITHUB_EVENT_NAME=pull_request BASE_REF=dev PR_NUMBER=43 \
+    bash -eo pipefail "$workspace/route"; then
+    echo 'Missing pull request metadata permitted native routing' >&2
+    exit 1
+fi
+test ! -s "$GITHUB_OUTPUT"
 
 # Both snapshots must agree that the PR is standalone before skipping checkout.
 STACKED=true route pull_request sandbox full sandbox
@@ -91,6 +112,9 @@ reject_result() {
     fi
 }
 
+reject_result MATRIX ""
+reject_result MATRIX unknown
+GITHUB_EVENT_NAME=pull_request SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
 for MATRIX in dev full; do
     if [[ "$MATRIX" == full ]]; then
         MACOS_X64=success

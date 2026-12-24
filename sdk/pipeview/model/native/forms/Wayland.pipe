@@ -1,0 +1,239 @@
+module PipeView.NativeForms;
+
+extern C {
+    include "Wayland.h";
+
+    opaque PipeViewForm;
+    opaque SDL_Window;
+    opaque cairo_surface_t;
+    layout SDL_Event(56, 8) {
+        cuint type = 0;
+        SDL_WindowEvent window = 0;
+        SDL_KeyboardEvent key = 0;
+        SDL_MouseButtonEvent button = 0;
+        SDL_MouseWheelEvent wheel = 0;
+        cchar characters[32] from text.text = 12;
+    }
+    layout SDL_WindowEvent(24, 4) {
+        byte event = 12;
+        cint data1 = 16;
+        cint data2 = 20;
+    }
+    layout SDL_KeyboardEvent(32, 4) {
+        byte repeat = 13;
+        SDL_Keysym keysym = 16;
+    }
+    layout SDL_Keysym(16, 4) {
+        cint sym = 4;
+        cushort mod = 8;
+    }
+    layout SDL_MouseWheelEvent(44, 4) {
+        cint y = 20;
+        cuint direction = 24;
+    }
+    layout SDL_MouseButtonEvent(28, 4) {
+        byte button = 16;
+        cint x = 20;
+        cint y = 24;
+    }
+    enum SDL_EventType;
+    enum SDL_Keymod;
+    enum SDL_WindowEventID;
+    enum SDL_WindowFlags;
+    constant SDL_WindowFlags SDL_WINDOW_RESIZABLE;
+    constant SDL_WindowEventID SDL_WINDOWEVENT_SIZE_CHANGED;
+    constant SDL_EventType SDL_QUIT;
+    constant SDL_EventType SDL_WINDOWEVENT;
+    constant SDL_EventType SDL_KEYDOWN;
+    constant SDL_EventType SDL_TEXTINPUT;
+    constant SDL_EventType SDL_MOUSEBUTTONDOWN;
+    constant SDL_EventType SDL_MOUSEWHEEL;
+    enum SDL_MouseWheelDirection;
+    constant SDL_MouseWheelDirection SDL_MOUSEWHEEL_FLIPPED;
+    constant SDL_EventType SDL_MOUSEBUTTONUP;
+    constant SDL_WindowEventID SDL_WINDOWEVENT_CLOSE;
+    constant SDL_WindowEventID SDL_WINDOWEVENT_EXPOSED;
+    constant SDL_WindowEventID SDL_WINDOWEVENT_FOCUS_LOST;
+    constant cint SDL_BUTTON_LEFT;
+    constant SDL_Keymod KMOD_SHIFT;
+    constant cuint SDL_INIT_VIDEO;
+    cint SDL_Init(cuint flags);
+    acquire SDL_DestroyWindow Ptr<SDL_Window> SDL_CreateWindow(CString title, cint x, cint y,
+        cint width, cint height, cuint flags) succeeds != null;
+    release void SDL_DestroyWindow(Ptr<SDL_Window> window);
+
+    void SDL_StartTextInput();
+    cint SDL_WaitEventTimeout(Ref<SDL_Event> event, cint timeout);
+    acquire cairo_surface_destroy Ptr<cairo_surface_t> FormWindowSurface(Ptr<SDL_Window> window) succeeds != null;
+    release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
+    cint SDL_UpdateWindowSurface(Ptr<SDL_Window> window);
+    culong FormOwner();
+    cint FormLines(cint width);
+    cint FormText(Ptr<PipeViewForm> form, cint index, cint value, Ref<cchar> buffer, cint capacity);
+    cint FormWatchDisplay(Ptr<PipeViewForm> form, cint fd, CString schema, CString key);
+    cint FormPollTheme();
+    layout FormState(20, 4) {
+        cint focus = 0;
+        cint pressed = 4;
+        cint dark = 8;
+        cint height = 12;
+        cint scroll = 16;
+    }
+    constant cint FormTheme;
+    constant cint FormBlur;
+    constant cint FormTab;
+    constant cint FormEnter;
+    constant cint FormSpace;
+    constant cint FormEdit;
+    constant cint FormDown;
+    constant cint FormUp;
+    constant cint FormResize;
+    constant cint FormWheel;
+    cint form_input(culong owner, Ptr<PipeViewForm> form, Ref<FormState> state,
+        cint action, culong symbol, cint shift, cint x, cint y, cint width, cint rowHeight);
+    cint paint_form(culong owner, Ptr<cairo_surface_t> surface, Ptr<PipeViewForm> form,
+        cint width, cint focus, cint rowHeight, cint scroll, cint height);
+}
+
+public Class Wayland {
+    /// <summary>Use the selected SDL video driver. Keep the model and display on the owner thread.</summary>
+    public static cint Run(Ptr<PipeViewForm> form) {
+        culong owner = FormOwner();
+        cint rowHeight = 72;
+        cint width = 540;
+        cint lines = FormLines(width);
+        cint height = lines * rowHeight;
+        FixedArray<cchar, 4096> title = zeroed();
+        cint copied = FormText(form, -1, 0, addressOf(title), title.Length);
+        if (copied != 0)
+            return 1;
+        cint initialized = SDL_Init(SDL_INIT_VIDEO);
+        if (initialized != 0)
+            return 1;
+        using (Ptr<SDL_Window> window = SDL_CreateWindow(asCString(title), 0, 0, width, height, toCUInt(toInt(SDL_WINDOW_RESIZABLE)))) {
+            FormState state = zeroed();
+            state.height = height;
+            state.focus = -1;
+            state.pressed = -1;
+            SDL_Event event = zeroed();
+            SDL_StartTextInput();
+            cint automatic = FormWatchDisplay(form, -1, "org.gnome.desktop.interface", "color-scheme");
+            cint timeout = -1;
+            if (automatic != 0)
+                timeout = 50;
+            bool repaint = true;
+            cint checkTheme = automatic;
+            while (true) {
+                if (checkTheme != 0) {
+                    cint changed = form_input(owner, form, addressOf(state), FormTheme,
+                        toCULong(toCUInt(0)), 0, 0, 0, width, rowHeight);
+                    if (changed < 0)
+                        return 1;
+                    if (changed != 0)
+                        repaint = true;
+                }
+                if (repaint) {
+                    using (Ptr<cairo_surface_t> surface = FormWindowSurface(window)) {
+                        cint drawn = paint_form(owner, surface, form, width, state.focus, rowHeight, state.scroll, height);
+                        if (drawn != 0)
+                            return 1;
+                    } finally {
+                        cairo_surface_destroy(surface);
+                    }
+                    cint presented = SDL_UpdateWindowSurface(window);
+                    if (presented != 0)
+                        return 1;
+                    repaint = false;
+                }
+
+                // SDL owns the Wayland socket. Bound the wait when GLib also has a theme subscription.
+                cint ready = SDL_WaitEventTimeout(addressOf(event), timeout);
+                if (automatic != 0)
+                    checkTheme = FormPollTheme();
+                cint action = -1;
+                cint shift = 0;
+                cint x = 0;
+                cint y = 0;
+                culong symbol = toCULong(toCUInt(0));
+                if (ready != 0) {
+                    cint kind = toInt(event.type);
+                    if (kind == toInt(SDL_QUIT))
+                        return 0;
+                    if (kind == toInt(SDL_WINDOWEVENT)) {
+                        cint detail = toInt(event.window.event);
+                        if (detail == toInt(SDL_WINDOWEVENT_CLOSE))
+                            return 0;
+                        if (detail == toInt(SDL_WINDOWEVENT_SIZE_CHANGED)) {
+                            state.pressed = -1;
+                            width = event.window.data1;
+                            height = event.window.data2;
+                            state.height = height;
+                            action = FormResize;
+                            repaint = true;
+                        }
+                        if (detail == toInt(SDL_WINDOWEVENT_EXPOSED))
+                            repaint = true;
+                        if (detail == toInt(SDL_WINDOWEVENT_FOCUS_LOST))
+                            action = FormBlur;
+                    } else if (kind == toInt(SDL_KEYDOWN) && toInt(event.key.repeat) == 0) {
+                        // SDL's control keycodes use their ASCII values.
+                        if (event.key.keysym.sym == 27)
+                            return 0;
+                        if (event.key.keysym.sym == 9) {
+                            action = FormTab;
+                            shift = toInt(event.key.keysym.mod) & toInt(KMOD_SHIFT);
+                        } else if (event.key.keysym.sym == 13) {
+                            action = FormEnter;
+                        } else if (event.key.keysym.sym == 8) {
+                            action = FormEdit;
+                            symbol = toCULong(toCUInt(8));
+                        } else if (event.key.keysym.sym == 32) {
+                            action = FormSpace;
+                        }
+                    } else if (kind == toInt(SDL_TEXTINPUT)) {
+                        // Space is already dispatched on key down. Editors accept printable ASCII.
+                        cint index = 0;
+                        while (index < event.characters.Length) {
+                            cint character = toInt(event.characters.At(index));
+                            if (character == 0) {
+                                index = event.characters.Length;
+                            } else {
+                                if (character > 32 && character <= 126) {
+                                    cint edited = form_input(owner, form, addressOf(state), FormEdit,
+                                        toCULong(toCUInt(character)), 0, 0, 0, width, rowHeight);
+                                    if (edited < 0)
+                                        return 1;
+                                    if (edited != 0)
+                                        repaint = true;
+                                }
+                                index = index + 1;
+                            }
+                        }
+                    } else if (kind == toInt(SDL_MOUSEWHEEL)) {
+                        action = FormWheel;
+                        y = event.wheel.y;
+                        if (toInt(event.wheel.direction) == toInt(SDL_MOUSEWHEEL_FLIPPED))
+                            y = y * (-1);
+                    } else if ((kind == toInt(SDL_MOUSEBUTTONDOWN) || kind == toInt(SDL_MOUSEBUTTONUP)) &&
+                        toInt(event.button.button) == SDL_BUTTON_LEFT) {
+                        x = event.button.x;
+                        y = event.button.y;
+                        action = FormDown;
+                        if (kind == toInt(SDL_MOUSEBUTTONUP))
+                            action = FormUp;
+                    }
+                }
+                if (action >= 0) {
+                    cint changed = form_input(owner, form, addressOf(state), action, symbol, shift, x, y, width, rowHeight);
+                    if (changed < 0)
+                        return 1;
+                    if (changed != 0)
+                        repaint = true;
+                }
+            }
+        } finally {
+            SDL_DestroyWindow(window);
+        }
+        return 1;
+    }
+}

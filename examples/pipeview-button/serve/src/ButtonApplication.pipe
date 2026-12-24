@@ -1,0 +1,99 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeServe.Http;
+import PipeView.Generated.SettingsView;
+import Settings;
+
+/// <summary>Routes one same-origin form to the compiled HTML projection.</summary>
+public Class ButtonApplication : IHttpApplication {
+    private ButtonSessions sessions;
+    public string authority = "";
+
+    /// <summary>Keeps session state in the application across requests.</summary>
+    public ButtonApplication(ButtonSessions sessions) {
+        this.sessions = sessions;
+    }
+
+    private static Result<HttpResponse,string> Reject(int status) {
+        return Result<HttpResponse,string>.Success(new HttpResponse { status = status });
+    }
+
+    /// <summary>Projects the current state on GET and redirects after a successful form action.</summary>
+    public async Task<Result<HttpResponse,string>> Handle(HttpRequest request,
+        CancellationToken cancellation) {
+        if (cancellation.IsCancellationRequested)
+            return Result<HttpResponse,string>.Cancelled("request cancelled");
+        if (request.headers.At("host") != authority)
+            return Reject(400);
+        if (request.path != "/")
+            return Reject(404);
+
+        var cookie = ButtonSessions.ReadCookie(request);
+        if (!cookie.IsSuccess)
+            return Reject(400);
+        string peer = request.peerFingerprint;
+        string id = cookie.Value;
+        int now = try SessionClock.Now(cancellation);
+        if (request.method == "POST") {
+            if (!request.headers.ContainsKey("origin") || request.headers.At("origin") != "https://" + authority)
+                return Reject(403);
+            if (!request.headers.ContainsKey("content-type") ||
+                request.headers.At("content-type") != "application/x-www-form-urlencoded")
+                return Reject(415);
+
+            if (!sessions.Active(peer, id, now))
+                return Reject(403);
+            var body = request.body;
+            int separator = SaveForms.Separator(body);
+            if (separator < 0)
+                return Reject(400);
+            var action = body.Slice(separator + 1, body.Length - separator - 1);
+            if (!SettingsViewAdapter.MatchesAction(action))
+                return Reject(400);
+
+            var stored = sessions.Lookup(peer, id);
+            int index = SaveForms.Find(stored, body.Slice(0, separator));
+            if (index < 0)
+                return Reject(409);
+            var used = stored.Used.Value;
+            if (!used.At(index)) {
+                var candidate = SettingsState.Model(stored);
+                bool accepted = try SettingsViewAdapter.Submit(candidate, action);
+                if (!accepted)
+                    return Reject(400);
+
+                stored.Used = SaveForms.MarkUsed(used, index);
+                stored = SettingsState.Capture(stored, candidate);
+                try sessions.Commit(peer, id, stored, now, cancellation);
+            }
+
+            // Refresh the projection without replaying the submitted action.
+            var redirect = new HttpResponse { status = 303 };
+            redirect.headers.Add("Location", "/");
+            redirect.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
+            return Result<HttpResponse,string>.Success(redirect);
+        } else if (request.method != "GET") {
+            var response = new HttpResponse { status = 405 };
+            response.headers.Add("Allow", "GET, POST");
+            return Result<HttpResponse,string>.Success(response);
+        } else if (request.body.Length != 0) {
+            return Reject(400);
+        }
+
+        var page = new HttpResponse { contentType = "text/html; charset=utf-8" };
+        if (!sessions.Active(peer, id, now)) {
+            id = try sessions.Create(peer, now, cancellation);
+        } else {
+            var issued = try SaveForms.Issue(sessions.Lookup(peer, id), cancellation);
+            try sessions.Commit(peer, id, issued, now, cancellation);
+        }
+        page.headers.Add("Set-Cookie", ButtonSessions.Cookie(id));
+        var current = sessions.Lookup(peer, id);
+        var settings = SettingsState.Model(current);
+        string markup = SettingsViewAdapter.Html(settings);
+        page.body = ByteBuffer.FromUtf8(ButtonPage.Render(markup, settings.Saves, current.LatestForm.Value));
+        page.headers.Add("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+        return Result<HttpResponse,string>.Success(page);
+    }
+}

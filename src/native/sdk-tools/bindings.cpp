@@ -44,6 +44,8 @@ Json compile(const fs::path& tool, const Json& request, const std::string& proto
         throw std::runtime_error("native compiler refused source: " + response.at("diagnostics").dump());
     }
     std::set<std::string> required{"protocol", "ok", "header", "manifest"};
+    if (protocol == viewProtocol && request.value("backend", "") == "html")
+        required.insert("pipe_source");
     if (inspection)
         required.insert("style_descriptor");
     if (protocol == "pipelang.native-model-project.v1" || protocol == "pipelang.native-model-project.v2") {
@@ -139,12 +141,13 @@ namespace {
 Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection, bool withView, const fs::path& descriptor = {},
+                      const fs::path& output, bool styleInspection, const std::string& backend, const fs::path& descriptor = {},
                       const fs::path& projectRoot = {}, const fs::path& sourceRoot = {},
                       const fs::path& entry = {}, bool compiled = false, bool planning = false,
                       const std::string& expectedPlan = {}, const std::string& numericEnvironment = {},
                       bool requireCompositionPlan = false, bool emitCompositionFactory = false,
                       const fs::path& sourceLibraries = {}) {
+    const bool withView = !backend.empty();
     require(!requireCompositionPlan || !projectRoot.empty(), "composition plans require PROJECT_ROOT");
     require(!emitCompositionFactory || (!projectRoot.empty() && !withView),
             "composition factories require a headless PROJECT_ROOT");
@@ -153,8 +156,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
     require(withView || !styleInspection, "headless model generation cannot inspect view styles");
     const auto viewFormat = withView ? viewSourceFormat(view) : std::string{};
     require(descriptor.empty() || (!withView && model.empty()), "source sets are headless inputs, exclusive with MODEL");
-    require(projectRoot.empty() || (!withView && model.empty() && descriptor.empty()),
-            "projects are headless inputs, exclusive with MODEL and SOURCE_SET");
+    require(projectRoot.empty() || (model.empty() && descriptor.empty()),
+            "projects are exclusive with MODEL and SOURCE_SET");
     text(nameSpace, "namespace", 1024);
     require(!compiled || !projectRoot.empty(), "compiled artifacts require PROJECT_ROOT");
     require(!planning || compiled, "implementation planning requires compiled mode");
@@ -217,14 +220,17 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
                     "project outputs must be outside the discovered source root");
         }
     }
-    const auto modelBytes = sourceSet || project ? std::string{} : source(model);
+    // View bindings retain the checked single-model profile. A package project
+    // supplies verified components, never an implicit model or extra imports.
+    const auto modelInput = project && withView ? projectRoot / sourceRoot / entry : model;
+    const auto modelBytes = modelInput.empty() ? std::string{} : source(modelInput);
     const auto viewBytes = withView ? source(view) : std::string{};
     std::string selectedProtocol = modelProtocol;
     Json request{{"protocol", modelProtocol}, {"source", modelBytes}, {"namespace", nameSpace}};
     if (sourceSet) {
         selectedProtocol = sourceSet->compilerProtocol();
         request = sourceSet->request(nameSpace);
-    } else if (project) {
+    } else if (project && !withView) {
         selectedProtocol = "pipelang.native-model-project.v1";
         request = project->request(nameSpace);
         if (compiled) {
@@ -260,7 +266,7 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
             "compiler changed the selected native numeric environment");
     require(modelResponse.contains("constants_header") == modelManifest.contains("constants"),
         "constant exports and standalone header must be published together");
-    if (sourceSet || project) {
+    if (sourceSet || (project && !withView)) {
         const auto expectedManifest = project || selectedProtocol == "pipelang.native-model.v3"
             ? "pipelang.native-model-manifest.v2" : "pipelang.native-model-manifest.v1";
         require(modelManifest.at("protocol") == expectedManifest,
@@ -272,6 +278,10 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         Json request{{"protocol", viewProtocol}, {"source", viewBytes}, {"model_manifest", modelManifest},
                      {"namespace", nameSpace}, {"model_header", "Model.hpp"}};
         request["source_format"] = viewFormat;
+        if (project && !project->packagedViews().empty())
+            request["components"] = project->packagedViews();
+        if (backend != "forgepipe")
+            request["backend"] = backend;
         if (styleInspection)
             request["style_inspection"] = styleProtocol;
         viewResponse = compile(viewTool, request, viewProtocol, styleInspection);
@@ -287,6 +297,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         if (styleInspection)
             admitStyle(viewResponse.at("style_descriptor"), viewManifest);
     }
+    if (project && withView)
+        require(source(view) == viewBytes && source(modelInput) == modelBytes, "view input changed during compilation");
     if (sourceSet)
         sourceSet->verifyUnchanged();
     else if (project)
@@ -330,6 +342,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
     }
     if (withView) {
         outputs["ModelView.hpp"] = viewResponse.at("header").get<std::string>();
+        if (backend == "html")
+            outputs["ModelView.pipe"] = text(viewResponse.at("pipe_source"), "generated PipeView source", 1U << 20);
         outputs["view.json"] = canonical(viewResponse.at("manifest"));
     }
     if (styleInspection)
@@ -351,7 +365,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         receipt["tools"]["model"]["protocol"] = selectedProtocol;
     }
     if (project) {
-        receipt["protocol"] = compiled ? "pipelang.native-model-artifacts.v4" : "pipelang.native-model-artifacts.v3";
+        if (!withView)
+            receipt["protocol"] = compiled ? "pipelang.native-model-artifacts.v4" : "pipelang.native-model-artifacts.v3";
         if (compiled)
             receipt["implementation_plan_sha256"] = planIdentity;
         receipt.erase("model_source_sha256");
@@ -359,6 +374,8 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
         receipt["tools"]["model"]["protocol"] = selectedProtocol;
     }
     if (withView) {
+        if (backend != "forgepipe")
+            receipt["view_backend"] = backend;
         receipt["view_source_sha256"] = sha256(viewBytes);
         receipt["tools"]["view"] = {{"protocol", viewProtocol}, {"sha256", hashes.at("view")}};
     }
@@ -381,16 +398,20 @@ Json generateArtifacts(const fs::path& prefix, const fs::path& manifest, const s
 Json generateBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection) {
+                      const fs::path& output, bool styleInspection, const std::string& backend,
+                      const fs::path& projectRoot, const fs::path& sourceRoot,
+                      const fs::path& entry, const fs::path& sourceLibraries) {
+    require(backend == "forgepipe" || backend == "native" || backend == "qt" || backend == "html", "unknown view backend");
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, viewTool,
-        model, view, nameSpace, output, styleInspection, true);
+        model, view, nameSpace, output, styleInspection, backend, {}, projectRoot, sourceRoot, entry,
+        false, false, {}, {}, false, false, sourceLibraries);
 }
 
 Json generateSourceSetBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                               const fs::path& modelTool, const fs::path& descriptor,
                               const std::string& nameSpace, const fs::path& output) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, descriptor);
+        {}, {}, nameSpace, output, false, {}, descriptor);
 }
 
 Json generateProjectBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
@@ -400,7 +421,7 @@ Json generateProjectBindings(const fs::path& prefix, const fs::path& manifest, c
                              const std::string& numericEnvironment, bool requireCompositionPlan,
                              bool emitCompositionFactory, const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, {}, projectRoot, sourceRoot, entry, false, false, {}, numericEnvironment,
+        {}, {}, nameSpace, output, false, {}, {}, projectRoot, sourceRoot, entry, false, false, {}, numericEnvironment,
         requireCompositionPlan, emitCompositionFactory, sourceLibraries);
 }
 
@@ -408,7 +429,7 @@ Json generateModelBindings(const fs::path& prefix, const fs::path& manifest, con
                            const fs::path& modelTool, const fs::path& model,
                            const std::string& nameSpace, const fs::path& output) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        model, {}, nameSpace, output, false, false);
+        model, {}, nameSpace, output, false, {});
 }
 Json compiledProjectInformation(const fs::path& prefix, const fs::path& manifest,
                                 const std::string& manifestHash, const fs::path& modelTool,
@@ -417,7 +438,7 @@ Json compiledProjectInformation(const fs::path& prefix, const fs::path& manifest
                                 const std::string& numericEnvironment, bool emitCompositionFactory,
                                 const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, {}, false, false, {}, projectRoot, sourceRoot, entry, true, true, {}, numericEnvironment,
+        {}, {}, nameSpace, {}, false, {}, {}, projectRoot, sourceRoot, entry, true, true, {}, numericEnvironment,
         emitCompositionFactory, emitCompositionFactory, sourceLibraries);
 }
 
@@ -429,7 +450,7 @@ Json generateCompiledProjectBindings(const fs::path& prefix, const fs::path& man
                                      const std::string& numericEnvironment, bool requireCompositionPlan,
                                      bool emitCompositionFactory, const fs::path& sourceLibraries) {
     return generateArtifacts(prefix, manifest, manifestHash, modelTool, {},
-        {}, {}, nameSpace, output, false, false, {}, projectRoot, sourceRoot, entry, true, false, expectedPlan, numericEnvironment,
+        {}, {}, nameSpace, output, false, {}, {}, projectRoot, sourceRoot, entry, true, false, expectedPlan, numericEnvironment,
         requireCompositionPlan, emitCompositionFactory, sourceLibraries);
 }
 

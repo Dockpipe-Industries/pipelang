@@ -1808,7 +1808,8 @@ private:
         if (receiver->kind == "name" && receiver->text == "File" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text)) {
             const bool reads = target->text == "ReadBytes";
-            if (!reads && target->text != "WriteBytesAtomic")
+            const bool durable = target->text == "WriteBytesDurable";
+            if (!reads && !durable && target->text != "WriteBytesAtomic")
                 fail("unknown File operation", target->offset);
             const std::string operation = "File." + target->text;
             if (!program_.projectEnabled || !program_.objectEnabled)
@@ -1818,7 +1819,7 @@ private:
             if (!reads) {
                 arguments(node, {{stringType, "path", true, node->offset}, {byteBufferType, "bytes", true, node->offset},
                     {integerType, "maximumBytes", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
-                node->resolution = "file_write_bytes_atomic";
+                node->resolution = durable ? "file_write_bytes_durable" : "file_write_bytes_atomic";
                 return Type{"Result", {voidType, stringType}};
             }
             arguments(node, {{stringType, "path", true, node->offset},
@@ -2634,7 +2635,7 @@ private:
                 fail("parallel helpers cannot manage JSON services", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
-            if (node->resolution == "file_write_bytes_atomic")
+            if (node->resolution.starts_with("file_write_bytes_"))
                 fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution.starts_with("workspace_"))
                 fail("parallel helpers cannot operate on workspaces", node->offset);
@@ -2698,7 +2699,7 @@ private:
                 fail("parallel helpers cannot manage JSON services", node->offset);
             if (node->resolution == "file_read_bytes")
                 fail("parallel helpers cannot read files", node->offset);
-            if (node->resolution == "file_write_bytes_atomic")
+            if (node->resolution.starts_with("file_write_bytes_"))
                 fail("parallel helpers cannot publish files", node->offset);
             if (node->resolution.starts_with("workspace_"))
                 fail("parallel helpers cannot operate on workspaces", node->offset);

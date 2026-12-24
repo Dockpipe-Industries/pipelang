@@ -6,7 +6,10 @@
 
 namespace pipelang::native_app_v19 {
 
+enum class FilePublication { Atomic, Durable };
+
 model::Result<void> writeFileBytesAtomic(std::string_view path, std::span<const std::uint8_t> bytes,
-                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation);
+                                        std::int64_t maximumBytes, const model::CancellationToken& cancellation,
+                                        FilePublication publication = FilePublication::Atomic);
 
 }

@@ -9,6 +9,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <vector>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -16,9 +17,16 @@ namespace {
 namespace fs = std::filesystem;
 using pipelang::model::CancellationSource;
 using pipelang::model::maximumByteBufferBytes;
+using pipelang::native_app_v19::FilePublication;
 using pipelang::native_app_v19::writeFileBytesAtomic;
 
-enum class Injection { None, PartialWrite, CancelDuringWrite, Publication, Cleanup, CancelAfterPublish };
+enum class Injection {
+    None, PartialWrite, CancelDuringWrite, Publication, Cleanup, CancelAfterPublish,
+    FileSync, DirectorySync, InterruptSync
+};
+
+enum class Step { FileSync, Rename, DirectorySync };
+std::vector<Step> steps;
 
 Injection injection = Injection::None;
 CancellationSource* source = nullptr;
@@ -56,6 +64,7 @@ std::vector<fs::path> stagingFiles(const fs::path& root)
 }
 
 extern "C" ssize_t __real_write(int descriptor, const void* data, size_t count);
+extern "C" int __real_fsync(int descriptor);
 extern "C" int __real_renameat(int from, const char* previous, int to, const char* next);
 extern "C" int __real_unlinkat(int directory, const char* name, int flags);
 
@@ -78,6 +87,25 @@ extern "C" ssize_t __wrap_write(int descriptor, const void* data, size_t count)
     return __real_write(descriptor, data, count);
 }
 
+extern "C" int __wrap_fsync(int descriptor)
+{
+    struct stat status{};
+    if (::fstat(descriptor, &status) != 0)
+        return -1;
+    const bool directory = S_ISDIR(status.st_mode);
+    steps.push_back(directory ? Step::DirectorySync : Step::FileSync);
+    if (injection == Injection::InterruptSync) {
+        injection = Injection::None;
+        errno = EINTR;
+        return -1;
+    }
+    if (injection == (directory ? Injection::DirectorySync : Injection::FileSync)) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(descriptor);
+}
+
 extern "C" int __wrap_renameat(int from, const char* previous, int to, const char* next)
 {
     if (injection == Injection::Publication) {
@@ -85,6 +113,7 @@ extern "C" int __wrap_renameat(int from, const char* previous, int to, const cha
         return -1;
     }
 
+    steps.push_back(Step::Rename);
     const auto status = __real_renameat(from, previous, to, next);
     if (status == 0 && injection == Injection::CancelAfterPublish)
         source->cancel();
@@ -128,6 +157,29 @@ int main(int argc, char** argv)
         const auto invalid = writeFileBytesAtomic(destination.string() + "/", replacement, 4, {});
         require(invalid.is_failure() && invalid.error() == "file.invalid_path", "trailing separator was admitted");
         require(contents(destination) == originalText && stagingFiles(root).empty(), "admission touched the output");
+        require(steps == std::vector{Step::Rename, Step::Rename}, "ordinary writes requested durability");
+
+        steps.clear();
+        injection = Injection::FileSync;
+        const auto rejected = writeFileBytesAtomic(destination.string(), replacement, 4, {}, FilePublication::Durable);
+        require(rejected.is_failure() && rejected.error() == "file.sync_failed", "file sync error was lost");
+        require(steps == std::vector{Step::FileSync}, "published despite failed staging sync");
+        require(contents(destination) == originalText && stagingFiles(root).empty(), "failed sync changed destination");
+
+        steps.clear();
+        injection = Injection::DirectorySync;
+        const auto uncertain = writeFileBytesAtomic(destination.string(), replacement, 4, {}, FilePublication::Durable);
+        require(uncertain.is_failure() && uncertain.error() == "file.durability_unknown", "directory sync error was lost");
+        const std::vector order{Step::FileSync, Step::Rename, Step::DirectorySync};
+        require(steps == order && contents(destination) == "html", "uncertain publication was misreported");
+
+        steps.clear();
+        injection = Injection::InterruptSync;
+        const auto retried = writeFileBytesAtomic(destination.string(), original, 4, {}, FilePublication::Durable);
+        require(retried.is_success() && contents(destination) == originalText, "interrupted sync failed");
+        require(steps == std::vector{Step::FileSync, Step::FileSync, Step::Rename, Step::DirectorySync},
+                "interrupted sync did not retry in order");
+        require(countDescriptors() == baselineDescriptors && stagingFiles(root).empty(), "durable write leaked resources");
 
         for (const auto failure : {Injection::PartialWrite, Injection::Publication}) {
             for (const auto& path : {destination, missing}) {
@@ -168,7 +220,9 @@ int main(int argc, char** argv)
         CancellationSource after;
         source = &after;
         injection = Injection::CancelAfterPublish;
-        const auto committed = writeFileBytesAtomic(destination.string(), replacement, 4, after.token());
+        steps.clear();
+        const auto committed = writeFileBytesAtomic(destination.string(), replacement, 4, after.token(), FilePublication::Durable);
+        require(steps == order, "late cancellation skipped directory sync");
         injection = Injection::None;
         require(committed.is_success() && after.token().is_cancelled(), "committed write was reported as cancelled");
         require(contents(destination) == "html" && stagingFiles(root).empty(), "replacement bytes differed");

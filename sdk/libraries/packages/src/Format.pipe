@@ -97,7 +97,23 @@ public Class Format {
     /// <returns>True for an allowed source filename.</returns>
     public static bool Source(string path) {
         int length = string.Utf8Length(path);
-        return length > 5 && length <= 128 && string.Utf8Slice(path, length - 5, 5) == ".pipe" &&
-            Safe(string.Utf8Slice(path, 0, length - 5));
+        if (length <= 5 || length > 128)
+            return false;
+        int suffix = 5;
+        string extension = string.Utf8Slice(path, length - 5, 5);
+        if (extension != ".pipe" && extension != ".pxml") {
+            if (length <= 6 || string.Utf8Slice(path, length - 6, 6) != ".pview")
+                return false;
+            suffix = 6;
+        }
+
+        string stem = string.Utf8Slice(path, 0, length - suffix);
+        if (string.Utf8IndexOf(stem, "/", 0) < 0)
+            return Safe(stem);
+        foreach (string component in Fields(stem, "/")) {
+            if (!Safe(component))
+                return false;
+        }
+        return true;
     }
 }

@@ -219,21 +219,31 @@ void verifyLimits(const fs::path& scratch)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2)
-        return 2;
     try {
 #ifdef _WIN32
-        // Warm up one-time runtime handles before checking repeated acquisitions.
-        NativeTextPool paths(1024, "warmup path storage exhausted");
-        NativeWorkspace owner;
-        const auto path = ownedPath(owner.create(argv[1], {}, paths));
-        require(owner.dispose(path).is_success(), "warmup cleanup failed");
+        if (argc != 3)
+            return 2;
+        // GetProcessHandleCount includes lazy CRT, ACL and filesystem handles.
+        // Exercise the entire workload once, including failure and retry paths.
+        verifyOwnership(argv[2]);
+        verifyLimits(argv[2]);
+        verifyPathStorage(argv[2]);
+#else
+        if (argc != 2)
+            return 2;
 #endif
-        const auto descriptors = descriptorCount();
+        const auto before = descriptorCount();
         verifyOwnership(argv[1]);
+        const auto afterOwnership = descriptorCount();
         verifyLimits(argv[1]);
+        const auto afterLimits = descriptorCount();
         verifyPathStorage(argv[1]);
-        require(descriptorCount() == descriptors, "workspace operations leaked directory descriptors");
+        const auto afterStorage = descriptorCount();
+        if (before != afterOwnership || before != afterLimits || before != afterStorage) {
+            std::cerr << "Descriptor counts before=" << before << " ownership=" << afterOwnership
+                      << " limits=" << afterLimits << " storage=" << afterStorage << '\n';
+            throw std::runtime_error("workspace descriptor count changed");
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

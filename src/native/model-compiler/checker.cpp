@@ -1327,6 +1327,14 @@ private:
                     fail("negation requires int, float or float32", node->offset);
                 }
             }
+        } else if (node->kind == "constant_pattern") {
+            const auto subject = expression(node->children.front());
+            for (std::size_t index = 1; index < node->children.size(); ++index) {
+                const auto& literal = node->children[index];
+                if (expression(literal) != subject)
+                    fail("constant pattern literal must match the subject type", literal->offset);
+            }
+            result = booleanType;
         } else if (node->kind == "binary") {
             auto left = expression(node->children[0]);
             auto right = expression(node->children[1]);

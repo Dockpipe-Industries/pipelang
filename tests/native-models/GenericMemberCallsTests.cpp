@@ -65,6 +65,25 @@ public Class Use { public pure T Read<T>(T item) where T : ITagged, ITagged => i
 )pipe", "duplicate method constraint");
 
     require(accept(R"pipe(
+public Class Match {
+    public pure bool Test(string value) => value is not ("or" or "not" or "");
+}
+)pipe").at("ok") == true, "text alternatives rejected");
+
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or "2"); }
+)pipe", "must match the subject type");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or x); }
+)pipe", "literal in constant pattern");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is not (); }
+)pipe", "literal in constant pattern");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or 2; }
+)pipe", "expected ')'");
+
+    require(accept(R"pipe(
 public source Interface IDifferent<T> { pure bool Differs(T other) intrinsic !=; }
 public Class Use {
     public pure bool Check<T>(T a, T b) where T : IDifferent<T> => a.Differs(b);

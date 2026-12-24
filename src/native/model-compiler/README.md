@@ -681,3 +681,17 @@ has no live cells. Provisional allocations count as live until the existing
 matching-generation destruction path removes them. Owner/closed checks, candidate
 extra-root validation, root validation and transaction publication remain in their
 original order. This changes no source evaluation or ownership limits.
+
+### Constant alternatives
+
+`subject is ("a" or "b")` and `subject is not ("a" or "b")` produce bool.
+Parentheses are required. A group holds one or more string, boolean or
+nonnegative int literals of exactly the subject type. Duplicates are allowed
+and have no effect on the result. String matching is exact and case sensitive.
+The subject is evaluated once, including failure and cancellation propagation.
+Comparisons stop at the first match. No collection is constructed.
+
+The operator has equality precedence and associates to the left. Arithmetic
+binds first and boolean conjunction and disjunction bind later. Parenthesize
+a boolean subject when needed. These groups neither bind a name nor narrow
+a type or assert exhaustive coverage.

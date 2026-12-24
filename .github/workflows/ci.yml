@@ -371,6 +371,16 @@ jobs:
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
+      # The immutable M6 workflow predates the injection shard. Exercise
+      # that missing group against the exact restored SDK on hosted ARM64.
+      - name: Verify installed dependency injection on macOS ARM64
+        shell: bash
+        env:
+          PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
+          PIPELANG_NATIVE_COMPAT_PROOF: ${{ runner.temp }}/pipelang-injection
+          PIPELANG_NATIVE_TEST_SHARD: injection
+        run: |
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/config.yml
       - name: Verify editor requests on the restored ARM64 SDK
         shell: bash
         run: |

@@ -15,6 +15,15 @@ reject() {
 }
 
 cmake -P workflows/check/assets/scripts/provider-targets.cmake
+shard_guard=workflows/check/assets/scripts/verify-fixture-shards.sh
+bash "$shard_guard"
+mkdir "$workspace/workflows"
+cp .github/workflows/ci{,-posix,-windows}.yml "$workspace/workflows/"
+for file in ci ci-posix ci-windows; do
+    sed 's/injection/unknown/g' ".github/workflows/$file.yml" > "$workspace/workflows/$file.yml"
+    reject bash "$shard_guard" "$workspace/workflows"
+    cp ".github/workflows/$file.yml" "$workspace/workflows/"
+done
 
 # Check every binary format and reject a correct format with the wrong CPU.
 cat > "$workspace/check-machine.cmake" <<'EOF_MACHINE'

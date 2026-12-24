@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Ensure each registered group is scheduled. A missing job cannot write a
+# failed fixture receipt. Keep these checks alongside the per-job checks.
+set -euo pipefail
+
+workflows=${1:-.github/workflows}
+inventory=workflows/test/assets/scripts/portable-fixtures.txt
+groups=$(awk '{print $1}' "$inventory" | sort -u | jq -Rsc 'split("\n")[:-1]')
+desktop=$(jq -c 'map(if startswith("compiler-") then "compiler"
+                      elif startswith("libraries-") then "libraries-runtime"
+                      else . end) | unique' <<< "$groups")
+
+# Both POSIX matrices are JSON literals. The Windows workflow uses a
+# single inline YAML array of bare names.
+mapfile -t posix < <(sed -n '/^  test:$/,/^    steps:$/s/^ *\x27\(\[.*\]\)\x27.*/\1/p' "$workflows/ci-posix.yml")
+windows=$(sed -n '/^  test:$/,/^    steps:$/s/^ *shard: \[\(.*\)\]$/\1/p' "$workflows/ci-windows.yml")
+[[ ${#posix[@]} == 2 ]]
+jq -e --argjson required "$groups" 'sort == $required' <<< "${posix[0]}" >/dev/null
+jq -e --argjson required "$desktop" 'sort == $required' <<< "${posix[1]}" >/dev/null
+jq -eR --argjson required "$desktop" 'split(",") | map(gsub(" "; "")) | sort == $required' <<< "$windows" >/dev/null
+grep -Fxq '          PIPELANG_NATIVE_TEST_SHARD: injection' "$workflows/ci.yml"

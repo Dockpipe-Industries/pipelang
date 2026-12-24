@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-#include "../PrivateOwner.hpp"
 #include "Model.hpp"
+#include "../PrivateOwner.hpp"
+#include <pipelang/io/AtomicReplacementAdapter.hpp>
 #include <pipelang/io/FileAdapter.hpp>
 #include <pipelang/io/ExistingFileAppendAdapter.hpp>
 #include <filesystem>
@@ -63,6 +64,43 @@ void checkAppend(const fs::path& root, const std::string& prefix)
     require(content == "abcdef", "unexpected append effects");
 }
 
+void checkReplacement(const fs::path& root, const std::string& prefix)
+{
+    using Replace = pipelang::io::AtomicReplacementAdapter<api::AtomicFileReplacement,
+        api::FileIdentity, api::IoFailure, api::OutputEffect>;
+    const auto stage = root / "stage";
+    const auto source = stage / "ready";
+    const auto destination = root / "published";
+    fs::create_directory(stage);
+    std::ofstream(source, std::ios::binary) << "new bytes";
+    std::ofstream(destination, std::ios::binary) << "old";
+#ifdef _WIN32
+    assignPrivateOwner(stage);
+    assignPrivateOwner(source);
+#else
+    fs::permissions(stage, fs::perms::owner_all);
+    fs::permissions(source, fs::perms::owner_read | fs::perms::owner_write);
+#endif
+    pipelang::io::PathProfile profile{4096, 64, 4096};
+    Files reader(prefix, profile);
+    Replace writer(prefix, "stage", profile);
+    const auto digest = reader.DigestFile("stage/ready", 9, {});
+    require(digest.is_success(), "staged replacement digest");
+    const auto& identity = digest.value().identity;
+    auto stale = identity;
+    stale.revision += "stale";
+    require(writer.ReplaceFile("ready", "published", stale, 9, {}).is_failure(), "stale replacement");
+    pipelang::model::CancellationSource stop;
+    stop.cancel();
+    require(writer.ReplaceFile("ready", "published", identity, 9, stop.token()).is_cancelled(), "cancelled replacement");
+    require(fs::file_size(destination) == 3 && fs::file_size(source) == 9, "replacement refusal changed files");
+    const auto result = writer.ReplaceFile("ready", "published", identity, 9, {});
+    require(result.is_success() && result.value() == api::OutputEffect::Committed, "atomic replacement");
+    const auto published = reader.DigestFile("published", 9, {});
+    require(!fs::exists(source) && published.is_success() && published.value().sha256 == digest.value().sha256 &&
+            published.value().identity.objectId == identity.objectId, "replacement content and identity");
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -73,6 +111,7 @@ int main(int argc, char** argv)
         std::ofstream(input, std::ios::binary) << std::string(131089, 'x');
         const auto prefix = root.generic_u8string();
         checkAppend(root, std::string(prefix.begin(), prefix.end()));
+        checkReplacement(root, std::string(prefix.begin(), prefix.end()));
         {
             auto files = std::make_shared<Files>(std::string(prefix.begin(), prefix.end()),
                 pipelang::io::PathProfile{4096, 64, 4096});

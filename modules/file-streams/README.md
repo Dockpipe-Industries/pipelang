@@ -67,7 +67,10 @@ exclude concurrent external writers for an independently stable output.
 AtomicFileReplacement holds both the target directory and its private
 staging directory. A caller first commits a staged file, then supplies that
 file's observed identity and extent. A single rename replaces the target and
-the adapter checks the visible inode and syncs both directories. Failure or
+the adapter checks the visible file identity. POSIX syncs both directories.
+Windows renames the held source relative to the destination directory, then
+flushes the file handle. Crash durability of directory metadata on Windows
+remains unqualified. Failure or
 cancellation after the rename attempt carries Unknown, so the caller can read
 back the target before deciding how to reconcile it.
 

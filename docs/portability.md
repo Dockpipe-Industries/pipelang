@@ -78,7 +78,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#187](https://github.com/Dockpipe-Industries/pipelang/issues/187) | Prebuilt native dependency manifest admission | Path | Path | Path | Path | Path | Path |
 | [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96) | Hosted source debugger | Opt | Due | Due | Due | Due | Due |
 | [#97](https://github.com/Dockpipe-Industries/pipelang/issues/97) | Installed profiling and race detection | Opt | Due | Due | Due | Due | Due |
-| [#356](https://github.com/Dockpipe-Industries/pipelang/issues/356) | Shared native application runtime | Path | Path | Due | Due | Due | Due |
+| [#356](https://github.com/Dockpipe-Industries/pipelang/issues/356) | Shared native application runtime | Path | Path | Path | Path | Path | Path |
 | [#357](https://github.com/Dockpipe-Industries/pipelang/issues/357) | Linked model suite | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#365](https://github.com/Dockpipe-Industries/pipelang/issues/365) | Separate foundation, composition and context campaigns | Opt | Due | Due | Due | Due | Due |
 | [#51](https://github.com/Dockpipe-Industries/pipelang/issues/51) | Installed testing library fixtures | Path | Path | Path | Path | Path | Path |
@@ -102,7 +102,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#367](https://github.com/Dockpipe-Industries/pipelang/issues/367) | Standalone CryptoStream and Rustls source builds | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#343](https://github.com/Dockpipe-Industries/pipelang/issues/343) | Installed SQLite consumer | Path | Path | Path | Opt | Path | Path |
 | [#350](https://github.com/Dockpipe-Industries/pipelang/issues/350) | SQLite with pinned archive on separate ARM Mac job | Path | Path | Path | Opt | Path | Path |
-| [#134](https://github.com/Dockpipe-Industries/pipelang/issues/134) | Dedicated JSON and regression budget jobs | Path | Path | Due | Due | Due | Due |
+| [#134](https://github.com/Dockpipe-Industries/pipelang/issues/134) | Installed JSON contracts and regression budgets | Path | Path | Path | Path | Path | Path |
 | [#172](https://github.com/Dockpipe-Industries/pipelang/issues/172) | Live OpenAPI integration | Path | Path | Due | Due | Due | Due |
 | [#332](https://github.com/Dockpipe-Industries/pipelang/issues/332) | Package init, add, install, update and bind-host | Path | Path | Path | Path | Path | Path |
 | [#358](https://github.com/Dockpipe-Industries/pipelang/issues/358) | Package pack and describe | Path | Path | Path | Path | Path | Path |
@@ -400,8 +400,12 @@ This keeps long runner queues independent of the one-hour catalog lifetime.
 The operator directory and private keys stay on the producer.
 
 The consumer rejects an unbound foreign release, checks both hashes after
-explicit `--bind-host`, installs from that catalog and then restores offline
-with zero downloads and an unchanged lock. All six consumer jobs are required
+explicit `--bind-host` and requires `package.offline_miss` on an empty cache.
+After installing from the catalog, it moves the catalog and the first receipt
+away. The offline restore must write a new zero-download receipt and preserve
+the lock. Replacing a cached source blob must yield `package.corrupt_blob`
+without rewriting the lock. These local catalog checks do not establish
+network isolation or loopback failover. All six consumer jobs are required
 before PR staging. A local Linux x64 exercise with synthetic foreign SDK
 identities tests the harness. Only a real six-job run can establish the 36
 producer and consumer combinations.

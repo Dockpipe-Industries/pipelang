@@ -6,26 +6,30 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lifecycle_test {
 
 class LifecycleAssertions {
 public:
-    void Require(bool condition, const std::string& message) {
+    void Require(bool condition, std::string_view message) {
         ++count_;
         if (!condition)
-            throw std::runtime_error(message);
+            throw std::runtime_error(std::string(message));
     }
 
     template<class T>
-    T Value(const pipelang::model::Result<T>& result, const std::string& operation) {
-        Require(result.is_success(), operation + ": " + result.error());
-        return result.value();
+    void Success(const pipelang::model::Result<T>& result, std::string_view message) {
+        ++count_;
+        if (!result.is_success())
+            throw std::runtime_error(std::string(message) + ": " + result.error());
     }
 
-    void Success(const pipelang::model::Result<void>& result, const std::string& operation) {
-        Require(result.is_success(), operation + ": " + result.error());
+    template<class T>
+    T Value(const pipelang::model::Result<T>& result, std::string_view message) {
+        Success(result, message);
+        return result.value();
     }
 
     void Trace(const std::vector<ResourceEvent>& actual, const std::vector<ResourceEvent>& expected) {

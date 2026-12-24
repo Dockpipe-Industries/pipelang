@@ -101,6 +101,10 @@ mkdir -p "$proof/provider" "$proof/project/src"
 if [[ "$provider" == openssl ]]; then
     source workflows/tls.stream/assets/scripts/openssl-transfer.sh
     stage_openssl_transfer
+    provider_unit comparison-build /bin/bash "$assets/scripts/comparison-control.sh" \
+        "$sdk" "$proof" "$target" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
+    unit comparison-run "$proof/tls-build/comparison-control${suffix:-}"
+    printf "Verified %s OpenSSL comparison and cancellation with libcrypto %s\n" "$target" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
     if [[ "$target" == linux-x64 ]]; then
         unit build-ipv4-contract /usr/bin/c++ -std=c++20 -O2 -Wall -Wextra -Werror "-I$sdk/include" \
             "$assets/handoff/ResolveIpv4.cpp" "$proof/provider/libPlatform.a" \
@@ -156,6 +160,10 @@ unit production-consumer /bin/bash "$assets/scripts/stage-production.sh" \
     --profile release --target "$target" --llc "$PIPELANG_TLS_LLC" --linker "$linker" \
     --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")"
 if [[ "$provider" == openssl ]]; then
+    unit comparison-consumer /bin/bash "$assets/scripts/comparison-consumer.sh" \
+        "$sdk" "$proof" "$PIPELANG_TLS_SDK_SHA256" '' \
+        --profile release --target "$target" --llc "$PIPELANG_TLS_LLC" --linker "$linker" \
+        --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")"
     unit installed-binding /bin/bash "$PWD/workflows/native.debug/assets/scripts/verify-installed-binding.sh" \
         "$sdk" "$proof/link-sdk" "$PIPELANG_TLS_LLC" /usr/bin/c++ "$proof/installed-binding"
 fi

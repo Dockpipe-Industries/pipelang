@@ -122,6 +122,10 @@ if [[ "$provider" == openssl ]]; then
         "${PIPELANG_TLS_OPENSSL_HEADERS_SHA256:?Pin the OpenSSL header inventory}")
     source workflows/tls.stream/assets/scripts/openssl-transfer.sh
     stage_openssl_transfer
+    provider_unit comparison-build /bin/bash "$assets/scripts/comparison-control.sh" \
+        "$sdk" "$proof" "$target" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
+    unit comparison-run "$proof/tls-build/comparison-control${suffix:-}"
+    printf "Verified %s OpenSSL comparison and cancellation with libcrypto %s\n" "$target" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256"
     production="$proof/openssl-native.json"
 else
     inputs=("${PIPELANG_TLS_RUSTLS_PREFIX:?Select a pinned Rustls prefix}"

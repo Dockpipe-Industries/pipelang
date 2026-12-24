@@ -205,6 +205,14 @@ failure are distinct outcomes. The caller owns credential syntax, storage and
 authorization. The fixed-size comparison uses OpenSSL CRYPTO_memcmp. This
 guarantee applies only to that comparison, not parsing or hashing.
 
+The installed OpenSSL TLS job also exercises the standalone library on Linux,
+macOS and Windows, each on x64 and ARM64. It reuses the admitted libcrypto
+archive and headers. A test-only observer counts calls before and after
+cancellation. A second build compiles the original binding without that
+observer for the installed CLI. The PipeLang consumer checks equal and unequal
+inputs, malformed lengths, recovery and timer cancellation. The SDK default
+and the separate Rust stream adapter retain their own tests.
+
 Use DockPipe with `--workflow-file workflows/crypto.comparison/config.yml`
 on Linux x64 or ARM64. Select the installed SDK, containment runner, LLVM compiler and
 link SDK with the same `PIPELANG_CRYPTO_*` inputs as the standalone workflow.

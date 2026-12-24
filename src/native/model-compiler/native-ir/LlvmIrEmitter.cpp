@@ -453,8 +453,18 @@ private:
 
         const auto* intrinsic = slot < function_.parameterCount && function_.mode == FunctionMode::Construction
             ? "addr" : "declare";
-        output_ << "  call void @llvm.dbg." << intrinsic << "(metadata ptr %slot" << slot
-                << ", metadata !" << slotMetadata(slot) << ", metadata !DIExpression())";
+        output_ << "  call void @llvm.dbg." << intrinsic << "(metadata ptr ";
+        if (collectsSynchronousBytes_ && target_.format == ObjectFormat::Coff) {
+            // CodeView needs the stack allocation itself. An intermediate
+            // slot pointer can become a reference or lose its live range
+            // when the async function resumes after a suspension.
+            const auto byteOffset = slotWords().at(slot) * 8;
+            output_ << "%byteSlots, metadata !" << slotMetadata(slot)
+                    << ", metadata !DIExpression(DW_OP_plus_uconst, " << byteOffset << "))";
+        } else {
+            output_ << "%slot" << slot << ", metadata !" << slotMetadata(slot)
+                    << ", metadata !DIExpression())";
+        }
         location(offset);
         output_ << '\n';
     }

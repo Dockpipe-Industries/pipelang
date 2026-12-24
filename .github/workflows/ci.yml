@@ -97,6 +97,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check existing portable cases against the PR base
+        if: github.event_name == 'pull_request' && steps.protection.outputs.skip_native != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash workflows/check/assets/scripts/preserve-portable-fixtures.sh "$BASE_SHA"
       - name: Classify changed paths
         if: ${{ steps.protection.outputs.skip_native != 'true' }}
         id: diff

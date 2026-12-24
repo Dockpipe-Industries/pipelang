@@ -38,3 +38,14 @@ if(required)
 endif()
 list(LENGTH executed count)
 message(STATUS "${SHARD} verified ${count} portable fixtures: ${executed}")
+
+if(DEFINED ENV{GITHUB_STEP_SUMMARY} AND NOT "$ENV{GITHUB_STEP_SUMMARY}" STREQUAL "")
+    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/portable-fixtures.txt" inventory_digest)
+    list(SORT executed)
+    list(JOIN executed ", " cases)
+    file(APPEND "$ENV{GITHUB_STEP_SUMMARY}"
+        "### Native fixture results for ${SHARD}\n\n"
+        "Revision `$ENV{GITHUB_SHA}` on $ENV{RUNNER_OS} $ENV{RUNNER_ARCH}\n\n"
+        "Inventory SHA-256 `${inventory_digest}`\n\n"
+        "${count} executed cases, zero missing\n\n${cases}\n\n")
+endif()

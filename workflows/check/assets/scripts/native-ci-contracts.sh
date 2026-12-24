@@ -14,7 +14,8 @@ reject() {
     fi
 }
 
-bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
 # A receipt must include all relocated consumers and their exact SDK.
 probe_root="$workspace/probes"
 probe_checker=workflows/release/assets/scripts/verify-installed-probes.cmake

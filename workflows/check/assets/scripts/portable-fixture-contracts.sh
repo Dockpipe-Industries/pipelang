@@ -34,3 +34,26 @@ echo semantics >> "$receipt"
 expect_failure all 'duplicate fixture'
 awk '$2 != "semantics" {print $2}' "$inventory" > "$receipt"
 expect_failure all 'missed required fixtures: semantics'
+
+# A shard move keeps the ID. Deleting it from both runners and the shared
+# inventory must still fail against the base tree.
+guard="$PWD/workflows/check/assets/scripts/preserve-portable-fixtures.sh"
+(
+    mkdir -p "$proof/checkout/$scripts"
+    cp "$inventory" "$proof/checkout/$inventory"
+    cd "$proof/checkout"
+    git init -q
+    empty=$(git write-tree)
+    bash "$guard" "$empty"
+    git add "$inventory"
+    base=$(git write-tree)
+    bash "$guard" "$base"
+    sed -i 's/^language semantics$/extended semantics/' "$inventory"
+    bash "$guard" "$base"
+    sed -i '/ semantics$/d' "$inventory"
+    if bash "$guard" "$base" > "$proof/missing.log"; then
+        echo 'Accepted a missing base fixture' >&2
+        exit 1
+    fi
+    grep -Fq 'Removed portable fixture semantics' "$proof/missing.log"
+)

@@ -33,6 +33,19 @@ public Class SystemProjectFiles : IProjectFiles {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Inspect a directory under a verified parent without following links.</summary>
+    /// <param name="parent">Verified physical directory.</param>
+    /// <param name="name">Literal child name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>False for absence, failure for a conflicting entry.</returns>
+    public Result<bool,string> DirectoryExists(string parent, string name, CancellationToken token) {
+        string kind = try Host.Execute("find", [parent, "-mindepth", "1", "-maxdepth", "1",
+            "-name", name, "-printf", "%y"], token);
+        if (kind != "" && kind != "d")
+            return Result<bool,string>.Failure("package.invalid_cache_entry");
+        return Result<bool,string>.Success(kind == "d");
+    }
+
     /// <summary>Create or validate a directory under the lease.</summary>
     /// <param name="path">Absolute directory path.</param>
     /// <param name="token">Cancels the operation.</param>
@@ -40,6 +53,9 @@ public Class SystemProjectFiles : IProjectFiles {
     public Result<void,string> EnsureDirectory(string path,
         CancellationToken token) {
         string created = try Host.Execute("mkdir", ["-p", "-m", "700", path], token);
+        string kind = try Host.Execute("find", [path, "-maxdepth", "0", "-printf", "%y"], token);
+        if (kind != "d")
+            return Result<void,string>.Failure("package.invalid_cache_entry");
         return Result<void,string>.Success();
     }
 
@@ -65,15 +81,16 @@ public Class SystemProjectFiles : IProjectFiles {
         return Storage.Number(Format.Fields(usage, "\t").At(0));
     }
 
-    /// <summary>Count files in a flat source tree, rejecting other entries.</summary>
+    /// <summary>Count regular files and directories in the source tree, rejecting other entries.</summary>
     /// <param name="path">Source directory.</param>
     /// <param name="token">Cancels the operation.</param>
     /// <returns>The operation result, cancellation or a host error.</returns>
-    public Result<int,string> CountFiles(string path,
+    public Result<int,string> CountEntries(string path,
         CancellationToken token) {
         string members = try Host.Execute("find", [path, "-mindepth", "1", "-printf", "%y"], token);
         for (int index = 0; index < string.Utf8Length(members); index = index + 1) {
-            if (string.ByteAtOr(members, index, -1) != 102)
+            int kind = string.ByteAtOr(members, index, -1);
+            if (kind != 102 && kind != 100)
                 return Result<int,string>.Failure("package.unexpected_entry");
         }
 

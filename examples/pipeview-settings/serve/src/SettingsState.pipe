@@ -1,0 +1,37 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import Settings;
+
+public Class SettingsState {
+    /// <summary>Creates a detached candidate for the typed binding.</summary>
+    public static Settings Model(StoredSettings stored) {
+        var settings = new Settings();
+        settings.Saves = stored.Saves;
+        settings.Name = stored.Name;
+        settings.Email = stored.Email;
+        settings.Updates = stored.Updates;
+        settings.Compact = stored.Compact;
+        settings.Message = stored.Message;
+        settings.SavedName = stored.SavedName;
+        settings.SavedEmail = stored.SavedEmail;
+        settings.SavedUpdates = stored.SavedUpdates;
+        settings.SavedCompact = stored.SavedCompact;
+        return settings;
+    }
+
+    /// <summary>Capture typed model fields while preserving the application’s form receipts.</summary>
+    public static pure StoredSettings Capture(StoredSettings stored, Settings settings) {
+        stored.Saves = settings.Saves;
+        stored.Name = settings.Name;
+        stored.Email = settings.Email;
+        stored.Updates = settings.Updates;
+        stored.Compact = settings.Compact;
+        stored.Message = settings.Message;
+        stored.SavedName = settings.SavedName;
+        stored.SavedEmail = settings.SavedEmail;
+        stored.SavedUpdates = settings.SavedUpdates;
+        stored.SavedCompact = settings.SavedCompact;
+        return stored;
+    }
+}

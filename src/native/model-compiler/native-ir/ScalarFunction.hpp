@@ -213,6 +213,7 @@ struct FileWriteCall {
     Operand bytes;
     Operand maximumBytes;
     Operand cancellation;
+    bool durable;
 };
 
 struct WorkspaceCall {

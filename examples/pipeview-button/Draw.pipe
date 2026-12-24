@@ -1,0 +1,131 @@
+module PipeView.Example;
+
+extern C {
+    include "cairo/cairo-xlib.h";
+    include "pipelang/pipeview/button.h";
+
+    opaque Display;
+    opaque Visual;
+    opaque PipeViewButton;
+    opaque cairo_surface_t;
+    opaque cairo_t;
+    enum cairo_font_slant_t;
+    enum cairo_font_weight_t;
+    enum cairo_status_t;
+
+    layout PipeViewPaint(24, 4) {
+        cint width = 0;
+        cint height = 4;
+        cint inset = 8;
+        cint thickness = 12;
+        cuint background = 16;
+        cuint ink = 20;
+    }
+    layout cairo_text_extents_t(48, 8) {
+        float x_bearing = 0;
+        float y_bearing = 8;
+        float width = 16;
+        float height = 24;
+    }
+
+    constant cairo_status_t CAIRO_STATUS_SUCCESS;
+    constant cairo_font_slant_t CAIRO_FONT_SLANT_NORMAL;
+    constant cairo_font_weight_t CAIRO_FONT_WEIGHT_BOLD;
+
+    cint PipeViewLabel(Ptr<PipeViewButton> button, Ref<cchar> data, cint capacity);
+    void PipeViewProject(Ptr<PipeViewButton> button, cint dark, Ref<PipeViewPaint> paint);
+    cint XDefaultScreen(Ptr<Display> display);
+    Ptr<Visual> XDefaultVisual(Ptr<Display> display, cint screen);
+
+    acquire cairo_surface_destroy Ptr<cairo_surface_t> cairo_xlib_surface_create(Ptr<Display> display,
+        culong window, Ptr<Visual> visual, cint width, cint height) succeeds != null;
+    release void cairo_surface_destroy(Ptr<cairo_surface_t> surface);
+    acquire cairo_destroy Ptr<cairo_t> cairo_create(Ptr<cairo_surface_t> surface) succeeds != null;
+    release void cairo_destroy(Ptr<cairo_t> context);
+    cairo_status_t cairo_status(Ptr<cairo_t> context);
+    cairo_status_t cairo_surface_status(Ptr<cairo_surface_t> surface);
+    void cairo_surface_flush(Ptr<cairo_surface_t> surface);
+    void cairo_set_source_rgb(Ptr<cairo_t> context, float red, float green, float blue);
+    void cairo_paint(Ptr<cairo_t> context);
+    void cairo_translate(Ptr<cairo_t> context, float x, float y);
+    void cairo_rectangle(Ptr<cairo_t> context, float x, float y, float width, float height);
+    void cairo_fill_preserve(Ptr<cairo_t> context);
+    void cairo_clip(Ptr<cairo_t> context);
+    void cairo_set_line_width(Ptr<cairo_t> context, float width);
+    void cairo_stroke(Ptr<cairo_t> context);
+    void cairo_select_font_face(Ptr<cairo_t> context, CString family,
+        cairo_font_slant_t slant, cairo_font_weight_t weight);
+    void cairo_set_font_size(Ptr<cairo_t> context, float size);
+    void cairo_text_extents(Ptr<cairo_t> context, CString label, Ref<cairo_text_extents_t> extents);
+    void cairo_move_to(Ptr<cairo_t> context, float x, float y);
+    void cairo_show_text(Ptr<cairo_t> context, CString label);
+}
+
+public Class Draw {
+    /// Paint one frame. Both Cairo resources are released before the display can close.
+    public static cint Paint(Ptr<Display> display,
+        culong window,
+        Ptr<PipeViewButton> button,
+        cint width,
+        cint height,
+        cint margin,
+        cint dark) {
+        PipeViewPaint paint = zeroed();
+        PipeViewProject(button, dark, addressOf(paint));
+        FixedArray<cchar, 4096> label = zeroed();
+        cint copied = PipeViewLabel(button, addressOf(label), label.Length);
+        if (copied != 0)
+            return 1;
+
+        cint screen = XDefaultScreen(display);
+        using (Ptr<cairo_surface_t> surface = cairo_xlib_surface_create(display, window,
+            XDefaultVisual(display, screen), width, height)) {
+            using (Ptr<cairo_t> context = cairo_create(surface)) {
+                // Normalize each eight-bit channel to Cairo's unit interval.
+                float scale = 0.00392156862745098;
+                cuint mask = toCUInt(255);
+                float red = toFloat(paint.ink >> toCUInt(16)) * scale;
+                float green = toFloat((paint.ink >> toCUInt(8)) & mask) * scale;
+                float blue = toFloat(paint.ink & mask) * scale;
+                cairo_set_source_rgb(context, red, green, blue);
+                cairo_paint(context);
+
+                float w = toFloat(paint.width);
+                float h = toFloat(paint.height);
+                cairo_translate(context, toFloat(margin), toFloat(margin));
+                cairo_set_source_rgb(context, toFloat(paint.background >> toCUInt(16)) * scale,
+                    toFloat((paint.background >> toCUInt(8)) & mask) * scale,
+                    toFloat(paint.background & mask) * scale);
+                cairo_rectangle(context, 0.0, 0.0, w, h);
+                cairo_fill_preserve(context);
+                cairo_clip(context);
+
+                cairo_set_source_rgb(context, red, green, blue);
+                if (paint.thickness != 0) {
+                    float inset = toFloat(paint.inset);
+                    cairo_set_line_width(context, toFloat(paint.thickness));
+                    cairo_rectangle(context, inset, inset, w - 2.0 * inset, h - 2.0 * inset);
+                    cairo_stroke(context);
+                }
+
+                cairo_select_font_face(context, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+                cairo_set_font_size(context, 18.0);
+                cairo_text_extents_t bounds = zeroed();
+                cairo_text_extents(context, asCString(label), addressOf(bounds));
+                cairo_move_to(context, (w - bounds.width) * 0.5 - bounds.x_bearing,
+                    (h - bounds.height) * 0.5 - bounds.y_bearing);
+                cairo_show_text(context, asCString(label));
+                cairo_surface_flush(surface);
+                cairo_status_t drawn = cairo_status(context);
+                cairo_status_t flushed = cairo_surface_status(surface);
+                if (drawn == CAIRO_STATUS_SUCCESS && flushed == CAIRO_STATUS_SUCCESS)
+                    return 0;
+            } finally {
+                cairo_destroy(context);
+            }
+        } finally {
+            cairo_surface_destroy(surface);
+        }
+        return 1;
+    }
+}

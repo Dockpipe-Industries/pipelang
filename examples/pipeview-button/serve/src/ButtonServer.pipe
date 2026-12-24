@@ -1,0 +1,55 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeLang.Tls;
+import PipeServe.Hosting.Native;
+
+/// <summary>Runs a bounded PipeServe listener on a private IPv4 loopback port.</summary>
+public Class ButtonServer {
+    private const int Loopback = 2130706433;
+    private const int MaximumPemBytes = 262144;
+    private const int MaximumConnections = 64;
+
+    /// <summary>Reads the test credentials and publishes a port once the listener is bound.</summary>
+    public static async Task<Result<int,string>> Run(CancellationToken cancellation) {
+        var trust = try File.ReadBytes("ca.crt", MaximumPemBytes, cancellation);
+        var certificate = try File.ReadBytes("server.crt", MaximumPemBytes, cancellation);
+        var key = try File.ReadBytes("server.key", MaximumPemBytes, cancellation);
+        var fingerprint = try File.ReadBytes("allowed-fingerprint", 64, cancellation);
+        var credentials = TlsCredentials(trust, certificate, key);
+        var sessions = try ButtonSessions.Load(cancellation);
+        var application = new ButtonApplication(sessions);
+
+        var host = try TlsHost.Open(Loopback, 0, credentials, TlsKeyExchange.Compatible,
+            application, [fingerprint.DecodeUtf8()], cancellation);
+        try {
+            string port = string.FromInt(host.Port());
+            application.authority = "127.0.0.1:" + port;
+            try File.WriteBytesAtomic("listener.port", ByteBuffer.FromUtf8(port), 5, cancellation);
+
+            int consecutiveFailures = 0;
+            for (int index = 0; index < MaximumConnections; index = index + 1) {
+                var response = await host.ProcessNext(cancellation);
+                if (sessions.RequiresRestart)
+                    return Result<int,string>.Failure("session durability uncertain, restart required");
+                if (response.IsCancelled)
+                    return Result<int,string>.Cancelled(response.Error);
+
+                // Browsers can abandon a speculative TLS connection before sending HTTP.
+                if (response.IsFailure) {
+                    consecutiveFailures = consecutiveFailures + 1;
+                    if (consecutiveFailures >= 3)
+                        return Result<int,string>.Failure(response.Error);
+                } else {
+                    consecutiveFailures = 0;
+                }
+            }
+        } finally {
+            var closed = host.Close();
+            if (!closed.IsSuccess)
+                throw Error("PipeServe listener cleanup failed");
+        }
+
+        return Result<int,string>.Success(0);
+    }
+}

@@ -155,7 +155,7 @@ for mode in normal sanitized; do
 
     "$cxx" -std=c++20 -Wall -Wextra -Wpedantic -Werror -pthread "${flags[@]}" \
         -I "$sdk/include" -I "$runtime/src" "$assets/StandaloneFileOutputRuntime.cpp" \
-        "$runtime/src/NativeFileOutput.cpp" -Wl,--wrap=write,--wrap=renameat,--wrap=unlinkat \
+        "$runtime/src/NativeFileOutput.cpp" -Wl,--wrap=write,--wrap=fsync,--wrap=renameat,--wrap=unlinkat \
         -o "$proof/output-$mode"
     mkdir "$proof/ownership-$mode"
     "$proof/output-$mode" "$proof/ownership-$mode"

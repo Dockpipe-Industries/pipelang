@@ -595,7 +595,14 @@ private:
 #include <memory>
 #include <new>
 #include <limits>
+#if defined(_WIN32) && defined(PIPELANG_C_INTEROP_ULONG_OWNER)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <pthread.h>
+#endif
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -618,7 +625,7 @@ private:
 static_assert(sizeof(short) == 2 && sizeof(int) == 4 && sizeof(unsigned int) == 4 && std::numeric_limits<unsigned char>::digits == 8);
 static_assert(sizeof(void*) == 8);
 #ifdef _WIN32
-#ifndef __MINGW64__
+#if !defined(__MINGW64__) && !defined(PIPELANG_C_INTEROP_ULONG_OWNER)
 #error Checked Windows C interop requires a 64-bit MinGW compiler
 #endif
 static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4);
@@ -630,6 +637,28 @@ static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
 
 namespace {
 struct pl_invalid_access {};
+
+// Portable exports pass an unsigned long. Ordinary object callers use pthread_t.
+#ifdef PIPELANG_C_INTEROP_ULONG_OWNER
+using pl_thread_id = unsigned long;
+#else
+using pl_thread_id = pthread_t;
+#endif
+
+[[maybe_unused]] double pl_finite(double value)
+{
+    if (!std::isfinite(value))
+        throw pl_invalid_access{};
+    return value;
+}
+
+template<class T>
+T* pl_required_handle(T* handle)
+{
+    if (!handle)
+        throw pl_invalid_access{};
+    return handle;
+}
 
 template<class View>
 View pl_byte_slice(const View& source, int offset, int length)
@@ -993,10 +1022,10 @@ int pl_enum_status(Enum value) {
     return value && *value;
 }
 [[maybe_unused]] int pl_multiply(int left, int right) {
-    int result;
-    if (__builtin_mul_overflow(left, right, &result))
+    const auto result = static_cast<std::int64_t>(left) * right;
+    if (result < std::numeric_limits<int>::min() || result > std::numeric_limits<int>::max())
         throw pl_invalid_access{};
-    return result;
+    return static_cast<int>(result);
 }
 [[maybe_unused]] unsigned int pl_shift_count(unsigned int count) {
     if (count >= std::numeric_limits<unsigned int>::digits)
@@ -1004,10 +1033,10 @@ int pl_enum_status(Enum value) {
     return count;
 }
 [[maybe_unused]] int pl_add(int left, int right) {
-    int result;
-    if (__builtin_add_overflow(left, right, &result))
+    const auto result = static_cast<std::int64_t>(left) + right;
+    if (result < std::numeric_limits<int>::min() || result > std::numeric_limits<int>::max())
         throw pl_invalid_access{};
-    return result;
+    return static_cast<int>(result);
 }
 }
 )CPP";
@@ -1494,7 +1523,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 refuse(method.offset, "joined frame requires checked entry, one through three sibling views and a cint or ByteView");
             joinedFrame_ = true;
         }
-        output_ << (dynamic_ ? "static int " : "extern \"C\" int ") << symbol << "(pthread_t pl_owner";
+        output_ << (dynamic_ ? "static int " : "extern \"C\" int ") << symbol << "(pl_thread_id pl_owner";
         for (const auto& parameter : method.parameters) {
             if (borrowIdentifier && &parameter == &method.parameters.front()) {
                 const auto& acquire = leaseAcquisition(parameter.type, parameter.offset);
@@ -1649,7 +1678,13 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         if (outputBytes_)
             output_ << ", unsigned char (*pl_reply)[" << outputBytes_ << "], std::size_t* pl_length";
         output_ << R"CPP() noexcept {
+#if defined(PIPELANG_C_INTEROP_ULONG_OWNER) && defined(_WIN32)
+    if (pl_owner != GetCurrentThreadId())
+#elif defined(PIPELANG_C_INTEROP_ULONG_OWNER) && defined(__APPLE__)
+    if (pl_owner != reinterpret_cast<unsigned long>(pthread_self()))
+#else
     if (!pthread_equal(pl_owner, pthread_self()))
+#endif
         return -1;
 )CPP";
         if (outputWords_)
@@ -2133,6 +2168,8 @@ auto pl_write_scalar = [&](auto value) {
         if ((op == "&" || op == "|" || op == "^") &&
             (left.type == cInt || is(left.type, "cuint") || is(left.type, "clong") || is(left.type, "culong")))
             return Value{left.type, ordinary};
+        if (is(left.type, "float") && (op == "+" || op == "-" || op == "*"))
+            return Value{left.type, "pl_finite(" + ordinary + ')'};
         if (op == "+" && left.type == cInt)
             return Value{cInt, "pl_add(" + left.code + ", " + right.code + ')'};
         if (op == "*" && left.type == cInt)
@@ -2655,6 +2692,34 @@ auto pl_write_scalar = [&](auto value) {
                 result.value.code += ", ";
             const auto& operand = node->children[index + 1];
             const auto& expected = method.parameters[index].type;
+            // A display-like owner can lend a secondary handle to a lexical
+            // acquisition. The lookup and acquisition share the first owner,
+            // and the secondary handle never enters the PipeLang locals.
+            if (use == CallUse::Acquire && wraps(method.result, "Ptr") &&
+                wraps(expected, "Ptr") && opaque(expected.arguments.front()) &&
+                operand->kind == "call" && !operand->children.empty() &&
+                operand->children.front()->kind == "name" && imports_.contains(operand->children.front()->text)) {
+                const auto& lookup = *imports_.at(operand->children.front()->text);
+                const auto& parameters = lookup.declaration.parameters;
+                // Only one borrowed argument can participate. A second lookup could
+                // invalidate the first before the acquisition consumes it.
+                for (std::size_t sibling = 1; sibling < method.parameters.size(); ++sibling) {
+                    if (sibling != index && !scalar(method.parameters[sibling].type))
+                        refuse(operand->offset, "borrowed acquisition requires scalar siblings");
+                }
+                if (entryLease_ || index == 0 || result.owners.empty() || lookup.declaration.result != expected ||
+                    parameters.empty() || parameters.front().type != method.parameters.front().type ||
+                    !wraps(parameters.front().type, "Ptr") ||
+                    !std::ranges::all_of(parameters.begin() + 1, parameters.end(), [](const auto& input) {
+                        return scalar(input.type);
+                    }))
+                    refuse(operand->offset, "borrowed acquisition argument requires an owner and scalar lookup");
+                const auto borrowed = foreignCall(operand, locals, CallUse::Ordinary);
+                if (borrowed.owners.size() != 1 || borrowed.owners.front() != result.owners.front())
+                    refuse(operand->offset, "borrowed acquisition argument must share the first owner");
+                result.value.code += "pl_required_handle(" + borrowed.value.code + ')';
+                continue;
+            }
             if (wraps(expected, "ConstRef") && elementInteger(expected.arguments.front())) {
                 // The preceding handleRef has already checked its type and count
                 // argument. Its runtime guard rejects non-unit counts before entry.

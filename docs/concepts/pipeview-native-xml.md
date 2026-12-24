@@ -34,8 +34,9 @@ cancellation metadata retain the shared checker and generated adapter contracts.
 </View>
 ```
 
-`View` requires `name`, `model` and the exact native `profile`; `style` is optional.
-Zero or more `Style` declarations precede exactly one control root. The external
+`View` requires `name`, `model` and the exact native `profile`. An optional local
+`style` and an imported pair of `light` and `dark` palettes are mutually
+exclusive. Place imports first, then local styles, then one control root. The external
 model is supplied by the ordinary-model manifest. Model fields and pure scalar
 getters use `{bind model.member}` and `{bind model.Getter()}`; events reference
 typed methods as `{model.Method}`. Application state and logic stay in that model.
@@ -57,6 +58,111 @@ Values are logical pixel lengths, `#RRGGBBAA` colors or token names. XML style
 members use the existing declaration, inheritance, type, range, cycle and override
 rules, including validation of unselected styles. A `Theme.pxml` test fragment
 contains style elements for insertion inside `View`; it is not a standalone view.
+
+## Packaged forms and conversion
+
+[Settings.pxml](../../examples/pipeview-settings/Settings.pxml) and
+[Settings.pview](../../examples/pipeview-settings/Settings.pview) are equivalent
+authoring choices for the same Settings.pipe model. Both are ahead-of-time
+inputs. Changes to either frontend must keep the same checked bindings,
+actions, style resolution and emitted behavior for each supported backend.
+
+An XML import such as `<Use alias="Kit" from="PipeKit.Controls/Forms/Controls.pview"/>`
+selects the same verified package asset as a declarative import. Supply both
+`light="Kit.FilamentLight"` and `dark="Kit.FilamentDark"` on View. A
+qualified leaf such as `<Kit.Action id="save" caption="Save" invoke="{model.Save}"/>`
+uses the package's parameter names. Use `{bind model.Name}` for a binding
+and `{model.SetName}` for a method. Double an initial literal opening brace
+in a component argument. The shared checker resolves the primitive,
+parameter types and actions. Imports never read files outside the supplied
+package map. Component libraries can use either .pview or .pxml.
+
+### Nested form layout
+
+Native, Qt and HTML accept a nonempty Row or Column at the root or as a
+child of either container. Rows split available width equally and align
+children at the top. Columns stack children and place the next group below
+the tallest branch of a Row. Tab order follows the authored leaves in
+depth-first order. IDs are unique across the form, so links and status
+references can cross group boundaries.
+
+The shared form profile allows 16 leaf declarations and follows the
+parser's eight-level depth limit. A primitive TextField takes its label
+from the previous sibling in the same Column. A packaged Field carries
+its caption and can go directly inside a Row. Form controls use automatic
+sizes. Explicit dimensions, empty groups and row splits leaving less than
+64 pixels per control at the 540-pixel desktop width fail compilation.
+
+Native uses a 72-pixel line, 32-pixel side margins and 16-pixel horizontal
+gaps. The same generated bounds drive Cairo clipping and pointer input.
+Qt uses box layouts. HTML uses nested CSS grids with native form controls,
+so text can wrap and the browser can size each group without scripting.
+Include the generated adapter's `Layout()` CSS in the page stylesheet.
+
+Rows stack together in source order below 384 pixels of form content
+width. The compiler raises this threshold for denser layouts to preserve
+a minimum 64-pixel leaf width with 16-pixel gaps. Desktop windows include
+64 additional pixels of side margins. Widening the form restores its
+original groups. Reflow preserves editor instances, draft and focus.
+The settings example occupies seven desktop lines wide and nine stacked.
+
+### Authoring a component library
+
+A library uses the same style elements as a view. Put styles before the
+component declarations. For example, a field with an editable text binding
+and a fixed length limit can be declared as follows.
+
+```xml
+<Library profile="pipelang.native-model-view.v1">
+    <Component name="Field" kind="TextField" label="caption"
+               value="text" changed="edit" maxLength="40"/>
+</Library>
+```
+
+Each attribute after name and kind maps a primitive property to a public
+parameter. The exceptions are the fixed boolean secondary and integer
+maxLength properties. Text fields accept a maxLength of 1 to 128 UTF-16
+code units, matching HTML and Qt. A supplementary character uses two units.
+Native Backspace removes one Unicode scalar at a time.
+The shared component checker validates the primitive,
+required parameters and limits. Select the exact package path, including
+its extension. Neither parser searches for a sibling with another suffix.
+
+To convert a standalone component library, send the following request to
+`pipelang-model-viewc`. Use the opposite source and target formats for
+the reverse direction. No application model is needed.
+
+```json
+{
+    "protocol": "pipelang.native-model-view.v1",
+    "source_kind": "library",
+    "source_format": "pview",
+    "convert_to": "pxml",
+    "source": "component Action : Button(label: caption, clicked: invoke);"
+}
+```
+
+The compiler checks the declarations and reparses the converted library.
+It returns `converted_source` only if every projected token retains its
+kind and value. View conversion keeps import paths intact, so converting
+a library separately requires updating imports to its new signed path.
+
+### Converting a view
+
+For source conversion, add `"convert_to": "pxml"` to a declarative
+`pipelang.native-model-view.v1` request or `"convert_to": "pview"` to an
+XML request. Use the same model manifest, backend and verified components.
+The response adds `converted_source` only after the other frontend
+reproduces the selected compiler outputs. The 64 KiB output limit and
+destination grammar apply. This preserves typed behavior and normalizes
+formatting. Comments and original whitespace are discarded. The compiler
+does not modify the input file.
+
+Packaged forms support Native, Qt Widgets and zero-JavaScript HTML. The ForgePipe
+profile retains its existing primitive views. The Qt form resolver is separate
+from the QObject model bindings. The settings package rehearsal compares
+the generated adapters, manifests and HTML PipeLang sources and tests
+conversions and refusals. Add paired cases when extending either syntax.
 
 ## XML admission and diagnostics
 

@@ -1,11 +1,11 @@
 # PipeLang source packages
 
-The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)
+Linux, macOS and Windows SDKs install [PipeLang.Packages](../../sdk/libraries/packages/src)
 and the `pipelang package` commands built from it. To use the library directly,
 reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the
 same installed SDK manifest digest. Import `PipeLang.Packages` in your source. The installed CLI resolves its engine relative to the executable.
 There is no DockPipe runtime, project configuration or server dependency.
-The client uses GNU core utilities and findutils, OpenSSL for index verification
+On Linux the client uses GNU core utilities and findutils, OpenSSL for index verification
 and Ubuntu 24.04 curl with OpenSSL for HTTPS. The native compiler still needs its
 [normal LLVM and link inputs](../../examples/native/README.md).
 
@@ -29,6 +29,81 @@ The command checks the existing graph and writes `pipelang.host.json` using
 the installed SDK. Review the generated binding alongside the lock. Repeat
 the explicit selection when adding another dependency to a bound project.
 An ordinary install never creates or repairs a binding.
+
+## Develop against a local package
+
+On Linux, macOS and Windows, start with a consumer that already builds
+from its reviewed lock. Keep `pipelang.json`, `pipelang.lock.json` and any
+`pipelang.host.json` unchanged.
+Add these patterns to the consumer's Git ignore rules before creating the file.
+
+```gitignore
+pipelang.local.json
+.pipelang/
+```
+
+For example, while editing PipeServe and a service that uses it, select the
+exact identity and publisher from the service's lock. This example assumes a
+lock containing `PipeServe.Host@0.1.0` from `pipelang`. Save the following as
+`pipelang.local.json` beside the service's manifest, using the actual package
+directory on your machine.
+
+```json
+{
+  "protocol": "pipelang.packages.local.v1",
+  "overrides": [
+    {
+      "identity": "PipeServe.Host@0.1.0",
+      "publisher": "pipelang",
+      "path": "/work/development/host"
+    }
+  ]
+}
+```
+
+The path may be absolute or relative to the file. Use forward slashes on
+Windows, for example `C:/work/development/host` or `../host`. Point it at a physical
+package directory or a staged copy containing the package's `pipelang.json`
+and `src/`. The same format works for a transitive package. List each
+replacement once. The directory's package metadata, registry, source SDK,
+ordered dependencies and their publisher bindings must match the reviewed
+selection. The client reads only that manifest and the flat source inventory.
+It never follows nested overrides, looks for a checkout, runs a package
+script, builds an upstream project or generates a release.
+
+Review the file and the source before opting in. Run from the service directory.
+Use your normal native entry, SDK and link flags in place of `"$@"`.
+
+```sh
+pipelang package install --local
+jq '.overrides[]' .pipelang/local/restore/install.receipt.json
+pipelang build --project-root . --local --offline --output .pipelang/local/bin/service "$@"
+```
+
+Each command needs its own `--local`. An ordinary install or build ignores even
+a malformed file. A local command first checks the project, lock and optional
+host binding. Unknown identities, missing files, links, duplicate names,
+unsupported fields and incompatible selections fail the command. Unselected
+dependencies use verified restore and must already be cached for offline use.
+`--origin` still selects a registry. SDK imports still use the approved host.
+
+The client rescans local sources on every request, verifies each private
+copy and prints each local identity and source directory to standard error.
+The launcher holds the project lease while publishing the completed snapshot
+to `.pipelang/local/restore/`. Linux and macOS exchange directories atomically.
+Windows retains the previous snapshot until publication succeeds and recovers
+an interrupted replacement on the next local restore. The receipt records
+the lock and host SDK hashes, the local paths and separate locked and development descriptor hashes.
+Inspect `sources/NAME/library.json` there for individual file hashes. Local
+bytes carry no publisher signature. References and binaries stay under
+`.pipelang/local/`, separate from ordinary references and the registry cache.
+
+Leave off `--local` and use your normal output path to return to the pinned
+selection. Delete `pipelang.local.json` when finished. The private state can
+be discarded with no change to the shared cache. CI markers, including
+`CI` and `GITHUB_ACTIONS`, block activation even if set to an empty string.
+Staging, mutation, packing, signing, publishing and promotion reject the
+flag. Never commit a development path or use one to prepare a distribution.
 
 ## Author a library
 
@@ -247,8 +322,11 @@ with the following arguments.
 
 * `pack DIRECTORY NAME@VERSION OWNER SDK_SHA256 EDGES` scans DIRECTORY/src, writes
   library.json and release. EDGES is a comma-separated exact list or a dash.
-  Only flat ASCII .pipe filenames are supported. The ceiling is 128 files,
-  1 MiB per file and 64 KiB per metadata file. The runtime evaluation limit
+  Relative ASCII .pipe paths preserve nested directories. Each component must
+  pass the identifier check. Empty directories, links, case aliases and file
+  and directory collisions are rejected. The limits are 128 bytes per relative
+  path, 128 files, 128 directories, 1 MiB per file and 64 KiB per metadata file.
+  The runtime evaluation limit
   can reject a smaller inventory. Graph depth is bounded to eight edges.
 * `update PROJECT REGISTRY SDK_MANIFEST ORIGIN` explicitly writes pipelang.lock.json.
   Changing an existing locked release requires a new version. A failed update
@@ -438,7 +516,7 @@ consumer receipts remain separate work.
 
 ## Offline SDK bootstrap and distribution
 
-The Linux x64 and ARM64 installer builds the client from this checkout and the SDK it just
+Each platform installer builds the client from this checkout and the SDK it just
 installed. The installer binds its imports to the intermediate manifest. CMake
 then seals the final manifest including the executable. No registry, package
 cache, prior SDK or DockPipe binary participates in installation.
@@ -476,6 +554,23 @@ The peer accepts disposable requests for one fixture bucket. The test exercises
 conditional object creation, generation checks, full readback, identical retry recovery, stale write rejection,
 signed HTTPS installation, mirror restrictions and warm offline recovery.
 
+## Locked PipeView components
+
+Package inventories can contain nested .pview and .pxml declarations alongside .pipe
+sources. All use the same path, digest, signature and offline cache checks.
+A view import uses the exact library name and a descriptor-relative source
+path, for example `use Kit from "PipeKit.Controls/Forms/Controls.pview";`.
+The compiler looks up that key in the verified inventory. It never follows
+an import as a filesystem path.
+
+Use `pipelang bindings --project-root DIR --entry Settings.pipe` with the
+SDK, view, output and cache arguments shown in the
+[installed settings example](../../examples/pipeview-settings). The typed
+model must be self-contained in that entry under src. This mode restores
+package assets for the view. It does not link other model modules into the
+entry. The HTML server separately imports the installed PipeLang modules
+when building the application.
+
 ## Installed desktop client
 
 Run `pipelang package capabilities` on the execution host. Decode the result
@@ -496,7 +591,8 @@ their own `REGISTRY.ca`. No PATH search selects either tool. Windows defaults
 to `%LOCALAPPDATA%/pipelang/packages`. Set `--cache` to select a private
 directory. The project and cache leases remain held through compilation.
 
-Desktop clients support init, add, update, install and bind-host. Registry
+Desktop clients support init, add, update, install, bind-host and explicit local
+overrides for install and managed builds. Registry
 administration, authoring releases and publishing remain Linux operations.
 The release workflow runs a signed local registry and a typed external
 consumer on the relocated SDK. The Linux independence workflow additionally

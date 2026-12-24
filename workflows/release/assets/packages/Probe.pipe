@@ -1,0 +1,16 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageProbe;
+
+import Example;
+import Other;
+
+public Class Program {
+    /// <summary>Print the direct and transitive observations as the tens and units digits.</summary>
+    /// <param name="token">Cancellation requested by the launcher.</param>
+    public static Result<int,string> Run(CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,string>.Cancelled("cancelled");
+
+        return Result<int,string>.Success(OtherApi.Version() + Api.Version());
+    }
+}

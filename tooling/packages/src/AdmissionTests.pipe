@@ -21,7 +21,34 @@ public Class AdmissionTests {
         try Host.Write(sources + "/Api.pipe", "module Example;\n", token);
         try Host.Write(sources + "/Model.pipe", "module Example;\n", token);
 
+        string nested = try Host.Execute("mkdir", ["-p", sources + "/Http/Types"], token);
+        try Host.Write(sources + "/Http/Types/Api.pipe", "module Example.Types;\n", token);
+        try Host.Write(sources + "/Http/Types/Header.pview", "component Title : Label(value: text);", token);
+        try Host.Write(sources + "/Http/Types/Header.pxml", "<Library/>", token);
         string valid = try Inventory.Scan(sources, token);
+        if (string.Utf8IndexOf(valid, ",Http/Types/Api.pipe:", 0) < 0 ||
+            string.Utf8IndexOf(valid, ",Http/Types/Header.pview:", 0) < 0 ||
+            string.Utf8IndexOf(valid, ",Http/Types/Header.pxml:", 0) < 0)
+            return Result<void,string>.Failure("nested source path or inventory order changed");
+
+        Array<string> invalid = ["/Api.pipe", "A//Api.pipe", "../Api.pipe", "A/../Api.pipe",
+            "A/./Api.pipe", ".hidden/Api.pipe", "A/-.pipe", "A\\Api.pipe", "A/.pipe", "A/Other.txt", "A/.pxml", "A/Other.xml"];
+        foreach (string path in invalid) {
+            if (Format.Source(path))
+                return Result<void,string>.Failure("unsafe source path admitted " + path);
+        }
+
+        var tree = new SourceTree();
+        try tree.Add("Http/Types/Api.pipe");
+        if (!tree.Add("http/Other.pipe").IsFailure || !tree.Add("Http/Types/api.pipe").IsFailure ||
+            !tree.Add("Http/Types/Api.pipe/Extra.pipe").IsFailure)
+            return Result<void,string>.Failure("a file or directory alias was admitted");
+
+        string link = sources + "/Http/Link";
+        string linked = try Host.Execute("ln", ["-s", "Types", link], token);
+        if (!Inventory.Scan(sources, token).IsFailure)
+            return Result<void,string>.Failure("source directory link was admitted");
+        string unlinked = try Host.Execute("unlink", [link], token);
         try Host.Write(sources + "/api.pipe", "module Example;\n", token);
         var collision = Inventory.Scan(sources, token);
         if (!collision.IsFailure || collision.Error != "package.duplicate_source")

@@ -16,7 +16,6 @@ public Class Inventory {
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>Ordered paths, lengths and digests with the matching catalog row.</returns>
     public static Result<SourceInventory,string> Collect(string root, CancellationToken token) {
-        var files = List<LibrarySource>.Empty();
         string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
         int length = string.Utf8Length(entries);
         if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
@@ -27,7 +26,6 @@ public Class Inventory {
             return Result<SourceInventory,string>.Failure("package.source_count");
 
         var names = List<string>.Empty();
-        var tree = new SourceTree();
         int directories = 0;
         for (int index = 0; index < items.Count - 1; index = index + 1) {
             string item = items.At(index);
@@ -37,22 +35,46 @@ public Class Inventory {
             }
             if (!string.StartsWith(item, "f:"))
                 return Result<SourceInventory,string>.Failure("package.unsafe_entry");
-            if (names.Count >= 128)
-                return Result<SourceInventory,string>.Failure("package.source_count");
+            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
+        }
+        return Build(root, names, directories, new SystemProjectFiles(), token);
+    }
 
-            string name = string.Utf8Slice(item, 2, string.Utf8Length(item) - 2);
+    /// <summary>Validate and order physical sources using the selected host provider.</summary>
+    /// <param name="root">Physical source directory.</param>
+    /// <param name="storage">Host file operations.</param>
+    /// <param name="token">Cancels enumeration and hashing.</param>
+    /// <returns>Canonical inventory and descriptor inputs.</returns>
+    public static Result<SourceInventory,string> CollectWithFiles(string root,
+        IProjectFiles storage,
+        CancellationToken token) {
+        var names = try storage.SourceNames(root, token);
+        if (names.Count == 0)
+            return Result<SourceInventory,string>.Failure("package.empty_inventory");
+        return Build(root, names, 0, storage, token);
+    }
+
+    private static Result<SourceInventory,string> Build(string root,
+        List<string> names,
+        int directories,
+        IProjectFiles storage,
+        CancellationToken token) {
+        if (names.Count > 128)
+            return Result<SourceInventory,string>.Failure("package.source_count");
+
+        var tree = new SourceTree();
+        foreach (string name in names) {
             var added = tree.Add(name);
             if (added.IsFailure) {
                 if (added.Error == "package.unsafe_inventory")
                     return Result<SourceInventory,string>.Failure("package.unsafe_entry");
                 return Result<SourceInventory,string>.Failure(added.Error);
             }
-            names.Add(name);
         }
-        // find lists each real parent once. Extra empty directories cannot round-trip.
         if (directories != tree.Directories.Count)
             return Result<SourceInventory,string>.Failure("package.unsafe_entry");
 
+        var files = List<LibrarySource>.Empty();
         // Merge sorted runs. Repeated scans of the full inventory exhausted
         // the source evaluation budget on the package library itself.
         for (int width = 1; width < names.Count; width = width * 2)
@@ -63,7 +85,7 @@ public Class Inventory {
             string selected = names.At(position);
             string path = root + "/" + selected;
             var bytes = try File.ReadBytes(path, 1048576, token);
-            string digest = try Host.Digest(path, token);
+            string digest = try storage.Digest(path, token);
             files.Add(LibrarySource(selected, digest));
             if (position > 0)
                 inventory = inventory + ",";

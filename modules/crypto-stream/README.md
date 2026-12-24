@@ -20,7 +20,7 @@ known answers, comparison and refusal tests on the selected native host.
 
 ## Independently provisioned Rust stream adapter
 
-This independent Linux x86_64 and AArch64 package supplies the `PipeLang.Crypto` source
+The independent package supplies the `PipeLang.Crypto` source
 library and `PipeLang::CryptoStream` native adapter target. It consumes an
 explicitly provisioned maintained `sha2=0.10.9` stream ABI2 artifact from the
 existing crypto owner. It does not build or acquire that dependency. The original
@@ -28,7 +28,9 @@ crypto ABI1, consumers, pins and core SDK installation remain separate.
 
 Use the Rust provider receipt for the build host. Linux x86_64 requires
 `x86_64-unknown-linux-gnu` and Linux AArch64 requires
-`aarch64-unknown-linux-gnu`. The installed native manifest identifies
+`aarch64-unknown-linux-gnu`. macOS uses `x86_64-apple-darwin` and
+`aarch64-apple-darwin`. Windows LLVM-MinGW uses `x86_64-pc-windows-gnullvm`
+and `aarch64-pc-windows-gnullvm`. The installed native manifest identifies
 the corresponding PipeLang target. Verify each provider independently
 on its native runner before promoting it.
 
@@ -127,9 +129,11 @@ install-alias refusals, repeated package loading and unchanged core SDK checks
 also pass. The package remains uncommitted and unpublished; no active consumer
 pin or core SDK default changed. These results cover this finite fixture profile,
 not arbitrary inputs or hostile install-directory races.
-C++ sanitizers do not instrument maintained Rust internals. Windows CNG, native
-Windows/macOS, I/O, output, serialization and application policy remain outside
-this Linux-only package. The selected existing native artifact lacks its complete
+C++ sanitizers do not instrument maintained Rust internals. The installed TLS
+Rustls jobs also compile the standalone binding and exercise the Rust stream
+adapter against the selected archive on each host. Windows CNG,
+I/O, output, serialization and application policy remain outside
+this optional package. The selected existing native artifact lacks its complete
 upstream license/notice bundle; retain its exact receipt and Cargo.lock for local
 qualification, and complete redistributable upstream notices before publication.
 Artifact hash pins establish selected-byte integrity, not publisher authenticity.

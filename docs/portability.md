@@ -54,7 +54,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#336](https://github.com/Dockpipe-Industries/pipelang/issues/336) | Installed TLS provider handoff | Path | Path | Path | Path | Path | Path |
 | [#339](https://github.com/Dockpipe-Industries/pipelang/issues/339) | Full PR TLS jobs with both providers | Path | Path | Path | Path | Path | Path |
 | [#340](https://github.com/Dockpipe-Industries/pipelang/issues/340) | CryptoStream comparison campaign | Opt | Opt | Due | Due | Due | Due |
-| [#367](https://github.com/Dockpipe-Industries/pipelang/issues/367) | Standalone CryptoStream and Rustls source builds | Opt | Opt | Gap | Gap | Gap | Gap |
+| [#367](https://github.com/Dockpipe-Industries/pipelang/issues/367) | Standalone CryptoStream and Rustls source builds | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#343](https://github.com/Dockpipe-Industries/pipelang/issues/343) | Installed SQLite consumer | Path | Path | Path | Opt | Path | Path |
 | [#350](https://github.com/Dockpipe-Industries/pipelang/issues/350) | SQLite with pinned archive on separate ARM Mac job | Path | Path | Path | Opt | Path | Path |
 | [#134](https://github.com/Dockpipe-Industries/pipelang/issues/134) | Dedicated JSON and regression budget jobs | Path | Path | Due | Due | Due | Due |

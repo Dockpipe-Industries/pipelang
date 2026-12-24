@@ -1,10 +1,10 @@
 @PACKAGE_INIT@
 set(_PipeLangCryptoStream_PREFIX "${PACKAGE_PREFIX_DIR}")
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR
-        NOT ((CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND "@crypto_native_target@" STREQUAL "linux-x64") OR
-             (CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND "@crypto_native_target@" STREQUAL "linux-arm64")))
-    message(FATAL_ERROR "CryptoStream package does not match the selected Linux architecture")
+include("${CMAKE_CURRENT_LIST_DIR}/NativeProviderTarget.cmake")
+pipelang_provider_target(_PipeLangCryptoStream_TARGET _PipeLangCryptoStream_TRIPLE)
+if(NOT _PipeLangCryptoStream_TARGET STREQUAL "@crypto_native_target@")
+    message(FATAL_ERROR "CryptoStream package does not match the selected native target")
 endif()
 
 include(CMakeFindDependencyMacro)

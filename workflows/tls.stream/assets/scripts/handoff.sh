@@ -114,6 +114,8 @@ else
     inputs=("$PIPELANG_TLS_RUSTLS_PREFIX" "$PIPELANG_TLS_RUSTLS_SUMS_SHA256"
         "$PIPELANG_TLS_CRYPTO_PREFIX" "$PIPELANG_TLS_CRYPTO_SUMS_SHA256")
     provider_unit stage-rustls /bin/bash "$assets/scripts/build-binding.sh" "$sdk" "$proof" "$target" rustls "${inputs[@]}"
+    provider_unit crypto-stream-build /bin/bash "$assets/scripts/crypto-stream-consumer.sh" "$sdk" "$proof" "$target"
+    unit crypto-stream-run "$proof/tls-build/crypto-consumer"
     installed="$proof/tls-sdk/lib/pipelang/tls-rustls"
     provider_manifest="$installed/native-$(digest "$installed/native.json").json"
 fi

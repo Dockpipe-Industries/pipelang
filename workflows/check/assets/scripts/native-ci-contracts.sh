@@ -14,6 +14,7 @@ reject() {
     fi
 }
 
+cmake -P workflows/check/assets/scripts/provider-targets.cmake
 GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
 grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
 # A receipt must include all relocated consumers and their exact SDK.

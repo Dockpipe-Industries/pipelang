@@ -129,6 +129,8 @@ else
         "${PIPELANG_TLS_CRYPTO_PREFIX:?Select a pinned crypto prefix}"
         "${PIPELANG_TLS_CRYPTO_SUMS_SHA256:?Pin the crypto inventory}")
     provider_unit stage-rustls /bin/bash "$scripts/build-binding.sh" "$sdk" "$proof" "$target" rustls "${inputs[@]}"
+    provider_unit crypto-stream-build /bin/bash "$scripts/crypto-stream-consumer.sh" "$sdk" "$proof" "$target"
+    unit crypto-stream-run "$proof/tls-build/crypto-consumer$suffix"
     production="$proof/tls-sdk/lib/pipelang/tls-rustls/native.json"
 fi
 unit refusals "$shell" "$scripts/check-binding-refusals.sh" "$sdk" "$proof" "$target" "$provider" "${inputs[@]}"

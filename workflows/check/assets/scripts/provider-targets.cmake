@@ -1,0 +1,22 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.21)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../modules/NativeProviderTarget.cmake")
+
+function(check_mapping system processor native triple)
+    set(CMAKE_SYSTEM_NAME "${system}")
+    set(CMAKE_SYSTEM_PROCESSOR "${processor}")
+    set(CMAKE_OSX_ARCHITECTURES "")
+    set(MINGW TRUE)
+    set(CMAKE_CXX_COMPILER_ID Clang)
+    pipelang_provider_target(target provider)
+    if(NOT target STREQUAL native OR NOT provider STREQUAL triple)
+        message(FATAL_ERROR "Wrong provider selection ${target} / ${provider}")
+    endif()
+endfunction()
+
+check_mapping(Linux x86_64 linux-x64 x86_64-unknown-linux-gnu)
+check_mapping(Linux aarch64 linux-arm64 aarch64-unknown-linux-gnu)
+check_mapping(Darwin x86_64 macos-x64 x86_64-apple-darwin)
+check_mapping(Darwin arm64 macos-arm64 aarch64-apple-darwin)
+check_mapping(Windows AMD64 windows-x64 x86_64-pc-windows-gnullvm)
+check_mapping(Windows ARM64 windows-arm64 aarch64-pc-windows-gnullvm)

@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Equality.Measure;
+
+import PipeLang.Core;
+
+public Class Comparison {
+    private static pure int Explicit(int left, int right) => left == right ? 1 : 0;
+
+    private static pure int Generic<T>(T left, T right)
+        where T : IEquatable<T> {
+        return left.Equals(right) ? 1 : 0;
+    }
+
+    /// <summary>Return one for equal integers using an ordinary helper.</summary>
+    public static pure int Direct(int left, int right) => Explicit(left, right);
+
+    /// <summary>Return one for equal integers through the constrained helper.</summary>
+    public static pure int Constrained(int left, int right) => Generic<int>(left, right);
+}

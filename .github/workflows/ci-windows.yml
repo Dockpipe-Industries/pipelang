@@ -47,11 +47,15 @@ jobs:
       - name: Verify coordinator architecture independently of the SDK
         run: cmake -P workflows/check/assets/scripts/coordinator-machine.cmake
       - name: Build and check through DockPipe
+        id: build_sdk
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check native build disk receipt
+        if: always() && steps.build_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=native "-DPROOF=${{ env.PIPELANG_NATIVE_TOOLCHAIN_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake
       - name: Report native build and test timings
         env:
           PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
@@ -152,6 +156,7 @@ jobs:
       - *download
       - *restore
       - name: Package and test relocation through DockPipe
+        id: package_sdk
         env:
           PIPELANG_NATIVE_PACKAGE_PROOF: ${{ runner.temp }}/pipelang-package
         run: |
@@ -159,3 +164,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256" -ErrorAction Stop
           Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256" -ErrorAction Stop
+      - name: Check native package disk receipt
+        if: always() && steps.package_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=package "-DPROOF=${{ runner.temp }}/pipelang-package" -P workflows/disk/assets/scripts/native-job.cmake

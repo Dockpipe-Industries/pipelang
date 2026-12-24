@@ -92,6 +92,35 @@ check_lock 'Use a fresh output directory'
 )
 GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
 (
+    export GITHUB_STEP_SUMMARY="$workspace/disk-summary"
+    proof="$workspace/disk"
+    mkdir "$proof"
+    report=workflows/disk/assets/scripts/native-job.cmake
+    for RUNNER_OS in Linux macOS Windows; do
+        for RUNNER_ARCH in X64 ARM64; do
+            export RUNNER_OS RUNNER_ARCH
+            entry=native-toolchain.sh
+            if [ "$RUNNER_OS" = Windows ]; then
+                entry=windows.ps1
+            fi
+            jq -n --arg script "/workflows/build/assets/scripts/$entry" '{
+                protocol: "pipelang.contained-execution.v1", outcome: "completed",
+                command: [$script, "--inside"], estate_limit_bytes: 8589934592,
+                peak_allocated_bytes: 1234, allocated_bytes: 1000
+            }' > "$proof/job.json"
+            cmake -DPROFILE=native "-DPROOF=$proof" -P "$report"
+            reject cmake -DPROFILE=package "-DPROOF=$proof" -P "$report"
+        done
+    done
+    mv "$proof/job.json" "$workspace/valid-disk"
+    reject cmake -DPROFILE=native "-DPROOF=$proof" -P "$report"
+    for mutation in 'del(.allocated_bytes)' '.allocated_bytes = 1235' '.peak_allocated_bytes = 8589934593' \
+            '.estate_limit_bytes += 1' '.outcome = "cancelled"' '.peak_allocated_bytes = "1234"'; do
+        jq "$mutation" "$workspace/valid-disk" > "$proof/job.json"
+        reject cmake -DPROFILE=native "-DPROOF=$proof" -P "$report"
+    done
+)
+(
     . "$scripts/sanitizer-trace-policy.sh"
     proof="$workspace/sanitizer"
     mkdir "$proof"

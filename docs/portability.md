@@ -167,3 +167,17 @@ Only Linux supplies actual execve traces. Its untraced sanitizer commands
 require a local executable and explicit leak and undefined-behavior checks.
 Desktop tool selection and synthetic trace tests cannot establish a complete
 record of every program started during a build.
+
+## Build and package disk measurements
+
+Each native CI build and package job checks its own containment receipt.
+The summary reports the sampled peak and bytes still allocated at job exit.
+Both are measured before runner cleanup. A missing receipt, wrong profile,
+invalid counts, incomplete job or violation of the 8 GiB containment limit
+fails the check. Partial measurements from a failed job remain diagnostic.
+
+The existing Linux x64 disk workflow separately measures scratch, caches,
+bootstrap and consumer costs. Its tighter regression budgets still apply
+to that series. Shared-runtime and desktop measurements need repeated clean
+runs before setting comparable regression limits. A containment limit alone
+does not establish a regression budget.

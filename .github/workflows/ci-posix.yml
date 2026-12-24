@@ -112,6 +112,7 @@ jobs:
       - name: Verify coordinator architecture independently of the SDK
         run: cmake -P workflows/check/assets/scripts/coordinator-machine.cmake
       - name: Build and check through DockPipe
+        id: build_sdk
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}
         run: |
@@ -127,6 +128,9 @@ jobs:
             "$DOCKPIPE_BIN" --workflow-file workflows/build/config.yml
           fi
           "$DOCKPIPE_BIN" --workflow-file workflows/check/config.yml
+      - name: Check native build disk receipt
+        if: always() && steps.build_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=native "-DPROOF=${{ env.PIPELANG_NATIVE_TOOLCHAIN_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake
       - &disk_report
         name: Publish available build disk measurements
         if: always() && runner.os == 'Linux' && inputs.architecture == 'x86_64' && !inputs.shared-runtime
@@ -331,14 +335,21 @@ jobs:
           "$containment/pipelang-containment-probe" --suite "$containment/pipelang-contained" \
             "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
       - name: Package and test relocation through DockPipe
+        id: package_sdk
         env:
           SHARED_RUNTIME: ${{ inputs.shared-runtime }}
           PIPELANG_ISOLATE_APPLICATION: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: |
           if [[ $(uname -sm) == 'Linux x86_64' && $SHARED_RUNTIME == false ]]; then
             export PIPELANG_DISK_CHECK=on PIPELANG_DISK_PROFILE=package PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-package"
+            echo "PIPELANG_NATIVE_PACKAGE_PROOF=$PIPELANG_DISK_ROOT/proof" >> "$GITHUB_ENV"
             "$DOCKPIPE_BIN" --workflow-file workflows/disk/config.yml
           else
+            export PIPELANG_NATIVE_PACKAGE_PROOF="$RUNNER_TEMP/pipelang-package"
+            echo "PIPELANG_NATIVE_PACKAGE_PROOF=$PIPELANG_NATIVE_PACKAGE_PROOF" >> "$GITHUB_ENV"
             "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           fi
       - *disk_report
+      - name: Check native package disk receipt
+        if: always() && steps.package_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=package "-DPROOF=${{ env.PIPELANG_NATIVE_PACKAGE_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake

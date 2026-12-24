@@ -208,7 +208,7 @@ fails the check. Partial measurements from a failed job remain diagnostic.
 For static builds, take the largest of three successful receipts. Allow 25%
 for sampled peak and 10% for retention and round each up to 32 MiB. Preserve
 the tighter existing Linux x64 package limits. Peak and retained maxima were
-equal in these receipts. Replay used [#383](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497524481),
+equal in the Linux and Intel Mac receipts. Replay used [#383](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497524481),
 [#384](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497566545)
 and [#385](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497564265),
 substituting [#381](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51497503737)
@@ -228,9 +228,17 @@ The macOS x64 package series uses successful package jobs at
 [#377](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489368661/job/159166737011) and
 [#378](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51489369611/job/159150112846).
 
+The Windows static build limits use three completed native builds per
+architecture. The table lists runs in order of increasing revision date.
+
+| Target | Recorded builds | Peak bytes | Retained bytes | Peak MiB limit | Retained MiB limit |
+|---|---|---:|---:|---:|---:|
+| Windows x64 | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51529295278/job/159251682936), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51538062930/job/159280130475), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159300584175) | 365419088 | 346540584 | 448 | 384 |
+| Windows ARM64 | [1](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51529295278/job/159251683177), [2](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51538062930/job/159280130420), [3](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51543774438/job/159300584219) | 330946728 | 310875264 | 416 | 352 |
+
 M6 build and package maxima were 382951424 and 231034880 bytes. Its pinned
 workflow cannot enforce this new step. The additional hosted ARM64 relocation
-job checks its own package receipt. Windows, hosted Mac ARM64 packaging and shared
+job checks its own package receipt. Windows packaging, hosted Mac ARM64 packaging and shared
 runtime still need repeated measurements. Post-cleanup retention outside
 the Linux consumer campaign remains unverified.
 

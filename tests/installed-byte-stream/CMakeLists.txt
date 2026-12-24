@@ -6,3 +6,6 @@ find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED
 add_executable(installed-byte-stream Entry.cpp)
 target_link_libraries(installed-byte-stream PRIVATE PipeLang::ByteStreams)
 target_compile_options(installed-byte-stream PRIVATE -Wall -Wextra -Wpedantic -Werror)
+if(WIN32)
+    target_link_options(installed-byte-stream PRIVATE -static)
+endif()

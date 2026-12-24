@@ -112,18 +112,16 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$native_objects" = ON ]; then
     set -- /usr/bin/env PATH="$PATH" "$@"
 fi
 unit install "$@"
-if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
-    stream_manifest="$proof/sdk/share/pipelang-model/sdk-manifest.json"
-    stream_digest=$(sha256sum "$stream_manifest" | cut -d' ' -f1)
-    unit byte-stream-sdk-verify "$proof/sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/sdk" \
-        --manifest "$stream_manifest" --sha256 "$stream_digest"
-    mkdir "$proof/byte-stream-source"
-    cp tests/installed-byte-stream/* "$proof/byte-stream-source/"
-    unit byte-stream-configure "$PIPELANG_CMAKE" -S "$proof/byte-stream-source" -B "$proof/byte-stream-build" \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DPIPELANG_STREAM_TEST_SDK="$proof/sdk"
-    unit byte-stream-build "$PIPELANG_CMAKE" --build "$proof/byte-stream-build" --parallel 1
-    linux_x64_test_unit 10 byte-stream-run "$proof/byte-stream-build/installed-byte-stream" "$proof/byte-stream-fixture"
-fi
+stream_manifest="$proof/sdk/share/pipelang-model/sdk-manifest.json"
+stream_digest=$(sha256sum "$stream_manifest" | cut -d' ' -f1)
+unit byte-stream-sdk-verify "$proof/sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/sdk" \
+    --manifest "$stream_manifest" --sha256 "$stream_digest"
+mkdir "$proof/byte-stream-source"
+cp tests/installed-byte-stream/* "$proof/byte-stream-source/"
+unit byte-stream-configure "$PIPELANG_CMAKE" -S "$proof/byte-stream-source" -B "$proof/byte-stream-build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DPIPELANG_STREAM_TEST_SDK="$proof/sdk"
+unit byte-stream-build "$PIPELANG_CMAKE" --build "$proof/byte-stream-build" --parallel 1
+unit_with_deadline 10 byte-stream-run "$proof/byte-stream-build/installed-byte-stream" "$proof/byte-stream-fixture"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ -f "$PIPELANG_NATIVE_TOOLCHAIN_PROOF-bootstrap/build.exec" ]; then
     unit bootstrap-exec-audit "$proof/sdk/bin/pipelang-sdk-tool" audit-exec --trace "$PIPELANG_NATIVE_TOOLCHAIN_PROOF-bootstrap/build.exec" --output "$proof/bootstrap.exec.audit.json"
 fi

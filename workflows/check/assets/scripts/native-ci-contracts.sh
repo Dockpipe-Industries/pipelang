@@ -264,3 +264,25 @@ reject budget slow
 head -3 timings > missing
 reject budget missing
 echo 'Timing budgets passed'
+
+fixture_budget() {
+    cmake "-DPLATFORM=$1" -DSHARD=language "-DREPORT=$2" -P "$scripts/fixture-budget.cmake"
+}
+for platform in Linux-x86_64 Linux-aarch64 macOS-x86_64 macOS-arm64 Windows-X64 Windows-ARM64; do
+    echo 'platform,shard,unit,mode,outcome,elapsed_seconds' > sample
+    for unit in sdk-verify-before sdk-verify-after; do
+        echo "$platform,language,$unit,default,completed,0.012" >> sample
+    done
+    for number in {1..10}; do
+        echo "$platform,language,case-$number-sanitizer-run,sanitizer,completed,1.008" >> sample
+    done
+    fixture_budget "$platform" sample
+    sed 's/1[.]008/75.1/g' sample > slow
+    reject fixture_budget "$platform" slow
+    head -n -1 sample > partial
+    reject fixture_budget "$platform" partial
+    sed 's/completed/failed/' sample > failed
+    reject fixture_budget "$platform" failed
+    cat sample sample > duplicate
+    reject fixture_budget "$platform" duplicate
+done

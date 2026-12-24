@@ -73,7 +73,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#369](https://github.com/Dockpipe-Industries/pipelang/issues/369) | Build and containment evidence comparison | Due | Due | Due | Due | Due | Due |
 | [#82](https://github.com/Dockpipe-Industries/pipelang/issues/82) | Build disk budget | Opt | Due | Due | Due | Due | Due |
 | [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
-| [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Due | Due | Due | Due |
+| [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Path | Path | Path | Path |
 | [#374](https://github.com/Dockpipe-Industries/pipelang/issues/374) | Native build coordinator without emulation | Path | Path | Path | Path | Path | Gap |
 | [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Path | Path | Path | Path | Path | Path |
 | [#61](https://github.com/Dockpipe-Industries/pipelang/issues/61) | Manual SDK candidate | Opt | Opt | Opt | Opt | Opt | Opt |
@@ -88,3 +88,31 @@ unread. On POSIX, `--cancel-body-on-readable-fd=3` also accepts a separate
 open descriptor numbered 3 or higher. Argument-taking programs receive these
 strings as application arguments. The installed crypto tests verify that a
 cancelled stream releases its ticket and that the provider regains capacity.
+
+## Fixture timing limits
+
+The initial reference values below are measured seconds, rounded down, from
+[run 51396712701](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51396712701)
+and [run 51438992029](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51438992029).
+Each cell shows reference / ceiling. For macOS ARM64 the higher of hosted and
+physical timings sets the reference. Failed or partial runs are excluded.
+
+| Native host | Language | Extended | Projects | Compiler | Libraries |
+|---|---|---|---|---|---|
+| Linux x64 | 177 / 360 | 240 / 480 | 899 / 1800 | split | split |
+| Linux ARM64 | 261 / 540 | 550 / 1140 | 1195 / 2400 | split | split |
+| macOS x64 | 273 / 600 | 654 / 1320 | 1061 / 2160 | 2075 / 4200 | 1846 / 3720 |
+| macOS ARM64 | 145 / 300 | 184 / 420 | 585 / 1200 | 1013 / 2040 | 680 / 1380 |
+| Windows x64 | 143 / 300 | 242 / 540 | 261 / 1200 | 1221 / 2460 | 532 / 1080 |
+| Windows ARM64 | 172 / 360 | 260 / 540 | 257 / 1200 | 1169 / 2340 | 715 / 1440 |
+
+These provisional ceilings allow about twice the reference for runner variation.
+Windows projects used to include only seven sanitizer runs. The new requirement
+is seventeen on every host. The provisional Windows project ceiling uses the
+hosted ARM Mac allowance until Windows has a full measurement. Revisit it with
+the first successful full Windows reports. Existing per-unit deadlines and
+split Linux budgets in native-budget.awk still apply.
+
+The timing gate sums completed unit receipts in milliseconds. It excludes queue
+time and requires both SDK checks. A reused Linux report retains its original
+dev run, artifact and input digest. Only fresh executions establish new timings.

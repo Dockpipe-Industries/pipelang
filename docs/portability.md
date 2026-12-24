@@ -87,7 +87,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#371](https://github.com/Dockpipe-Industries/pipelang/issues/371) | Held-root atomic replacement | Path | Path | Path | Path | Path | Path |
 | [#372](https://github.com/Dockpipe-Industries/pipelang/issues/372) | Held-root append | Path | Path | Path | Path | Path | Path |
 | [#373](https://github.com/Dockpipe-Industries/pipelang/issues/373) | Exclusive output with SDK crypto | Path | Path | Path | Path | Path | Path |
-| [#361](https://github.com/Dockpipe-Industries/pipelang/issues/361) | Standalone Archives (Encoding vectors run separately) | Due | Due | Due | Due | Due | Due |
+| [#361](https://github.com/Dockpipe-Industries/pipelang/issues/361) | Pinned ZIP, TAR.GZ and Encoding vectors | Path | Path | Path | Path | Path | Path |
 | [#336](https://github.com/Dockpipe-Industries/pipelang/issues/336) | Installed TLS provider handoff | Path | Path | Path | Path | Path | Path |
 | [#339](https://github.com/Dockpipe-Industries/pipelang/issues/339) | Full PR TLS jobs with both providers | Path | Path | Path | Path | Path | Path |
 | [#340](https://github.com/Dockpipe-Industries/pipelang/issues/340) | CryptoStream comparison campaign | Opt | Opt | Opt | Opt | Opt | Opt |

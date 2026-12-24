@@ -1,0 +1,50 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.ArchiveGzip;
+
+import PipeLang.Archives;
+
+public Class Consumer {
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        int status = App.Run(arguments);
+        if (status != 0)
+            return Result<int,string>.Success(status);
+
+        string root = arguments.At(0);
+        string input = root + "/fixture.txt";
+        var files = List<TarFile>.Empty();
+        files.Add(TarFile("résumé.txt", input, 7, 420));
+        var writer = new TarGzip();
+        string tar = root + "/names.tar.gz";
+        if (!writer.Write(files, tar, token).IsSuccess || !writer.Verify(files, tar, token).IsSuccess)
+            return Result<int,string>.Failure("UTF-8 tar round trip failed");
+
+        var entry = ZipFile("fixture.txt", input, 7, 420);
+        string zip = root + "/fixture.zip";
+        if (!SingleZip.Write(entry, zip, token).IsSuccess || !SingleZip.Verify(entry, zip, token).IsSuccess)
+            return Result<int,string>.Failure("ZIP round trip failed");
+
+        var bytes = try File.ReadBytes(zip, 4096, token);
+        string truncated = root + "/truncated.zip";
+        try File.WriteBytesAtomic(truncated, bytes.Slice(0, bytes.Length - 1), 4096, token);
+        if (!SingleZip.Verify(entry, truncated, token).IsFailure)
+            return Result<int,string>.Failure("truncated ZIP accepted");
+
+        var unsupported = ZipFile("résumé.txt", input, 7, 420);
+        if (!SingleZip.Write(unsupported, root + "/unsupported.zip", token).IsFailure)
+            return Result<int,string>.Failure("non-ASCII ZIP name accepted by the flat ASCII profile");
+
+        var invalid = ZipFile("../bad", input, 7, 420);
+        if (!SingleZip.Write(invalid, root + "/invalid.zip", token).IsFailure)
+            return Result<int,string>.Failure("unsafe ZIP member accepted");
+
+        var oversized = ZipFile("large", input, 536870913, 420);
+        if (!SingleZip.Write(oversized, root + "/large.zip", token).IsFailure)
+            return Result<int,string>.Failure("oversized ZIP member accepted");
+
+        var unsafeFiles = List<TarFile>.Empty();
+        unsafeFiles.Add(TarFile("../bad", input, 7, 420));
+        if (!writer.Write(unsafeFiles, root + "/invalid.tar.gz", token).IsFailure)
+            return Result<int,string>.Failure("unsafe tar member accepted");
+        return Result<int,string>.Success(0);
+    }
+}

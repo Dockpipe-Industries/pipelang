@@ -35,6 +35,10 @@ if [ "${1:-}" != --inside ]; then
             -P "$platform_directory/sqlite-input.cmake"; then
         printf 'SQLite input qualification failed.\n' > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.failed"
     fi
+    if [ ! -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+        "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/zlib.tar.gz" \
+            -P "$platform_directory/archive-input.cmake"
+    fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \

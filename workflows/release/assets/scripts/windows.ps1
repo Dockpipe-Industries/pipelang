@@ -9,11 +9,13 @@ $proof = Get-ExternalProof $proof
 if (!$Inside) {
     New-ProofDirectory $proof
     Invoke-Native $context.tools.cmake @("-DOUTPUT=$proof/sqlite.zip", '-P', (Join-Path $PSScriptRoot 'sqlite-input.cmake'))
+    Invoke-Native $context.tools.cmake @("-DOUTPUT=$proof/zlib.tar.gz", '-P', (Join-Path $PSScriptRoot 'archive-input.cmake'))
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_PACKAGE_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 7200
     if ($env:GITHUB_ACTIONS -eq "true") {
         Invoke-Native $context.tools.cmake @("-DPROOF=$proof", '-P', (Join-Path $PSScriptRoot 'verify-installed-probes.cmake'))
+        Get-Content -LiteralPath (Join-Path $proof 'application/archives.sha256') -ErrorAction Stop
     }
     if (Test-Path -LiteralPath (Join-Path $context.sdk 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
         Get-Content -LiteralPath (Join-Path $proof 'units/relocated-crypto.output') -Tail 3

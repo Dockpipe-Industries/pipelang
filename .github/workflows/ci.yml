@@ -370,6 +370,7 @@ jobs:
             "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
+          test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
       - name: Verify editor requests on the restored ARM64 SDK
         shell: bash
         run: |

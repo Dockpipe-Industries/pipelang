@@ -73,7 +73,7 @@ option(PURE_HOST_SANITIZERS "Instrument both model compilation modes" OFF)
 set(fixture_sanitizers address,undefined)
 if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
     set(fixture_sanitizers undefined)
-endif
+endif()
 foreach(mode IN ITEMS HEADER_ONLY COMPILED)
     string(TOLOWER "${mode}" name)
     pipelang_add_model(pure_${name} COMPILATION ${mode}

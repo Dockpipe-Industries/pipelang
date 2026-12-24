@@ -89,8 +89,9 @@ void denyPublication(const fs::path& stage, const fs::path& destination, std::er
     require(fs::is_directory(stage), "publication missing extraction stage");
     require(!fs::exists(destination), "publication unexpectedly found an installation");
 #ifdef _WIN32
-    // Omit FILE_SHARE_DELETE to hold the directory through the rename only.
-    const auto handle = CreateFileW(stage.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    // Attribute-only handles do not participate in Windows share checks.
+    // Open for data access without FILE_SHARE_DELETE for this rename.
+    const auto handle = CreateFileW(stage.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     require(handle != INVALID_HANDLE_VALUE, "could not acquire publication test handle");
     fs::rename(stage, destination, error);

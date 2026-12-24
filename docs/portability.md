@@ -23,7 +23,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#354](https://github.com/Dockpipe-Industries/pipelang/issues/354) | Active rounding and float32 narrowing | Path | Path | Path | Path | Path | Path |
 | [#376](https://github.com/Dockpipe-Industries/pipelang/issues/376) | Floating environment observation | Opt | Due | Due | Due | Due | Due |
 | [#355](https://github.com/Dockpipe-Industries/pipelang/issues/355) | Hosted release lowering and poll counts | Path | Due | Due | Due | Due | Due |
-| [#344](https://github.com/Dockpipe-Industries/pipelang/issues/344) | Advanced synchronous C operation and module profiles | Path | Gap | Gap | Gap | Gap | Gap |
+| [#344](https://github.com/Dockpipe-Industries/pipelang/issues/344) | Checked C operations, modules and borrowed identifiers | Path | Path | Path | Path | Path | Path |
 | [#364](https://github.com/Dockpipe-Industries/pipelang/issues/364) | Direct-native object and executable suite | Opt | Due | Due | Due | Due | Due |
 | [#187](https://github.com/Dockpipe-Industries/pipelang/issues/187) | Prebuilt native dependency manifest admission | Path | Path | Path | Path | Path | Path |
 | [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96) | Hosted source debugger | Opt | Due | Due | Due | Due | Due |

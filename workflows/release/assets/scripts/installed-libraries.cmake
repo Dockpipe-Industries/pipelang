@@ -118,7 +118,9 @@ run("${WORK}/tcp-probe${suffix}")
 include("${CMAKE_CURRENT_LIST_DIR}/verify-interop.cmake")
 
 set(consumer_builds "")
-set(probes files file-probe networking tcp-probe interop/debug interop/release)
+set(probes files file-probe networking tcp-probe interop/debug interop/release
+    interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release
+    interop/provider-debug/consumer interop/provider-release/consumer)
 include("${CMAKE_CURRENT_LIST_DIR}/installed-encoding.cmake")
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the

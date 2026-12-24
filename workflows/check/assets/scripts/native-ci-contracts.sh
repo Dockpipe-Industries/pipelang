@@ -23,6 +23,8 @@ manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
 echo fixture > "$manifest"
 hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
 for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
+        interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
+        interop/provider-debug/consumer interop/provider-release/consumer \
         encoding workspace-ownership workspace-consumer/installed-consumer \
         workspace-consumer/portable-workspace stream-consumer/portable-file-streams; do
     printf '%s  %s\n' "$hash" "$name"

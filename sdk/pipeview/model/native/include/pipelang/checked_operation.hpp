@@ -12,7 +12,9 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 namespace pipelang::native::checked {
 
@@ -184,6 +186,28 @@ private:
     std::size_t reserved_ = 0;
 };
 
+#ifdef _WIN32
+// Checked dependency objects link into the application. The CRT marks its
+// startup thread before main, even when the first operation runs on a worker.
+// A thread-local flag cannot be inherited through a recycled thread ID.
+inline thread_local bool startupThread = false;
+struct StartupThreadMarker {
+    StartupThreadMarker() noexcept { startupThread = true; }
+};
+inline const StartupThreadMarker startupThreadMarker;
+#endif
+
+inline bool onApplicationThread() noexcept
+{
+#ifdef _WIN32
+    return startupThread;
+#elif defined(__APPLE__)
+    return pthread_main_np() != 0;
+#else
+    return gettid() == getpid();
+#endif
+}
+
 /// Validate the packet before touching a resource. Native.CallAsync runs on
 /// another thread and cannot own a lease disposed at application shutdown.
 inline bool admit(const Request* request, Reply* reply, std::size_t input, std::size_t output) noexcept
@@ -195,7 +219,7 @@ inline bool admit(const Request* request, Reply* reply, std::size_t input, std::
     if (request->output_capacity > 1048576 || request->size != input || (input && !request->bytes) ||
         request->output_capacity < output || (output && !request->output) || !request->cancelled)
         return false;
-    if (gettid() != getpid() && !OperationScope::onHostedOwner(request)) {
+    if (!onApplicationThread() && !OperationScope::onHostedOwner(request)) {
         reply->scalar = wrongThread;
         return false;
     }

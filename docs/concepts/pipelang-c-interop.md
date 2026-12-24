@@ -15,9 +15,13 @@ lexer, parser, expression syntax, and statement syntax where admitted.
 Select `--target host` for the running compiler's target. Use `.obj` for
 Windows and `.o` elsewhere. The compiler verifies the machine and
 relocatable object format before publication. Select a matching C++20
-toolchain with pthread support (LLVM-MinGW on Windows). The checked
-operation, optional module and borrowed identifier profiles remain Linux
-x64 only. The package workflow compiles and links the same C caller in
+toolchain with pthread support (LLVM-MinGW on Windows). Borrowed identifiers
+and checked operations select the native host ABI. Windows uses four-byte
+C long fields and links checked operations into the executable at startup.
+Supply a versioned library name such as `libCounter.so.1` on Linux,
+`libCounter.1.dylib` beside the loading image on macOS or `libCounter-1.dll`
+in the application or system directory on Windows. The package
+workflow compiles and links the same C caller in
 debug and release and checks layout, signature and borrow failures.
 Only a successful native run qualifies a specific host.
 

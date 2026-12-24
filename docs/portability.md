@@ -252,7 +252,16 @@ These results belong to the open PR. They do not qualify dev or the
 portability stack. Linked roots, case collisions, tampered receipts and
 cache isolation still need equivalent six-host evidence. The separate
 [macOS x64 language job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159151589949)
-failed in this run.
+failed on the first attempt. The [second attempt](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/attempts/2)
+passed all six package jobs again.
+
+## Independent evidence for #54
+
+[All six SDK package jobs](https://github.com/Dockpipe-Industries/pipelang/issues/54#issuecomment-8022184385)
+passed on #308 at 69c63f92. They do not invoke its separate
+`workflows/packages/settings.yml` rehearsal. The installed Native, Qt
+and HTML settings consumers still need evidence for input, focus, scale,
+accessible labels, event order, teardown and Qt-free headless operation.
 
 ## Diagnostic controls
 

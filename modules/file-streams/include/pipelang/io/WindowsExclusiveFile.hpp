@@ -14,13 +14,21 @@ public:
     WindowsExclusiveFile& operator=(const WindowsExclusiveFile&) = delete;
     ~WindowsExclusiveFile() { close(); }
 
+    /// Borrow the handle until close or destruction. The caller must not close it.
     HANDLE get() const { return handle_; }
 
+    /// Release ownership even if CloseHandle fails. Return false on failure.
+    /// Closing an empty owner succeeds and never removes a created file.
     bool close() noexcept
     {
         return !handle_ || CloseHandle(std::exchange(handle_, nullptr));
     }
 
+    /// Create a persistent private file relative to parent on an empty owner.
+    /// On success this object owns the handle until close or destruction.
+    /// Return the native status so callers can distinguish a name collision
+    /// from other creation failures. Invalid input, access setup failure,
+    /// cancellation and work budget exhaustion can throw before creation.
     NTSTATUS create(HANDLE parent, const std::string& name, const model::CancellationToken& token, Work& work)
     {
         if (name.size() > 1020 || name.back() == '.' || name.back() == ' ' ||

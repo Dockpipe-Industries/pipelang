@@ -130,17 +130,25 @@ if(CMAKE_HOST_WIN32)
         "${archive}" ${libraries} -o "${WORK}/workspace-paths${suffix}")
     run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent" "${GIT}")
     list(APPEND probes workspace-paths)
-else()
-    set(scratch "${WORK}/ownership-scratch")
-    file(MAKE_DIRECTORY "${scratch}")
-    file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    file(REAL_PATH "${scratch}" scratch)
-    run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
-        "${repo}/workflows/native.debug/assets/WorkspaceOwnership.cpp" "${archive}" ${libraries}
-        -o "${WORK}/workspace-ownership")
-    run("${WORK}/workspace-ownership" "${scratch}")
-    list(APPEND probes workspace-ownership)
 endif()
+set(scratch "${WORK}/ownership-scratch")
+file(MAKE_DIRECTORY "${scratch}")
+if(CMAKE_HOST_WIN32)
+    # Junctions need no developer-mode or symlink elevation. Both targets
+    # stay inside the disposable proof and outside the owned workspace.
+    file(MAKE_DIRECTORY "${scratch}/caller-owned")
+    foreach(link linked-scratch outside-link)
+        run(cmd.exe /d /c mklink /J "ownership-scratch\\${link}" "ownership-scratch\\caller-owned")
+    endforeach()
+else()
+    file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+endif()
+file(REAL_PATH "${scratch}" scratch)
+run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
+    "${repo}/workflows/native.debug/assets/WorkspaceOwnership.cpp" "${archive}" ${libraries}
+    -o "${WORK}/workspace-ownership${suffix}")
+run("${WORK}/workspace-ownership${suffix}" "${scratch}")
+list(APPEND probes workspace-ownership)
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")
     include("${CMAKE_CURRENT_LIST_DIR}/installed-workspace.cmake")

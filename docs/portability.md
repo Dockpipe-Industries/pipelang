@@ -37,7 +37,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#357](https://github.com/Dockpipe-Industries/pipelang/issues/357) | Linked model suite | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#365](https://github.com/Dockpipe-Industries/pipelang/issues/365) | Separate foundation, composition and context campaigns | Opt | Due | Due | Due | Due | Due |
 | [#51](https://github.com/Dockpipe-Industries/pipelang/issues/51) | Installed testing library fixtures | Path | Path | Path | Path | Path | Path |
-| [#156](https://github.com/Dockpipe-Industries/pipelang/issues/156) | Disposable workspace ownership | Path | Path | Path | Path | Gap | Gap |
+| [#156](https://github.com/Dockpipe-Industries/pipelang/issues/156) | Disposable workspace ownership | Path | Path | Path | Path | Path | Path |
 | [#297](https://github.com/Dockpipe-Industries/pipelang/issues/297) | Managed child trees and duplex shutdown | Path | Path | Path | Path | Path | Path |
 | [#338](https://github.com/Dockpipe-Industries/pipelang/issues/338) | Staged native process entry | Path | Path | Path | Path | Path | Path |
 | [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and pipe readiness cancellation triggers | Path | Path | Path | Path | Path | Path |

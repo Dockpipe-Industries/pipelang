@@ -89,6 +89,7 @@ extern C {
     cint XSelectInput(Ptr<Display> display, culong window, clong mask);
     culong XInternAtom(Ptr<Display> display, CString name, cint existing);
     cint XSetWMProtocols(Ptr<Display> display, culong window, Ref<culong> protocols, cint count);
+    cint FormSetUtf8Title(Ptr<Display> display, culong window, CString name);
     cint XStoreName(Ptr<Display> display, culong window, CString name);
 
     cint XMapWindow(Ptr<Display> display, culong window);
@@ -157,7 +158,8 @@ public Class WindowHost {
             if (copied != 0)
                 return 1;
             cint named = XStoreName(display, window, asCString(title));
-            if (named == 0)
+            cint utf8Named = FormSetUtf8Title(display, window, asCString(title));
+            if (named == 0 || utf8Named == 0)
                 return 1;
             cint screen = XDefaultScreen(display);
             cint descriptor = XConnectionNumber(display);

@@ -86,6 +86,7 @@ try {
     }
     const receipt = await page.locator('input[name=form]').inputValue();
     for (const invalid of [
+        'name=' + encodeURIComponent('界'.repeat(39) + '😀') + '&email=a%40b&action=save',
         'name=Lee&action=save',
         'name=Lee&email=a%40b&updates=0&action=save',
         'name=Lee&email=a%40b&action=save&action=cancel',
@@ -135,6 +136,10 @@ try {
         assert.equal(await page.locator('input:focus').getAttribute('id'), 'name');
         assert.equal(await page.locator('input[name=form]').inputValue(), draftReceipt);
     }
+    // The browser counts the supplementary character as two UTF-16 units.
+    const fullName = displayName + '界'.repeat(38 - displayName.length) + '😀';
+    assert.equal(fullName.length, 40);
+    await name.fill(fullName);
     await press('Tab');
     await page.keyboard.type('lee');
     await press('Tab');
@@ -142,7 +147,7 @@ try {
     await compact.click();
     await save.click();
     await expectState('Enter a valid email address.', 0);
-    assert.equal(await name.inputValue(), displayName);
+    assert.equal(await name.inputValue(), fullName);
     assert.ok(await updates.isChecked());
     await email.click();
     await press('End');
@@ -164,7 +169,7 @@ try {
     await compact.click();
     await cancel.click();
     await expectState('Changes discarded.', 1);
-    assert.equal(await name.inputValue(), displayName);
+    assert.equal(await name.inputValue(), fullName);
     assert.equal(await email.inputValue(), 'lee+test@example.org');
     assert.ok(await updates.isChecked());
     assert.ok(await compact.isChecked());

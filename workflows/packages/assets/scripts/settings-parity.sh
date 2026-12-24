@@ -99,7 +99,7 @@ done
 cmp html-pview/ModelView.pipe html-pxml/ModelView.pipe
 
 # Eleven fully escaped fields exceed the former 4096-byte request limit.
-# Each '@' costs three bytes on the wire. Include separators, names and action.
+# Each UTF-16 unit costs up to nine bytes on the wire. Include separators, names and action.
 {
     echo 'use Kit from "PipeKit.Controls/Forms/Controls.pxml";'
     echo 'view SettingsView(model: Settings) { Column(id: "profile") {'
@@ -113,7 +113,7 @@ jq --rawfile source "$out/large.pview" '
     del(.convert_to) | .source = $source |
     .components[] |= gsub("maxLength=\"40\""; "maxLength=\"128\"")
 ' "$out/html-pview/request.json" | "$compiler" | \
-    jq -e '.ok and (.pipe_source | contains("MaximumBodyBytes = 4280;"))' >/dev/null
+    jq -e '.ok and (.pipe_source | contains("MaximumBodyBytes = 12728;"))' >/dev/null
 
 # The target host needs only the generated bundle and its renderer libraries.
 # Exercise the SDK export without relying on a desktop or a target toolchain.

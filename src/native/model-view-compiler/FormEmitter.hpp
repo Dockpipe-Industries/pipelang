@@ -452,6 +452,16 @@ extern "C" int FormText(PipeViewForm *form, int index, int value, char *buffer, 
     return 0;
 }
 
+static size_t FormUtf16Length(const std::string &text)
+{
+    size_t units = 0;
+    for (unsigned char byte : text) {
+        if ((byte & 0xc0) != 0x80)
+            units += byte >= 0xf0 ? 2 : 1;
+    }
+    return units;
+}
+
 extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
 {
     const auto snapshot = form->model.snapshot();
@@ -465,12 +475,16 @@ extern "C" int FormChange(PipeViewForm *form, int index, unsigned long key)
         std::string argument;
         if (node.kind == "TextField") {
             out << "        auto text = " << node.value.expression << ";\n"
-                << R"cpp(        if (key == 8 && !text.empty())
-            text.pop_back();
-        else if (key >= 32 && key <= 126 && text.size() < )cpp" << node.maxLength << R"cpp()
+                << R"cpp(        if (key == 8 && !text.empty()) {
+            size_t start = text.size() - 1;
+            while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
+                --start;
+            text.erase(start);
+        } else if (key >= 32 && key <= 126 && FormUtf16Length(text) < )cpp" << node.maxLength << R"cpp() {
             text.push_back(static_cast<char>(key));
-        else
+        } else {
             return 0;
+        }
 )cpp";
             argument = "text";
         } else if (node.kind == "Toggle") {
@@ -547,14 +561,14 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         "@container (width < " + std::to_string(plan.stackWidth) + "px){.pv-row{grid-auto-flow:row;}}";
     out << "    /// <summary>Responsive grid rules for the generated controls.</summary>\n"
         << "    public static pure string Layout() => " << literal(css) << ";\n\n";
-    // One action, all checked toggles and up to three wire bytes per text byte.
+    // Each UTF-16 unit needs at most three UTF-8 bytes, each escaped as %HH.
     size_t maximumBodyBytes = std::string("action=").size();
     size_t longestAction = 0;
     for (const auto &node : controls) {
         if (node.kind == "Button")
             longestAction = std::max(longestAction, node.identity.size());
         else if (node.kind == "TextField")
-            maximumBodyBytes += node.identity.size() + 2 + 3 * node.maxLength;
+            maximumBodyBytes += node.identity.size() + 2 + 9 * node.maxLength;
         else if (node.kind == "Toggle")
             maximumBodyBytes += node.identity.size() + 3;
     }
@@ -627,7 +641,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
                 } else if (character == 43u) {
                     character = 32u;
                 }
-                if (value.Length >= 128)
+                if (value.Length >= 384)
                     return invalid;
                 value.Add(character);
                 index = index + 1;
@@ -644,6 +658,21 @@ inline std::string html(const View &view, Literal literal, Literal escape)
         return fields;
     }
 
+    // DecodeUtf8 has already validated these strings. Count leading bytes
+    // once for BMP characters and twice for supplementary characters.
+    private static pure int Utf16Length(string text) {
+        int units = 0;
+        int length = string.Utf8Length(text);
+        for (int index = 0; index < length; index = index + 1) {
+            int code = string.ByteAtOr(text, index, -1);
+            if (code >= 240)
+                units = units + 2;
+            else if (code < 128 || code >= 192)
+                units = units + 1;
+        }
+        return units;
+    }
+
     private static pure bool Valid(Dictionary<string,string> fields) {
         if (!fields.ContainsKey("action"))
             return false;
@@ -652,7 +681,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
     for (const auto &node : controls) {
         const auto id = literal(node.identity);
         if (node.kind == "TextField")
-            out << "        if (!fields.ContainsKey(" << id << ") || string.Utf8Length(fields.At("
+            out << "        if (!fields.ContainsKey(" << id << ") || Utf16Length(fields.At("
                 << id << ")) > " << node.maxLength << ")\n            return false;\n        expected = expected + 1;\n";
         if (node.kind == "Toggle")
             out << "        if (fields.ContainsKey(" << id << ")) {\n            if (fields.At(" << id

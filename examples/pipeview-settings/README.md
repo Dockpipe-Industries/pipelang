@@ -136,6 +136,7 @@ and the jump link reveal the focused control. The wheel scrolls the
 viewport without moving focus. Native displays edge marks where more
 content is available. Qt uses a vertical scrollbar. The tests edit the
 draft, scroll, click Cancel and verify that the saved text returns.
+
 ## Windows x64 and macOS arm64
 
 Run the signed rehearsal above with the Linux x64 SDK. It creates two

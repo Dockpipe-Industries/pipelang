@@ -3,6 +3,18 @@
 #ifndef PIPELANG_FORM_PORTABLE
 #include <X11/Xlib.h>
 #include <pthread.h>
+#include <string.h>
+
+static inline int FormSetUtf8Title(Display *display, Window window, const char *title)
+{
+    Atom property = XInternAtom(display, "_NET_WM_NAME", False);
+    Atom encoding = XInternAtom(display, "UTF8_STRING", False);
+    if (property == None || encoding == None)
+        return 0;
+
+    return XChangeProperty(display, window, property, encoding, 8, PropModeReplace,
+                           (const unsigned char *)title, (int)strlen(title));
+}
 #endif
 #include <cairo/cairo.h>
 #include <pipelang/pipeview/palette.h>

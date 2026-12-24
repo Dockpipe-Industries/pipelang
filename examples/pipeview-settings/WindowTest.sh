@@ -110,6 +110,7 @@ fi
 process=$!
 trap 'kill "$process" 2>/dev/null || true; stop_portal' EXIT
 window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
+xprop -id "$window" _NET_WM_NAME | grep -Fx '_NET_WM_NAME(UTF8_STRING) = "Profile settings"'
 xdotool getwindowgeometry --shell "$window" > geometry.txt
 grep -qx WIDTH=540 geometry.txt
 grep -qx HEIGHT=504 geometry.txt

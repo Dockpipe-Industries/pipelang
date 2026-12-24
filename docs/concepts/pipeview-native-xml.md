@@ -121,7 +121,10 @@ and a fixed length limit can be declared as follows.
 
 Each attribute after name and kind maps a primitive property to a public
 parameter. The exceptions are the fixed boolean secondary and integer
-maxLength properties. The shared component checker validates the primitive,
+maxLength properties. Text fields accept a maxLength of 1 to 128 UTF-16
+code units, matching HTML and Qt. A supplementary character uses two units.
+Native Backspace removes one Unicode scalar at a time.
+The shared component checker validates the primitive,
 required parameters and limits. Select the exact package path, including
 its extension. Neither parser searches for a sibling with another suffix.
 

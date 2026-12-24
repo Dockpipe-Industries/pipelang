@@ -1180,7 +1180,7 @@ floating-point controls again. If the check fails, pending tasks and wait
 registrations remain intact. Restore the portable controls and retry the poll.
 Scope shutdown can still drain pending tasks for cleanup.
 
-On Linux x64, `NATIVE_NUMERIC_ENVIRONMENT active-host` selects active-host
+On the six native targets, `NATIVE_NUMERIC_ENVIRONMENT active-host` selects active-host
 floating behavior for native CMake executables and hosted objects. The
 command-line spelling is `--native-numeric-environment active-host`.
 For a direct numeric C ABI object, use `NUMERIC_SYMBOL` with that environment
@@ -1479,10 +1479,10 @@ rounding modes and verifies the call preserves the caller's rounding mode and
 exception flags. Both native profiles also passed under Linux ARM64 QEMU and
 Windows x86-64 Wine.
 
-The explicit Linux x64 active-host option lowers `float32.FromFloat` using
+The explicit active-host option lowers `float32.FromFloat` using
 the active hardware rounding and denormal controls. It preserves the
 hardware exception flags and canonicalizes NaN bits after conversion.
-Hosted arithmetic matched the maintained C++ reference in 2,944 cases per
+Linux x64 hosted arithmetic matched the maintained C++ reference in 2,944 cases per
 profile, including independent x87 and SSE controls.
 
 Direct numeric C ABI objects use the checked SDK numeric profile to admit

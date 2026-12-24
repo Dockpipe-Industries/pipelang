@@ -246,8 +246,8 @@ static int runCommand(int argc, char** argv)
         const bool activeHostFloating = !numericEnvironments.empty();
         tools::require(!activeHostFloating || numericEnvironments.front() == "active-host",
             "native numeric environment must be active-host when specified");
-        tools::require(!activeHostFloating || (targetName == "linux-x64" && (runtime || !hostSymbol.empty() || numeric)),
-            "active-host floating point requires a Linux x64 native runtime or hosted object or numeric export");
+        tools::require(!activeHostFloating || runtime || !hostSymbol.empty() || numeric,
+            "active-host floating point requires a native runtime or hosted object or numeric export");
         tools::require(!numeric || (activeHostFloating && !runtime && hostSymbol.empty()),
             "--numeric-symbol requires a separate active-host numeric object");
         tools::require(owner || !clang.empty() || requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");

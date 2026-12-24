@@ -252,10 +252,16 @@ target_include_directories(active_numeric PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/g
 target_compile_options(active_numeric PRIVATE -Wall -Wextra -Werror)
 option(ACTIVE_SANITIZERS "Instrument active numeric callers and ordinary implementations" OFF)
 if(ACTIVE_SANITIZERS)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
     foreach(target active_numeric active_compiled_implementation)
-        target_compile_options(${target} PRIVATE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+        target_compile_options(${target} PRIVATE -O1 -g -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
     endforeach()
-    target_link_options(active_numeric PRIVATE -fsanitize=address,undefined)
+    target_link_options(active_numeric PRIVATE -fsanitize=${fixture_sanitizers})
+elseif(WIN32)
+    target_link_options(active_numeric PRIVATE -static)
 endif()
 )cmake");
     atomicWrite(output / "main.cpp", R"cpp(#include "header/Model.hpp"

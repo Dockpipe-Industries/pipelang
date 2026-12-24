@@ -9,7 +9,11 @@ inline float referenceNarrow(double value)
 {
     float converted;
     // Independent instruction oracle: no out-of-range C++ floating conversion.
+#if defined(__aarch64__)
+    __asm__ volatile("fcvt %s0, %d1" : "=w"(converted) : "w"(value));
+#else
     __asm__ volatile("cvtsd2ss %1, %0" : "=x"(converted) : "x"(value));
+#endif
     const auto bits = std::bit_cast<std::uint32_t>(converted);
     if ((bits & 0x7fffffffU) > 0x7f800000U)
         return std::bit_cast<float>((bits & 0x80000000U) | 0x7fc00000U);

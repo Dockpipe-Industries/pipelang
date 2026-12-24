@@ -1707,6 +1707,12 @@ private:
             std::set<std::pair<std::string, std::string>> requirements;
             for (auto& constraint : method.constraints) {
                 const auto parameter = constraint.parameter.name;
+                // Preserve which formals were declared as T before substitution.
+                // Two distinct type parameters can close over the same scalar.
+                for (const auto& formal : definition.parameters) {
+                    if (formal.type == constraint.parameter)
+                        constraint.receivers.insert(formal.name);
+                }
                 normalizeType(constraint.parameter, bindings, offset);
                 normalizeType(constraint.contract, bindings, offset);
                 if (!requirements.emplace(parameter, constraint.contract.text()).second)

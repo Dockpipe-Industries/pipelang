@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Type.hpp"
+#include <set>
 
 namespace pipelang::models {
 
@@ -11,6 +12,7 @@ struct MethodConstraint {
     std::size_t offset;
     std::string module = {};
     std::string path = {};
+    std::set<std::string> receivers = {};
 };
 
 }

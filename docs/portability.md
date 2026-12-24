@@ -181,3 +181,27 @@ bootstrap and consumer costs. Its tighter regression budgets still apply
 to that series. Shared-runtime and desktop measurements need repeated clean
 runs before setting comparable regression limits. A containment limit alone
 does not establish a regression budget.
+
+## Independent evidence for #370
+
+[PR #353 at 567857eb](https://github.com/Dockpipe-Industries/pipelang/pull/353/commits/567857eb3df18efeeb3364e43910265125d0fe02)
+ran the [installed override checks](https://github.com/Dockpipe-Industries/pipelang/blob/567857eb3df18efeeb3364e43910265125d0fe02/workflows/release/assets/scripts/test-installed-overrides.cmake)
+on all six targets. Each package log explicitly reports successful local
+install, offline edits and pinned rebuild. The fixture uses a path containing
+spaces, checks CI refusal, validates snapshot digests and verifies ordinary
+references and the pinned build after disabling local selection.
+
+| Native package job | Toolchain selection |
+|---|---|
+| [Linux x64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159118921728) | Ubuntu 24.04 system C++ and LLVM |
+| [Linux ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159115112532) | Ubuntu 24.04 system C++ and LLVM |
+| [macOS x64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159151589898) | Apple Clang |
+| [macOS ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159108861734) | Apple Clang |
+| [Windows x64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159112588018) | LLVM-MinGW 20260616 UCRT |
+| [Windows ARM64](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159115974918) | LLVM-MinGW 20260616 UCRT |
+
+These results belong to the open PR. They do not qualify dev or the
+portability stack. Linked roots, case collisions, tampered receipts and
+cache isolation still need equivalent six-host evidence. The separate
+[macOS x64 language job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51484105707/job/159151589949)
+failed in this run.

@@ -74,6 +74,15 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
         $timeout = 2
         if ($ownerMode -eq 'sanitizer') { $timeout = 3 }
         Invoke-Unit "compiled-owner-$ownerMode-run" (Join-Path $ownerConsumer 'owner_consumer.exe') @() -Timeout $timeout
+
+        $linkedFixture = Join-Path $proof "linked-runtime-owner-$ownerMode"
+        Invoke-Unit "linked-runtime-owner-$ownerMode-prepare" (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @(
+            '--linked-runtime-prepare', $sdk, $linkedFixture, $ownerMode)
+        $linkedConsumer = Join-Path $linkedFixture 'consumer-build'
+        foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+            Copy-Item -LiteralPath $library.FullName -Destination $linkedConsumer -Force
+        }
+        Invoke-Unit "linked-runtime-owner-$ownerMode-run" (Join-Path $linkedConsumer 'linked_owner_consumer.exe') @() -Timeout $timeout
     }
     $compiledSanitizer = Join-Path $compiledProject 'sanitizer'
     Invoke-Unit 'compiled-project-sanitizer-configure' $tools.cmake @('-S', $compiledProject,

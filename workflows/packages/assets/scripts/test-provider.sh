@@ -2,16 +2,15 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 # shellcheck disable=SC2034,SC1091 # The sourced provider functions consume the build context.
 set -euo pipefail
+source workflows/packages/assets/scripts/independent-target.sh
+select_independent_target "$(uname -sm)" "${PIPELANG_INDEPENDENT_ARCH:-$(uname -m)}"
 
 # The loopback peer alone needs a server TLS provider. Keep generated inputs
 # in its private staging directory and never fetch anything here.
 sdk=$1
 proof=$2
 assets="$PWD/workflows/tls.stream/assets"
-target=linux-x64
-configuration=linux-x86_64
 archive="$proof/openssl.tar.gz"
-test "$(uname -sm)" = "Linux x86_64"
 mkdir "$proof/source" "$proof/provider"
 cp -- "$3" "$archive"
 

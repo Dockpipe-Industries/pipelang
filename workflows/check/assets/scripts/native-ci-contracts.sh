@@ -15,6 +15,19 @@ reject() {
 }
 
 cmake -P workflows/check/assets/scripts/provider-targets.cmake
+(
+    source workflows/packages/assets/scripts/independent-target.sh
+    select_independent_target "Linux x86_64" x86_64
+    test "$target" = linux-x64
+    test "$configuration" = linux-x86_64
+    select_independent_target "Linux aarch64" aarch64
+    test "$target" = linux-arm64
+    test "$configuration" = linux-aarch64
+    reject select_independent_target "Linux x86_64" aarch64
+    reject select_independent_target "Linux aarch64" x86_64
+    reject select_independent_target "Linux riscv64" riscv64
+    reject select_independent_target "Darwin x86_64" x86_64
+)
 GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh
 grep -Fq "executed cases, zero missing" "$workspace/synthetic-summary"
 # A receipt must include all relocated consumers and their exact SDK.

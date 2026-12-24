@@ -53,14 +53,23 @@ void pins(const fs::path& root, const fs::path& dockpipe) {
     require(version.output == expected + '\n' && lock.at("dockpipe").at("version") == expected, "DockPipe executable/config/lock versions disagree");
     require(config.at("schema") == 1 && lock.at("schema") == 1 && !config.contains("min_dockpipe_version"), "unadmitted toolchain configuration");
     const auto& artifacts = lock.at("dockpipe").at("artifacts");
-    const std::set<std::string> targets{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"};
-    require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock must cover all five targets");
+    std::set<std::string> targets{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"};
+    // Admit the historical five-host exception only for its exact committed bytes.
+    constexpr auto legacyLock = "c16c250b3031ff2629ad7eaa95ec1929e217a6d5ea25e85bf9e2aeea5f399c25";
+    if (fileHash(root / "dockpipe.lock.json") != legacyLock)
+        targets.insert("windows/arm64");
+    require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock target count differs");
+    if (targets.contains("windows/arm64"))
+        require(artifacts.at("windows/arm64").at("executable_sha256") != artifacts.at("windows/amd64").at("executable_sha256"),
+                "Windows ARM64 cannot reuse the x64 coordinator");
     const auto release = text(lock.at("dockpipe").at("release"), "locked release");
     for (const auto& target : targets) {
         const auto& artifact = artifacts.at(target);
         const auto url = text(artifact.at("url"), "locked artifact URL");
         require(url.starts_with("https://github.com/Dockpipe-Industries/dockpipe/releases/download/" + release + '/'), "unofficial locked DockPipe download");
         require(std::regex_match(text(artifact.at("sha256"), "artifact hash"), std::regex("[0-9a-f]{64}")), "malformed DockPipe artifact checksum");
+        require(std::regex_match(text(artifact.at("executable_sha256"), "executable hash"), std::regex("[0-9a-f]{64}")),
+                "malformed DockPipe executable checksum");
         require(artifact.at("size_bytes").is_number_unsigned() && artifact.at("size_bytes").get<std::uint64_t>() > 0 &&
             artifact.at("size_bytes").get<std::uint64_t>() <= 128U << 20, "locked archive size is not bounded");
         require(artifact.at("executable_size_bytes").is_number_unsigned() && artifact.at("executable_size_bytes").get<std::uint64_t>() > 0 &&

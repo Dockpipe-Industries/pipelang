@@ -49,6 +49,34 @@ for cpu in x64 arm64; do
 done
 reject check_machine linux-x64
 reject check_machine unknown-x64
+
+# Exercise the real bootstrap admission without downloading or executing a CLI.
+# A pre-existing output directory stops an admitted fixture before extraction.
+lock_root="$workspace/coordinator"
+mkdir -p "$lock_root/tooling"
+cp tooling/bootstrap-dockpipe.cmake "$lock_root/tooling/"
+cp dockpipe.config.json "$lock_root/"
+check_lock() {
+    local expected=$1
+    if cmake "-DOUTPUT_DIRECTORY=$lock_root" "-DARCHIVE=$lock_root/absent" \
+        -P "$lock_root/tooling/bootstrap-dockpipe.cmake" >"$lock_root/check.log" 2>&1; then
+        echo "Bootstrap wrote to a pre-existing directory" >&2
+        exit 1
+    fi
+    grep -Fq "$expected" "$lock_root/check.log"
+}
+cp dockpipe.lock.json "$lock_root/"
+check_lock 'Use a fresh output directory'
+jq 'del(.dockpipe.artifacts["windows/arm64"])' dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
+echo >> "$lock_root/dockpipe.lock.json"
+check_lock 'require all six native targets'
+jq '.dockpipe.artifacts["windows/arm64"] = .dockpipe.artifacts["windows/amd64"]' \
+    dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
+check_lock 'cannot reuse the x64 coordinator'
+jq '.dockpipe.artifacts["windows/arm64"] = .dockpipe.artifacts["windows/amd64"] |
+    .dockpipe.artifacts["windows/arm64"].executable_sha256 = ("a" * 64)' \
+    dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
+check_lock 'Use a fresh output directory'
 (
     source workflows/packages/assets/scripts/independent-target.sh
     select_independent_target "Linux x86_64" x86_64

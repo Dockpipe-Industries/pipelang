@@ -3,7 +3,9 @@ cmake_minimum_required(VERSION 3.21)
 include("${CMAKE_CURRENT_LIST_DIR}/native-machine.cmake")
 string(TOLOWER "$ENV{RUNNER_OS}-$ENV{RUNNER_ARCH}" host)
 set(coordinator "${host}")
-if(host STREQUAL "windows-arm64")
+file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/../../../../dockpipe.lock.json" lock_digest)
+if(host STREQUAL "windows-arm64" AND
+   lock_digest STREQUAL "c16c250b3031ff2629ad7eaa95ec1929e217a6d5ea25e85bf9e2aeea5f399c25")
     # The current lock only contains the Windows x64 coordinator (#374).
     set(coordinator windows-x64)
 endif()

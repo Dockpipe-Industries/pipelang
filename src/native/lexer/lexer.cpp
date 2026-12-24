@@ -133,8 +133,12 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax) {
     return lex(source, numericSyntax, std::numeric_limits<std::size_t>::max());
 }
 
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
-              bool retainDocumentation, LexicalExtent extent, StringSyntax strings) {
+LexResult lex(const std::string& source,
+    NumericSyntax numericSyntax,
+    std::size_t maximumTokens,
+    bool retainDocumentation,
+    LexicalExtent extent,
+    StringSyntax strings) {
     if (maximumTokens == 0)
         return failure("PL1009", "token resource budget exceeded; configure tokens", 0, 0);
     LexResult result;

@@ -304,8 +304,13 @@ inline std::string concatenate(std::string_view left, std::string_view right) {
     return joined;
 }
 
-// All expressions have already run. Inspect stable parts before allocating
-// the final string, so no intermediate prefix enters the text arena.
+/// Joins pre-evaluated UTF-8 parts without allocating intermediate prefixes.
+/// @param count Number of parts to read, starting at index zero.
+/// @param partAt Called once per index for validation and again for copying.
+///     Return a view whose storage and contents remain stable until joinText returns.
+/// @return The parts in index order, with no separator.
+/// @throws ExecutionFailure If a part is invalid UTF-8 or the combined length
+///     exceeds maximumStringBytes.
 template<class PartAt>
 std::string joinText(std::size_t count, PartAt partAt) {
     std::size_t bytes = 0;
@@ -324,6 +329,10 @@ std::string joinText(std::size_t count, PartAt partAt) {
     return result;
 }
 
+/// @param parts Pre-evaluated UTF-8 strings in source order.
+/// @return The parts joined in order with no separator.
+/// @throws ExecutionFailure If a part is invalid UTF-8 or the combined length
+///     exceeds maximumStringBytes.
 inline std::string joinText(std::initializer_list<std::string> parts) {
     return joinText(parts.size(), [&](std::size_t index) -> std::string_view {
         return parts.begin()[index];

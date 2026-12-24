@@ -13,6 +13,7 @@ struct Token {
     std::size_t start;
     std::size_t end;
 
+    /// Returns whether this token represents a literal or the text between interpolation fields.
     bool isTextSegment() const {
         return kind == "text" || kind == "text_head" || kind == "text_middle" || kind == "text_tail";
     }
@@ -42,12 +43,20 @@ enum class LexicalExtent { EntireSource, ModuleHeader };
 
 LexResult lex(const std::string& source);
 LexResult lex(const std::string& source, NumericSyntax numericSyntax);
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
-              bool retainDocumentation = false, LexicalExtent extent = LexicalExtent::EntireSource,
-              StringSyntax strings = StringSyntax::Literal);
+LexResult lex(const std::string& source,
+    NumericSyntax numericSyntax,
+    std::size_t maximumTokens,
+    bool retainDocumentation = false,
+    LexicalExtent extent = LexicalExtent::EntireSource,
+    StringSyntax strings = StringSyntax::Literal);
 
-inline LexResult lexModel(const std::string& source, std::size_t maximumTokens,
-                          bool retainDocumentation = false, LexicalExtent extent = LexicalExtent::EntireSource) {
+/// Scans the selected extent of model source with interpolation enabled.
+/// Returns tokens, optionally including documentation, or a lexical failure
+/// for malformed input or an exhausted token budget.
+inline LexResult lexModel(const std::string& source,
+    std::size_t maximumTokens,
+    bool retainDocumentation = false,
+    LexicalExtent extent = LexicalExtent::EntireSource) {
     return lex(source, NumericSyntax::Binary64, maximumTokens, retainDocumentation, extent,
                StringSyntax::Interpolated);
 }

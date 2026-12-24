@@ -292,3 +292,19 @@ after moving the authored source. It checks complete synchronous and async
 frame sequences, optional and result faults, handled and discarded errors,
 plain output without tracing, and a successful result. Linux x64 passed
 all 16 checks.
+
+## Race control for #97
+
+The language job on Linux and macOS must diagnose a seeded unsynchronized
+write and run the installed context publication fixture without a report.
+The driver rejects a startup failure even if the exit code matches a race.
+Linux selects libtsan.so.2 explicitly. The older libtsan.so.0 on the local
+GCC 11 host reported a double lock around the timed wait in `HostGate`.
+With libtsan.so.2 the same test completed cleanly and the two-writer
+control still reported a data race. The Linux driver selects the existing
+fixed-address test layout only for the instrumented children.
+
+The pinned Windows LLVM-MinGW toolchain lacks a TSan runtime. Windows
+summaries must state that limit. These probes check the SDK header runtime.
+Generated object instrumentation, source CPU and allocation attribution
+and a comparable Windows race detector still require separate evidence.

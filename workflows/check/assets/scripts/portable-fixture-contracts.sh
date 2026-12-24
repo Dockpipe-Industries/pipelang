@@ -24,7 +24,10 @@ coverage="$proof/sanitizer-controls/coverage.txt"
 echo 'UBSan signed overflow and array bounds, ASan heap bounds' > "$coverage"
 awk '$1 == "language" {print $2}' "$inventory" > "$receipt"
 expect_failure language 'Unexpected diagnostic coverage'
+echo "empty" > "$proof/sanitizer-controls/race.txt"
 echo 'UBSan signed overflow and array bounds, ASan heap bounds, LSan leak' > "$coverage"
+expect_failure language "Missing race control evidence"
+echo "TSan seeded race and clean context publication" > "$proof/sanitizer-controls/race.txt"
 for shard in language extended injection projects compiler-models compiler-flow compiler-async libraries-core libraries-json; do
     awk -v shard="$shard" '$1 == shard {print $2}' "$inventory" > "$receipt"
     verify "$shard"

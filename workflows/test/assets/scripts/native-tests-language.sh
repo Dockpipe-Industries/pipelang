@@ -15,6 +15,21 @@ cxx_unit diagnostics-build "$@" \
         tail -c 6000 "$proof/units/diagnostics-check.output" >&2
         exit 1
     }
+for control in seeded publication; do
+    race_source=workflows/native.debug/assets/ThreadSanitizerControl.cpp
+    if [ "$control" = publication ]; then
+        race_source=tests/native-models/ContextPublicationTests.cpp
+    fi
+    set -- -std=c++20 -pthread -O1 -g1 -fsanitize=thread -fno-omit-frame-pointer -I"$sdk/include"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
+        # The older libtsan.so.0 misreports timed condition-variable waits.
+        cxx_unit "$control-instrument" "$@" -fno-pie -c "$race_source" -o "$controls/$control.o"
+        cxx_unit "$control-link" -no-pie -pthread "$controls/$control.o" -l:libtsan.so.2 -o "$controls/$control"
+    else
+        cxx_unit "$control-build" "$@" "$race_source" -o "$controls/$control"
+    fi
+done
+unit_with_deadline 65 race-controls "$PIPELANG_CMAKE" "-DWORK=$controls" -P "$platform_directory/race-controls.cmake"
 cat "$controls/coverage.txt"
 language_platform="$PIPELANG_NATIVE_PLATFORM/$(uname -m)"
 language_normal_deadline=900

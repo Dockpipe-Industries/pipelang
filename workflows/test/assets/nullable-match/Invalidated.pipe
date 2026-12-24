@@ -4,10 +4,13 @@ module MatchProof;
 public Class Entry {
     private int? status = 42;
 
+    /// <summary>Clears the field after the presence check.</summary>
     private void Reset() {
         status = null;
     }
 
+    /// <summary>Exercises rejection of an unchecked field read after reset.</summary>
+    /// <returns>Zero on absence. The present arm intentionally fails type checking.</returns>
     public int Read() {
         switch (status) {
             case some(code):
@@ -18,6 +21,8 @@ public Class Entry {
         }
     }
 
+    /// <summary>Compiles the invalidated read through the application entry point.</summary>
+    /// <returns>The read result if the compiler incorrectly accepts this fixture.</returns>
     public static int Run() {
         var entry = new Entry();
         return entry.Read();

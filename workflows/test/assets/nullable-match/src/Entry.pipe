@@ -3,6 +3,8 @@ module MatchProof;
 import MatchProof.Protocol;
 
 public Class Entry {
+    /// <summary>Checks nullable replies and delivery outcomes, throwing on mismatches or repeated reads.</summary>
+    /// <returns>The verified reply status of 42.</returns>
     public static int Run() {
         var channel = new Channel();
         channel.Send(Reply("fetch", 42));

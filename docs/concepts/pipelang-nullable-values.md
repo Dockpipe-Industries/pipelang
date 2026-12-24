@@ -160,7 +160,7 @@ The transport exercise dispatches all three delivery enum members, handles
 Success, Failure and Cancelled, checks the original error strings and
 counts one fetch per outcome.
 [Invalidated.pipe](../../workflows/test/assets/nullable-match/Invalidated.pipe)
-failed at line 15 with `expected int, got int?` after an intervening reset.
+failed at the unchecked return with `expected int, got int?` after an intervening reset.
 The explicit binding is the only new narrowing mechanism.
 
 | Artifact | SHA256 |

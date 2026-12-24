@@ -288,6 +288,9 @@ public Class Extra {
 import Shared;
 // café 😀: symbol positions below are UTF-8 byte offsets.
 public model Class App {
+    /// <summary>Exercises separate source scopes for the payload and fallback.</summary>
+    /// <param name="status">The optional reply status.</param>
+    /// <returns>The supplied status or zero when absent.</returns>
     public pure int ReadReply(int? status) {
         switch (status) {
             case some(code):

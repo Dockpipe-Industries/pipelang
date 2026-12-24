@@ -122,6 +122,9 @@ public model Class Queries {
     public pure BError CopyError(BError value) => value;
     public pure Payload CopyPayload(Payload value) => value;
 
+    /// <summary>Distinguishes an absent context from a missing origin.</summary>
+    /// <param name="context">The optional protocol context.</param>
+    /// <returns>None for no context, Second for no origin, or the supplied origin.</returns>
     public pure Cause MatchOrigin(AContext? context) {
         switch (context) {
             case null:
@@ -135,6 +138,9 @@ public model Class Queries {
                 }
         }
     }
+    /// <summary>Extracts the request number from a nullable response.</summary>
+    /// <param name="request">The optional request number.</param>
+    /// <returns>The supplied number or zero when absent.</returns>
     public pure int MatchResponse(int? request) {
         switch (request) {
             case some(number):

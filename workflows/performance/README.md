@@ -66,7 +66,7 @@ size is saved alongside the receipt in `ci-sdk-bundle-bytes.txt`.
   and dSYM measurements. The Apple Silicon benchmark always uses a hosted
   SDK producer. Choosing M6 qualification also runs the pinned physical M6
   workflow with its own artifacts.
-- Windows records check and SDK sizes. Native emission and executable
+- Windows x64 and ARM64 record check and SDK sizes. Native emission and executable
   workloads are marked unavailable when the required LLVM and link inputs
   are absent.
 

@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module ButtonDemo;
+
+import PipeKit.Controls;
+import PipeView.Generated.SettingsView;
+
+/// <summary>Wraps the generated settings fields and current save count in a script-free form.</summary>
+public Class ButtonPage {
+    /// <summary>Accepts escaped form markup from PipeView.</summary>
+    public static pure string Render(string markup, int saves, int formId) {
+        return "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+            + "<title>Settings</title>\n<style>\n"
+            + SettingsViewAdapter.Layout()
+            + SettingsViewAdapter.Palette()
+            + Filament.Automatic()
+            + "body { margin: 2rem auto; max-width: 28rem; padding: 1rem; }"
+            + "</style>\n<form method=\"post\">\n"
+            + "<input type=\"hidden\" name=\"form\" value=\"" + string.FromInt(formId) + "\">\n"
+            + markup + "\n<output>Saves: " + string.FromInt(saves) + "</output>\n</form>\n</html>\n";
+    }
+}

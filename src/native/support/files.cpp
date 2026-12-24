@@ -83,7 +83,7 @@ namespace {
 const std::set<std::string>& bindingNames() {
     static const std::set<std::string> names{
         "StandaloneConstants.hpp", "Model.hpp", "Types.hpp", "Numeric.hpp", "model.json",
-        "ModelView.hpp", "view.json", "bindings.json", "style.json", "CompositionPlan.json", "CompositionFactory.hpp"
+        "ModelView.hpp", "ModelView.pipe", "view.json", "bindings.json", "style.json", "CompositionPlan.json", "CompositionFactory.hpp"
     };
     return names;
 }

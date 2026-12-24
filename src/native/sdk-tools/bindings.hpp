@@ -20,7 +20,9 @@ Json generateProjectBindings(const fs::path& prefix, const fs::path& manifest, c
 Json generateBindings(const fs::path& prefix, const fs::path& manifest, const std::string& manifestHash,
                       const fs::path& modelTool, const fs::path& viewTool,
                       const fs::path& model, const fs::path& view, const std::string& nameSpace,
-                      const fs::path& output, bool styleInspection);
+                      const fs::path& output, bool styleInspection, const std::string& backend = "forgepipe",
+                      const fs::path& projectRoot = {}, const fs::path& sourceRoot = {},
+                      const fs::path& entry = {}, const fs::path& sourceLibraries = {});
 Json compiledProjectInformation(const fs::path& prefix, const fs::path& manifest,
                                 const std::string& manifestHash, const fs::path& modelTool,
                                 const fs::path& projectRoot, const fs::path& sourceRoot,

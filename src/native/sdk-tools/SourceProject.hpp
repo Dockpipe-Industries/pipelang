@@ -32,6 +32,8 @@ public:
     const std::vector<models::ModuleSource>& modules() const;
     const std::map<std::string, AuthoredProjectSource>& authoredSources() const;
     Json request(const std::string& nameSpace) const;
+    /// Verified view sources keyed by library name and portable path.
+    const Json& packagedViews() const { return packagedViews_; }
     Json receipt() const;
     Json information() const;
     void verifyUnchanged() const;
@@ -44,6 +46,7 @@ private:
     std::string sourceLibrariesHash_;
     SourceLibrarySdk sdk_;
     Json libraries_;
+    Json packagedViews_ = Json::object();
     std::vector<fs::path> sourceDirectories_;
     std::string entryModule_;
     std::vector<models::ModuleSource> modules_;

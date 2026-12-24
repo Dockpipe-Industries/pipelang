@@ -41,15 +41,16 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['**']
+    # The merge_group event owns required checks for synthetic queue refs.
+    branches: ['**', '!gh-readonly-queue/**']
   merge_group:
     types: [checks_requested]
   pull_request:
     # A base change can alter the diff and branch protection without a new commit.
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, stacked]
 concurrency:
-  # A newer PR event supersedes its run. Branch and manual runs stay independent.
-  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Supersede stale PR and branch builds. Manual SDK replays can target different platforms.
+  group: native-pipelang-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -67,15 +68,21 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.route.outputs.matrix }}
-      skip_native: ${{ steps.route.outputs.skip_native || steps.diff.outputs.skip_native }}
+      deferred: ${{ steps.stack.outputs.deferred }}
+      skip_native: ${{ steps.stack.outputs.deferred || steps.route.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
       portable_tls: ${{ steps.diff.outputs.portable_tls }}
     steps:
+      - name: Read native stack position
+        id: position
+        if: github.event_name == 'pull_request' && github.event.pull_request.stack != null
+        uses: Dockpipe-Industries/.github/.github/actions/stack-ci-context@a26f2ecdd8cf01e21b297303e3e57b3950bcda40
       - name: Select native targets from the landing branch
         id: route
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
           GROUP_BASE: ${{ github.event.merge_group.base_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
@@ -88,13 +95,16 @@ jobs:
               # Even dev can be an intermediate branch in a promotion stack.
               pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
               target=$(jq -er --arg base "$BASE_REF" '
-                select(.base.ref == $base) |
+                select(.base.ref == $base or .stack.base.ref == $base) |
                 if .stack == null then $base else .stack.base.ref end
               ' <<< "$pull")
               case "$target" in
                 dev|staging|master) ;;
                 *)
-                  if [[ "$target" == "$BASE_REF" ]]; then
+                  # Only standalone PRs can use the unprotected-branch exclusion.
+                  # A stack may have changed since GitHub delivered the event.
+                  if [[ "$STACKED" == false && "$target" == "$BASE_REF" ]] &&
+                     jq -e '.stack == null' <<< "$pull" > /dev/null; then
                     branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
                     protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
                     case "$protected" in
@@ -117,24 +127,51 @@ jobs:
             *) echo 'matrix=full' >> "$GITHUB_OUTPUT" ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ steps.route.outputs.skip_native != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        if: ${{ steps.route.outputs.skip_native != 'true' && github.event_name != 'workflow_dispatch' }}
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify intermediate stack and dev merge policy
+        id: stack
+        if: steps.position.outputs.role == 'intermediate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STACK_ROLE: ${{ steps.position.outputs.role }}
+        run: bash workflows/check/assets/scripts/stack-ci.sh
       - name: Classify changed paths
-        if: ${{ steps.route.outputs.skip_native != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+        if: steps.route.outputs.skip_native != 'true' && steps.stack.outputs.deferred != 'true' && github.event_name != 'workflow_dispatch'
         id: diff
         shell: bash
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha || github.event.pull_request.stack.base.sha || github.event.pull_request.base.sha || github.event.before }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
           HEAD_SHA: ${{ github.sha }}
           MATRIX: ${{ steps.route.outputs.matrix }}
           TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            test "$QUEUE_SHA" = "$HEAD_SHA"
+            test "$(git rev-parse HEAD)" = "$QUEUE_SHA"
+          fi
           if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
              [[ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]] ||
              ! git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; then
+            if [[ "$STACKED" == true || "$GITHUB_EVENT_NAME" == merge_group ]]; then
+              echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
+            fi
             echo 'Native matrix required because the full comparison could not be verified.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- modules/tls workflows/tls.stream \
+              .github/workflows/ci-portable-tls.yml; then
+            echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
+          fi
+
+          # A tip can change only prose while a lower layer changes native code.
+          if [[ "$GITHUB_EVENT_NAME" == merge_group || "$STACKED" == true ]]; then
+            echo 'Qualifying the cumulative native candidate.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
@@ -148,11 +185,6 @@ jobs:
               "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
             printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-
-          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- modules/tls workflows/tls.stream \
-              .github/workflows/ci-portable-tls.yml; then
-            echo 'portable_tls=true' >> "$GITHUB_OUTPUT"
           fi
 
           case "$MATRIX" in
@@ -275,6 +307,8 @@ jobs:
         shell: bash
         env:
           SCOPE: ${{ needs.change-scope.result }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
+          DEFERRED: ${{ needs.change-scope.outputs.deferred }}
           SKIP_NATIVE: ${{ needs.change-scope.outputs.skip_native }}
           MATRIX: ${{ needs.change-scope.outputs.matrix }}
           LINUX_X64: ${{ needs.linux-x64.result }}
@@ -288,6 +322,15 @@ jobs:
         run: |
           test "$SCOPE" = success
           if [[ "$SKIP_NATIVE" == true ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+              exit 1
+            fi
+            if [[ "$STACKED" == true ]]; then
+              test "$GITHUB_EVENT_NAME" = pull_request
+              test "$DEFERRED" = true
+              test "$MATRIX" = dev
+              test "$ARCHIVES" = skipped
+            fi
             echo 'See Check native change scope for the recorded exclusion.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -449,22 +492,38 @@ jobs:
     with:
       runner: windows-11-arm
   test-windows:
-    needs: [change-scope, windows-x64, windows-arm64]
+    needs: [change-scope, windows-x64, windows-arm64, stage-dev-sdk]
     if: >-
-      ${{ !cancelled() && (needs.windows-x64.result != 'skipped' ||
-      (needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true')) }}
+      ${{ always() && (github.event_name == 'merge_group' || github.event.pull_request.stack != null ||
+      (!cancelled() && (needs.windows-x64.result != 'skipped' ||
+      needs.change-scope.outputs.identical_tree == 'true'))) }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require native CI or verified identical trees
+      - name: Require native qualification or verified PR deferral
         env:
+          SCOPE: ${{ needs.change-scope.result }}
+          DEFERRED: ${{ needs.change-scope.outputs.deferred }}
+          STACKED: ${{ github.event.pull_request.stack != null }}
           NATIVE_RESULT: ${{ needs.windows-arm64.result == 'success' && needs.windows-x64.result || needs.windows-arm64.result }}
+          ARCHIVES: ${{ needs.stage-dev-sdk.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
+        shell: bash
         run: |
-          if [[ "$NATIVE_RESULT" == skipped && "$IDENTICAL_TREE" == true ]]; then
-            echo 'See Check native change scope for the identical trees.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            test "$NATIVE_RESULT" = success
+          if [[ "$GITHUB_EVENT_NAME" == merge_group || "$STACKED" == true ]]; then
+            test "$SCOPE" = success
+            if [[ "$GITHUB_EVENT_NAME" == pull_request && "$DEFERRED" == true ]]; then
+              test "$NATIVE_RESULT" = skipped
+              test "$ARCHIVES" = skipped
+              echo 'Intermediate PR verified. Native qualification is mandatory in the dev merge queue.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # SDK staging requires every selected platform and all selected desktop TLS jobs.
+            test "$ARCHIVES" = success
+          elif [[ "$NATIVE_RESULT" == skipped && "$IDENTICAL_TREE" == true ]]; then
+            echo 'Required check passed by Git tree comparison. See Check native change scope for the proof.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          test "$NATIVE_RESULT" = success
 
   # This manual diagnostic never satisfies the PR matrix or stages an SDK.
   replay-desktop:

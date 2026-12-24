@@ -16,6 +16,43 @@ reject() {
 }
 
 bash workflows/check/assets/scripts/portable-fixture-contracts.sh
+# Reuse the producer checks from the composite action used by CI and release.
+awk '
+    /- name: Require distinct successful SDK producers/ { selected = 1 }
+    selected && /run: \|/ { copying = 1; next }
+    copying && /^    - name:/ { exit }
+    copying { sub(/^        /, ""); print }
+' .github/actions/stage-sdk/action.yml > "$workspace/producer-check.sh"
+test -s "$workspace/producer-check.sh"
+producers=$(jq -n '
+    ["linux-x64","linux-arm64","macos-x64","macos-arm64","windows-x64","windows-arm64"] |
+    to_entries | map({key: .value, value: {
+        result: "success",
+        outputs: {"archive-id": (.key + 1 | tostring), "archive-sha256": (.key | tostring * 64)}
+    }}) | from_entries')
+export SDK_MATRIX=full
+PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+for mutation in 'del(.["linux-arm64"])' '.["windows-x64"].result = "skipped"' \
+    '.["macos-x64"].outputs["archive-id"] = "4"' '.["windows-arm64"].outputs["archive-sha256"] = "invalid"'; do
+    invalid=$(jq "$mutation" <<< "$producers")
+    reject env PRODUCERS="$invalid" bash -eu "$workspace/producer-check.sh"
+done
+
+(
+    export SDK_MATRIX=dev GITHUB_SHA=fixture GITHUB_RUN_ID=1
+    export PRODUCERS
+    PRODUCERS=$(jq '.["macos-x64"] = {result:"skipped"}' <<< "$producers")
+    bash -eu "$workspace/producer-check.sh"
+    reject env PRODUCERS="$producers" bash -eu "$workspace/producer-check.sh"
+    reject env SDK_MATRIX=full bash -eu "$workspace/producer-check.sh"
+    for mutation in 'del(.["windows-arm64"])' '.["macos-x64"].result = "cancelled"' \
+        '.["linux-arm64"].outputs = .["linux-x64"].outputs' \
+        '.["windows-arm64"].outputs["archive-sha256"] = .["windows-x64"].outputs["archive-sha256"]'; do
+        invalid=$(jq "$mutation" <<< "$PRODUCERS")
+        reject env PRODUCERS="$invalid" bash -eu "$workspace/producer-check.sh"
+    done
+)
+
 
 bash workflows/check/assets/scripts/test-stack-ci.sh
 bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"

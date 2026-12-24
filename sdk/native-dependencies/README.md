@@ -39,7 +39,10 @@ or NativeAOT packs fail. CMake disables FetchContent downloads; the selected pro
 is trusted native code. No resolver installs tools, upgrades locks, downloads
 missing dependencies, selects latest or falls back to another profile.
 
-This is initially Linux x86-64 only. Resolver/tool/lock checks do not sandbox native
+The optional source-build resolver in `cmake/VerifyInputs.cmake` currently
+requires Linux x86-64. The installed compiler can separately admit target-specific
+prebuilt dependency manifests on all six targets. That path does not execute
+these source-build profiles. Resolver/tool/lock checks do not sandbox native
 build scripts or hash an entire compiler installation, sysroot, PATH or dependency
 cache. Sources, caches, CMake toolchains and transitive platform tools must be
 admitted by the caller; execute through existing workflow containment. A hash pin

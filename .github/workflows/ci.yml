@@ -618,65 +618,10 @@ jobs:
           bash workflows/release/assets/scripts/require-desktop-tls.sh "$SDK_MATRIX" "$TLS_REQUIRED" \
             "${{ needs.tls-macos-arm64.result }}" "${{ needs.tls-macos-x64.result }}" \
             "${{ needs.tls-windows-arm64.result }}" "${{ needs.tls-windows-x64.result }}"
-      - name: Download the qualified linux-x64 SDK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/stage-sdk
         with:
-          artifact-ids: ${{ needs.linux-x64.outputs.archive-id }}
-          path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04
-      - name: Download the qualified linux-arm64 SDK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.linux-arm64.outputs.archive-id }}
-          path: ${{ runner.temp }}/dev-sdk-input/ubuntu-24.04-arm
-      - name: Require selected macOS producer identities
-        env:
-          INTEL_ID: ${{ needs.macos-x64.outputs.archive-id }}
-          INTEL_SHA256: ${{ needs.macos-x64.outputs.archive-sha256 }}
-          ARCHIVE_ID: ${{ needs.macos-arm64.outputs.archive-id }}
-          ARCHIVE_SHA256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
-        run: |
-          if [[ "$SDK_MATRIX" == full ]] && [[ ! "$INTEL_ID" =~ ^[1-9][0-9]*$ || ! "$INTEL_SHA256" =~ ^[0-9a-f]{64}$ || "$INTEL_ID" == "$ARCHIVE_ID" ]]; then
-            echo "Missing or invalid macOS Intel producer outputs" >&2
-            exit 1
-          fi
-          if [[ ! "$ARCHIVE_ID" =~ ^[1-9][0-9]*$ || ! "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "Missing or invalid macOS ARM64 producer outputs" >&2
-            exit 1
-          fi
-      - name: Download the qualified macos-x64 SDK
-        if: env.SDK_MATRIX == 'full'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.macos-x64.outputs.archive-id }}
-          digest-mismatch: error
-          path: ${{ runner.temp }}/dev-sdk-input/macos-26-intel
-      - name: Download the qualified macos-arm64 SDK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.macos-arm64.outputs.archive-id }}
-          digest-mismatch: error
-          path: ${{ runner.temp }}/dev-sdk-input/macos-26
-      - name: Download the qualified windows-x64 SDK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.windows-x64.outputs.archive-id }}
-          path: ${{ runner.temp }}/dev-sdk-input/windows-2022
-      - name: Download the qualified windows-arm64 SDK
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.windows-arm64.outputs.archive-id }}
-          path: ${{ runner.temp }}/dev-sdk-input/windows-11-arm
-      - name: Stage the qualified SDKs
-        env:
-          LINUX_X64_SHA256: ${{ needs.linux-x64.outputs.archive-sha256 }}
-          LINUX_ARM64_SHA256: ${{ needs.linux-arm64.outputs.archive-sha256 }}
-          MACOS_X64_SHA256: ${{ needs.macos-x64.outputs.archive-sha256 }}
-          MACOS_ARM64_SHA256: ${{ needs.macos-arm64.outputs.archive-sha256 }}
-          WINDOWS_X64_SHA256: ${{ needs.windows-x64.outputs.archive-sha256 }}
-          WINDOWS_ARM64_SHA256: ${{ needs.windows-arm64.outputs.archive-sha256 }}
-        run: |
-          bash workflows/release/assets/scripts/stage-dev-sdk.sh \
-            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/dev-sdk-input" "$RUNNER_TEMP/dev-sdk-release"
+          sdk-matrix: ${{ needs.change-scope.outputs.matrix }}
+          producers: ${{ toJSON(needs) }}
       - name: Retain the verified release for publication
         id: release
         if: >-

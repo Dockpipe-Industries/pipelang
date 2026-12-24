@@ -38,7 +38,9 @@ int runInstalledTool(int argc, char** argv, bool bindings)
     });
     std::cout << result.output;
     std::cerr << result.diagnostic;
-    return result.exit;
+    if (result.exit != 0)
+        return result.exit;
+    return packages.publishApplication();
 }
 
 }
@@ -65,6 +67,9 @@ static int runCommand(int argc, char** argv) {
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
+                         "  --llvm-clang FILE selects Clang for LLVM IR emission in place of --llc.\n"
+                         "  --process-entry enables cooperative process cancellation and integer exit status.\n"
+                         "  --stage FILE stages a locked project and its declared assets in a new --output directory.\n"
                          "pipelang bindings --project-root DIR --entry MODEL --view FILE [options]\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif

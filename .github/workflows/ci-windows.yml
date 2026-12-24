@@ -140,6 +140,10 @@ jobs:
       - *download
       - *restore
       - name: Package and test relocation through DockPipe
+        env:
+          PIPELANG_NATIVE_PACKAGE_PROOF: ${{ runner.temp }}/pipelang-package
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256" -ErrorAction Stop
+          Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256" -ErrorAction Stop

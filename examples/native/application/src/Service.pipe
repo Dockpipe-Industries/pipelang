@@ -1,0 +1,123 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Sample;
+
+import PipeLang.Native;
+import PipeLang.Networking;
+
+/// <summary>A single-connection CLI that can stop during accept or read.</summary>
+public Class Service {
+    /// <summary>Print a version, display packaged data or wait for one loopback peer.</summary>
+    /// <param name="args">Application arguments excluding the executable.</param>
+    /// <param name="shutdown">Requests graceful shutdown, including while waiting for a peer.</param>
+    /// <returns>Zero on success or shutdown, two for usage, or a failure for unexpected I/O.</returns>
+    public static async Task<Result<int,string>> Run(Array<string> args,
+        CancellationToken shutdown) {
+        if (args.Count == 1 && args.At(0) == "--version") {
+            try await Print("sample 1.0\n");
+            return Result<int,string>.Success(0);
+        }
+
+        if (args.Count == 1 && args.At(0) == "--show") {
+            string path = try await AssetPath(shutdown);
+            var data = try File.ReadBytes(path, 65536, shutdown);
+            try await Print(data.DecodeUtf8());
+            return Result<int,string>.Success(0);
+        }
+
+        if (args.Count == 2 && args.At(0) == "--port") {
+            int port = ParsePort(args.At(1));
+            if (port >= 0) {
+                try await Listen(port, shutdown);
+                try await Print("closed\n");
+                return Result<int,string>.Success(0);
+            }
+        }
+
+        var usage = NativePacket(0, ByteBuffer.FromUtf8("usage: sample --version | --show | --port PORT\n"));
+        var diagnostic = await Native.CallAsync("write_stderr", usage, 0, CancellationToken.None);
+        if (!diagnostic.IsSuccess)
+            return Result<int,string>.Failure("cannot print usage");
+        return Result<int,string>.Success(2);
+    }
+
+    private static int ParsePort(string text) {
+        int length = string.Utf8Length(text);
+        if (length == 0 || length > 5)
+            return -1;
+
+        int value = 0;
+        for (int index = 0; index < length; index = index + 1) {
+            int digit = string.ByteAtOr(text, index, -1) - 48;
+            if (digit < 0 || digit > 9)
+                return -1;
+
+            value = value * 10 + digit;
+            if (value > 65535)
+                return -1;
+        }
+
+        return value;
+    }
+
+    private static async Task<Result<string,string>> AssetPath(CancellationToken token) {
+        var empty = NativePacket(0, ByteBuffer.Empty());
+        var location = await Native.CallAsync("current_executable", empty, 4096, token);
+        if (location.IsCancelled)
+            return Result<string,string>.Cancelled("lookup cancelled");
+        if (!location.IsSuccess)
+            return Result<string,string>.Failure("cannot locate executable");
+
+        string path = location.Value.bytes.DecodeUtf8();
+        int end = string.Utf8Length(path);
+        while (end > 0 && string.ByteAtOr(path, end - 1, -1) != 47)
+            end = end - 1;
+        if (end == 0)
+            return Result<string,string>.Failure("missing executable directory");
+
+        return Result<string,string>.Success(string.Utf8Slice(path, 0, end) + "data/core-tools.v1.json");
+    }
+
+    private static async Task<Result<void,string>> Print(string text) {
+        var packet = NativePacket(0, ByteBuffer.FromUtf8(text));
+        var written = await Native.CallAsync("write_stdout", packet, 0, CancellationToken.None);
+        if (!written.IsSuccess)
+            return Result<void,string>.Failure("cannot write output");
+
+        return Result<void,string>.Success();
+    }
+
+    private static async Task<Result<void,string>> Listen(int port, CancellationToken shutdown) {
+        var deadline = Tcp.DeadlineAfter(30000);
+        var listener = Tcp.Listen(2130706433, port, deadline.deadline, shutdown);
+        if (listener.outcome == TcpOutcome.Cancelled)
+            return Result<void,string>.Success();
+        if (listener.outcome != TcpOutcome.Success)
+            return Result<void,string>.Failure("cannot listen");
+
+        try {
+            try await Print(string.FromInt(listener.port) + "\n");
+            var peer = await Tcp.AcceptAsync(listener.handle, deadline.deadline, shutdown);
+            if (peer.outcome == TcpOutcome.Cancelled)
+                return Result<void,string>.Success();
+            if (peer.outcome != TcpOutcome.Success)
+                return Result<void,string>.Failure("accept failed");
+
+            try {
+                try await Print("reading\n");
+                var read = await Tcp.ReadAsync(peer.handle, 1, deadline.deadline, shutdown);
+                if (read.outcome != TcpOutcome.Success && read.outcome != TcpOutcome.Cancelled)
+                    return Result<void,string>.Failure("read failed");
+            } finally {
+                var disconnected = Tcp.Close(peer.handle);
+                if (disconnected.outcome != TcpOutcome.Success || disconnected.cleanupError != 0)
+                    throw Error("cannot close connection");
+            }
+        } finally {
+            var closed = Tcp.Close(listener.handle);
+            if (closed.outcome != TcpOutcome.Success || closed.cleanupError != 0)
+                throw Error("cannot close listener");
+        }
+
+        return Result<void,string>.Success();
+    }
+}

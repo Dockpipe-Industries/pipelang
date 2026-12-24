@@ -156,6 +156,14 @@ the safety of its machine code and its handling of borrowed memory.
 The existing [checked synchronous C object profile](pipelang-c-interop.md)
 continues to support its distinct `extern C` grammar and resource scopes.
 
+## Application diagnostics
+
+The installed Linux application provider (`native-application/platform.json`)
+exports `write_stderr` for diagnostic output. Supply 1 to 1,048,576 bytes,
+including any line ending. Cancellation and failure can leave partial output,
+as with `write_stdout`. The transfer provider built by `stage-transfer.sh`
+does not export `write_stderr`.
+
 ## Platform operations for transfer workers
 
 The [transfer staging script](../../workflows/tls.stream/assets/scripts/stage-transfer.sh)
@@ -200,6 +208,9 @@ invocation. Path checks cannot prevent a concurrent writer from changing a
 directory between checks.
 
 ## Qualification
+
+See the [installed TLS handoff](../../workflows/tls.stream/README.md) for
+provider selection, verified inputs, relocation and execution evidence.
 
 On Linux x64 and ARM64, run `$DOCKPIPE_BIN --workflow-file workflows/tls.stream/installed.yml`
 with an installed SDK under `PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk`. Set

@@ -9,6 +9,7 @@ int main(int argc, char** argv) {
         Functional(context);
         Adversarial(context);
         Backup(context);
+        Relocation(context);
         std::cout << "SQLite typed/FTS5/lifetime/cancellation/backup fixtures passed\n";
         return 0;
     } catch (const std::exception& error) {

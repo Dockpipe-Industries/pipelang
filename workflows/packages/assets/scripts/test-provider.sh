@@ -26,10 +26,16 @@ digest() {
     sha256sum < "$1" | cut -d' ' -f1
 }
 
+# Already isolated in the disconnected SDK test container.
+provider_unit() {
+    unit "$@"
+}
+
 source "$assets/scripts/openssl-build.sh"
 source "$assets/scripts/openssl-transfer.sh"
 build_static_openssl
 PIPELANG_TLS_OPENSSL_ROOT="$proof/install"
 PIPELANG_TLS_OPENSSL_CRYPTO_SHA256=$(digest "$proof/install/lib/libcrypto.a")
 PIPELANG_TLS_OPENSSL_SSL_SHA256=$(digest "$proof/install/lib/libssl.a")
+PIPELANG_TLS_OPENSSL_HEADERS_SHA256=$(digest "$proof/openssl-headers.sha256")
 stage_openssl_transfer

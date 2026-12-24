@@ -1,10 +1,12 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "native_app_execution.hpp"
 #include "NativeSourceTrace.hpp"
+#include "ProcessShutdown.hpp"
 
 #include <pipelang/model/extended_collections.hpp>
 #include <pipelang/model/native_host_value.hpp>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -31,6 +33,10 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <signal.h>
 #endif
 
 namespace {
@@ -38,6 +44,37 @@ namespace {
 using namespace pipelang::model;
 using namespace pipelang::native_app_v19;
 using Completion = Result<void>;
+
+// Keep the token alive until the watcher has stopped, including on exceptions.
+// The process handler never enters the task runtime or waits for cleanup.
+class ShutdownWatcher {
+public:
+    explicit ShutdownWatcher(const CancellationSource& body)
+        : worker_([this, &body] {
+            while (!finished_.load(std::memory_order_relaxed)) {
+                if (shutdownRequested.load(std::memory_order_relaxed)) {
+                    body.cancel();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        })
+    {
+    }
+
+    ShutdownWatcher(const ShutdownWatcher&) = delete;
+    ShutdownWatcher& operator=(const ShutdownWatcher&) = delete;
+
+    ~ShutdownWatcher()
+    {
+        finished_.store(true, std::memory_order_relaxed);
+        worker_.join();
+    }
+
+private:
+    std::atomic<bool> finished_{false};
+    std::thread worker_;
+};
 
 enum class StartMode {
     Normal, Cancel, RequireSuspension, RequireTwoSuspensions, CancelAfterSuspension, CancelAfterSecond,
@@ -151,18 +188,22 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     if ((bodyCancellationFd || cancellationDelay.count() != 0) && !body)
         throw ExecutionFailure("native launcher entry has no explicit body cancellation token");
 
+    std::optional<ShutdownWatcher> shutdownWatcher;
+    if ((entry.cancellationArguments & processEntryCapability) != 0)
+        shutdownWatcher.emplace(*body);
+
 #ifdef __linux__
     std::mutex timerMutex;
     std::condition_variable_any timerCondition;
     std::jthread cancellationWatcher;
-    if (cancellationDelay.count() != 0) {
+    if (!shutdownWatcher && cancellationDelay.count() != 0) {
         cancellationWatcher = std::jthread([&](std::stop_token stop) {
             std::unique_lock lock(timerMutex);
             timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
             if (!stop.stop_requested())
                 body->cancel();
         });
-    } else if (bodyCancellationFd) {
+    } else if (!shutdownWatcher && bodyCancellationFd) {
         cancellationWatcher = std::jthread([fd = *bodyCancellationFd, &body](std::stop_token stop) {
             pollfd trigger{fd, POLLIN, 0};
             while (!stop.stop_requested()) {
@@ -248,6 +289,7 @@ void printSourceTrace(const SourceTrace& trace)
 int main(int argc, char** argv)
 {
     const auto& entry = pipelang_native_v19_entry;
+    const bool processEntry = (entry.cancellationArguments & processEntryCapability) != 0;
     const bool takesInteger = takesIntegerArgument(entry);
     const bool takesArguments = takesProcessArguments(entry);
     const bool hasSourceTrace = (entry.cancellationArguments & sourceTraceCapability) != 0;
@@ -381,6 +423,28 @@ int main(int argc, char** argv)
     if (showSourceTrace)
         trace.emplace();
     try {
+#ifdef _WIN32
+        std::optional<ConsoleShutdownHandler> console;
+#else
+        std::optional<ShutdownHandler> interrupt;
+        std::optional<ShutdownHandler> terminate;
+#endif
+        if (processEntry) {
+            if (!takesArguments || entry.argumentCount != 2 || cancellationArgumentMask(entry) != 2 ||
+                entry.resultWords != resultHeaderWords + 1)
+                throw ExecutionFailure("invalid native process entry");
+
+            shutdownRequested.store(false, std::memory_order_relaxed);
+#ifdef _WIN32
+            console.emplace();
+            if (_fileno(stderr) >= 0 && _setmode(_fileno(stderr), _O_BINARY) == -1)
+                throw ExecutionFailure("unable to select binary standard error");
+#else
+            interrupt.emplace(SIGINT);
+            terminate.emplace(SIGTERM);
+#endif
+        }
+
         std::optional<HostedValue> arguments;
         if (takesArguments)
             arguments.emplace(processArguments(argc, argv));
@@ -389,6 +453,11 @@ int main(int argc, char** argv)
         const auto result = run(input, arguments ? &*arguments : nullptr, mode, hasValue ? &value : nullptr,
                                 trace ? &*trace : nullptr, bodyCancellationFd, cancellationDelay, taskOptions);
         if (result.is_success()) {
+            if (processEntry) {
+                if (value < 0 || value > 255)
+                    throw ExecutionFailure("process exit status must be between 0 and 255");
+                return static_cast<int>(value);
+            }
             if (hasValue)
                 std::cout << value << '\n';
             return 0;

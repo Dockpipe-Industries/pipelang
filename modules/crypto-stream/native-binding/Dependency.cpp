@@ -1,11 +1,18 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include <pipelang/native/dependency_resource_v1.h>
-#include <pipelang_crypto.h>
-#include <pipelang_crypto_stream.h>
 
 #include <cstdint>
 #include <memory>
 #include <new>
+
+#ifdef PIPELANG_SDK_CRYPTO
+#include <atomic>
+#define MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS
+#include <mbedtls/private/sha256.h>
+#else
+#include <pipelang_crypto.h>
+#include <pipelang_crypto_stream.h>
+#endif
 
 namespace {
 
@@ -19,16 +26,11 @@ constexpr std::uint64_t maximumMessageBytes = UINT64_MAX / 8;
 
 char streamType;
 
-struct Stream {
-    std::uint64_t owner = 0;
-    std::uint64_t context = 0;
-
-    ~Stream()
-    {
-        if (owner != 0)
-            pipelang_crypto_stream_v2_owner_close(owner);
-    }
-};
+#ifdef PIPELANG_SDK_CRYPTO
+#include "SdkStream.hpp"
+#else
+#include "RustStream.hpp"
+#endif
 
 void failure(pipelang_dependency_reply_v1& reply, std::int64_t status) noexcept
 {
@@ -60,14 +62,14 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_hash)
         failure(*reply, invalidArgument);
         return;
     }
-    if (pipelang_crypto_abi_version() != 1) {
+    if (!Stream::hashAvailable()) {
         failure(*reply, providerUnavailable);
         return;
     }
     if (stopped(*request, *reply))
         return;
 
-    const auto status = pipelang_crypto_v1_sha256(request->bytes, request->size, request->output, digestBytes);
+    const auto status = Stream::hash(*request);
     if (stopped(*request, *reply))
         return;
     if (status != 0) {
@@ -84,7 +86,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_begin)
         failure(*reply, invalidArgument);
         return;
     }
-    if (pipelang_crypto_stream_abi_version() != 2) {
+    if (!Stream::streamAvailable()) {
         failure(*reply, providerUnavailable);
         return;
     }
@@ -96,9 +98,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_begin)
         failure(*reply, resourceLimit);
         return;
     }
-    auto status = pipelang_crypto_stream_v2_owner_create(&stream->owner);
-    if (status == 0)
-        status = pipelang_crypto_stream_v2_begin(stream->owner, static_cast<std::uint64_t>(request->scalar), &stream->context);
+    const auto status = stream->begin(static_cast<std::uint64_t>(request->scalar));
     if (stopped(*request, *reply))
         return;
     if (status != 0) {
@@ -118,7 +118,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_begin)
 
 PIPELANG_DEFINE_DEPENDENCY_V1(sha256_update)
 {
-    const auto* stream = borrow(*request, *reply);
+    auto* stream = borrow(*request, *reply);
     if (!stream)
         return;
 
@@ -126,7 +126,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_update)
         pipelang_dependency_retire_v1(request);
         return;
     }
-    const auto status = pipelang_crypto_stream_v2_update(stream->owner, stream->context, request->bytes, request->size);
+    const auto status = stream->update(*request);
     if (stopped(*request, *reply)) {
         pipelang_dependency_retire_v1(request);
         return;
@@ -141,7 +141,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_update)
 
 PIPELANG_DEFINE_DEPENDENCY_V1(sha256_finish)
 {
-    const auto* stream = borrow(*request, *reply);
+    auto* stream = borrow(*request, *reply);
     if (!stream)
         return;
 
@@ -153,9 +153,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(sha256_finish)
     if (stopped(*request, *reply))
         return;
 
-    std::uint64_t byteCount = 0;
-    const auto status = pipelang_crypto_stream_v2_finish(stream->owner, stream->context,
-        request->output, digestBytes, &byteCount);
+    const auto status = stream->finish(request->output);
     if (stopped(*request, *reply))
         return;
     if (status != 0) {

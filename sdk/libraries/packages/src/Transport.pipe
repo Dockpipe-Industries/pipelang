@@ -18,6 +18,27 @@ public Class Transport {
         string output,
         bool lockedBlob,
         CancellationToken token) {
+        return FetchWithFiles(network, registry, trust, objectPath, output, lockedBlob, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Save a bounded download atomically. Only locked blobs may use a custom mirror after an
+    /// outage.</summary>
+    /// <param name="network">Transport for registry reads and conditional writes.</param>
+    /// <param name="registry">Registry identifier from the project.</param>
+    /// <param name="trust">Base path for the registry trust files.</param>
+    /// <param name="objectPath">Relative path within the registry.</param>
+    /// <param name="output">Destination for the verified output.</param>
+    /// <param name="lockedBlob">Whether the object digest is pinned in the lockfile.</param>
+    /// <param name="files">Host operations for the leased project and cache.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> FetchWithFiles(IRegistryTransport network,
+        string registry,
+        string trust,
+        string objectPath,
+        string output,
+        bool lockedBlob,
+        IProjectFiles files,
+        CancellationToken token) {
         string primary = try RegistryOrigins.Primary(registry, trust, token);
         string certificates = trust + ".ca";
         if (RegistryOrigins.IsOfficial(registry)) {
@@ -26,8 +47,8 @@ public Class Transport {
                 return Result<void,string>.Failure("package.invalid_trust_path");
 
             string project = string.Utf8Slice(trust, 0, length);
-            if (!(try Storage.Exists(project, registry + ".ca", token)))
-                certificates = "/etc/ssl/certs/ca-certificates.crt";
+            if (!(try files.Exists(project, registry + ".ca", token)))
+                certificates = try files.CertificateBundle(token);
         }
 
         var response = network.Download(primary, objectPath, certificates, token);

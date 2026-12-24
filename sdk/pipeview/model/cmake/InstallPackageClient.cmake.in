@@ -1,5 +1,51 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
-execute_process(
-    COMMAND /bin/bash "@PIPELANG_MODEL_SOURCE_ROOT@/workflows/build/assets/scripts/install-package-client.sh"
-        "@PIPELANG_MODEL_SOURCE_ROOT@" "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}" "@CMAKE_CXX_COMPILER@"
-    COMMAND_ERROR_IS_FATAL ANY)
+set(repo "@PIPELANG_MODEL_SOURCE_ROOT@")
+set(sdk "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+set(compiler "@CMAKE_CXX_COMPILER@")
+set(platform_archive "@CMAKE_CURRENT_BINARY_DIR@/libpipelang_platform.a")
+if("@CMAKE_SYSTEM_NAME@" STREQUAL "Linux")
+    execute_process(
+        COMMAND /bin/bash "${repo}/workflows/build/assets/scripts/install-package-client.sh"
+            "${repo}" "${sdk}" "${compiler}" "${platform_archive}"
+        COMMAND_ERROR_IS_FATAL ANY)
+else()
+    # Bootstrap against this fresh install and the selected native compiler.
+    # Keep the developer toolchain archives outside of the installed SDK.
+    string(RANDOM LENGTH 16 nonce)
+    set(stage "@CMAKE_CURRENT_BINARY_DIR@/client-${nonce}")
+    file(MAKE_DIRECTORY "${stage}")
+    include("${repo}/sdk/pipeview/model/cmake/StageApplicationTools.cmake")
+    stage_application_tools("${sdk}" "${compiler}" "${stage}/link-sdk")
+    set(model "${sdk}/share/pipelang-model")
+    set(manifest "${model}/sdk-manifest.json")
+    file(SHA256 "${manifest}" digest)
+    file(READ "${repo}/tooling/packages/libraries.json" libraries)
+    string(JSON libraries SET "${libraries}" libraries 3 [[{"sdk_library":"PipeLang.Packages"}]])
+    string(JSON libraries SET "${libraries}" libraries 4 [[{"sdk_library":"PipeLang.Applications"}]])
+    foreach(index RANGE 0 4)
+        string(JSON libraries SET "${libraries}" libraries ${index} sdk_manifest_sha256 "\"${digest}\"")
+    endforeach()
+    file(WRITE "${stage}/libraries.json" "${libraries}\n")
+
+    file(COPY "${platform_archive}" DESTINATION "${stage}")
+    file(SHA256 "${stage}/libpipelang_platform.a" archive_digest)
+    file(READ "${repo}/tooling/packages/platform.json" platform)
+    string(JSON platform SET "${platform}" target "\"${application_target}\"")
+    string(JSON platform SET "${platform}" archives 0 sha256 "\"${archive_digest}\"")
+    file(WRITE "${stage}/platform.json" "${platform}\n")
+    file(SHA256 "${stage}/platform.json" provider_digest)
+
+    set(client "${repo}/tooling/packages/client")
+    set(program "${stage}/pipelang-packages@CMAKE_EXECUTABLE_SUFFIX@")
+    execute_process(COMMAND "${sdk}/bin/pipelang@CMAKE_EXECUTABLE_SUFFIX@" build
+        --project-root "${client}" --project-entry Entry.pipe
+        --resource-budget "${client}/compiler-budget.json"
+        --entry PackageTool.App.Run --source-libraries "${stage}/libraries.json"
+        --native-dependencies "${stage}/platform.json" --native-dependencies-sha256 "${provider_digest}"
+        --sdk-prefix "${sdk}" --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${digest}"
+        ${application_tools} --output "${program}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(COPY "${program}" "${stage}/libpipelang_platform.a" "${stage}/platform.json"
+        DESTINATION "${model}/native-application")
+    file(REMOVE_RECURSE "${stage}")
+endif()

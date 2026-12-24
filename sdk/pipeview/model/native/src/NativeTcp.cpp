@@ -340,6 +340,19 @@ TcpResult NativeTcp::open(const TcpRequest& request, const model::CancellationTo
     auto address = endpoint(request.subject, request.amount);
     const auto* rawAddress = reinterpret_cast<const sockaddr*>(&address);
     if (listener) {
+#ifdef _WIN32
+        // Windows SO_REUSEADDR can steal an active listener's address.
+        const int exclusive = 1;
+        if (::setsockopt(socket->fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) != 0)
+            return failure(socketError(sockets::lastError()));
+#else
+        // A graceful close of a connected peer can leave TIME_WAIT behind.
+        // Allow a restart on that endpoint while retaining a single live listener.
+        const int reuse = 1;
+        if (::setsockopt(socket->fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0)
+            return failure(socketError(errno));
+#endif
         if (::bind(socket->fd, rawAddress, sizeof(address)) != 0 || ::listen(socket->fd, 16) != 0)
             return failure(socketError(sockets::lastError()));
         socklen_t length = sizeof(address);

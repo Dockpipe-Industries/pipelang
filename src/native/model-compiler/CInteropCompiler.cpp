@@ -623,10 +623,14 @@ private:
         }
         output_ << R"CPP(
 static_assert(sizeof(short) == 2 && sizeof(int) == 4 && sizeof(unsigned int) == 4 && std::numeric_limits<unsigned char>::digits == 8);
+static_assert(sizeof(void*) == 8);
 #ifdef _WIN32
-static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4 && sizeof(void*) == 8);
+#ifndef __MINGW64__
+#error Checked Windows C interop requires a 64-bit MinGW compiler
+#endif
+static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4);
 #else
-static_assert(sizeof(long) == 8 && sizeof(unsigned long) == 8 && sizeof(void*) == 8);
+static_assert(sizeof(long) == 8 && sizeof(unsigned long) == 8);
 #endif
 static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);

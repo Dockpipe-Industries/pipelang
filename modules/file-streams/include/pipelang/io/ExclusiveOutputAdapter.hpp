@@ -1,6 +1,11 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#ifdef _WIN32
+#error "ExclusiveOutputAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
+#elif defined(PIPELANG_FILE_STREAMS_SDK_CRYPTO)
+#error "ExclusiveOutputAdapter requires the separate CryptoStream package. Use FileAdapter for SDK-backed capture and digest."
+#else
 #include "LinuxFiles.hpp"
 #include <pipelang/crypto/StreamAdapter.hpp>
 #include <pipelang/model/byte_buffer.hpp>
@@ -440,12 +445,13 @@ private:
     static Identity identity(const struct stat& value) {
         Identity result;
         result.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        result.revision = std::to_string(value.st_size) + ":" + std::to_string(value.st_mtim.tv_sec) + ":" +
-            std::to_string(value.st_mtim.tv_nsec) + ":" + std::to_string(value.st_ctim.tv_sec) + ":" +
-            std::to_string(value.st_ctim.tv_nsec);
+        result.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
+            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
+            std::to_string(detail::changed(value).tv_nsec);
         result.linkCount = value.st_nlink;
         return result;
     }
 };
 
 } // namespace pipelang::io
+#endif

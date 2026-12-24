@@ -4421,6 +4421,8 @@ define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %wor
                 cancellationArguments |= native_app_v19::sourceTraceCapability;
             if (!program.hosted && takesProcessArguments(function))
                 cancellationArguments |= native_app_v19::processArgumentsCapability;
+            if (function.exported && program.processEntry)
+                cancellationArguments |= native_app_v19::processEntryCapability;
             if (function.checksInvocationCancellation)
                 cancellationArguments |= native_app_v19::synchronousCancellationCapability;
             if (function.checksPortableBinary32OnPoll)

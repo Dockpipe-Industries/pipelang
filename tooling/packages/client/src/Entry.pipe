@@ -1,13 +1,37 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 module PackageTool;
 
+import PipeLang.Applications;
+import PipeLang.Native;
 import PipeLang.Packages;
 
+/// <summary>Dispatch installed commands with the selected host's file and network providers.</summary>
 public Class App {
     /// <summary>Dispatch the installed package command through the registry network provider.</summary>
     /// <param name="args">Ordered arguments for this command.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Run(Array<string> args, CancellationToken token) {
-        return PackageClient.Run(args, new RegistryNetwork(), token);
+        if (args.Count == 6 && args.At(0) == "stage")
+            return ApplicationStage.Publish(args.At(1), args.At(2), args.At(3), args.At(4), args.At(5), token);
+
+        var empty = NativePacket(0, ByteBuffer.Empty());
+        var host = Native.Call("host_target", empty, 64, token);
+        if (host.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!host.IsSuccess)
+            return Result<void,string>.Failure("package.host_unavailable");
+
+        string target = host.Value.bytes.DecodeUtf8();
+        if (args.Count == 2 && args.At(0) == "capabilities")
+            return Capabilities.Report(target, args.At(1), token);
+
+        if (string.StartsWith(target, "linux-"))
+            return PackageClient.Run(args, new RegistryNetwork(), token);
+
+        if (args.Count == 0 || (args.At(0) != "add" && args.At(0) != "init" &&
+            args.At(0) != "install" && args.At(0) != "update" && args.At(0) != "bind-host"))
+            return Result<void,string>.Failure("package.unsupported_host_operation");
+
+        return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
     }
 }

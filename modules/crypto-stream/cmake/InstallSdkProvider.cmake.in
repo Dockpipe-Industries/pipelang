@@ -1,0 +1,22 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+set(runtime "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/@model_native_application_directory@")
+set(archive "libpipelang_sdk_crypto.a")
+file(SHA256 "${runtime}/${archive}" digest)
+set(dependencies [=[{
+    "abi": "pipelang.native-dependency.v1",
+    "target": "@sdk_native_target@",
+    "archives": [{
+        "path": "libpipelang_sdk_crypto.a",
+        "operations": ["sha256_hash", "sha256_begin", "sha256_update", "sha256_finish", "sha256_abort", "digest_equal_256"]
+    }]
+}]=])
+string(JSON dependencies SET "${dependencies}" archives 0 sha256 "\"${digest}\"")
+file(WRITE "${runtime}/crypto.json" "${dependencies}\n")
+file(SHA256 "${runtime}/crypto.json" manifest_digest)
+set(receipt [=[{
+    "provider": "TF-PSA-Crypto",
+    "target": "@sdk_native_target@",
+    "sources_sha256": "@crypto_provider_pin@"
+}]=])
+string(JSON receipt SET "${receipt}" manifest_sha256 "\"${manifest_digest}\"")
+file(WRITE "${runtime}/crypto/receipt.json" "${receipt}\n")

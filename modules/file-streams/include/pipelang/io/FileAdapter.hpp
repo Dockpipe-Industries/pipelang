@@ -2,7 +2,11 @@
 #pragma once
 
 #include "LinuxFiles.hpp"
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+#include "SdkDigest.hpp"
+#else
 #include <pipelang/crypto/StreamAdapter.hpp>
+#endif
 #include <pipelang/model/byte_buffer.hpp>
 #include <algorithm>
 #include <cstring>
@@ -14,7 +18,7 @@ namespace pipelang::io {
 // Generated record/interface parameters avoid coupling this optional adapter to
 // one consumer namespace. Crypto is the selected package's real adapter/service.
 template<class Contract, class Captured, class Digest, class Identity, class Failure,
-         class Effect, class CryptoContract, class CryptoFailure, class CryptoDigest>
+         class Effect, class CryptoContract = void, class CryptoFailure = void, class CryptoDigest = void>
 class FileAdapter final : public Contract {
     template<class Value>
     using Result = pipelang::model::Result<Value, Failure>;
@@ -22,7 +26,11 @@ class FileAdapter final : public Contract {
 
     using Token = pipelang::model::CancellationToken;
     using Bytes = pipelang::model::ByteBuffer;
+#ifdef PIPELANG_FILE_STREAMS_SDK_CRYPTO
+    using Crypto = detail::SdkDigest;
+#else
     using Crypto = pipelang::crypto::StreamAdapter<CryptoContract, CryptoFailure, CryptoDigest>;
+#endif
     using Reservation = detail::Reservation;
 
     struct Snapshot {
@@ -75,11 +83,11 @@ public:
             owner_ = std::make_unique<Reservation>(Reservation::Kind::Owner);
             rootReservation_ = std::make_unique<Reservation>(Reservation::Kind::Descriptors, names.size() + 1);
             root_.directories.reserve(names.size() + 1);
-            root_.append(AT_FDCWD, "/", {}, work);
+            root_.append(detail::volumeParent, detail::volumeName(absoluteRoot), {}, work);
             for (const auto& name : names)
                 root_.append(root_.last(), name, {}, work);
 
-            root_.verify(AT_FDCWD, {}, work);
+            root_.verify(detail::volumeParent, {}, work);
             crypto_ = std::make_unique<Crypto>();
         } catch (const detail::Error& failure) {
             startupError_ = failure.what();
@@ -279,12 +287,10 @@ private:
         return nullptr;
     }
 
-    static Identity identity(const struct stat& value) {
+    static Identity identity(const detail::Metadata& value) {
         Identity result;
         result.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        result.revision = std::to_string(value.st_size) + ":" + std::to_string(value.st_mtim.tv_sec) + ":" +
-            std::to_string(value.st_mtim.tv_nsec) + ":" + std::to_string(value.st_ctim.tv_sec) + ":" +
-            std::to_string(value.st_ctim.tv_nsec);
+        result.revision = detail::revision(value);
         if (static_cast<std::uintmax_t>(value.st_nlink) >
                 static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max()))
             throw detail::Error("io.identity_limit");
@@ -296,24 +302,24 @@ private:
     Digest read(Operation& operation, const std::vector<std::string>& names, std::size_t maximumBytes,
             std::uint8_t* capture, const Token& token) {
         detail::Work work(profile_.maximumSystemCalls);
-        root_.verify(AT_FDCWD, token, work);
+        root_.verify(detail::volumeParent, token, work);
         operation.parents.directories.reserve(names.size() - 1);
-        int parent = root_.last();
+        auto parent = root_.last();
         for (std::size_t index = 0; index + 1 < names.size(); ++index) {
             operation.parents.append(parent, names[index], token, work);
             parent = operation.parents.last();
         }
         operation.parents.verify(root_.last(), token, work);
 
-        struct stat initial{};
+        detail::Metadata initial{};
         detail::namedStat(parent, names.back(), initial, token, work);
-        if (!S_ISREG(initial.st_mode))
+        if (!detail::isRegular(initial))
             throw detail::Error("io.file_type");
 
-        operation.leaf = detail::openAt(parent, names.back(), O_RDONLY, token, work);
-        struct stat opened{};
+        operation.leaf = detail::openEntry(parent, names.back(), false, token, work);
+        detail::Metadata opened{};
         detail::openedStat(operation.leaf.get(), opened, token, work);
-        if (!S_ISREG(opened.st_mode) || !detail::sameRevision(initial, opened))
+        if (!detail::isRegular(opened) || !detail::sameRevision(initial, opened))
             throw detail::Error("io.file_changed");
         if (opened.st_size < 0 || static_cast<std::uintmax_t>(opened.st_size) > maximumBytes)
             throw detail::Error("io.byte_limit");
@@ -333,18 +339,7 @@ private:
             std::uint8_t extra = 0;
             auto* destination = wanted == 0 ? &extra : block.data();
             const auto requested = wanted == 0 ? std::size_t{1} : wanted;
-            ssize_t count;
-            for (;;) {
-                detail::checkCancelled(token);
-                work.attempt();
-                count = ::read(operation.leaf.get(), destination, requested);
-                const auto failure = errno;
-                detail::checkCancelled(token);
-                if (count >= 0)
-                    break;
-                if (failure != EINTR)
-                    throw detail::Error("io.read_failed");
-            }
+            const auto count = detail::readBlock(operation.leaf.get(), destination, requested, token, work);
             if (count == 0)
                 break;
             if (static_cast<std::size_t>(count) > maximumBytes - accepted)
@@ -361,16 +356,16 @@ private:
             detail::checkCancelled(token);
         }
 
-        struct stat after{};
-        struct stat named{};
+        detail::Metadata after{};
+        detail::Metadata named{};
         detail::openedStat(operation.leaf.get(), after, token, work);
         detail::namedStat(parent, names.back(), named, token, work);
-        if (!S_ISREG(named.st_mode) || !detail::sameRevision(opened, after) ||
+        if (!detail::isRegular(named) || !detail::sameRevision(opened, after) ||
                 !detail::sameRevision(opened, named) || static_cast<std::uintmax_t>(after.st_size) != accepted)
             throw detail::Error("io.file_changed");
 
         operation.parents.verify(root_.last(), token, work);
-        root_.verify(AT_FDCWD, token, work);
+        root_.verify(detail::volumeParent, token, work);
         detail::checkCancelled(token);
         auto finished = crypto_->FinishSha256(operation.hash, token);
         if (!finished.is_success())

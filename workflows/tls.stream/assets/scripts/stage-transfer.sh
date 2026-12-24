@@ -2,6 +2,9 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 # Run from the SDK source root, after staging the pinned OpenSSL provider.
 set -euo pipefail
+if [[ "$(uname -s)" != Linux ]]; then
+    source workflows/tls.stream/assets/scripts/binding-tools.sh
+fi
 
 sdk=${PIPELANG_TLS_SDK_PREFIX:?}
 openssl=${PIPELANG_TLS_OPENSSL_ROOT:?}
@@ -25,7 +28,7 @@ esac
 # Compute the SHA-256 digest using the available platform utility.
 digest() {
     if command -v sha256sum >/dev/null; then
-        sha256sum < "$1" | cut -d' ' -f1
+        sha256sum - < "$1" | cut -d' ' -f1
     else
         shasum -a 256 < "$1" | cut -d' ' -f1
     fi

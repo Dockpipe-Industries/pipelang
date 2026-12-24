@@ -18,8 +18,8 @@ ASan/UBSan counterparts. Packaging verifies the installed manifest, writes a
 bounded deterministic archive, extracts by exact checksum, and qualifies relocated
 tools and an installed CMake consumer. Publication is separate.
 
-Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64, and macOS 26
-on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
+Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64 and ARM64,
+and macOS 26 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
 has separate qualification receipts.
 The selected active-host narrowing fixture requires Linux x64 SSE2. All host
@@ -31,6 +31,20 @@ and workflow executables by SHA-256 to independent test jobs and a
 package and relocation job. Each test job qualifies containment on its own
 runner. Windows also prepares its pinned compiler tools on each consumer
 runner. Each platform check requires its build, tests and package to succeed.
+The manual `desktop_replay` mode of Native PipeLang restores a selected
+same-repository SDK artifact to diagnose application and TLS failures on one
+host. Follow [the installed provider guide](../../../workflows/tls.stream/README.md)
+for inputs. This mode skips staging and publication. Keep the ordinary
+six-host matrix and independent provider results as the qualification gate.
+
+For every dev SDK, the package job verifies the producer SHA-256 on a separate
+runner, extracts and relocates the installed SDK and builds and runs the
+multi-file `tests/sdk-source-set-consumer` through the exact installed CMake
+package. Staging records the same producer digest, compares the SDK tree with
+the unpacked release archive and independently verifies all six manifest and
+archive identities against the generated checksum list. The runner label is a
+target selection. Use the Actions job log to distinguish hosted and physical
+runs, including the pinned M6 lane. See the [original source debugger evidence](../../concepts/pipelang-direct-native.md).
 The declared test workflow runs every group by default. To reproduce a
 single group, set `PIPELANG_NATIVE_TEST_SHARD` to `language`, `extended`,
 `projects`, `compiler`, or `libraries-runtime` before invoking the test workflow.
@@ -59,7 +73,7 @@ fresh validation. GitHub supplies the protection status for
 pushes. Pull requests into other branches check the target through the GitHub
 API and run the full matrix if the lookup fails. Pull request edits recompute
 scope, including when the base branch changes without a new commit. Manual
-runs always qualify all five hosts, and CodeQL runs independently. New pull
+runs always qualify all six hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
 

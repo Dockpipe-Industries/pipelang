@@ -5,6 +5,7 @@
 void Functional(TestContext& context);
 void Adversarial(TestContext& context);
 void Backup(TestContext& context);
+void Relocation(TestContext& context);
 
 inline void Require(bool condition, const char* message) {
     if (!condition)

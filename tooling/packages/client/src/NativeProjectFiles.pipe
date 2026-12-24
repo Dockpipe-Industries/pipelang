@@ -1,0 +1,164 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Processes;
+import PipeLang.Packages;
+
+/// <summary>Use the installed platform binding for local project I/O.</summary>
+public Class NativeProjectFiles : IProjectFiles {
+    /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
+    /// <param name="path">Absolute path to a regular input.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>The lowercase digest or a read failure.</returns>
+    public Result<string,string> Digest(string path, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var digest = Native.Call("physical_sha256", input, 64, token);
+        if (digest.IsCancelled)
+            return Result<string,string>.Cancelled("package.cancelled");
+        if (!digest.IsSuccess)
+            return Result<string,string>.Failure("package.digest_failed");
+
+        return Result<string,string>.Success(digest.Value.bytes.DecodeUtf8());
+    }
+
+    /// <summary>Distinguish a missing input from an unsafe file.</summary>
+    /// <param name="directory">Leased project directory.</param>
+    /// <param name="name">Literal member name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>True for a regular file, false for absence or a failure for an unsafe input.</returns>
+    public Result<bool,string> Exists(string directory, string name, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(directory + "/" + name));
+        var status = Native.Call("physical_stat", input, 0, token);
+        if (status.IsCancelled)
+            return Result<bool,string>.Cancelled("package.cancelled");
+        if (!status.IsSuccess || status.Value.scalar < -1)
+            return Result<bool,string>.Failure("package.invalid_cache_entry");
+
+        return Result<bool,string>.Success(status.Value.scalar >= 0);
+    }
+
+    /// <summary>Create or validate the physical source directory.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>Success for a directory or a failure for a link or conflicting file.</returns>
+    public Result<void,string> EnsureSource(string project, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(project + "/src"));
+        var created = Native.Call("physical_directory", input, 0, token);
+        if (created.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!created.IsSuccess)
+            return Result<void,string>.Failure("package.invalid_source_root");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Create or validate a directory under the lease.</summary>
+    /// <param name="path">Absolute directory path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> EnsureDirectory(string path,
+        CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var result = Native.Call("physical_directory", input, 0, token);
+        if (result.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<void,string>.Failure("package.invalid_directory");
+
+        string kind = try Host.Execute("find", [path, "-maxdepth", "0", "-printf", "%y"], token);
+        if (kind != "d")
+            return Result<void,string>.Failure("package.invalid_cache_entry");
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Publish a verified cache blob under the writer lease.</summary>
+    /// <param name="staged">Verified temporary blob.</param>
+    /// <param name="destination">New cache entry.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Promote(string staged,
+        string destination,
+        CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(staged + "\n" + destination));
+        var result = Native.Call("rename_exclusive", input, 0, token);
+        if (result.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<void,string>.Failure("package.publish_failed");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Measure the occupied cache bytes without following links.</summary>
+    /// <param name="path">Leased cache scope.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> Usage(string path,
+        CancellationToken token) {
+        return Measure(path, 0, token);
+    }
+
+    /// <summary>Count regular files and directories in the source tree, rejecting other entries.</summary>
+    /// <param name="path">Source directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> CountEntries(string path,
+        CancellationToken token) {
+        return Measure(path, 2, token);
+    }
+
+    /// <summary>Read Unix seconds for the catalog expiry check.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> UnixTime(CancellationToken token) {
+        var result = Native.Call("unix_seconds", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (result.IsCancelled)
+            return Result<int,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<int,string>.Failure("package.clock_failed");
+
+        return Result<int,string>.Success(result.Value.scalar);
+    }
+
+    /// <summary>Verify the detached signature against the exact catalog snapshot.</summary>
+    /// <param name="key">Trusted registry public key.</param>
+    /// <param name="signature">Detached signature file.</param>
+    /// <param name="catalogCopy">Private catalog copy.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Verify(string key,
+        string signature,
+        string catalogCopy,
+        CancellationToken token) {
+        string program = try DesktopTools.OpenSsl(token);
+        string directory = try DesktopTools.WorkingDirectory(token);
+        var verified = Process.Run(program, ["dgst", "-sha256", "-verify", key,
+            "-signature", signature, catalogCopy], directory, 10000, 4096, 4096, token);
+        if (verified.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (verified.outcome != ProcessOutcome.Exited || verified.exitCode != 0 ||
+            verified.cleanupError != 0 || verified.stdoutTruncated || verified.stderrTruncated)
+            return Result<void,string>.Failure("package.invalid_signature");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Locate the configured CA bundle for official downloads.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<string,string> CertificateBundle(CancellationToken token) {
+        return DesktopTools.Certificates(token);
+    }
+
+    private static Result<int,string> Measure(string path, int mode, CancellationToken token) {
+        var input = NativePacket(mode, ByteBuffer.FromUtf8(path));
+        var result = Native.Call("physical_measure", input, 0, token);
+        if (result.IsCancelled)
+            return Result<int,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<int,string>.Failure("package.unexpected_entry");
+
+        return Result<int,string>.Success(result.Value.scalar);
+    }
+}

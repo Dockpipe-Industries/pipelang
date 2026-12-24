@@ -8,9 +8,14 @@ if (!$proof) {
 $proof = Get-ExternalProof $proof
 if (!$Inside) {
     New-ProofDirectory $proof
+    Invoke-Native $context.tools.cmake @("-DOUTPUT=$proof/sqlite.zip", '-P', (Join-Path $PSScriptRoot 'sqlite-input.cmake'))
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_PACKAGE_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 7200
+    if (Test-Path -LiteralPath (Join-Path $context.sdk 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
+        Get-Content -LiteralPath (Join-Path $proof 'units/relocated-crypto.output') -Tail 3
+        Get-Content -LiteralPath (Join-Path $proof 'units/relocated-application.output') -Tail 3
+    }
     exit 0
 }
 Initialize-Units $proof $context.runner
@@ -26,6 +31,13 @@ Invoke-Unit 'independent-archive-reader' $tools.cmake @('-E', 'tar', 'tf', (Join
 $packageManifest = Join-Path $package 'sdk-package.json'
 $relocated = Join-Path $proof 'relocated-sdk'
 Invoke-Unit 'extract' $tool @('sdk-extract', '--manifest', $packageManifest, '--sha256', (Get-Sha256 $packageManifest), '--output', $relocated)
+if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
+    Invoke-Unit 'relocated-application' $tools.cmake @("-Dsdk=$relocated", "-Dwork=$proof/application",
+        "-Dcompiler=$($tools.cxx)", "-Dexpected=$expected", '-P',
+        (Join-Path $PSScriptRoot 'test-portable-application.cmake'))
+    Invoke-Unit 'relocated-crypto' $tools.cmake @("-Dsdk=$relocated", "-Dexpected=$expected",
+        "-Dcompiler=$($tools.cxx)", "-Dwork=$proof/crypto", '-P', (Join-Path $PSScriptRoot 'test-installed-crypto.cmake'))
+}
 Invoke-Unit 'relocated-sdk-consumer' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'consumer'))
 $legacy = Join-Path $relocated 'bin/pipelang-native.exe'
 Invoke-Unit 'relocated-legacy-cli' (Join-Path $build 'legacy-compiler/pipelang-legacy-compiler-tests.exe') @($script:SourceRoot, (Join-Path $proof 'legacy-cli'), $legacy)
@@ -41,6 +53,18 @@ Invoke-Unit 'relocated-scalar-run' $scalarTest @()
 Invoke-Unit 'relocated-extended' (Join-Path $build 'sdk-tools/pipelang-extended-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'extended'))
 Invoke-Unit 'relocated-sdk-verify' (Join-Path $relocated 'bin/pipelang-sdk-tool.exe') @('verify', '--prefix', $relocated,
     '--manifest', (Join-Path $relocated 'share/pipelang-model/sdk-manifest.json'), '--sha256', $expected)
+if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
+    Invoke-Unit 'installed-libraries' $tools.cmake @("-DSDK=$relocated", "-DDIGEST=$expected",
+        "-DWORK=$proof/libraries", "-DCXX=$($tools.cxx)", "-DARCH=$script:CompilerArchitecture",
+        "-DNINJA=$($tools.ninja)", "-DRC=$($tools.rc)", "-DGIT=$env:ProgramFiles/Git/cmd/git.exe",
+        '-P', (Join-Path $PSScriptRoot 'installed-libraries.cmake'))
+}
+if (Test-Path -LiteralPath (Join-Path $proof 'sqlite.zip')) {
+    $cc = Join-Path ([IO.Path]::GetDirectoryName($tools.cxx)) "$script:CompilerArchitecture-w64-mingw32-clang.exe"
+    Invoke-Unit 'installed-sqlite' $tools.cmake @("-DSDK=$relocated", "-DDIGEST=$expected",
+        "-DWORK=$proof", "-DCXX=$($tools.cxx)", "-DCC=$cc", "-DNINJA=$($tools.ninja)", "-DRC=$($tools.rc)",
+        '-P', (Join-Path $PSScriptRoot 'installed-sqlite.cmake'))
+}
 Write-JsonFile (Join-Path $proof 'workflow-acceptance.json') ([ordered]@{
     status = 'passed'; platform = $script:WindowsTarget; sdk_manifest_sha256 = $expected; relocated_sdk = $relocated
 })

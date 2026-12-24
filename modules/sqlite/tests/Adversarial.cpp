@@ -90,8 +90,13 @@ void Adversarial(TestContext& context) {
     Require(database->Query("SELECT 1", {}, 1).is_failure(), "stale closed handle refused");
     Require(Connection::Open(context.Path("missing/absent.sqlite"), false).is_failure(), "disk/open error");
     Require(Connection::Open("../escape.sqlite", false).is_failure(), "unsafe relative path refused");
+#ifdef _WIN32
+    Require(Connection::Open(context.Path("hostile.sqlite:stream"), false).is_failure(), "named stream refused");
+    Require(Connection::Open(context.Path("hostile.sqlite."), false).is_failure(), "ambiguous final component refused");
+#else
     std::filesystem::create_symlink(context.Path("hostile.sqlite"), context.Path("symlink.sqlite"));
     Require(Connection::Open(context.Path("symlink.sqlite"), false).is_failure(), "final symlink refused");
+#endif
     auto full = context.Open("full.sqlite");
     Require(full->Execute("CREATE TABLE limited(value)").is_success(), "full table");
     Require(full->Execute("PRAGMA max_page_count=2").is_success(), "page-count disk budget");

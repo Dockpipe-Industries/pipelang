@@ -1,8 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#if !defined(__linux__) || !defined(__x86_64__)
-#error PipeLangFileStreams 0.1.0 selects Linux x86_64 only
+#if !defined(__linux__) && !defined(__APPLE__) && !defined(_WIN32)
+#error Unsupported FileStreams host
 #endif
 
 #include <pipelang/model/cancellation.hpp>
@@ -15,9 +15,13 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <pipelang/native/WindowsEntry.hpp>
+#else
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace pipelang::io {
 
@@ -145,6 +149,7 @@ inline std::int64_t nextIdentifier() {
     return ++budget.lastIdentifier;
 }
 
+#ifndef _WIN32
 class Descriptor {
 public:
     explicit Descriptor(int value = -1) : value_(value) {}
@@ -171,6 +176,28 @@ private:
     int value_;
 };
 
+using Metadata = struct stat;
+using NativeHandle = int;
+inline constexpr NativeHandle volumeParent = AT_FDCWD;
+
+inline auto modified(const Metadata& value)
+{
+#ifdef __APPLE__
+    return value.st_mtimespec;
+#else
+    return value.st_mtim;
+#endif
+}
+
+inline auto changed(const Metadata& value)
+{
+#ifdef __APPLE__
+    return value.st_ctimespec;
+#else
+    return value.st_ctim;
+#endif
+}
+
 inline bool sameObject(const struct stat& first, const struct stat& second) {
     return first.st_dev == second.st_dev && first.st_ino == second.st_ino &&
         (first.st_mode & S_IFMT) == (second.st_mode & S_IFMT);
@@ -178,9 +205,9 @@ inline bool sameObject(const struct stat& first, const struct stat& second) {
 
 inline bool sameRevision(const struct stat& first, const struct stat& second) {
     return sameObject(first, second) && first.st_size == second.st_size &&
-        first.st_nlink == second.st_nlink && first.st_mtim.tv_sec == second.st_mtim.tv_sec &&
-        first.st_mtim.tv_nsec == second.st_mtim.tv_nsec &&
-        first.st_ctim.tv_sec == second.st_ctim.tv_sec && first.st_ctim.tv_nsec == second.st_ctim.tv_nsec;
+        first.st_nlink == second.st_nlink && modified(first).tv_sec == modified(second).tv_sec &&
+        modified(first).tv_nsec == modified(second).tv_nsec &&
+        changed(first).tv_sec == changed(second).tv_sec && changed(first).tv_nsec == changed(second).tv_nsec;
 }
 
 inline void namedStat(int parent, const std::string& name, struct stat& value,
@@ -229,20 +256,149 @@ inline Descriptor openAt(int parent, const std::string& name, int flags,
     }
 }
 
+inline bool isDirectory(const Metadata& value) { return S_ISDIR(value.st_mode); }
+inline bool isRegular(const Metadata& value) { return S_ISREG(value.st_mode); }
+inline std::string volumeName(const std::string&) { return "/"; }
+
+inline Descriptor openEntry(int parent,
+    const std::string& name,
+    bool directory,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    return openAt(parent, name, directory ? O_RDONLY | O_DIRECTORY : O_RDONLY, token, work);
+}
+
+inline std::size_t readBlock(int file,
+    std::uint8_t* bytes,
+    std::size_t requested,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    for (;;) {
+        checkCancelled(token);
+        work.attempt();
+        const auto count = ::read(file, bytes, requested);
+        const auto failure = errno;
+        checkCancelled(token);
+        if (count >= 0)
+            return static_cast<std::size_t>(count);
+        if (failure != EINTR)
+            throw Error("io.read_failed");
+    }
+}
+
+inline std::string revision(const Metadata& value)
+{
+    return std::to_string(value.st_size) + ":" + std::to_string(modified(value).tv_sec) + ":" +
+        std::to_string(modified(value).tv_nsec) + ":" + std::to_string(changed(value).tv_sec) + ":" +
+        std::to_string(changed(value).tv_nsec);
+}
+#else
+using Descriptor = native_files::WindowsEntry;
+using Metadata = native_files::WindowsMetadata;
+using NativeHandle = HANDLE;
+inline constexpr NativeHandle volumeParent = nullptr;
+
+inline std::string volumeName(const std::string& path) { return path.substr(0, 3); }
+inline bool isDirectory(const Metadata& value) { return value.directory; }
+inline bool isRegular(const Metadata& value) { return !value.directory; }
+inline bool sameObject(const Metadata& first, const Metadata& second) { return first.sameObject(second); }
+inline bool sameRevision(const Metadata& first, const Metadata& second) { return first == second; }
+inline std::string revision(const Metadata& value) { return value.revision(); }
+
+inline Descriptor openEntry(HANDLE parent,
+    const std::string& name,
+    bool directory,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    checkCancelled(token);
+    work.attempt();
+    auto entry = Descriptor::open(parent, name, directory ? FILE_TRAVERSE : FILE_READ_DATA);
+    checkCancelled(token);
+    if (!entry)
+        throw Error("io.open_failed");
+    return entry;
+}
+
+inline void openedStat(HANDLE file,
+    Metadata& value,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    checkCancelled(token);
+    // Reserve GetFileType and the two metadata queries before observing the handle.
+    for (int query = 0; query < 3; ++query)
+        work.attempt();
+    if (!value.load(file))
+        throw Error("io.opened_identity");
+    checkCancelled(token);
+}
+
+inline void namedStat(HANDLE parent,
+    const std::string& name,
+    Metadata& value,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    // The temporary name lookup must fit the same descriptor ledger as held entries.
+    Reservation temporary(Reservation::Kind::Descriptors);
+    checkCancelled(token);
+    work.attempt();
+    auto entry = Descriptor::open(parent, name, 0);
+    if (!entry)
+        throw Error("io.named_identity");
+    openedStat(entry.get(), value, token, work);
+    if (!entry.close())
+        throw Error("io.close_failed");
+}
+
+inline std::size_t readBlock(HANDLE file,
+    std::uint8_t* bytes,
+    std::size_t requested,
+    const pipelang::model::CancellationToken& token,
+    Work& work)
+{
+    checkCancelled(token);
+    work.attempt();
+    DWORD count = 0;
+    const bool success = ReadFile(file, bytes, static_cast<DWORD>(requested), &count, nullptr);
+    checkCancelled(token);
+    if (!success)
+        throw Error("io.read_failed");
+    return count;
+}
+#endif
+
 inline std::vector<std::string> components(const std::string& path, bool absolute, PathProfile profile) {
+#ifdef _WIN32
+    if (absolute && !native_files::drivePath(path))
+        throw Error("io.invalid_path");
+    if (path.find('\\') != std::string::npos)
+        throw Error("io.invalid_path");
+#endif
     if (profile.maximumPathBytes == 0 || profile.maximumComponents == 0 ||
             profile.maximumComponents >= descriptorSlots || path.empty() ||
             path.size() > profile.maximumPathBytes || path.find('\0') != std::string::npos ||
-            (path.front() == '/') != absolute)
+            (!absolute && path.front() == '/'))
         throw Error("io.invalid_path");
 
     std::vector<std::string> result;
     // Every accepted component owns at most path.size() bytes in aggregate;
     // reserve the finite component ledger, never a path-sized component array.
     result.reserve(profile.maximumComponents);
+#ifdef _WIN32
+    std::size_t position = absolute ? 3 : 0;
+    if (absolute && path.size() == 3)
+        return result;
+#else
+    if (absolute && path.front() != '/')
+        throw Error("io.invalid_path");
     std::size_t position = absolute ? 1 : 0;
     if (absolute && path == "/")
         return result;
+#endif
 
     while (position < path.size()) {
         const auto end = path.find('/', position);
@@ -268,7 +424,7 @@ inline std::vector<std::string> components(const std::string& path, bool absolut
 struct Directory {
     Descriptor descriptor;
     std::string name;
-    struct stat identity{};
+    Metadata identity{};
 };
 
 // Edges bind to held parent objects. Revalidation observes names at start/end;
@@ -277,28 +433,28 @@ class Chain {
 public:
     std::vector<Directory> directories;
 
-    void append(int parent, const std::string& name, const pipelang::model::CancellationToken& token, Work& work) {
-        struct stat initial{};
+    void append(NativeHandle parent, const std::string& name, const pipelang::model::CancellationToken& token, Work& work) {
+        Metadata initial{};
         namedStat(parent, name, initial, token, work);
-        if (!S_ISDIR(initial.st_mode))
+        if (!isDirectory(initial))
             throw Error("io.directory_type");
 
-        auto opened = openAt(parent, name, O_RDONLY | O_DIRECTORY, token, work);
-        struct stat identity{};
+        auto opened = openEntry(parent, name, true, token, work);
+        Metadata identity{};
         openedStat(opened.get(), identity, token, work);
-        if (!S_ISDIR(identity.st_mode) || !sameObject(initial, identity))
+        if (!isDirectory(identity) || !sameObject(initial, identity))
             throw Error("io.directory_changed");
 
         directories.push_back(Directory{std::move(opened), name, identity});
     }
 
-    void verify(int parent, const pipelang::model::CancellationToken& token, Work& work) const {
+    void verify(NativeHandle parent, const pipelang::model::CancellationToken& token, Work& work) const {
         for (const auto& directory : directories) {
-            struct stat named{};
-            struct stat opened{};
+            Metadata named{};
+            Metadata opened{};
             namedStat(parent, directory.name, named, token, work);
             openedStat(directory.descriptor.get(), opened, token, work);
-            if (!S_ISDIR(named.st_mode) || !sameObject(directory.identity, named) ||
+            if (!isDirectory(named) || !sameObject(directory.identity, named) ||
                     !sameObject(directory.identity, opened))
                 throw Error("io.directory_changed");
 
@@ -306,7 +462,7 @@ public:
         }
     }
 
-    int last() const { return directories.back().descriptor.get(); }
+    NativeHandle last() const { return directories.back().descriptor.get(); }
 
     bool close() noexcept {
         bool success = true;

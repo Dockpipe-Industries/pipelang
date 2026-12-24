@@ -7,9 +7,13 @@ endif()
 execute_process(COMMAND "@PipeLangModel_GENERATOR@" verify
     --prefix "@PipeLangModel_SDK_PREFIX@" --manifest "@PipeLangModel_MANIFEST@"
     --sha256 "@PIPELANG_CORE_MANIFEST_SHA256@" RESULT_VARIABLE core_status)
-execute_process(COMMAND "@PipeLangModel_GENERATOR@" verify
-    --prefix "@crypto_prefix@" --manifest "@PipeLangCryptoStream_MANIFEST@"
-    --sha256 "@PIPELANG_CRYPTO_STREAM_MANIFEST_SHA256@" RESULT_VARIABLE crypto_status)
+set(crypto_status 0)
+set(use_sdk_crypto "@PIPELANG_FILE_STREAMS_SDK_CRYPTO@")
+if(NOT use_sdk_crypto)
+    execute_process(COMMAND "@PipeLangModel_GENERATOR@" verify
+        --prefix "@crypto_prefix@" --manifest "@PipeLangCryptoStream_MANIFEST@"
+        --sha256 "@PIPELANG_CRYPTO_STREAM_MANIFEST_SHA256@" RESULT_VARIABLE crypto_status)
+endif()
 if(NOT core_status EQUAL 0 OR NOT crypto_status EQUAL 0)
     message(FATAL_ERROR "Selected installed dependency drifted before FileStreams inventory")
 endif()

@@ -1,0 +1,49 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Portable.Files;
+
+/// <summary>Checks bounded reads and atomic replacement through the installed runtime.</summary>
+public Class Entry {
+    /// <summary>Creates and replaces a Unicode file and verifies rejected operations preserve it.</summary>
+    /// <param name="arguments">The file to create and a directory that must reject replacement.</param>
+    /// <param name="token">Cancels the operation before publication.</param>
+    /// <returns>Zero on success, cancellation or the first failed contract.</returns>
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Length != 2)
+            return Result<int,string>.Failure("expected a path and directory");
+
+        string path = arguments.At(0);
+        string directory = arguments.At(1);
+        try File.WriteBytesAtomic(path, ByteBuffer.Empty(), 0, token);
+        var empty = try File.ReadBytes(path, 0, token);
+        if (empty.Length != 0)
+            return Result<int,string>.Failure("empty file was not empty");
+
+        var data = ByteBuffer.FromUtf8("pipe");
+        try File.WriteBytesAtomic(path, data, 4, token);
+        var oversized = File.ReadBytes(path, 3, token);
+        if (!oversized.IsFailure || oversized.Error != "file.input_limit")
+            return Result<int,string>.Failure("read bound was not enforced");
+
+        var refused = File.WriteBytesAtomic(path, ByteBuffer.FromUtf8("other"), 4, token);
+        if (!refused.IsFailure || refused.Error != "file.output_limit")
+            return Result<int,string>.Failure("write bound was not enforced");
+
+        var blocked = File.WriteBytesAtomic(directory, data, 4, token);
+        if (!blocked.IsFailure || blocked.Error != "file.publish_failed")
+            return Result<int,string>.Failure("directory replacement was not rejected");
+
+        var invalid = File.ReadBytes(directory, 4, token);
+        if (!invalid.IsFailure || (invalid.Error != "file.open_failed" && invalid.Error != "file.not_regular"))
+            return Result<int,string>.Failure("directory was not rejected");
+
+        var redirected = File.ReadBytes("redirected", 4, token);
+        if (!redirected.IsFailure || (redirected.Error != "file.open_failed" && redirected.Error != "file.not_regular"))
+            return Result<int,string>.Failure("redirected input was not rejected");
+
+        var original = try File.ReadBytes(path, 4, token);
+        if (original.DecodeUtf8() != "pipe")
+            return Result<int,string>.Failure("failed publication changed destination");
+
+        return Result<int,string>.Success(0);
+    }
+}

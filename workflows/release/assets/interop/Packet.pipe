@@ -1,0 +1,36 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Portable;
+
+extern C {
+    include "Packet.h";
+    opaque Session;
+    layout Packet(16, 8) {
+        cint length = 0;
+        Ptr<byte> data = 8;
+    }
+    cint seed(Ptr<Session> owner);
+    acquire releasePackets Ptr<Packet> acquirePackets(Ref<cint> count) succeeds != null;
+    release void releasePackets(Ptr<Packet> packets);
+}
+
+/// <summary>Reads one bounded packet from an opaque C session.</summary>
+public Class Reader {
+    /// <summary>Releases the packet array after the last borrowed byte access.</summary>
+    /// <param name="owner">The caller keeps this session alive for the entire call.</param>
+    /// <returns>The session seed plus the first byte, or a negative boundary failure.</returns>
+    public static cint Run(Ptr<Session> owner) {
+        cint result = seed(owner);
+        cint count = 0;
+        using (Ptr<Packet> packets = acquirePackets(addressOf(count))) {
+            borrow (View<Packet> rows = packets, count, 1) {
+                borrow (View<byte> bytes = rows.At(0).data, rows.At(0).length, 4) {
+                    cint first = toInt(bytes.At(0));
+                    result = result + first;
+                }
+            }
+        } finally {
+            releasePackets(packets);
+        }
+        return result;
+    }
+}

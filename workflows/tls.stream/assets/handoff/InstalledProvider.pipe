@@ -1,0 +1,42 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof;
+
+import PipeLang.Tls;
+import PipeLang.Networking;
+
+/// <summary>Consume a production provider descriptor after staging without a test provider.</summary>
+public Class InstalledProvider {
+    /// <summary>Prepare mutual TLS before listening. Reject unparseable trust and private key material.</summary>
+    /// <param name="args">The selected admission scenario.</param>
+    /// <param name="token">Cancels file access and provider initialization.</param>
+    /// <returns>Zero only for the expected outcome and an empty socket inventory.</returns>
+    public static async Task<Result<int,string>> Run(Array<string> args,
+        CancellationToken token) {
+        if (args.Count != 1)
+            return Result<int,string>.Failure("expected provider scenario");
+
+        var roots = try File.ReadBytes("trusted.pem", 262144, token);
+        var certificate = try File.ReadBytes("server.pem", 262144, token);
+        var key = try File.ReadBytes("server.key", 262144, token);
+        string scenario = args.At(0);
+        if (scenario == "trust")
+            roots = ByteBuffer.FromUtf8("not a certificate");
+        if (scenario == "key")
+            key = ByteBuffer.FromUtf8("not a private key");
+
+        var credentials = TlsCredentials(roots, certificate, key);
+        var prepared = await Tls.PrepareServerAsync(credentials, TlsKeyExchange.Compatible, token);
+        if (prepared.IsCancelled)
+            return Result<int,string>.Cancelled("cancelled");
+        if (Tcp.OpenCount().count != 0)
+            return Result<int,string>.Failure("provider opened a socket during preparation");
+
+        if (scenario == "valid" && prepared.IsSuccess)
+            return Result<int,string>.Success(0);
+        if ((scenario == "trust" || scenario == "key") && prepared.IsFailure &&
+            prepared.Error.code == "tls.invalid_credentials")
+            return Result<int,string>.Success(0);
+
+        return Result<int,string>.Failure("unexpected TLS credential admission");
+    }
+}

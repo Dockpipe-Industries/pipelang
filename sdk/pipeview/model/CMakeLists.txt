@@ -111,6 +111,10 @@ add_library(PipeLang::ByteStreams ALIAS pipelang_byte_streams)
 set_target_properties(pipelang_byte_streams PROPERTIES EXPORT_NAME ByteStreams CXX_EXTENSIONS OFF)
 target_link_libraries(pipelang_byte_streams PUBLIC PipeLang::ModelRuntime)
 target_compile_options(pipelang_byte_streams PRIVATE -Wall -Wextra -Wpedantic -Werror)
+if(APPLE)
+    # Installed providers link this archive alongside the native app runtime.
+    target_compile_options(pipelang_byte_streams PRIVATE -mmacosx-version-min=11.0)
+endif()
 
 # Keep the stream archive under the existing manifested SDK data root.
 install(TARGETS pipelang_byte_streams EXPORT PipeLangModelTargets
@@ -135,6 +139,27 @@ endif()
 target_compile_definitions(pipelang PRIVATE PIPELANG_NATIVE_BUILD_COMMAND
     "PIPELANG_NATIVE_OBJECT_COMPILER_RELATIVE_PATH=\"${model_native_compiler_relative}\"")
 if(TARGET pipelang_native_app_runtime)
+    set(sdk_processor "${CMAKE_SYSTEM_PROCESSOR}")
+    if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+        set(sdk_processor "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+    if(sdk_processor MATCHES "^(arm64|ARM64|aarch64)$")
+        set(sdk_architecture arm64)
+    elseif(sdk_processor MATCHES "^(x86_64|AMD64)$")
+        set(sdk_architecture x64)
+    else()
+        message(FATAL_ERROR "Unsupported SDK architecture: ${sdk_processor}")
+    endif()
+    if(APPLE)
+        set(sdk_native_target "macos-${sdk_architecture}")
+    elseif(WIN32)
+        set(sdk_native_target "windows-${sdk_architecture}")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(sdk_native_target "linux-${sdk_architecture}")
+    else()
+        message(FATAL_ERROR "Unsupported SDK host: ${CMAKE_SYSTEM_NAME}")
+    endif()
+    include("${PIPELANG_MODEL_SOURCE_ROOT}/modules/crypto-stream/cmake/SdkProvider.cmake")
     install(TARGETS pipelang_native_app_runtime ARCHIVE DESTINATION "${model_native_application_directory}")
     set(model_installed_application_runtime
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
@@ -151,6 +176,9 @@ install(FILES native/include/pipelang/native/dependency_v1.h
 install(FILES native/forms/Draw.pipe native/forms/Window.pipe native/forms/Window.h
     native/forms/Input.pipe native/forms/Wayland.pipe native/forms/Wayland.h
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-forms")
+
+install(FILES native/src/NativeProcess.hpp native/src/NativeDependencyResources.hpp
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/pipelang/native/detail")
 install(FILES native/src/task_scope.cpp native/src/object_domain.cpp
     DESTINATION "${CMAKE_INSTALL_DATADIR}/pipelang-model/native-runtime"
     COMPONENT PipeLangNativeRuntimeSources)
@@ -209,6 +237,7 @@ install(FILES cmake/PipeLangNativeForm.cmake
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangModelCompileResources.cmake"
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangCompilerProfiles)
+install(FILES cmake/PipeLangInstalledCrypto.cmake DESTINATION "${model_cmake_directory}")
 install(FILES cmake/PipeLangNativeExecutable.cmake
     DESTINATION "${model_cmake_directory}"
     COMPONENT PipeLangNativeExecutable)
@@ -227,8 +256,22 @@ install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
 
 # Bootstrap the self-hosted client against the installed SDK, then seal the
 # inventory again so consumers verify the actual packaged binary as well.
-if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND
-    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
+if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND NOT CMAKE_CROSSCOMPILING)
+    add_library(pipelang_platform STATIC
+        "${PIPELANG_MODEL_SOURCE_ROOT}/modules/platform/native-binding/Platform.cpp"
+        $<TARGET_OBJECTS:pipelang_toolchain_sha256>)
+    target_compile_features(pipelang_platform PRIVATE cxx_std_20)
+    target_compile_definitions(pipelang_platform PRIVATE PIPELANG_APPLICATION_PROVIDER)
+    target_include_directories(pipelang_platform PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/native/include"
+        "${PIPELANG_MODEL_SOURCE_ROOT}/src/native/support/hash")
+    if(APPLE)
+        target_compile_options(pipelang_platform PRIVATE -mmacosx-version-min=11.0)
+        target_compile_options(pipelang_toolchain_sha256 PRIVATE -mmacosx-version-min=11.0)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_options(pipelang_platform PRIVATE -ffunction-sections -fdata-sections)
+    endif()
+
     configure_file(cmake/InstallPackageClient.cmake.in
         "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")

@@ -47,9 +47,17 @@ DOCKPIPE_STEP_CWD="$PWD" PACKAGE_TEST_CLI="$sdk/bin/pipelang" PACKAGE_TEST_PEER=
 
 mkdir -p "$scratch/cancellation/src"
 cp "$PWD/tooling/packages/client/src/"*.pipe "$assets/Cancel.pipe" "$scratch/cancellation/src/"
-cp "$scratch/peer.json" "$scratch/cancel.json"
+jq --arg digest "$digest" '.libraries += [{sdk_library:"PipeLang.Applications",sdk_manifest_sha256:$digest}]' \
+    "$scratch/peer.json" > "$scratch/cancel.json"
+# Cancellation reaches the installed host provider for tool discovery as well as the TLS peer.
+runtime="$sdk/share/pipelang-model/native-application"
+cp "$runtime/libpipelang_platform.a" "$scratch/"
+jq -s '.[0] as $tls | .[1] as $platform | $tls |
+    .archives += $platform.archives |
+    .cleanup_operations = ((.cleanup_operations // []) + $platform.cleanup_operations | unique)' \
+    "$scratch/tls.json" "$runtime/platform.json" > "$scratch/cancel-provider.json"
 compile_test cancel Cancel.pipe PackageTool.Cancel.Run "$PWD/tooling/packages/client/compiler-budget.json" \
-    "$scratch/tls.json" "$scratch/cancellation"
+    "$scratch/cancel-provider.json" "$scratch/cancellation"
 test "$("$scratch/cancel" --cancel-body-after-ms=1000)" = 0
 if compgen -G '/dev/shm/pipelang-upload.*' > /dev/null; then
     echo "Publisher left private transfer state after cancellation" >&2

@@ -5,11 +5,15 @@
 #include "Statement.hpp"
 
 #include <chrono>
-#include <fcntl.h>
 #include <filesystem>
-#include <sys/stat.h>
 #include <thread>
+#ifdef _WIN32
+#include "WindowsDatabase.hpp"
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace pipelang::sqlite {
 namespace {
@@ -40,14 +44,18 @@ Connection::Result<T> Run(ConnectionState& state, Connection::Token cancellation
 void CheckPath(const std::string& path) {
     if (path.empty() || path.size() > 4096 || path.find('\0') != std::string::npos || path.starts_with("file:"))
         throw Failure("sqlite.invalid_path: use an explicit filesystem path, not a URI");
+    pipelang::model::validate(path);
+#ifdef _WIN32
+    const auto filesystemPath = databasePath(path);
+#else
     const std::filesystem::path filesystemPath(path);
+#endif
     if (!filesystemPath.is_absolute())
         throw Failure("sqlite.invalid_path: an absolute filesystem path is required");
     for (const auto& component : filesystemPath) {
         if (component == "." || component == "..")
             throw Failure("sqlite.invalid_path: dot path components are not allowed");
     }
-    pipelang::model::validate(path);
 }
 
 Value ReadValue(sqlite3_stmt* statement, int column) {
@@ -219,6 +227,9 @@ Connection::Result<void> Connection::BackupTo(const std::string& newDestination,
         CheckPath(newDestination);
         if (!sqlite3_get_autocommit(state_->database))
             throw Failure("sqlite.transaction: finish the current transaction before backup");
+#ifdef _WIN32
+        const WindowsBackup backupFile(newDestination);
+#else
         const int descriptor = ::open(newDestination.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (descriptor < 0)
             throw Failure("sqlite.storage: backup destination must be a new writable file");
@@ -227,6 +238,7 @@ Connection::Result<void> Connection::BackupTo(const std::string& newDestination,
         ::close(descriptor);
         if (statCode != 0)
             throw Failure("sqlite.storage: cannot identify the new backup file");
+#endif
         try {
             sqlite3* rawDestination = nullptr;
             const int code = sqlite3_open_v2(newDestination.c_str(), &rawDestination,
@@ -256,9 +268,13 @@ Connection::Result<void> Connection::BackupTo(const std::string& newDestination,
                 operation.CheckCode(closed);
             destination.release();
         } catch (...) {
+#ifdef _WIN32
+            backupFile.removeIfUnchanged();
+#else
             struct stat current{};
             if (lstat(newDestination.c_str(), &current) == 0 && current.st_dev == created.st_dev && current.st_ino == created.st_ino)
                 ::unlink(newDestination.c_str());
+#endif
             throw;
         }
     });

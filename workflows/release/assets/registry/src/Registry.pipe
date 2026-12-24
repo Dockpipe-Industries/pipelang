@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Fixture;
+
+import PipeLang.Json;
+import PipeLang.Packages;
+
+/// <summary>Consume the installed capability schema and create the registry fixture descriptor.</summary>
+public Class Registry {
+    /// <summary>Require signed and offline support for the exact SDK being exercised.</summary>
+    /// <param name="args">Report, target, manifest digest, source inventory and output path.</param>
+    /// <param name="token">Cancels reading or encoding the fixture.</param>
+    /// <returns>Zero for a matching report and a generated descriptor.</returns>
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
+        var bytes = try File.ReadBytes(args.At(0), 4096, token);
+        var limits = new JsonReadLimits { inputBytes = 4096 };
+        var host = try PackageCapabilitiesJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (host.Protocol != "pipelang.package-capabilities.v1" || host.Target != args.At(1) ||
+            host.SdkSha256 != args.At(2) || !host.SignedRegistry || !host.Offline)
+            return Result<int,string>.Failure("fixture.capabilities " + host.RegistryReason);
+
+        string descriptor = try LibraryMetadata.Descriptor("Example@1.0.0", args.At(3), token);
+        try Host.Write(args.At(4), descriptor, token);
+        return Result<int,string>.Success(0);
+    }
+}

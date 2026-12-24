@@ -71,8 +71,19 @@ public Class Storage {
     /// <param name="bytes">Additional capacity required in bytes.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Reserve(string scope, int bytes, CancellationToken token) {
+        return ReserveWithFiles(scope, bytes, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Check the cache capacity before admitting additional bytes.</summary>
+    /// <param name="scope">Registry-specific cache directory.</param>
+    /// <param name="bytes">Additional capacity required in bytes.</param>
+    /// <param name="files">Host operations for the leased project and cache.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> ReserveWithFiles(string scope, int bytes,
+        IProjectFiles files,
+        CancellationToken token) {
         int budget = 67108864;
-        if (try Exists(scope, "limit", token)) {
+        if (try files.Exists(scope, "limit", token)) {
             string configuration = try Host.Read(scope + "/limit", token);
             var lines = Format.Fields(configuration, "\n");
             if (lines.Count > 2 || (lines.Count == 2 && lines.At(1) != ""))
@@ -80,8 +91,7 @@ public Class Storage {
             budget = try Number(lines.At(0));
         }
 
-        string usage = try Host.Execute("du", ["-sb", scope], token);
-        int used = try Number(Format.Fields(usage, "\t").At(0));
+        int used = try files.Usage(scope, token);
         if (budget - used < bytes)
             return Result<void,string>.Failure("package.disk_limit");
         return Result<void,string>.Success();

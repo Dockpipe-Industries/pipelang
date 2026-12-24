@@ -115,6 +115,38 @@ function New-ProofDirectory([string] $Path) {
     }
     [void] [IO.Directory]::CreateDirectory($Path)
 }
+# Download to a private temporary file. Only transport failures can retry.
+# Get-WindowsTools always checks the pinned length and digest before extraction.
+function Receive-WindowsToolArchive([string] $Uri, [string] $Archive) {
+    $partial = "$Archive.$([Guid]::NewGuid().ToString('N')).partial"
+    try {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $partial -TimeoutSec 600
+                break
+            } catch {
+                $failure = $_.Exception
+                $retry = $failure -is [TimeoutException]
+                if ($failure -is [Net.WebException]) {
+                    $retry = $failure.Status -in @('Timeout', 'ReceiveFailure', 'ConnectionClosed', 'ConnectFailure')
+                }
+                if ($failure.PSObject.Properties['Response'] -and $null -ne $failure.Response) {
+                    $status = [int] $failure.Response.StatusCode
+                    $retry = $status -in @(408, 429, 500, 502, 503, 504)
+                }
+                if (!$retry -or $attempt -eq 3) {
+                    throw
+                }
+                Write-Warning "Transient Windows tool download failure on attempt $attempt. Retrying the same pinned input."
+                Start-Sleep -Seconds (5 * $attempt)
+            }
+        }
+        [IO.File]::Move($partial, $Archive)
+    } finally {
+        [IO.File]::Delete($partial)
+    }
+}
+
 function Get-WindowsTools([string] $Directory) {
     $pinsPath = Join-Path $PSScriptRoot $script:ToolchainFile
     $pins = Get-Content -LiteralPath $pinsPath -Raw | ConvertFrom-Json
@@ -133,7 +165,7 @@ function Get-WindowsTools([string] $Directory) {
             if ($stagedDirectory) {
                 Copy-Item -LiteralPath (Join-Path (Get-AbsolutePath $stagedDirectory) $tool.archive) -Destination $archive
             } else {
-                Invoke-WebRequest -UseBasicParsing -Uri $tool.url -OutFile $archive -TimeoutSec 600
+                Receive-WindowsToolArchive $tool.url $archive
             }
         }
         if ((Get-Item -LiteralPath $archive).Length -ne $tool.size_bytes -or (Get-Sha256 $archive) -ne $tool.sha256) {

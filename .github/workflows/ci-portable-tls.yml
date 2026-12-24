@@ -1,0 +1,138 @@
+name: Installed desktop TLS
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      producer-run:
+        type: string
+        default: ''
+      archive-id:
+        type: string
+        required: true
+      archive-sha256:
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    name: ${{ inputs.target }} / ${{ matrix.provider }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: ${{ fromJSON(inputs.producer-run != '' && '["application","openssl","rustls"]' || '["openssl","rustls"]') }}
+    env:
+      PIPELANG_TLS_TARGET: ${{ inputs.target }}
+      PIPELANG_TLS_PROVIDER: ${{ matrix.provider }}
+      PIPELANG_CI_SDK_SHA256: ${{ inputs.archive-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require the selected native host and a verified SDK producer
+        shell: bash
+        env:
+          ARTIFACT: ${{ inputs.archive-id }}
+        run: |
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ && "$PIPELANG_CI_SDK_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          case "$RUNNER_OS/$RUNNER_ARCH/$PIPELANG_TLS_TARGET" in
+            macOS/X64/macos-x64|macOS/ARM64/macos-arm64) ;;
+            Windows/X64/windows-x64|Windows/ARM64/windows-arm64) ;;
+            *) echo "Runner mismatch for $PIPELANG_TLS_TARGET" >&2; exit 1 ;;
+          esac
+          printf 'SDK archive %s\n' "$PIPELANG_CI_SDK_SHA256"
+      - name: Require a matching SDK from this repository
+        if: inputs.producer-run != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_RUN: ${{ inputs.producer-run }}
+          ARTIFACT: ${{ inputs.archive-id }}
+          EXPECTED_NAME: native-sdk-${{ inputs.runner }}-
+        run: |
+          [[ "$PRODUCER_RUN" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT" |
+            bash workflows/tls.stream/assets/scripts/verify-replay-artifact.sh \
+              "$EXPECTED_NAME" "$PRODUCER_RUN" "$GITHUB_REPOSITORY_ID"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.archive-id }}
+          run-id: ${{ inputs.producer-run || github.run_id }}
+          github-token: ${{ github.token }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}
+      - name: Restore the macOS SDK and locked DockPipe CLI
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$RUNNER_TEMP/pipelang-native"
+          export PIPELANG_CI_SDK_ARCHIVE="$RUNNER_TEMP/native-sdk.tar.gz"
+          echo "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$PIPELANG_NATIVE_TOOLCHAIN_PROOF" >> "$GITHUB_ENV"
+          cmake -DOUTPUT_DIRECTORY="$RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+          sh workflows/build/assets/scripts/ci-sdk-bundle.sh restore
+      - name: Restore the Windows SDK, pinned LLVM-MinGW and locked DockPipe CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = "$env:RUNNER_TEMP/pipelang-native"
+          $env:PIPELANG_CI_SDK_ARCHIVE = "$env:RUNNER_TEMP/native-sdk.tar.gz"
+          "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$env:PIPELANG_NATIVE_TOOLCHAIN_PROOF" >> $env:GITHUB_ENV
+          cmake -DOUTPUT_DIRECTORY="$env:RUNNER_TEMP/dockpipe" -P tooling/bootstrap-dockpipe.cmake
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
+      - name: Select pinned Rust and target libraries for the locked CI fixture
+        if: matrix.provider == 'rustls'
+        shell: bash
+        run: |
+          case "$PIPELANG_TLS_TARGET" in
+            macos-x64) triple=x86_64-apple-darwin ;;
+            macos-arm64) triple=aarch64-apple-darwin ;;
+            windows-x64) triple=x86_64-pc-windows-gnullvm ;;
+            windows-arm64) triple=aarch64-pc-windows-gnullvm ;;
+            *) exit 2 ;;
+          esac
+          if ! rustup toolchain install 1.95.0 --profile minimal --no-self-update --target "$triple"; then
+            echo "Cannot qualify $PIPELANG_TLS_TARGET/rustls without Rust 1.95.0 for $triple" >&2
+            exit 1
+          fi
+      - name: Verify the installed application and package on macOS
+        if: runner.os == 'macOS' && matrix.provider == 'application'
+        shell: bash
+        run: |
+          probe="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec"
+          "$probe/pipelang-containment-probe" --suite "$probe/pipelang-contained" \
+            "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
+          "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
+      - name: Verify the installed application and package on Windows
+        if: runner.os == 'Windows' && matrix.provider == 'application'
+        shell: pwsh
+        run: '& $env:DOCKPIPE_BIN --workflow-file workflows/release/config.yml'
+      - name: Qualify the installed macOS provider through DockPipe
+        if: runner.os == 'macOS' && matrix.provider != 'application'
+        shell: bash
+        run: '"$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml'
+      - name: Qualify the installed Windows provider through DockPipe and Git Bash
+        if: runner.os == 'Windows' && matrix.provider != 'application'
+        shell: pwsh
+        run: |
+          $gitBin = Split-Path (Get-Command git.exe -ErrorAction Stop).Source
+          $bash = Join-Path (Split-Path $gitBin) 'bin/bash.exe'
+          if (!(Test-Path $bash -PathType Leaf)) { throw "Git Bash is required for $env:PIPELANG_TLS_TARGET" }
+          $env:PATH = "$(Split-Path $bash);$env:PATH"
+          & $env:DOCKPIPE_BIN --workflow-file workflows/tls.stream/installed.yml
+      - name: Record the native result
+        if: always()
+        shell: bash
+        env:
+          QUALIFICATION: ${{ job.status }}
+        run: |
+          printf '%s / %s — %s (SDK archive %s)\n' "$PIPELANG_TLS_TARGET" "$PIPELANG_TLS_PROVIDER" \
+            "$QUALIFICATION" "$PIPELANG_CI_SDK_SHA256" >> "$GITHUB_STEP_SUMMARY"

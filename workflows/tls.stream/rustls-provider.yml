@@ -1,0 +1,8 @@
+name: pipelang-tls-rustls-fixture
+description: Prepare locked native Rustls and crypto inputs for the installed Linux TLS tests
+docker_preflight: false
+steps:
+  - id: rustls-fixture
+    kind: host
+    cwd: repo
+    cmd: bash workflows/tls.stream/assets/scripts/rustls-fixture.sh

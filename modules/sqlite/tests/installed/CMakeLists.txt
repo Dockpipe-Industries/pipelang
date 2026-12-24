@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.21)
+project(InstalledSqlite LANGUAGES CXX)
+find_package(PipeLangSqlite 0.1.0 EXACT CONFIG REQUIRED)
+add_executable(installed-sqlite ../Main.cpp ../Functional.cpp ../Adversarial.cpp ../Backup.cpp ../Relocation.cpp)
+target_link_libraries(installed-sqlite PRIVATE PipeLang::Sqlite)
+target_compile_options(installed-sqlite PRIVATE -Wall -Wextra -Werror)

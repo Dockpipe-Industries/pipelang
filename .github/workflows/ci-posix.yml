@@ -240,6 +240,23 @@ jobs:
         run: |
           sudo apt-get install --yes --no-install-recommends llvm jq
           "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
+      - name: Exercise installed Rustls and crypto on Linux
+        if: runner.os == 'Linux' && matrix.shard == 'libraries-core'
+        timeout-minutes: 18
+        env:
+          PIPELANG_TLS_PROVIDER: rustls
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          "$DOCKPIPE_BIN" --workflow-file workflows/tls.stream/installed.yml
+      - name: Qualify installed I/O with the tested crypto fixture
+        if: runner.os == 'Linux' && matrix.shard == 'libraries-core'
+        env:
+          PIPELANG_IO_PROVIDER: ${{ runner.temp }}/relocated-crypto
+          PIPELANG_IO_PROOF: ${{ runner.temp }}/installed-io
+        run: |
+          PIPELANG_IO_PROVIDER_SUMS_SHA256=$(sha256sum < "$PIPELANG_IO_PROVIDER/SHA256SUMS" | cut -d' ' -f1)
+          export PIPELANG_IO_PROVIDER_SUMS_SHA256
+          "$DOCKPIPE_BIN" --workflow-file workflows/test/installed-io.yml
       - name: Verify editor requests against the installed SDK
         if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler-models'
         env:
@@ -312,6 +329,7 @@ jobs:
       - name: Package and test relocation through DockPipe
         env:
           SHARED_RUNTIME: ${{ inputs.shared-runtime }}
+          PIPELANG_ISOLATE_APPLICATION: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: |
           if [[ $(uname -sm) == 'Linux x86_64' && $SHARED_RUNTIME == false ]]; then
             export PIPELANG_DISK_CHECK=on PIPELANG_DISK_PROFILE=package PIPELANG_DISK_ROOT="$RUNNER_TEMP/disk-package"

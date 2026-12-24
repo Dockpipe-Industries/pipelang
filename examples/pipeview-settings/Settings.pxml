@@ -1,0 +1,21 @@
+<View name="SettingsView" model="Settings" profile="pipelang.native-model-view.v1"
+      light="Kit.FilamentLight" dark="Kit.FilamentDark">
+    <Use alias="Kit" from="PipeKit.Controls/Forms/Controls.pview"/>
+    <Column id="profile">
+        <Label id="title" text="Profile settings"/>
+        <Kit.Field id="name" caption="Display name" text="{bind model.Name}" edit="{model.SetName}" feedback="status"/>
+        <Kit.Field id="email" caption="Email" text="{bind model.Email}" edit="{model.SetEmail}" feedback="status"/>
+        <Column id="preferences">
+            <Row id="options">
+                <Kit.Checkbox id="updates" caption="Email updates" checked="{bind model.Updates}" toggle="{model.SetUpdates}"/>
+                <Kit.Checkbox id="compact" caption="Compact layout" checked="{bind model.Compact}" toggle="{model.SetCompact}"/>
+            </Row>
+            <Row id="actions">
+                <Kit.Action id="save" caption="Save" invoke="{model.Save}"/>
+                <Kit.AlternateAction id="cancel" caption="Cancel" invoke="{model.Cancel}"/>
+            </Row>
+            <Kit.Feedback id="status" message="{bind model.Message}"/>
+        </Column>
+        <Kit.JumpLink id="edit" caption="Back to display name" destination="name"/>
+    </Column>
+</View>

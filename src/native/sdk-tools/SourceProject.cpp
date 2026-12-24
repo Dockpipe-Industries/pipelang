@@ -34,7 +34,7 @@ void admitPath(const fs::path& path, bool directory) {
 }
 
 std::vector<fs::path> discover(const fs::path& sourceRoot, std::size_t& entryCount,
-                               std::size_t& sourceCount) {
+                               std::size_t& sourceCount, bool includeViews = false) {
     admitPath(sourceRoot, true);
     std::vector<fs::path> paths;
     for (fs::recursive_directory_iterator iterator(sourceRoot), end; iterator != end; ++iterator) {
@@ -45,7 +45,7 @@ std::vector<fs::path> discover(const fs::path& sourceRoot, std::size_t& entryCou
                 "project directory_depth resource budget exceeded; configure directory_depth");
         const auto path = iterator->path();
         require(!symbolicPath(path), "project discovery refuses symbolic or reparse entries");
-        if (path.extension() != ".pipe")
+        if (path.extension() != ".pipe" && !(includeViews && (path.extension() == ".pview" || path.extension() == ".pxml")))
             continue;
         admitPath(path, false);
         portablePath(path.lexically_relative(sourceRoot).generic_string());
@@ -237,7 +237,8 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 exactObject(record, {"path", "sha256"}, {}, "source library source");
                 const auto relative = text(record.at("path"), "source library source path", 4096);
                 portablePath(relative);
-                require(fs::path(relative).extension() == ".pipe", "source library inventory requires .pipe paths");
+                const auto extension = fs::path(relative).extension();
+                require(extension == ".pipe" || extension == ".pview" || extension == ".pxml", "source library inventory requires .pipe, .pview or .pxml paths");
                 require(previous.empty() || previous < relative, "source library inventory must have unique sorted paths");
                 previous = relative;
                 require(foldedPaths.insert(foldedName(relative)).second, "source library case-folded source path collision");
@@ -245,14 +246,15 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 exactHash(expectedHash);
                 pinnedSources.emplace(relative, expectedHash);
             }
-            const auto paths = discover(libraryDirectory, directoryEntries, sourceCount);
+            const auto paths = discover(libraryDirectory, directoryEntries, sourceCount, true);
             require(paths.size() == pinnedSources.size(), "source library pinned inventory membership mismatch");
             for (const auto& path : paths) {
                 const auto relative = path.lexically_relative(libraryDirectory).generic_string();
                 require(pinnedSources.contains(relative), "source library discovered unpinned source: " + relative);
                 const auto identity = "libraries/" + name + "/" + relative;
                 sources.push_back({path, identity, name, pinnedSources.at(relative)});
-                result.authoredSources_.emplace(identity, AuthoredProjectSource{path, true});
+                if (path.extension() == ".pipe")
+                    result.authoredSources_.emplace(identity, AuthoredProjectSource{path, true});
                 result.dependencies_.push_back(path);
             }
             result.libraries_.push_back({{"name", name}, {"version", descriptor.at("version")}, {"root", root.generic_string()},
@@ -281,6 +283,11 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
         indexedBytes += bytes.size();
         require(source.expectedHash.empty() || sha256(bytes) == source.expectedHash,
                 "source library source SHA256 mismatch: " + path.generic_string());
+        if (path.extension() == ".pview" || path.extension() == ".pxml") {
+            result.index_.push_back({{"path", source.identity}, {"bytes", bytes.size()}, {"sha256", source.expectedHash}});
+            result.packagedViews_[source.identity.substr(std::string_view("libraries/").size())] = std::move(bytes);
+            continue;
+        }
         models::Program header;
         bool explicitModule = false;
         try {

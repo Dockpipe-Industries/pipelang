@@ -1,0 +1,3 @@
+view SettingsView(model: Settings) {
+    Button(id: "save", label: "Save", width: 160, height: 56, enabled: bind model.CanSave(), clicked: model.Save);
+}

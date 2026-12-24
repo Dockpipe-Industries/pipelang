@@ -3052,7 +3052,8 @@ private:
         const auto status = runtimeCalls_++;
         output_ << "  store %pipe.text " << operandName(call.path) << ", ptr %filePath\n"
                 << "  store %pipe.bytes " << operandName(call.bytes) << ", ptr %fileBytes\n"
-                << "  %status" << status << " = call i32 @pipelang_native_v19_file_write_atomic(ptr %runtime"
+                << "  %status" << status << " = call i32 @pipelang_native_v19_file_write_"
+                << (call.durable ? "durable" : "atomic") << "(ptr %runtime"
                 << ", ptr %filePath, ptr %fileBytes, i64 " << operandName(call.maximumBytes)
                 << ", ptr " << operandName(call.cancellation) << ", ptr %fileResult)";
         output_ << '\n';
@@ -4283,6 +4284,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                << "declare i32 @pipelang_native_v19_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_hosted_floating(ptr, i32, i32, i64, i64, i64, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_read(ptr, ptr, i64, ptr, ptr)\n"
+               << "declare i32 @pipelang_native_v19_file_write_durable(ptr, ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_file_write_atomic(ptr, ptr, ptr, i64, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr, ptr)\n"
                << "declare i32 @pipelang_native_v19_prepare_tcp(ptr, i32, i64, i64, i64, i64, ptr, ptr)\n"

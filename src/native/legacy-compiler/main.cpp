@@ -70,6 +70,7 @@ static int runCommand(int argc, char** argv) {
                          "  --llvm-clang FILE selects Clang for LLVM IR emission in place of --llc.\n"
                          "  --process-entry enables cooperative process cancellation and integer exit status.\n"
                          "  --stage FILE stages a locked project and its declared assets in a new --output directory.\n"
+                         "  --local uses pipelang.local.json for one managed build. Write --output under .pipelang/local/bin/.\n"
                          "pipelang bindings --project-root DIR --entry MODEL --view FILE [options]\n"
                          "pipelang package --help  Manage locked project dependencies.\n";
 #endif

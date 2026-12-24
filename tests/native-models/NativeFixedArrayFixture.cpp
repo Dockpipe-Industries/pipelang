@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NumericAllocationTrap.hpp"
 #include "NativeFixedArrayFixture.hpp"
 #include "../../src/native/sdk-tools/SourceProject.hpp"
 #include <set>
@@ -713,21 +714,7 @@ bool fixedFloatingProfiles(Operation operation)
     return valid;
 }
 )cpp");
-    const std::string allocationTrap = R"cpp(
-void* operator new(std::size_t bytes)
-{
-    if (forbidFixedAllocations)
-        std::abort();
-    if (void* value = std::malloc(bytes))
-        return value;
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t bytes) { return ::operator new(bytes); }
-void operator delete(void* value) noexcept { std::free(value); }
-void operator delete[](void* value) noexcept { std::free(value); }
-void operator delete(void* value, std::size_t) noexcept { std::free(value); }
-void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
-)cpp";
+    const auto allocationTrap = numericAllocationTrap("forbidFixedAllocations");
     atomicWrite(output / "allocation.cpp", R"cpp(#include <cstddef>
 #include <cstdlib>
 #include <new>

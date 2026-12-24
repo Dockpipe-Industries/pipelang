@@ -28,6 +28,25 @@ before transfer. Desktop conditional writes and cancellation need qualification.
 proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
 requires verified bytes from a published six-target candidate.
 
+### Shared native applications
+
+Linux uses the existing `--linux-shared-runtime` contract. The Windows and
+macOS SDKs provide a separate CMake link path for generated application
+objects. Verify the native SDK first, then include
+`share/pipelang-model/native-application/StageDesktopRuntime.cmake`.
+Call `pipelang_stage_desktop_runtime("${bundle}" "${sdk_digest}")` with an
+existing physical directory. Link each generated object with
+`${PIPELANG_DESKTOP_RUNTIME_LINK}` using the SDK's native C++ toolchain.
+Move the executables together with `${PIPELANG_DESKTOP_RUNTIME_NAME}`.
+The entry archive belongs to each program. The versioned library is common
+to all programs built from the same SDK. Staging refuses an existing library
+whose bytes differ. Static applications retain their independent entry point.
+
+The installed library campaign exercises two applications after relocation,
+checks a missing library, rejects a substituted payload, and runs a static
+control with the library removed. Native desktop qualification is pending.
+The Linux-specific CLI flag does not select the desktop CMake path.
+
 The standalone Linux TCP campaign also injects descriptor failures with GNU
 linker wrappers. The six installed suites exercise loopback and sibling
 cancellation, synchronous byte lifetime and stack limits. Desktop descriptor
@@ -51,7 +70,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#187](https://github.com/Dockpipe-Industries/pipelang/issues/187) | Prebuilt native dependency manifest admission | Path | Path | Path | Path | Path | Path |
 | [#96](https://github.com/Dockpipe-Industries/pipelang/issues/96) | Hosted source debugger | Opt | Due | Due | Due | Due | Due |
 | [#97](https://github.com/Dockpipe-Industries/pipelang/issues/97) | Installed profiling and race detection | Opt | Due | Due | Due | Due | Due |
-| [#356](https://github.com/Dockpipe-Industries/pipelang/issues/356) | Shared native application runtime | Path | Path | Gap | Gap | Gap | Gap |
+| [#356](https://github.com/Dockpipe-Industries/pipelang/issues/356) | Shared native application runtime | Path | Path | Due | Due | Due | Due |
 | [#357](https://github.com/Dockpipe-Industries/pipelang/issues/357) | Linked model suite | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#365](https://github.com/Dockpipe-Industries/pipelang/issues/365) | Separate foundation, composition and context campaigns | Opt | Due | Due | Due | Due | Due |
 | [#51](https://github.com/Dockpipe-Industries/pipelang/issues/51) | Installed testing library fixtures | Path | Path | Path | Path | Path | Path |

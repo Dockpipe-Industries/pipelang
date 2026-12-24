@@ -7,6 +7,9 @@ set(required files file-probe networking tcp-probe interop/debug interop/release
     workspace-consumer/installed-consumer workspace-consumer/portable-workspace
     stream-consumer/portable-file-streams)
 list(APPEND required workspace-ownership resolver-recovery)
+if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+    list(APPEND required shared/files shared/networking)
+endif()
 if(CMAKE_HOST_WIN32)
     list(APPEND required workspace-paths)
     set(suffix .exe)

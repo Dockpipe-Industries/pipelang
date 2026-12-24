@@ -57,6 +57,10 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
      (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
       (CMAKE_OSX_ARCHITECTURES MATCHES "^(arm64|x86_64)$" OR
        (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|x86_64)$")))))
+    if(APPLE OR WIN32)
+        add_library(pipelang_native_app_entry OBJECT native/src/native_app_entry.cpp)
+        target_compile_features(pipelang_native_app_entry PRIVATE cxx_std_20)
+    endif()
     add_library(pipelang_native_app_runtime STATIC
         native/src/native_app_runtime.cpp native/src/native_app_launcher.cpp
         native/src/native_host.cpp native/src/native_host_value.cpp native/src/native_composition.cpp
@@ -79,6 +83,7 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
         target_compile_options(pipelang_native_app_runtime PRIVATE -ffunction-sections -fdata-sections)
     elseif(APPLE)
+        target_compile_options(pipelang_native_app_entry PRIVATE -mmacosx-version-min=11.0)
         target_compile_options(pipelang_native_app_runtime PRIVATE -mmacosx-version-min=11.0)
         target_compile_options(pipelang_json_objects PRIVATE -mmacosx-version-min=11.0)
     endif()
@@ -86,6 +91,10 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         CONTENT "${CMAKE_CXX_COMPILER}\n")
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native-app-runtime-compiler-id"
         CONTENT "${CMAKE_CXX_COMPILER_ID}\n")
+endif()
+if(TARGET pipelang_native_app_runtime AND (APPLE OR WIN32))
+    target_sources(pipelang_native_app_runtime PRIVATE $<TARGET_OBJECTS:pipelang_native_app_entry>)
+    include(native/DesktopRuntime.cmake)
 endif()
 if(PIPELANG_BUILD_LINUX_SHARED_RUNTIME)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT TARGET pipelang_native_app_runtime OR
@@ -164,6 +173,13 @@ if(TARGET pipelang_native_app_runtime)
     install(TARGETS pipelang_native_app_runtime ARCHIVE DESTINATION "${model_native_application_directory}")
     set(model_installed_application_runtime
         "${model_native_application_directory}/${CMAKE_STATIC_LIBRARY_PREFIX}pipelang_native_app_runtime${CMAKE_STATIC_LIBRARY_SUFFIX}")
+endif()
+if(TARGET pipelang_desktop_runtime)
+    install(FILES native/StageDesktopRuntime.cmake DESTINATION "${model_native_application_directory}")
+    install(TARGETS pipelang_desktop_runtime pipelang_desktop_entry
+        LIBRARY DESTINATION "${model_native_application_directory}" NAMELINK_SKIP
+        RUNTIME DESTINATION "${model_native_application_directory}"
+        ARCHIVE DESTINATION "${model_native_application_directory}")
 endif()
 if(TARGET pipelang_native_app_runtime_shared)
     install(TARGETS pipelang_native_app_runtime_shared

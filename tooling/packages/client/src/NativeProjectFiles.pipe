@@ -7,6 +7,70 @@ import PipeLang.Packages;
 
 /// <summary>Use the installed platform binding for local project I/O.</summary>
 public Class NativeProjectFiles : IProjectFiles {
+    /// <summary>Resolve an absolute directory without following symbolic links or junctions.</summary>
+    /// <param name="path">Absolute path that may contain relative components.</param>
+    /// <param name="token">Cancels directory validation.</param>
+    /// <returns>The physical directory or an error for a missing or unsafe path.</returns>
+    public Result<string,string> ResolveDirectory(string path, CancellationToken token) {
+        var parts = Format.Fields(path, "/");
+        string directory = parts.At(0);
+        int prefix = string.Utf8Length(directory);
+        for (int index = 1; index < parts.Count; index = index + 1) {
+            string part = parts.At(index);
+            if (part != "" && part != ".") {
+                if (part == "..") {
+                    int end = string.Utf8Length(directory) - 1;
+                    while (end > prefix && string.ByteAtOr(directory, end, -1) != 47)
+                        end = end - 1;
+                    if (end < prefix)
+                        return Result<string,string>.Failure("package.invalid_local_path");
+                    directory = string.Utf8Slice(directory, 0, end);
+                } else {
+                    directory = directory + "/" + part;
+                    var input = NativePacket(0, ByteBuffer.FromUtf8(directory));
+                    var status = Native.Call("physical_stat", input, 0, token);
+                    if (status.IsCancelled)
+                        return Result<string,string>.Cancelled("package.cancelled");
+                    if (!status.IsSuccess)
+                        return Result<string,string>.Failure("package.invalid_local_path");
+                    if (status.Value.scalar != -2)
+                        return Result<string,string>.Failure("package.missing_local_path " + path);
+                }
+            }
+        }
+
+        if (string.Utf8Length(directory) <= prefix)
+            return Result<string,string>.Failure("package.invalid_local_path");
+        return Result<string,string>.Success(directory);
+    }
+
+    /// <summary>List a flat directory of regular files without following links.</summary>
+    /// <param name="root">Physical source directory.</param>
+    /// <param name="token">Cancels enumeration.</param>
+    /// <returns>Member names without directory prefixes.</returns>
+    public Result<List<string>,string> SourceNames(string root, CancellationToken token) {
+        var count = Measure(root, 1, token);
+        if (count.IsCancelled)
+            return Result<List<string>,string>.Cancelled("package.cancelled");
+        if (!count.IsSuccess)
+            return Result<List<string>,string>.Failure("package.unsafe_entry");
+
+        var listing = Native.Call("physical_files", NativePacket(0, ByteBuffer.FromUtf8(root)), 65536, token);
+        if (listing.IsCancelled)
+            return Result<List<string>,string>.Cancelled("package.cancelled");
+        if (!listing.IsSuccess)
+            return Result<List<string>,string>.Failure("package.unsafe_entry");
+
+        var entries = Format.Fields(listing.Value.bytes.DecodeUtf8(), "\n");
+        if (entries.Count != count.Value + 1)
+            return Result<List<string>,string>.Failure("package.unsafe_entry");
+
+        var names = List<string>.Empty();
+        for (int index = 0; index < count.Value; index = index + 1)
+            names.Add(entries.At(index));
+        return Result<List<string>,string>.Success(names);
+    }
+
     /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
     /// <param name="path">Absolute path to a regular input.</param>
     /// <param name="token">Cancels the request.</param>

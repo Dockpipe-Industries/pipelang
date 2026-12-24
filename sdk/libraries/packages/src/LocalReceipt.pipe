@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// <summary>Provenance of the private compiler inputs for one reviewed graph.</summary>
+public json(snake_case) Record LocalReceipt {
+    public string Protocol;
+    public string LockSha256;
+    public string HostSdkSha256;
+    public List<LocalSnapshot> Overrides;
+}

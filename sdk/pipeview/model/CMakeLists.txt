@@ -66,11 +66,12 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         native/src/NativeFloating.cpp native/src/NativeJsonServices.cpp native/src/NativeParallel.cpp native/src/NativeReceiverStorage.cpp
         $<IF:$<BOOL:${WIN32}>,native/src/NativeProcessWindows.cpp,native/src/NativeProcess.cpp>
         native/src/NativeTcp.cpp native/src/NativeTcpDependency.cpp native/src/NativeDependencyResources.cpp
-        native/src/NativeSequences.cpp native/src/NativeWorkspace.cpp
+        native/src/NativeSequences.cpp
+        $<IF:$<BOOL:${WIN32}>,native/src/NativeWorkspaceWindows.cpp,native/src/NativeWorkspace.cpp>
         $<TARGET_OBJECTS:pipelang_json_objects>)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
     if(WIN32)
-        target_link_libraries(pipelang_native_app_runtime PRIVATE ws2_32)
+        target_link_libraries(pipelang_native_app_runtime PRIVATE ws2_32 advapi32 bcrypt ntdll)
     endif()
     target_include_directories(pipelang_native_app_runtime PRIVATE "${PIPELANG_MODEL_SOURCE_ROOT}/modules/json/include")
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)

@@ -114,6 +114,16 @@ jobs:
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify editor requests against the installed SDK
+        if: matrix.shard == 'compiler'
+        env:
+          PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
+        run: |
+          $env:PIPELANG_EDITOR_NODE = (Get-Command node.exe).Source
+          npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:DOCKPIPE_BIN --workflow-file workflows/editor/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report native test timings
         if: always()
         run: |

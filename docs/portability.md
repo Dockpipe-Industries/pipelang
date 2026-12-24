@@ -64,7 +64,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Gap | Gap | Gap | Gap |
 | [#360](https://github.com/Dockpipe-Industries/pipelang/issues/360) | Independent disconnected installation | Opt | Due | Due | Due | Due | Due |
 | [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
-| [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Opt | Due | Due | Due | Due | Due |
+| [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |
 | [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Dedicated analyzer SARIF campaign | Opt | Due | Due | Due | Due | Due |
 | [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
 | [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Opt | Opt | Gap | Gap | Gap | Gap |

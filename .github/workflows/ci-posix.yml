@@ -258,7 +258,7 @@ jobs:
           export PIPELANG_IO_PROVIDER_SUMS_SHA256
           "$DOCKPIPE_BIN" --workflow-file workflows/test/installed-io.yml
       - name: Verify editor requests against the installed SDK
-        if: runner.os == 'Linux' && runner.arch == 'X64' && matrix.shard == 'compiler-models'
+        if: (runner.os == 'Linux' && matrix.shard == 'compiler-models') || (runner.os == 'macOS' && runner.arch == 'X64' && matrix.shard == 'compiler')
         env:
           PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
         run: |

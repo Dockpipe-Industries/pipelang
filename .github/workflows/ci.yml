@@ -370,6 +370,15 @@ jobs:
             "$PIPELANG_NATIVE_TOOLCHAIN_PROOF/installed-containment"
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
+      - name: Verify editor requests on the restored ARM64 SDK
+        shell: bash
+        run: |
+          export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$RUNNER_TEMP/pipelang-native"
+          export PIPELANG_EDITOR_PROOF="$RUNNER_TEMP/pipelang-editor-tests"
+          PIPELANG_EDITOR_NODE="$(command -v node)"
+          export PIPELANG_EDITOR_NODE
+          npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
+          "$DOCKPIPE_BIN" --workflow-file workflows/editor/config.yml
   # Performance uses a GitHub-hosted producer even when the dispatch
   # also selects the pinned physical M6 qualification.
   macos-arm64-hosted-performance:

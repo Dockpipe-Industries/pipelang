@@ -3,15 +3,6 @@ module PipeLang.Packages;
 
 import PipeLang.Json;
 
-/// <summary>The publisher identifies the replaced release. Local bytes have no signature.</summary>
-public Record LocalSnapshot {
-    public string Identity;
-    public string LockedPublisher;
-    public string LockedDescriptorSha256;
-    public string Path;
-    public string LocalDescriptorSha256;
-}
-
 /// <summary>Provenance of the private compiler inputs for one reviewed graph.</summary>
 public json(snake_case) Record LocalReceipt {
     public string Protocol;

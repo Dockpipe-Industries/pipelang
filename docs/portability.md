@@ -1,7 +1,7 @@
 # Native portability register
 
 This register tracks [the 53 stories from the dev audit at 76c2e49](https://github.com/Dockpipe-Industries/pipelang/issues/362).
-Each SDK staging run pairs the register at its revision with six archive digests
+Each SDK staging run pairs the register at its revision with the selected archive digests
 in the workflow summary. Read an entry as the status of the named case only.
 A library can work while a particular operation or test is missing.
 The PR check compares every target with its base revision. A Path must stay a
@@ -406,7 +406,7 @@ and a comparable Windows race detector still require separate evidence.
 
 Each package producer exports a disposable public verification key, signed
 release, three content-addressed blobs and its SDK identity. Each destination
-restores its own verified build bundle. It requires six distinct SDK hashes,
+restores its own verified build bundle. It requires distinct SDK hashes for all selected producers,
 the local SDK identity and matching source and metadata digests. It checks
 the signature before assembling a fresh local catalog for each producer.
 This keeps long runner queues independent of the one-hour catalog lifetime.
@@ -421,7 +421,8 @@ A client denied the lease must leave its lock intact and write no receipt.
 After the owner exits, one retry must succeed. Both receipts must show zero
 downloads and zero bytes. Replacing a cached source blob must yield `package.corrupt_blob`
 without rewriting the lock. These local catalog checks do not establish
-network isolation or loopback failover. All six consumer jobs are required
-before PR staging. A local Linux x64 exercise with synthetic foreign SDK
+network isolation or loopback failover. Every selected consumer must pass before SDK staging.
+The five dev targets exercise 25 combinations. Staging and master add
+Intel macOS as both a producer and a consumer. A local Linux x64 exercise with synthetic foreign SDK
 identities tests the harness. Only a real six-job run can establish the 36
 producer and consumer combinations.

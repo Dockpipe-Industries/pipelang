@@ -47,6 +47,9 @@ awk -F ' *[|] *' -v required="${required[*]}" '
 printf '## SDK revision `%s` from run %s\n\n' "$GITHUB_SHA" "$GITHUB_RUN_ID"
 printf '| Native producer | SDK archive SHA-256 |\n|---|---|\n'
 for target in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64; do
+    if [[ "$SDK_MATRIX" == dev && "$target" == macos-x64 ]]; then
+        continue
+    fi
     digest=$(jq -er --arg target "$target" '
         .[$target] | select(.result == "success") |
         .outputs["archive-sha256"] | select(test("^[0-9a-f]{64}$"))

@@ -23,9 +23,13 @@ grep -Fxq '          PIPELANG_NATIVE_TEST_SHARD: injection' "$workflows/ci.yml"
 # Both consumers must run for each restored SDK. A green matrix with one
 # destination removed would otherwise still satisfy the aggregate check.
 exchange=$(sed -n '/^  package-exchange:$/,/^  stage-dev-sdk:$/p' "$workflows/ci.yml")
-destinations=$(sed -n 's/^ *- {producer: \([^,]*\),.*/\1/p' <<< "$exchange" | LC_ALL=C sort)
-expected=$(printf '%s\n' {linux,macos,windows}-{arm64,x64})
-[[ "$destinations" == "$expected" ]]
+mapfile -t destinations < <(sed -n '/^        producer: >-$/,/^    steps:$/s/^ *\x27\(\[.*\]\)\x27.*/\1/p' <<< "$exchange")
+[[ ${#destinations[@]} == 2 ]]
+expected=$(printf '%s\n' {linux,macos,windows}-{arm64,x64} | jq -Rsc 'split("\n")[:-1]')
+jq -e --argjson required "$expected" 'sort == ($required - ["macos-x64"])' <<< "${destinations[0]}" >/dev/null
+jq -e --argjson required "$expected" 'sort == $required' <<< "${destinations[1]}" >/dev/null
+grep -Fq "fromJSON(needs.change-scope.outputs.matrix == 'dev' &&" <<< "$exchange"
+grep -Fq "needs.package-exchange.result == 'success'" "$workflows/ci.yml"
 for workflow in workflows/release/exchange.yml workflows/test/openapi.yml; do
     [[ $(grep -Fc -- "--workflow-file $workflow" <<< "$exchange") == 2 ]]
 done

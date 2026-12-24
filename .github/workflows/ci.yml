@@ -56,59 +56,83 @@ permissions:
   actions: read
 jobs:
   change-scope:
+    permissions:
+      contents: read
+      pull-requests: read
     name: Check native change scope
     if: >-
-      ${{ github.event_name == 'pull_request' || (github.event_name == 'push' &&
-      (github.ref_protected || contains(fromJSON('["dev","staging","master"]'), github.ref_name))) }}
+      ${{ github.event_name != 'push' || github.ref_protected ||
+      contains(fromJSON('["dev","staging","master"]'), github.ref_name) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      skip_native: ${{ steps.protection.outputs.skip_native || steps.diff.outputs.skip_native }}
+      matrix: ${{ steps.route.outputs.matrix }}
+      skip_native: ${{ steps.route.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
     steps:
-      - name: Check pull request target protection
-        if: >-
-          ${{ github.event_name == 'pull_request' &&
-          !contains(fromJSON('["dev","staging","master"]'), github.base_ref) &&
-          !(github.event.pull_request.head.repo.full_name == github.repository &&
-          startsWith(github.base_ref, 'codex/portability-')) }}
-        id: protection
+      - name: Select native targets from the landing branch
+        id: route
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
+          GROUP_BASE: ${{ github.event.merge_group.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
-          protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
-          case "$protected" in
-            true)
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) target=full ;;
+            push) target=$GITHUB_REF_NAME ;;
+            merge_group) target=${GROUP_BASE#refs/heads/} ;;
+            pull_request)
+              # Even dev can be an intermediate branch in a promotion stack.
+              pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+              target=$(jq -er --arg base "$BASE_REF" '
+                select(.base.ref == $base) |
+                if .stack == null then $base else .stack.base.ref end
+              ' <<< "$pull")
+              case "$target" in
+                dev|staging|master) ;;
+                *)
+                  if [[ "$target" == "$BASE_REF" ]]; then
+                    branch=$(jq -rn --arg branch "$BASE_REF" '$branch | @uri')
+                    protected=$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch" --jq '.protected')
+                    case "$protected" in
+                      true) ;;
+                      false)
+                        echo 'Native matrix skipped for an unprotected target.' >> "$GITHUB_STEP_SUMMARY"
+                        echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+                        ;;
+                      *) exit 1 ;;
+                    esac
+                  fi
+                  ;;
+              esac
               ;;
-            false)
-              echo 'Native matrix skipped because the pull request target is unprotected.' >> "$GITHUB_STEP_SUMMARY"
-              echo 'skip_native=true' >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo 'Could not determine pull request target protection.' >&2
-              exit 1
-              ;;
+            *) exit 1 ;;
+          esac
+          case "$target" in
+            dev) echo 'matrix=dev' >> "$GITHUB_OUTPUT" ;;
+            '') exit 1 ;;
+            *) echo 'matrix=full' >> "$GITHUB_OUTPUT" ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        if: ${{ steps.route.outputs.skip_native != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Check existing portable cases against the PR base
-        if: github.event_name == 'pull_request' && steps.protection.outputs.skip_native != 'true'
+        if: github.event_name == 'pull_request' && steps.route.outputs.skip_native != 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash workflows/check/assets/scripts/preserve-portable-fixtures.sh "$BASE_SHA"
       - name: Classify changed paths
-        if: ${{ steps.protection.outputs.skip_native != 'true' }}
+        if: ${{ steps.route.outputs.skip_native != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
         id: diff
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.sha }}
+          MATRIX: ${{ steps.route.outputs.matrix }}
           TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
           if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] ||
@@ -123,16 +147,16 @@ jobs:
             echo 'Native matrix required because the compared trees could not be verified.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [[ "$base_tree" == "$head_tree" ]]; then
+          if [[ "$MATRIX" == dev && "$base_tree" == "$head_tree" ]]; then
             printf 'Native matrix skipped because both commits have the same tree.\n\nBase commit: %s\n\nCandidate commit: %s\n\nShared tree: %s\n' \
               "$BASE_SHA" "$HEAD_SHA" "$base_tree" >> "$GITHUB_STEP_SUMMARY"
             printf 'skip_native=true\nidentical_tree=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          case "$TARGET_BRANCH" in
-            staging|master)
-              echo 'Full native CI required for changes on staging and master.' >> "$GITHUB_STEP_SUMMARY"
+          case "$MATRIX" in
+            full)
+              echo 'Full native CI required for this target.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
               ;;
           esac
@@ -239,53 +263,50 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/pipelang-analyzer-upload/qualification.sarif
   test:
-    needs: [change-scope, linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64, windows-arm64, package-exchange, stage-dev-sdk]
+    needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64, package-exchange, stage-dev-sdk]
     if: >-
-      ${{ always() && (github.event_name == 'pull_request' ||
-      github.event_name == 'merge_group' || needs.linux-x64.result != 'skipped') }}
+      ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+      (github.event_name == 'push' && needs.change-scope.result != 'skipped') ||
+      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none')) }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Require all native targets and verified PR archives
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      - name: Require the selected native targets and SDK inventory
+        shell: bash
         env:
-          SCOPE_RESULT: ${{ needs.change-scope.result }}
+          SCOPE: ${{ needs.change-scope.result }}
           SKIP_NATIVE: ${{ needs.change-scope.outputs.skip_native }}
-          ARCHIVES: ${{ needs.stage-dev-sdk.result }}
-          EXCHANGE: ${{ needs.package-exchange.result }}
+          MATRIX: ${{ needs.change-scope.outputs.matrix }}
           LINUX_X64: ${{ needs.linux-x64.result }}
           LINUX_ARM64: ${{ needs.linux-arm64.result }}
-          MACOS_X64: ${{ needs.macos-x64.result }}
           MACOS_ARM64: ${{ needs.macos-arm64.result }}
+          MACOS_X64: ${{ needs.macos-x64.result }}
           WINDOWS_X64: ${{ needs.windows-x64.result }}
           WINDOWS_ARM64: ${{ needs.windows-arm64.result }}
-        shell: bash
+          EXCHANGE: ${{ needs.package-exchange.result }}
+          ARCHIVES: ${{ needs.stage-dev-sdk.result }}
+          PERFORMANCE: ${{ github.event_name == 'workflow_dispatch' && (inputs.compiler_performance || inputs.compiler_compare_go) }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            test "$SCOPE_RESULT" = success
-            if [[ "$SKIP_NATIVE" == true ]]; then
-              echo 'See Check native change scope for the recorded exclusion.' >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
+          test "$SCOPE" = success
+          if [[ "$SKIP_NATIVE" == true ]]; then
+            echo 'See Check native change scope for the recorded exclusion.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          test "$ARCHIVES" = success
+          if [[ "$PERFORMANCE" == true ]]; then
+            test "$LINUX_X64" = success
+            exit 0
+          fi
+          case "$MATRIX" in
+            dev) test "$MACOS_X64" = skipped ;;
+            full) test "$MACOS_X64" = success ;;
+            *) exit 1 ;;
+          esac
           test "$EXCHANGE" = success
-          for target in LINUX_X64 LINUX_ARM64 MACOS_X64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64; do
+          for target in LINUX_X64 LINUX_ARM64 MACOS_ARM64 WINDOWS_X64 WINDOWS_ARM64 ARCHIVES; do
             if [[ "${!target}" != success ]]; then
               echo "::error::$target returned ${!target}"
               exit 1
             fi
           done
-      - name: Require Linux baseline for push and manual runs
-        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
-        env:
-          NATIVE_RESULT: ${{ needs.linux-x64.result }}
-          IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
-        run: &require-native-or-identical-tree |
-          if [[ "$NATIVE_RESULT" == skipped && "$IDENTICAL_TREE" == true ]]; then
-            echo 'Required check passed by Git tree comparison. See Check native change scope for the proof.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            test "$NATIVE_RESULT" = success
-          fi
   linux-arm64:
     needs: change-scope
     if: *run-native
@@ -434,7 +455,10 @@ jobs:
           [[ "$HOSTED_RESULT" == success || "$HOSTED_RESULT" == skipped ]]
   macos-x64:
     needs: change-scope
-    if: *run-native
+    if: >-
+      ${{ !cancelled() && needs.change-scope.outputs.matrix == 'full' &&
+      needs.change-scope.outputs.skip_native != 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') }}
     uses: ./.github/workflows/ci-posix.yml
     with:
       runner: macos-26-intel
@@ -469,7 +493,12 @@ jobs:
         env:
           NATIVE_RESULT: ${{ needs.windows-arm64.result == 'success' && needs.windows-x64.result || needs.windows-arm64.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
-        run: *require-native-or-identical-tree
+        run: |
+          if [[ "$NATIVE_RESULT" == skipped && "$IDENTICAL_TREE" == true ]]; then
+            echo 'See Check native change scope for the identical trees.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            test "$NATIVE_RESULT" = success
+          fi
 
   # This manual diagnostic never satisfies the PR matrix or stages an SDK.
   replay-desktop:
@@ -503,7 +532,10 @@ jobs:
 
   tls-macos-x64:
     needs: [change-scope, macos-x64]
-    if: *qualify-desktop-tls
+    if: >-
+      ${{ !cancelled() && needs.change-scope.outputs.matrix == 'full' &&
+      ((inputs.portable_tls && inputs.desktop_replay == 'none') ||
+      (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
     with:
       runner: macos-26-intel
@@ -532,19 +564,25 @@ jobs:
       archive-sha256: ${{ needs.windows-x64.outputs.archive-sha256 }}
 
   package-exchange:
-    needs: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64]
-    runs-on: ${{ matrix.runner }}
+    needs: [change-scope, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64]
+    if: >-
+      ${{ !cancelled() && needs.change-scope.result == 'success' &&
+      needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
+      needs.macos-arm64.result == 'success' &&
+      needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&
+      ((needs.change-scope.outputs.matrix == 'dev' && needs.macos-x64.result == 'skipped') ||
+      (needs.change-scope.outputs.matrix == 'full' && needs.macos-x64.result == 'success')) }}
+    runs-on: >-
+      ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-x64":"macos-26-intel",
+      "macos-arm64":"macos-26","windows-x64":"windows-2022","windows-arm64":"windows-11-arm"}')[matrix.producer] }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {producer: linux-x64, runner: ubuntu-24.04}
-          - {producer: linux-arm64, runner: ubuntu-24.04-arm}
-          - {producer: macos-x64, runner: macos-26-intel}
-          - {producer: macos-arm64, runner: macos-26}
-          - {producer: windows-x64, runner: windows-2022}
-          - {producer: windows-arm64, runner: windows-11-arm}
+        producer: >-
+          ${{ fromJSON(needs.change-scope.outputs.matrix == 'dev' &&
+          '["linux-x64","linux-arm64","macos-arm64","windows-x64","windows-arm64"]' ||
+          '["linux-x64","linux-arm64","macos-x64","macos-arm64","windows-x64","windows-arm64"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -557,7 +595,7 @@ jobs:
           artifact-ids: ${{ needs[matrix.producer].outputs.archive-id }}
           digest-mismatch: error
           path: ${{ runner.temp }}
-      - name: Download the six public fixture catalogs
+      - name: Download the selected public fixture catalogs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: exchange-*
@@ -573,6 +611,7 @@ jobs:
       - name: Install all packages with the verified native SDK on POSIX
         if: runner.os != 'Windows'
         env: &exchange-inputs
+          SDK_MATRIX: ${{ needs.change-scope.outputs.matrix }}
           PIPELANG_CI_SDK_ARCHIVE: ${{ runner.temp }}/native-sdk.tar.gz
           PIPELANG_CI_SDK_SHA256: ${{ needs[matrix.producer].outputs.archive-sha256 }}
           PIPELANG_NATIVE_TOOLCHAIN_PROOF: ${{ runner.temp }}/pipelang-native
@@ -626,16 +665,17 @@ jobs:
     needs: [change-scope, package-exchange, linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64, windows-arm64,
             tls-macos-arm64, tls-macos-x64, tls-windows-arm64, tls-windows-x64]
     if: >-
-      ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
-      needs.package-exchange.result == 'success' &&
+      ${{ !cancelled() && needs.package-exchange.result == 'success' &&
       needs.linux-x64.result == 'success' && needs.linux-arm64.result == 'success' &&
-      needs.macos-x64.result == 'success' && needs.macos-arm64.result == 'success' &&
+      needs.macos-arm64.result == 'success' &&
       needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success' &&
-      (github.event_name == 'merge_group' ||
-      (needs.change-scope.result == 'success' && (github.event_name == 'pull_request' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/dev'))) ||
-      (github.event_name == 'workflow_dispatch' && inputs.desktop_replay == 'none' &&
+      needs.change-scope.result == 'success' &&
+      ((needs.change-scope.outputs.matrix == 'dev' && needs.macos-x64.result == 'skipped') ||
+      (needs.change-scope.outputs.matrix == 'full' && needs.macos-x64.result == 'success')) &&
+      (github.event_name != 'workflow_dispatch' || (inputs.desktop_replay == 'none' &&
       !inputs.compiler_performance && !inputs.compiler_compare_go)) }}
+    env:
+      SDK_MATRIX: ${{ needs.change-scope.outputs.matrix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -650,15 +690,18 @@ jobs:
             ${{ github.event_name == 'merge_group' || inputs.portable_tls ||
             (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true') }}
         run: |
-          bash workflows/release/assets/scripts/require-desktop-tls.sh "$TLS_REQUIRED" \
+          bash workflows/release/assets/scripts/require-desktop-tls.sh "$SDK_MATRIX" "$TLS_REQUIRED" \
             "${{ needs.tls-macos-arm64.result }}" "${{ needs.tls-macos-x64.result }}" \
             "${{ needs.tls-windows-arm64.result }}" "${{ needs.tls-windows-x64.result }}"
       - uses: ./.github/actions/stage-sdk
         with:
+          sdk-matrix: ${{ needs.change-scope.outputs.matrix }}
           producers: ${{ toJSON(needs) }}
       - name: Retain the verified release for publication
         id: release
-        if: github.event_name == 'push'
+        if: >-
+          github.repository == 'Dockpipe-Industries/pipelang' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qualified-dev-sdk-${{ github.run_attempt }}
@@ -669,8 +712,11 @@ jobs:
 
   publish-dev-sdk:
     name: Publish qualified dev SDK
-    needs: stage-dev-sdk
-    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [test, stage-dev-sdk]
+    if: >-
+      ${{ !cancelled() && github.repository == 'Dockpipe-Industries/pipelang' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
+      needs.test.result == 'success' && needs.stage-dev-sdk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: dev-sdk-publish

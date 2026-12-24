@@ -255,6 +255,45 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_stat)
 }
 
 #ifdef PIPELANG_APPLICATION_PROVIDER
+/// Measure the size of a physical tree or count a flat directory of files.
+PIPELANG_DEFINE_DEPENDENCY_V1(physical_measure)
+{
+    withPaths(*request, *reply, false, [&](const auto& root, const auto&) -> int64_t {
+        requirePath(request->scalar == 0 || request->scalar == 1);
+        const bool flat = request->scalar == 1;
+        directories(root);
+        std::int64_t total = 0;
+        unsigned entries = 0;
+        for (fs::recursive_directory_iterator item(root), end; item != end; ++item) {
+            if (cancelled(*request, *reply))
+                return 0;
+            requirePath(++entries <= 8192 && item.depth() < 64);
+            const auto kind = physicalKind(item->path());
+            if (flat) {
+                requirePath(kind == fs::file_type::regular);
+                ++total;
+            } else {
+                const auto size = kind == fs::file_type::directory ? 4096 : item->file_size();
+                requirePath(size <= static_cast<std::uint64_t>(INT32_MAX - total));
+                total += static_cast<std::int64_t>(size);
+            }
+        }
+        return total;
+    });
+}
+
+/// Read the host clock without interpreting a locale-dependent date string.
+PIPELANG_DEFINE_DEPENDENCY_V1(unix_seconds)
+{
+    *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
+    if (cancelled(*request, *reply) || request->size || request->scalar || request->output_capacity)
+        return;
+
+    using namespace std::chrono;
+    const auto secondsSinceEpoch = duration_cast<seconds>(system_clock::now().time_since_epoch());
+    *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, secondsSinceEpoch.count(), 0};
+}
+
 /// Hash the admitted file through the SDK's pinned streaming digest provider.
 PIPELANG_DEFINE_DEPENDENCY_V1(physical_sha256)
 {

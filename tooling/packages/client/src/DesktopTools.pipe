@@ -1,0 +1,67 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+
+/// <summary>Resolve explicit desktop dependencies without searching the process path.</summary>
+public Class DesktopTools {
+    /// <summary>Select the system directory for a clean child process.</summary>
+    /// <param name="token">Cancels discovery.</param>
+    /// <returns>The Windows system root or the POSIX root.</returns>
+    public static Result<string,string> WorkingDirectory(CancellationToken token) {
+        var root = Native.Call("system_root", NativePacket(0, ByteBuffer.Empty()), 4096, token);
+        if (root.IsCancelled)
+            return Result<string,string>.Cancelled("package.cancelled");
+        if (!root.IsSuccess)
+            return Result<string,string>.Failure("package.host_unavailable");
+        if (root.Value.bytes.Length == 0)
+            return Result<string,string>.Success("/");
+
+        return Result<string,string>.Success(root.Value.bytes.DecodeUtf8());
+    }
+
+    /// <summary>Use the selected OpenSSL executable for detached signature verification.</summary>
+    /// <param name="token">Cancels discovery.</param>
+    /// <returns>An absolute tool path or an explicit missing prerequisite.</returns>
+    public static Result<string,string> OpenSsl(CancellationToken token) {
+        if (try WorkingDirectory(token) == "/")
+            return Result<string,string>.Success("/usr/bin/openssl");
+
+        return RequiredPath("PIPELANG_PACKAGE_OPENSSL", token);
+    }
+
+    /// <summary>Resolve the trusted PEM bundle for official HTTPS downloads.</summary>
+    /// <param name="token">Cancels discovery.</param>
+    /// <returns>An absolute certificate bundle path or a missing prerequisite.</returns>
+    public static Result<string,string> Certificates(CancellationToken token) {
+        if (try WorkingDirectory(token) == "/")
+            return Result<string,string>.Success("/etc/ssl/cert.pem");
+
+        return RequiredPath("PIPELANG_PACKAGE_CA", token);
+    }
+
+    /// <summary>Use only the operating system curl executable.</summary>
+    /// <param name="directory">The system directory obtained from the platform provider.</param>
+    /// <returns>Absolute curl executable path.</returns>
+    public static string Curl(string directory) {
+        if (directory == "/")
+            return "/usr/bin/curl";
+
+        return directory + "/System32/curl.exe";
+    }
+
+    private static Result<string,string> RequiredPath(string name, CancellationToken token) {
+        var input = NativePacket(1, ByteBuffer.FromUtf8(name));
+        var result = Native.Call("environment_value", input, 4096, token);
+        if (result.IsCancelled)
+            return Result<string,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess || result.Value.scalar != 1)
+            return Result<string,string>.Failure("package.missing_tool " + name);
+
+        string path = result.Value.bytes.DecodeUtf8();
+        if (string.ByteAtOr(path, 1, -1) != 58 || string.ByteAtOr(path, 2, -1) != 47)
+            return Result<string,string>.Failure("package.absolute_path_required " + name);
+
+        return Result<string,string>.Success(path);
+    }
+}

@@ -12,6 +12,10 @@ if (!$Inside) {
     $env:PIPELANG_NATIVE_TOOLCHAIN_PROOF = $context.proof
     $env:PIPELANG_NATIVE_PACKAGE_PROOF = $proof
     Invoke-WindowsJob $PSCommandPath $proof $context.runner 7200
+    if (Test-Path -LiteralPath (Join-Path $context.sdk 'share/pipelang-model/native-application/pipelang-objectc.exe')) {
+        Get-Content -LiteralPath (Join-Path $proof 'units/relocated-crypto.output') -Tail 3
+        Get-Content -LiteralPath (Join-Path $proof 'units/relocated-application.output') -Tail 3
+    }
     exit 0
 }
 Initialize-Units $proof $context.runner
@@ -31,6 +35,8 @@ if (Test-Path -LiteralPath (Join-Path $relocated 'share/pipelang-model/native-ap
     Invoke-Unit 'relocated-application' $tools.cmake @("-Dsdk=$relocated", "-Dwork=$proof/application",
         "-Dcompiler=$($tools.cxx)", "-Dexpected=$expected", '-P',
         (Join-Path $PSScriptRoot 'test-portable-application.cmake'))
+    Invoke-Unit 'relocated-crypto' $tools.cmake @("-Dsdk=$relocated", "-Dexpected=$expected",
+        "-Dcompiler=$($tools.cxx)", "-Dwork=$proof/crypto", '-P', (Join-Path $PSScriptRoot 'test-installed-crypto.cmake'))
 }
 Invoke-Unit 'relocated-sdk-consumer' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $relocated, (Join-Path $proof 'consumer'))
 $legacy = Join-Path $relocated 'bin/pipelang-native.exe'

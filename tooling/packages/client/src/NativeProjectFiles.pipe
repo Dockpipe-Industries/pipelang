@@ -2,6 +2,7 @@
 module PackageTool;
 
 import PipeLang.Native;
+import PipeLang.Processes;
 import PipeLang.Packages;
 
 /// <summary>Use the installed platform binding for local project I/O.</summary>
@@ -50,5 +51,111 @@ public Class NativeProjectFiles : IProjectFiles {
             return Result<void,string>.Failure("package.invalid_source_root");
 
         return Result<void,string>.Success();
+    }
+
+    /// <summary>Create or validate a directory under the lease.</summary>
+    /// <param name="path">Absolute directory path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> EnsureDirectory(string path,
+        CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(path));
+        var result = Native.Call("physical_directory", input, 0, token);
+        if (result.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<void,string>.Failure("package.invalid_directory");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Publish a verified cache blob under the writer lease.</summary>
+    /// <param name="staged">Verified temporary blob.</param>
+    /// <param name="destination">New cache entry.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Promote(string staged,
+        string destination,
+        CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(staged + "\n" + destination));
+        var result = Native.Call("rename_exclusive", input, 0, token);
+        if (result.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<void,string>.Failure("package.publish_failed");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Measure the occupied cache bytes without following links.</summary>
+    /// <param name="path">Leased cache scope.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> Usage(string path,
+        CancellationToken token) {
+        return Measure(path, 0, token);
+    }
+
+    /// <summary>Count files in a flat source tree, rejecting other entries.</summary>
+    /// <param name="path">Source directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> CountFiles(string path,
+        CancellationToken token) {
+        return Measure(path, 1, token);
+    }
+
+    /// <summary>Read Unix seconds for the catalog expiry check.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<int,string> UnixTime(CancellationToken token) {
+        var result = Native.Call("unix_seconds", NativePacket(0, ByteBuffer.Empty()), 0, token);
+        if (result.IsCancelled)
+            return Result<int,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<int,string>.Failure("package.clock_failed");
+
+        return Result<int,string>.Success(result.Value.scalar);
+    }
+
+    /// <summary>Verify the detached signature against the exact catalog snapshot.</summary>
+    /// <param name="key">Trusted registry public key.</param>
+    /// <param name="signature">Detached signature file.</param>
+    /// <param name="catalogCopy">Private catalog copy.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<void,string> Verify(string key,
+        string signature,
+        string catalogCopy,
+        CancellationToken token) {
+        string program = try DesktopTools.OpenSsl(token);
+        string directory = try DesktopTools.WorkingDirectory(token);
+        var verified = Process.Run(program, ["dgst", "-sha256", "-verify", key,
+            "-signature", signature, catalogCopy], directory, 10000, 4096, 4096, token);
+        if (verified.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (verified.outcome != ProcessOutcome.Exited || verified.exitCode != 0 ||
+            verified.cleanupError != 0 || verified.stdoutTruncated || verified.stderrTruncated)
+            return Result<void,string>.Failure("package.invalid_signature");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Locate the configured CA bundle for official downloads.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    public Result<string,string> CertificateBundle(CancellationToken token) {
+        return DesktopTools.Certificates(token);
+    }
+
+    private static Result<int,string> Measure(string path, int mode, CancellationToken token) {
+        var input = NativePacket(mode, ByteBuffer.FromUtf8(path));
+        var result = Native.Call("physical_measure", input, 0, token);
+        if (result.IsCancelled)
+            return Result<int,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<int,string>.Failure("package.unexpected_entry");
+
+        return Result<int,string>.Success(result.Value.scalar);
     }
 }

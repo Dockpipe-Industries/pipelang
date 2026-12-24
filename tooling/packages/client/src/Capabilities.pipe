@@ -1,0 +1,58 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+import PipeLang.Processes;
+
+/// <summary>Probe the selected host without opening a registry or modifying a project.</summary>
+public Class Capabilities {
+    /// <summary>Write the typed report for this installed SDK to standard output.</summary>
+    /// <param name="target">Native provider target.</param>
+    /// <param name="manifest">Installed SDK manifest path.</param>
+    /// <param name="token">Cancels the local tool probes or output.</param>
+    /// <returns>Success, cancellation or a reporting error.</returns>
+    public static Result<void,string> Report(string target, string manifest, CancellationToken token) {
+        var files = new NativeProjectFiles();
+        string sdk = try files.Digest(manifest, token);
+        bool linux = string.StartsWith(target, "linux-");
+        string directory = try DesktopTools.WorkingDirectory(token);
+        string registryReason = "";
+        var verifier = DesktopTools.OpenSsl(token);
+        if (verifier.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (verifier.IsFailure)
+            registryReason = verifier.Error;
+        else if (!(try Available(verifier.Value, "version", directory, token)))
+            registryReason = "package.openssl_unavailable";
+
+        string httpsReason = "";
+        string curl = DesktopTools.Curl(directory);
+        if (!(try Available(curl, "--version", directory, token)))
+            httpsReason = "package.curl_unavailable";
+
+        var capabilities = PackageCapabilities("pipelang.package-capabilities.v1", target, sdk,
+            registryReason == "", httpsReason == "", true, linux, registryReason, httpsReason);
+        var bytes = try PackageCapabilitiesJsonCodec.EncodeOwned(capabilities, 4096, false, token);
+        bytes.Append(ByteBuffer.FromUtf8("\n"));
+        var written = Native.Call("write_stdout", NativePacket(0, bytes), 0, token);
+        if (written.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!written.IsSuccess)
+            return Result<void,string>.Failure("package.report_failed");
+
+        return Result<void,string>.Success();
+    }
+
+    private static Result<bool,string> Available(string program,
+        string argument,
+        string directory,
+        CancellationToken token) {
+        var probe = Process.Run(program, [argument], directory, 5000, 8192, 4096, token);
+        if (probe.outcome == ProcessOutcome.Cancelled)
+            return Result<bool,string>.Cancelled("package.cancelled");
+
+        return Result<bool,string>.Success(probe.outcome == ProcessOutcome.Exited &&
+            probe.exitCode == 0 && probe.cleanupError == 0 && !probe.stdoutTruncated);
+    }
+}

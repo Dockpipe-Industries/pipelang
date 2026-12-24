@@ -1,0 +1,65 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CryptoProof;
+
+import PipeLang.Crypto;
+import PipeLang.Crypto.Comparison;
+
+/// <summary>Checks a packaged asset and two caller digests without starting a transport.</summary>
+public Class AssetCheck {
+    /// <summary>Hash the asset in two chunks against its known answer.</summary>
+    /// <param name="args">One absolute path to the independent three-byte fixture.</param>
+    /// <param name="token">Cancels file or provider work.</param>
+    /// <returns>Zero on success or a classified failure.</returns>
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
+        var bytes = try File.ReadBytes(args.At(0), 1024, token);
+        if (bytes.Length != 3)
+            return Result<int,string>.Failure("asset.size");
+
+        var stream = Sha256.Begin(3, token);
+        if (stream.IsCancelled)
+            return Result<int,string>.Cancelled("asset.cancelled");
+        if (!stream.IsSuccess)
+            return Result<int,string>.Failure("asset.open");
+
+        var first = stream.Value.Update(bytes.Slice(0, 1), token);
+        var last = stream.Value.Update(bytes.Slice(1, 2), token);
+        var actual = stream.Value.Finish(token);
+        if (first.IsCancelled || last.IsCancelled || actual.IsCancelled)
+            return Result<int,string>.Cancelled("asset.cancelled");
+        if (!first.IsSuccess || !last.IsSuccess || !actual.IsSuccess)
+            return Result<int,string>.Failure("asset.read");
+        if (Entry.Hex(actual.Value) != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            return Result<int,string>.Failure("asset.invalid");
+
+        return Result<int,string>.Success(0);
+    }
+
+    /// <summary>Signal readiness and check stream cancellation and resource recovery on shutdown.</summary>
+    /// <param name="args">Absolute path to the private readiness marker.</param>
+    /// <param name="token">Cancelled by a console event or process signal.</param>
+    /// <returns>Zero only when cancelled updates and finishes release their provider tickets.</returns>
+    public static Result<int,string> CancelStreams(Array<string> args, CancellationToken token) {
+        try File.WriteBytesAtomic(args.At(0), ByteBuffer.FromUtf8("ready"), 5, token);
+        return Entry.Cancel(token);
+    }
+
+    /// <summary>Check matching and different credential digests through the installed provider.</summary>
+    /// <param name="token">Cancels hashing or comparison.</param>
+    /// <returns>Zero on success, cancellation or a provider failure.</returns>
+    public static async Task<Result<int,string>> Compare(CancellationToken token) {
+        var expected = await Sha256.HashAsync(ByteBuffer.FromUtf8("caller"), token);
+        var presented = await Sha256.HashAsync(ByteBuffer.FromUtf8("caller"), token);
+        var different = await Sha256.HashAsync(ByteBuffer.FromUtf8("other"), token);
+        if (expected.IsCancelled || presented.IsCancelled || different.IsCancelled)
+            return Result<int,string>.Cancelled("credential.cancelled");
+        if (!expected.IsSuccess || !presented.IsSuccess || !different.IsSuccess)
+            return Result<int,string>.Failure("credential.hash");
+
+        var match = try await DigestComparison.Equal256Async(expected.Value, presented.Value, token);
+        var mismatch = try await DigestComparison.Equal256Async(expected.Value, different.Value, token);
+        if (!match || mismatch)
+            return Result<int,string>.Failure("credential.comparison");
+
+        return Result<int,string>.Success(0);
+    }
+}

@@ -291,6 +291,21 @@ void exercise(const std::string& app, bool interrupt)
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 4 && std::string(argv[1]) == "--crypto") {
+#ifdef _WIN32
+            privateConsole();
+#endif
+            Child streams("streams", {argv[2], argv[3]});
+            const auto deadline = Clock::now() + 5s;
+            while (readBytes(argv[3]) != "ready") {
+                check(Clock::now() < deadline, "crypto startup failed: " + readBytes("streams.err"));
+                std::this_thread::sleep_for(10ms);
+            }
+            streams.notify(false);
+            streams.expect(0, "", "");
+            return 0;
+        }
+
         check(argc == 3, "expected service and argument probe");
 #ifdef _WIN32
         privateConsole();

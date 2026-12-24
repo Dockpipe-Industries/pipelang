@@ -7,6 +7,8 @@
 #include <pipelang/workspace/primitives/WorkspacePath.hpp>
 #ifdef _WIN32
 #include <aclapi.h>
+#include <array>
+#include <memory>
 #else
 #include <sys/stat.h>
 #endif
@@ -27,23 +29,19 @@ std::string utf8(const fs::path& path)
     return {value.begin(), value.end()};
 }
 
-void writeFile(const fs::path& path, const std::string& content)
-{
-    std::ofstream output(path, std::ios::binary);
-    output << content;
-    output.close();
-    require(output.good(), "write fixture");
-}
-
-void makePrivate(const fs::path& path)
-{
-    require(fs::create_directory(path), "fresh private directory");
 #ifdef _WIN32
-    PSID owner = nullptr;
-    PSECURITY_DESCRIPTOR raw = nullptr;
-    require(GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
-        &owner, nullptr, nullptr, nullptr, &raw) == ERROR_SUCCESS, "owner");
-    std::unique_ptr<void, decltype(&LocalFree)> security(raw, LocalFree);
+// Elevated runners can assign new objects to the Administrators group.
+// The installed workspace requires the actual process user as owner.
+void assignPrivateOwner(const fs::path& path)
+{
+    HANDLE token = nullptr;
+    require(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "open process token");
+    std::unique_ptr<void, decltype(&CloseHandle)> processToken(token, CloseHandle);
+    alignas(TOKEN_USER) std::array<unsigned char, sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE> user{};
+    DWORD size = 0;
+    require(GetTokenInformation(token, TokenUser, user.data(), user.size(), &size), "process user");
+    const auto owner = reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid;
+
     EXPLICIT_ACCESSW rule{};
     rule.grfAccessPermissions = FILE_ALL_ACCESS;
     rule.grfAccessMode = SET_ACCESS;
@@ -52,9 +50,30 @@ void makePrivate(const fs::path& path)
     PACL acl = nullptr;
     require(SetEntriesInAclW(1, &rule, nullptr, &acl) == ERROR_SUCCESS, "private access");
     std::unique_ptr<void, decltype(&LocalFree)> permissions(acl, LocalFree);
-    require(SetNamedSecurityInfoW(const_cast<wchar_t*>(path.c_str()), SE_FILE_OBJECT,
-        PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS, "set private access");
+
+    auto name = path.native();
+    require(SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        owner, nullptr, acl, nullptr) == ERROR_SUCCESS, "set private fixture ownership");
+}
+#endif
+
+void writeFile(const fs::path& path, const std::string& content)
+{
+    std::ofstream output(path, std::ios::binary);
+    output << content;
+    output.close();
+    require(output.good(), "write fixture");
+#ifdef _WIN32
+    assignPrivateOwner(path);
+#endif
+}
+
+void makePrivate(const fs::path& path)
+{
+    require(fs::create_directory(path), "fresh private directory");
+#ifdef _WIN32
+    assignPrivateOwner(path);
 #else
     require(chmod(path.c_str(), 0700) == 0, "private mode");
 #endif
@@ -66,10 +85,11 @@ void refused(Operation operation, const char* code)
     try {
         operation();
     } catch (const WorkspaceError& error) {
-        require(error.what() == std::string("workspace.") + code, "unexpected workspace error");
+        if (error.what() != std::string("workspace.") + code)
+            throw std::runtime_error(std::string("expected workspace.") + code + ", received " + error.what());
         return;
     }
-    throw std::runtime_error("workspace accepted forbidden operation");
+    throw std::runtime_error(std::string("workspace accepted operation requiring workspace.") + code);
 }
 
 void expect(ChangeFeed& feed, const std::string& path, const std::string& kind)
@@ -78,6 +98,29 @@ void expect(ChangeFeed& feed, const std::string& path, const std::string& kind)
     require(!batch.overflow && std::any_of(batch.events.begin(), batch.events.end(), [&](const auto& event) {
         return event.path == path && event.kind == kind;
     }), "change observation");
+}
+
+void createDirectoryBetweenPages(const fs::path& home)
+{
+#ifdef _WIN32
+    // Reproduce a same-tick mutation even on runners with precise timestamps.
+    const auto directory = CreateFileW(home.c_str(), FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    require(directory != INVALID_HANDLE_VALUE, "open directory for timestamp fixture");
+    std::unique_ptr<void, decltype(&CloseHandle)> held(directory, CloseHandle);
+    FILE_BASIC_INFO originalTimes{};
+    require(GetFileInformationByHandleEx(directory, FileBasicInfo, &originalTimes, sizeof(originalTimes)),
+        "read directory timestamps");
+#endif
+    require(fs::create_directory(home / "changes"), "create directory between pages");
+#ifdef _WIN32
+    FILE_BASIC_INFO restored{};
+    restored.LastWriteTime = originalTimes.LastWriteTime;
+    restored.ChangeTime = originalTimes.ChangeTime;
+    require(SetFileInformationByHandle(directory, FileBasicInfo, &restored, sizeof(restored)),
+        "restore directory timestamps");
+#endif
 }
 
 void exercise(const fs::path& home, const std::string& git)
@@ -112,7 +155,8 @@ void exercise(const fs::path& home, const std::string& git)
     require(!page.complete && page.entries.at(0).name == "A", "byte order");
     const auto last = pager.list("", page.nextAfter, 1);
     require(last.complete && last.entries.at(0).name == "東京.txt", "cursor");
-    fs::create_directory(home / "changes");
+
+    createDirectoryBetweenPages(home);
     refused([&] { pager.list("", page.nextAfter, 1); }, "stale_cursor");
     for (int iteration = 0; iteration < 16; ++iteration) {
         ChangeFeed feed(files);
@@ -137,6 +181,7 @@ void exercise(const fs::path& home, const std::string& git)
     fs::remove(home / "changes");
     require(feed.changes(16, 200).overflow, "removed watch requires rescan");
 
+    makePrivate(home / ".git");
     fs::create_directories(home / ".git/objects");
     fs::create_directories(home / ".git/refs/heads");
     writeFile(home / ".git/HEAD", "ref: refs/heads/main\n");

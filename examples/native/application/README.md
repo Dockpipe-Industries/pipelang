@@ -62,9 +62,10 @@ The CLI owns its syntax, version line, diagnostic and shutdown policy.
 
 The native SDK install builds the same package client and platform binding
 using the selected LLVM-MinGW or Xcode C++ toolchain. The installed client
-supports local SDK-only `init`, `update`, `bind-host`, and `install` on these
-hosts. Signed registry dependencies and operator commands still require
-[the full registry client](https://github.com/Dockpipe-Industries/pipelang/issues/332).
+supports `init`, `add`, `update`, `bind-host` and `install` with signed registry
+dependencies. See the [desktop prerequisites](../../../tooling/packages/README.md#installed-desktop-client)
+for verification tools and certificate bundles. Registry administration and
+publishing still require Linux.
 No tool fetches another SDK during bootstrap.
 
 Run the repository's `workflows/build/config.yml` and `workflows/release/config.yml`

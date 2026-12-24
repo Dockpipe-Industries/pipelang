@@ -15,6 +15,23 @@ public Class PackageSelection {
         string sourceSdk,
         IRegistryTransport network,
         CancellationToken token) {
+        return AddWithFiles(args, sdk, sourceSdk, network, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Resolve the requested version and reachable bindings under the project lease.</summary>
+    /// <param name="args">Installed add command with a name or exact identity.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="sourceSdk">Source SDK from the validated host binding or current SDK.</param>
+    /// <param name="network">Transport for the selected registry.</param>
+    /// <param name="files">Host operations for the leased project and cache.</param>
+    /// <param name="token">Cancels catalog verification and resolution.</param>
+    /// <returns>Success, cancellation or an identity, trust or graph error.</returns>
+    public static Result<void,string> AddWithFiles(Array<string> args,
+        string sdk,
+        string sourceSdk,
+        IRegistryTransport network,
+        IProjectFiles files,
+        CancellationToken token) {
         string project = args.At(1);
         string registry = args.At(5);
         string requested = args.At(6);
@@ -22,7 +39,7 @@ public Class PackageSelection {
         if (!Format.Safe(requested) && !Format.Identity(requested))
             return Result<void,string>.Failure("package.invalid_identity");
 
-        bool existing = try Storage.Exists(project, "pipelang.json", token);
+        bool existing = try files.Exists(project, "pipelang.json", token);
         if (existing) {
             var previous = try ProjectManifest.Read(project, sourceSdk, token);
             if (registry != "-" && registry != previous.Registry)
@@ -44,21 +61,21 @@ public Class PackageSelection {
             if (publisher != OfficialTrust.PublisherId)
                 return Result<void,string>.Failure("package.untrusted_release");
 
-            if (existing && (try Storage.Exists(project, "pipelang.lock.json", token)) &&
-                !(try Storage.Exists(project, registry + ".floor", token))) {
+            if (existing && (try files.Exists(project, "pipelang.lock.json", token)) &&
+                !(try files.Exists(project, registry + ".floor", token))) {
                 string pinned = try ProjectLock.Read(project, token);
                 var prior = try ProjectLock.FromGraph(pinned, token);
                 if (prior.Packages.Count > 0)
                     return Result<void,string>.Failure("package.missing_floor");
             }
 
-            try PrepareChannel(project, registry, args.At(2), token);
+            try PrepareChannel(project, registry, args.At(2), files, token);
         }
 
         if (!Format.Safe(publisher))
             return Result<void,string>.Failure("package.publisher_required: select --publisher OWNER");
 
-        string releases = try Catalog.Read(project, registry, args.At(4), network, token);
+        string releases = try Catalog.ReadWithFiles(project, registry, args.At(4), network, files, token);
         string identity = requested;
         if (!Format.Identity(requested))
             identity = try SelectVersion(releases, requested);
@@ -72,13 +89,13 @@ public Class PackageSelection {
             sourceSdk = releaseSdk;
         }
 
-        var selection = try ProjectManifest.Add(project, registry, sourceSdk, identity, publisher, token);
+        var selection = try ProjectManifest.AddWithFiles(project, registry, sourceSdk, identity, publisher, files, token);
         string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, releases);
         var complete = try resolver.Discover(selection, publisher, token);
-        try PackageClient.Save(project, complete, releases, true, token);
+        try PackageClient.SaveWithFiles(project, complete, releases, true, files, token);
         if (bindHost)
-            return ProjectAuthoring.BindHost(project, sdk, token);
+            return ProjectAuthoring.BindHostWithFiles(project, sdk, files, token);
 
         return Result<void,string>.Success();
     }
@@ -123,9 +140,10 @@ public Class PackageSelection {
     private static Result<void,string> PrepareChannel(string project,
         string registry,
         string manifest,
+        IProjectFiles files,
         CancellationToken token) {
-        bool key = try Storage.Exists(project, registry + ".pem", token);
-        bool floor = try Storage.Exists(project, registry + ".floor", token);
+        bool key = try files.Exists(project, registry + ".pem", token);
+        bool floor = try files.Exists(project, registry + ".floor", token);
         if (key != floor)
             return Result<void,string>.Failure("package.incomplete_trust");
 
@@ -138,7 +156,7 @@ public Class PackageSelection {
             return Result<void,string>.Failure("package.invalid_sdk_location");
 
         string bundled = string.Utf8Slice(manifest, 0, prefix) + "/trust/" + registry + ".pem";
-        try OfficialTrust.Channel(registry, bundled, token);
+        try OfficialTrust.ChannelWithFiles(registry, bundled, files, token);
         string pem = try Host.Read(bundled, token);
         try Host.Write(project + "/" + registry + ".pem", pem, token);
         return Host.Write(project + "/" + registry + ".floor", "0", token);

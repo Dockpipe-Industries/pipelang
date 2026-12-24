@@ -964,6 +964,8 @@ public:
             DiagnosticOriginScope origin(declaration.originPath);
             validateParameters(declaration.typeParameters, declaration.offset, declaration.module);
             if (!declaration.typeParameters.empty()) {
+                if (program_.projectEnabled)
+                    program_.projectGenericRecords.emplace(declaration.sourceName, declaration.typeParameters.size());
                 if (declaration.sourceInterface) {
                     if (!declaration.fields.empty() || !declaration.constants.empty())
                         fail("generic source interfaces declare methods only", declaration.offset, declaration.module);
@@ -977,8 +979,6 @@ public:
                     genericTypes_.emplace(name, std::move(declaration));
                     continue;
                 }
-                if (program_.projectEnabled)
-                    program_.projectGenericRecords.emplace(declaration.sourceName, declaration.typeParameters.size());
                 if (declaration.kind != "Record")
                     fail("user generic declarations currently require Record or source Interface", declaration.offset, declaration.module);
                 if (!declaration.methods.empty())

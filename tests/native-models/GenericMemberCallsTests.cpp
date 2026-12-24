@@ -471,7 +471,15 @@ void fixtures(const std::filesystem::path& root, const std::filesystem::path& ou
             {{"name", modules[1].name}, {"source", entry}, {"path", modules[1].path}}})},
         {"entry", "GenericMemberApp"}, {"models", {"GenericMemberApp.App"}},
         {"namespace", "generic_member_calls"}}.dump());
-    const auto project = compileProjectModules(modules, "GenericMemberApp", "generic_member_project");
+    auto projectModules = modules;
+    projectModules.push_back({"GenericMemberLibrary", R"pipe(module GenericMemberLibrary;
+public source Interface IReader<T> { pure T Read(); }
+)pipe", "IReader.pipe"});
+    projectModules.push_back({"GenericMemberApp", R"pipe(module GenericMemberApp;
+import GenericMemberLibrary;
+public Class Number : IReader<int> { public pure int Read() => 42; }
+)pipe", "Number.pipe"});
+    const auto project = compileProjectModules(projectModules, "GenericMemberApp", "generic_member_project");
     require(project.at("ok") == true, "project member receiver typing failed");
     write(output / "GenericMemberCallsProject.hpp", project.at("header").get<std::string>());
     write(output / "Types.hpp", project.at("types_header").get<std::string>());

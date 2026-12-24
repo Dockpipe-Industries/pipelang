@@ -1,5 +1,15 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "GenericMemberCalls.hpp"
+#include "GenericMemberCallsProject.hpp"
+
+
+template<typename Tag>
+constexpr bool isObjectReference(pipelang::model::ObjectRef<Tag>*) {
+    return true;
+}
+
+using IntegerReader = generic_member_project::source::GenericMemberLibrary::IReader<std::int64_t>;
+static_assert(isObjectReference(static_cast<IntegerReader*>(nullptr)));
 
 #ifdef NDEBUG
 #undef NDEBUG

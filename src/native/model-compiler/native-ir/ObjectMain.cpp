@@ -418,6 +418,14 @@ static int runCommand(int argc, char** argv)
         }
         if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
             codeGenerator.push_back("-relocation-model=pic");
+        // GlobalISel drops the locations of async frame slots on AArch64
+        // at -O0. Keep debug builds unoptimized and preserve the DWARF
+        // locations of both the resumed parameter and its locals.
+        if (runtime && debug && (targetName == "linux-arm64" || targetName == "macos-arm64")) {
+            if (!clang.empty())
+                codeGenerator.push_back("-mllvm");
+            codeGenerator.push_back("-global-isel=false");
+        }
         // FastISel materializes packed receiver slot addresses and spills
         // them across blocks at -O0. Select via SelectionDAG so ordinary
         // stack addressing folds without optimizing away debug variables.

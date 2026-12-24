@@ -9,22 +9,23 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
 
-#ifdef __linux__
+#ifndef _WIN32
 #include <cerrno>
-#include <condition_variable>
 #include <fcntl.h>
-#include <mutex>
 #include <poll.h>
+#include <sys/stat.h>
 #endif
 
 #ifdef _WIN32
@@ -73,6 +74,80 @@ public:
 
 private:
     std::atomic<bool> finished_{false};
+    std::thread worker_;
+};
+
+// The caller owns the descriptor. Observe readiness without consuming data.
+// Join before releasing the cancellation source on every return path.
+class BodyCancellationWatcher {
+public:
+    BodyCancellationWatcher(const CancellationSource& body, std::optional<int> descriptor,
+                            std::chrono::milliseconds delay)
+        : worker_([this, &body, descriptor, delay] {
+            if (descriptor) {
+                if (waitForInput(*descriptor))
+                    body.cancel();
+                return;
+            }
+
+            std::unique_lock lock(mutex_);
+            if (condition_.wait_for(lock, delay, [this] { return stopped_; }))
+                return;
+            lock.unlock();
+            body.cancel();
+        })
+    {
+    }
+
+    ~BodyCancellationWatcher()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            stopped_ = true;
+        }
+        condition_.notify_one();
+        worker_.join();
+    }
+
+    BodyCancellationWatcher(const BodyCancellationWatcher&) = delete;
+    BodyCancellationWatcher& operator=(const BodyCancellationWatcher&) = delete;
+
+private:
+    bool waitForInput(int descriptor)
+    {
+#ifdef _WIN32
+        // Windows accepts only the inherited standard input pipe.
+        if (descriptor != 0)
+            return false;
+        const auto pipe = GetStdHandle(STD_INPUT_HANDLE);
+#else
+        pollfd trigger{descriptor, POLLIN, 0};
+#endif
+        std::unique_lock lock(mutex_);
+        while (!stopped_) {
+#ifdef _WIN32
+            DWORD available = 0;
+            if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr))
+                return false;
+            if (available != 0)
+                return true;
+            condition_.wait_for(lock, std::chrono::milliseconds(20), [this] { return stopped_; });
+#else
+            lock.unlock();
+            const int ready = ::poll(&trigger, 1, 20);
+            const bool interrupted = ready < 0 && errno == EINTR;
+            lock.lock();
+            if (ready == 0 || interrupted)
+                continue;
+            return !stopped_ && ready > 0 && (trigger.revents & POLLIN) != 0;
+#endif
+        }
+        return false;
+    }
+
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    bool stopped_ = false;
     std::thread worker_;
 };
 
@@ -192,34 +267,9 @@ Completion run(std::int64_t input, const HostedValue* commandLine, StartMode mod
     if ((entry.cancellationArguments & processEntryCapability) != 0)
         shutdownWatcher.emplace(*body);
 
-#ifdef __linux__
-    std::mutex timerMutex;
-    std::condition_variable_any timerCondition;
-    std::jthread cancellationWatcher;
-    if (!shutdownWatcher && cancellationDelay.count() != 0) {
-        cancellationWatcher = std::jthread([&](std::stop_token stop) {
-            std::unique_lock lock(timerMutex);
-            timerCondition.wait_for(lock, stop, cancellationDelay, [] { return false; });
-            if (!stop.stop_requested())
-                body->cancel();
-        });
-    } else if (!shutdownWatcher && bodyCancellationFd) {
-        cancellationWatcher = std::jthread([fd = *bodyCancellationFd, &body](std::stop_token stop) {
-            pollfd trigger{fd, POLLIN, 0};
-            while (!stop.stop_requested()) {
-                // Poll in bounded intervals so teardown can join an unsignalled watcher.
-                const int ready = ::poll(&trigger, 1, 20);
-                if (ready < 0 && errno == EINTR)
-                    continue;
-                if (ready == 0)
-                    continue;
-                if (ready > 0 && (trigger.revents & POLLIN) != 0 && !stop.stop_requested())
-                    body->cancel();
-                return;
-            }
-        });
-    }
-#endif
+    std::optional<BodyCancellationWatcher> cancellationWatcher;
+    if (!shutdownWatcher && (bodyCancellationFd || cancellationDelay.count() != 0))
+        cancellationWatcher.emplace(*body, bodyCancellationFd, cancellationDelay);
 
     const CancellationSource caller;
     if (mode == StartMode::Cancel)
@@ -357,7 +407,6 @@ int main(int argc, char** argv)
             mode = StartMode::CancelBodyAfterSuspension;
         else if (option == "--cancel-cleanup-after-second-suspension")
             mode = StartMode::CancelCleanupAfterSecond;
-#ifdef __linux__
         else if (option.starts_with("--cancel-body-after-ms=")) {
             constexpr std::string_view prefix = "--cancel-body-after-ms=";
             const auto delay = option.substr(prefix.size());
@@ -370,6 +419,19 @@ int main(int argc, char** argv)
             }
             cancellationDelay = std::chrono::milliseconds(milliseconds);
         }
+        else if (option == "--cancel-body-on-stdin") {
+#ifdef _WIN32
+            if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) != FILE_TYPE_PIPE) {
+#else
+            struct stat input {};
+            if (::fstat(0, &input) != 0 || !S_ISFIFO(input.st_mode)) {
+#endif
+                std::cerr << "expected a pipe on standard input for body cancellation\n";
+                return 64;
+            }
+            bodyCancellationFd = 0;
+        }
+#ifndef _WIN32
         else if (option.starts_with("--cancel-body-on-readable-fd=")) {
             constexpr std::string_view prefix = "--cancel-body-on-readable-fd=";
             const auto argument = option.substr(prefix.size());
@@ -398,8 +460,9 @@ int main(int argc, char** argv)
                   << " [--cancel|--require-suspension|--require-two-suspensions"
                      "|--cancel-after-suspension|--cancel-after-second-suspension|--cancel-body-after-suspension"
                      "|--cancel-cleanup-after-second-suspension"
-#ifdef __linux__
-                     "|--cancel-body-after-ms=MS|--cancel-body-on-readable-fd=FD"
+                     "|--cancel-body-after-ms=MS|--cancel-body-on-stdin"
+#ifndef _WIN32
+                     "|--cancel-body-on-readable-fd=FD"
 #endif
                      "|--evaluation-steps-per-segment=COUNT|--byte-graph-bytes=COUNT|--source-trace]\n";
         return 64;

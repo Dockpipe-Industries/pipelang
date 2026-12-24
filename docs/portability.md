@@ -35,7 +35,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#156](https://github.com/Dockpipe-Industries/pipelang/issues/156) | Disposable workspace ownership | Path | Path | Path | Path | Gap | Gap |
 | [#297](https://github.com/Dockpipe-Industries/pipelang/issues/297) | Managed child trees and duplex shutdown | Path | Path | Path | Path | Path | Path |
 | [#338](https://github.com/Dockpipe-Industries/pipelang/issues/338) | Staged native process entry | Path | Path | Path | Path | Path | Path |
-| [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and descriptor cancellation triggers | Path | Path | Gap | Gap | Gap | Gap |
+| [#375](https://github.com/Dockpipe-Industries/pipelang/issues/375) | Timer and pipe readiness cancellation triggers | Path | Path | Path | Path | Path | Path |
 | [#368](https://github.com/Dockpipe-Industries/pipelang/issues/368) | Resolver deadline and slot recovery | Due | Due | Due | Due | Due | Due |
 | [#157](https://github.com/Dockpipe-Industries/pipelang/issues/157) | Standalone TCP campaign | Opt | Due | Due | Due | Due | Due |
 | [#85](https://github.com/Dockpipe-Industries/pipelang/issues/85) | Regular file byte source | Path | Path | Path | Path | Path | Path |
@@ -73,3 +73,13 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Path | Path | Path | Path | Path | Path |
 | [#61](https://github.com/Dockpipe-Industries/pipelang/issues/61) | Manual SDK candidate | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#362](https://github.com/Dockpipe-Industries/pipelang/issues/362) | Selectable fixture inventory on native CI | Path | Path | Path | Path | Path | Path |
+
+## Launcher cancellation probes
+
+For an entry with an explicit body token and no argument array, select one
+trigger. Use `--cancel-body-after-ms=100` for a timer (1 to 60000 milliseconds)
+or pipe a byte to `--cancel-body-on-stdin`. Pipe readiness leaves the input
+unread. On POSIX, `--cancel-body-on-readable-fd=3` also accepts a separate
+open descriptor numbered 3 or higher. Argument-taking programs receive these
+strings as application arguments. The installed crypto tests verify that a
+cancelled stream releases its ticket and that the provider regains capacity.

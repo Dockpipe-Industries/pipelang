@@ -2,9 +2,27 @@
 module PipeLang.Packages;
 
 import PipeLang.Json;
+import PipeLang.Native;
 
 /// <summary>Snapshot selected packages without touching their source or the registry cache.</summary>
 public Class LocalRestore {
+    /// <summary>Fail closed if CI is present or the host cannot inspect the environment.</summary>
+    /// <param name="token">Cancels environment inspection.</param>
+    /// <returns>Success only when the host confirms every CI marker is absent.</returns>
+    public static Result<void,string> RequireDevelopmentHost(CancellationToken token) {
+        Array<string> markers = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "TF_BUILD", "BUILD_BUILDID", "JENKINS_URL"];
+        foreach (string marker in markers) {
+            var present = Native.Call("environment_value", NativePacket(0, ByteBuffer.FromUtf8(marker)),
+                4096, token);
+            if (present.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!present.IsSuccess || present.Value.scalar != 0)
+                return Result<void,string>.Failure("package.local_forbidden_in_ci " + marker);
+        }
+
+        return Result<void,string>.Success();
+    }
+
     /// <summary>Validate an explicit selection against the already resolved graph and stage its provenance.</summary>
     /// <param name="project">Leased project containing pipelang.local.json.</param>
     /// <param name="destination">New private directory which the launcher publishes only on success.</param>
@@ -19,6 +37,7 @@ public Class LocalRestore {
         string sdk,
         IProjectFiles files,
         CancellationToken token) {
+        try RequireDevelopmentHost(token);
         if (!(try files.Exists(project, "pipelang.local.json", token)))
             return Result<LocalReceipt,string>.Failure("package.missing_local_selection");
 

@@ -8,6 +8,12 @@ function(check_overrides)
     set(program "${local}/bin/consumer${suffix}")
     file(SHA256 "${consumer}/pipelang.json" original)
     file(SHA256 "${consumer}/.pipelang/references.json" pinned)
+    expect_package_failure("cannot overlap local development state" install --offline
+        --project-root "${consumer}" --cache "${local}/cache")
+    if(EXISTS "${local}")
+        message(FATAL_ERROR "Rejected cache created local development state")
+    endif()
+
     file(MAKE_DIRECTORY "${source}")
     run_checked("${cli}" package init Example --project-root "${source}" --version 1.0.0
         --registry local --author Team --license MIT --repository https://example.org/example)

@@ -492,7 +492,9 @@ int PackageSession::run(const std::string& operation,
         // Compare existing ancestors by file identity so drive letters and
         // case-insensitive aliases cannot redirect the cache into local state.
         auto ancestor = fs::weakly_canonical(cache);
-        require(ancestor != state, "package cache cannot overlap local development state");
+        const auto relative = ancestor.lexically_relative(directory);
+        require(ancestor != state && (relative.empty() || *relative.begin() == ".."),
+            "package cache cannot overlap local development state");
         if (fs::exists(directory)) {
             while (ancestor.has_relative_path()) {
                 require(!fs::exists(ancestor) || !fs::equivalent(ancestor, directory),

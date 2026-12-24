@@ -28,7 +28,7 @@ public Class App {
 
         bool local = args.Count == 10 && args.At(0) == "install";
         if (local)
-            try RequireDevelopmentHost(token);
+            try LocalRestore.RequireDevelopmentHost(token);
 
         try Dispatch(args, target, token);
         if (!local)
@@ -47,21 +47,6 @@ public Class App {
             return Result<void,string>.Failure("package.unsupported_host_operation");
 
         return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
-    }
-
-    /// <summary>Fail closed if CI is present or the launcher cannot inspect the environment.</summary>
-    private static Result<void,string> RequireDevelopmentHost(CancellationToken token) {
-        Array<string> markers = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "TF_BUILD", "BUILD_BUILDID", "JENKINS_URL"];
-        foreach (string marker in markers) {
-            var present = Native.Call("environment_value", NativePacket(0, ByteBuffer.FromUtf8(marker)),
-                4096, token);
-            if (present.IsCancelled)
-                return Result<void,string>.Cancelled("package.cancelled");
-            if (!present.IsSuccess || present.Value.scalar != 0)
-                return Result<void,string>.Failure("package.local_forbidden_in_ci " + marker);
-        }
-
-        return Result<void,string>.Success();
     }
 
     /// <summary>Report the actual snapshot before the launcher publishes it. Never reread editable inputs.</summary>

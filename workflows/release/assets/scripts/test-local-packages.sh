@@ -133,27 +133,35 @@ jq -e --arg sdk "$digest" --arg root "$work/bound/.pipelang/local/restore" '
     .libraries[0].sdk_manifest_sha256 == $sdk and .libraries[1].root == ($root + "/sources/Example")
 ' bound/.pipelang/local/restore/references.json
 
-# The SDK's body token is signalled once the installed library starts snapshotting.
-mkdir -p cancel/src "$first/.pipelang/local/cancel"
-cp "$assets/Cancel.pipe" cancel/src/
+# Exercise SDK calls directly, without the installed launcher's CI guard.
+probe="$first/.pipelang/local/cancel"
+platform="$model/native-application/platform.json"
+mkdir -p cancel/src "$probe"
+cp "$assets/Cancel.pipe" "$assets/WaitingProjectFiles.pipe" cancel/src/
 pipelang build --project-root "$work/cancel" --project-entry Cancel.pipe --entry PackageProbe.Cancel.Run \
     --source-libraries "$root/libraries.json" --resource-budget "$repo/tooling/packages/compiler-budget.json" \
+    --native-dependencies "$platform" --native-dependencies-sha256 "$(sha256sum < "$platform" | cut -d' ' -f1)" \
     --process-entry "${sdk_inputs[@]}" "$@" --output "$work/cancel-probe"
-for index in {1..32}; do
-    cp direct/src/Api.pipe "direct/src/Unused$index.pipe"
-done
+CI=true PIPELANG_APPLICATION_STEPS=33554432 ./cancel-probe "$first" "$model/sdk-manifest.json"
+test -z "$(find "$probe" -mindepth 1 -print -quit)"
+test ! -e "$first/.pipelang/local/pending.probe"
+
+# The fixture waits inside SourceNames until cancellation or its bounded deadline.
 PIPELANG_APPLICATION_STEPS=33554432 ./cancel-probe "$first" &
 worker=$!
 for _ in {1..500}; do
-    if [[ -f "$first/.pipelang/local/cancel/sources/Other/library.json" ]]; then
+    if ! kill -0 "$worker" 2>/dev/null; then
+        break
+    fi
+    if [[ -f "$probe/ready" ]]; then
         kill -TERM "$worker"
         break
     fi
     sleep 0.02
 done
 wait "$worker"
-test ! -e "$first/.pipelang/local/cancel/references.json"
-rm direct/src/Unused*.pipe
+test -f "$probe/ready"
+test ! -e "$probe/references.json"
 
 # A rejected request must leave the last successful snapshot and the registry untouched.
 cp "$receipt" successful

@@ -24,7 +24,7 @@ public Class SystemProjectFiles : IProjectFiles {
     /// <param name="root">Physical source directory.</param>
     /// <param name="token">Cancels enumeration.</param>
     /// <returns>Member names without directory prefixes.</returns>
-    public Result<List<string>,string> SourceNames(string root, CancellationToken token) {
+    public virtual Result<List<string>,string> SourceNames(string root, CancellationToken token) {
         string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
         int length = string.Utf8Length(entries);
         if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)

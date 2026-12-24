@@ -634,8 +634,8 @@ template<class Query>
 bool verifyConstantsAndQualifiedHelpers() {
     // These independent constant expressions are evaluated at translation time.
     // Runtime divisions above intentionally continue observing the active mode.
-    constexpr float oneThird = 1.0f / 3.0f;
-    constexpr float twoThirds = 2.0f / 3.0f;
+    static constexpr float oneThird = 1.0f / 3.0f;
+    static constexpr float twoThirds = 2.0f / 3.0f;
     std::feclearexcept(FE_ALL_EXCEPT);
     std::feraiseexcept(FE_DIVBYZERO);
     const int initialRounding = std::fegetround();

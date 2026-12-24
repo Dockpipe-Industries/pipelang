@@ -33,7 +33,7 @@ file(TO_CMAKE_PATH "${TOOL}" executable)
 set(allowed "execve(\"${executable}\", [], []) = 0\n")
 check_trace(declared "${allowed}" "")
 check_trace(empty "" "no executable identities")
-foreach(tool go gofmt.exe python3.12 python.exe)
+foreach(tool IN ITEMS "go" "gofmt.exe" "python3.12" "python.exe")
     check_trace("${tool}" "${allowed}execve(\"/unlisted/${tool}\", [], []) = -1 ENOENT\n"
         "attempted a Go or Python executable")
 endforeach()

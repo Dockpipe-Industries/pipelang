@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "FixtureSanitizers.hpp"
 #include "CompiledOwnerFixture.hpp"
+#include "RelocateFixture.hpp"
 #include "../../src/native/support/support.hpp"
 
 #include <chrono>
@@ -242,7 +243,7 @@ void prepareCompiledOwnerFixture(const std::filesystem::path& sdk,
     verifyProducerPolicy(build, sanitizer);
     invoke({nativeTool("cmake").string(), "--build", build.string(), "--parallel", "1"});
     invoke({nativeTool("cmake").string(), "--install", build.string()});
-    fs::rename(installed, relocated);
+    pipelang::tests::relocateFixture(installed, relocated);
     std::size_t headers = 0;
     std::size_t archives = 0;
     for (const auto& entry : fs::recursive_directory_iterator(relocated)) {
@@ -275,8 +276,8 @@ void prepareCompiledOwnerFixture(const std::filesystem::path& sdk,
             "conflicting compiled archive installation was not refused");
     // Make the original source/build/install locations unavailable while the
     // independent consumer configures and links the relocated native package.
-    fs::rename(producer, output / "retained-producer");
-    fs::rename(build, output / "retained-producer-build");
+    pipelang::tests::relocateFixture(producer, output / "retained-producer");
+    pipelang::tests::relocateFixture(build, output / "retained-producer-build");
     invoke(configure(consumer, consumerBuild, relocated, sanitizer));
     const auto consumerCommands = readFile(consumerBuild / "compile_commands.json", 4U << 20);
     require(consumerCommands.find(sdk.generic_string()) == std::string::npos &&

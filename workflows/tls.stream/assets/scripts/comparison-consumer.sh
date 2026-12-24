@@ -37,11 +37,11 @@ for entry in Run Cancel; do
         --native-dependencies-sha256 "$(digest "$descriptor")" --output "$consumer/$entry$suffix" "$@"
 done
 for entry in Run Cancel; do
-    options=()
+    command=("$consumer/$entry$suffix")
     if [[ $entry == Cancel ]]; then
-        options+=(--cancel-body-after-ms=100)
+        command+=(--cancel-body-after-ms=100)
     fi
-    "$consumer/$entry$suffix" "${options[@]}" > "$consumer/$entry.output"
+    "${command[@]}" > "$consumer/$entry.output"
     [[ $(tr -d '\r' < "$consumer/$entry.output") == 0 ]]
 done
 sha256sum "$descriptor" "$library/library.json" "$consumer/Run$suffix" "$consumer/Cancel$suffix"

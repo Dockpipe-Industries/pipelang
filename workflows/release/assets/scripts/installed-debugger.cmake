@@ -11,6 +11,9 @@ function(require_hosted_step log)
     endif()
     string(SUBSTRING "${log}" 0 ${boundary} entered)
     string(SUBSTRING "${log}" ${boundary} -1 stepped)
+    if(NOT stepped MATCHES "scenario = 1(\r?\n|$)")
+        message(FATAL_ERROR "${log}\nExpected scenario = 1 after the hosted source step")
+    endif()
     set(frame "frame #0:[^\r\n]*HostedCallValues[.]Session[.]CheckInput[^\r\n]*HostedCallValues[.]pipe:")
     if(entered MATCHES "${frame}41([^0-9]|$)" AND stepped MATCHES "${frame}42([^0-9]|$)")
         return()
@@ -93,17 +96,20 @@ function(check_source_debugging)
         endif()
         set(required "stop reason = breakpoint" "stop reason = step over" "exited with status = 0")
         if(name STREQUAL "hosted")
+            # Apple LLDB can stop at the declaration before the prologue saves scenario.
+            # Read the local after the verified step to the condition or failure line.
             string(APPEND script "breakpoint set --file HostedCallValues.pipe --line 52\n"
-                "run\nthread step-in\nframe variable scenario\n")
+                "run\nthread step-in\nthread backtrace\nthread step-over\nframe variable scenario\n")
             list(APPEND required "HostedCallValues.pipe:52" "HostedCallValues.Session.CheckInput"
-                "scenario = 1" "if (scenario == 1)")
+                "if (scenario == 1)")
         else()
             string(APPEND script "breakpoint set --file SuspendingCollections.pipe --line 12\n"
                 "run 1 --require-suspension\nframe variable index acquired\n")
+            string(APPEND script "thread backtrace\nthread step-over\n")
             list(APPEND required "SuspendingCollections.App.Read" "SuspendingCollections.pipe:12"
                 "index = 1" "acquired = false" "SuspendingCollections.pipe:13" "flags.Add(acquired)")
         endif()
-        string(APPEND script "thread backtrace\nthread step-over\nbreakpoint disable 1\ncontinue\n")
+        string(APPEND script "breakpoint disable 1\ncontinue\n")
         file(WRITE "${root}/${name}.lldb" "${script}")
         execute_process(COMMAND "${debugger}" --batch --no-lldbinit ${options} -s "${name}.lldb" "./${name}${suffix}"
             WORKING_DIRECTORY "${root}" RESULT_VARIABLE status OUTPUT_VARIABLE log ERROR_VARIABLE error TIMEOUT 60)

@@ -303,6 +303,22 @@ done
 bash workflows/check/assets/scripts/test-stack-ci.sh
 bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
 
+# LLDB must report the exact argument after the step. A caller value or a
+# similarly prefixed argument cannot qualify a bad callee location.
+sed -n '/^function(require_hosted_step /,/^endfunction()/p' \
+    workflows/release/assets/scripts/installed-debugger.cmake > "$workspace/debug-step.cmake"
+cat >> "$workspace/debug-step.cmake" <<'CMAKE'
+set(frame "frame #0: NativeProof.HostedCallValues.Session.CheckInput at HostedCallValues.pipe")
+set(log "${frame}:${entered}\n(long) scenario = 1\n(lldb) thread step-over\n")
+string(APPEND log "${frame}:${stepped}\nreturn Result<int,Fault>.Failure\n(long) scenario = ${scenario}\n")
+require_hosted_step("${log}")
+CMAKE
+cmake -Dentered=41 -Dstepped=42 -Dscenario=1 -P "$workspace/debug-step.cmake"
+cmake -Dentered=42 -Dstepped=43 -Dscenario=1 -P "$workspace/debug-step.cmake"
+reject cmake -Dentered=41 -Dstepped=42 -Dscenario=10 -P "$workspace/debug-step.cmake"
+reject cmake -Dentered=41 -Dstepped=41 -Dscenario=1 -P "$workspace/debug-step.cmake"
+
+
 # Synthetic archive contents exercise the inventory only. Native execution
 # and binary architecture checks belong to the package and staging jobs.
 bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"

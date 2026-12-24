@@ -18,19 +18,19 @@ verify_archive() {
 }
 verify_archive
 flags=(-std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror "-I$sdk/include" "-I$build/include")
-libraries=()
+libraries=("$crypto")
 suffix=
 case "$target" in
-    linux-*) libraries=(-ldl -pthread) ;;
+    linux-*) libraries+=(-ldl -pthread) ;;
     windows-*)
         suffix=.exe
-        libraries=(-static -lws2_32 -lcrypt32 -ladvapi32 -luser32 -lbcrypt)
+        libraries+=(-static -lws2_32 -lcrypt32 -ladvapi32 -luser32 -lbcrypt)
         ;;
 esac
 "$cxx" "${flags[@]}" -DCRYPTO_memcmp=observe_comparison \
     -c modules/crypto-stream/native-binding/DigestComparison.cpp -o "$build/observed-comparison.o"
 "$cxx" "${flags[@]}" -DPIPELANG_OBSERVE_COMPARISON tests/crypto-comparison/ProviderCancellation.cpp \
-    "$build/observed-comparison.o" "$crypto" "${libraries[@]}" -o "$build/comparison-control$suffix"
+    "$build/observed-comparison.o" "${libraries[@]}" -o "$build/comparison-control$suffix"
 verify_archive
 sha256sum "$crypto" "$build/comparison-control$suffix"
 

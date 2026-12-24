@@ -15,17 +15,17 @@ pin=$(sha256sum < "$archive" | cut -d" " -f1)
 [[ "$archive" == "$proof/provider/crypto-$pin.a" ]]
 flags=(-std=c++20 -Wall -Wextra -Wpedantic -Werror "-I$sdk/include"
     "-I$build/include" -Imodules/crypto-stream/include)
-libraries=()
+libraries=("$archive")
 suffix=
 case "$target" in
     windows-*)
         suffix=.exe
-        libraries=(-static -lws2_32 -luserenv -ladvapi32 -lntdll -lbcrypt -lbcryptprimitives -lsynchronization)
+        libraries+=(-static -lws2_32 -luserenv -ladvapi32 -lntdll -lbcrypt -lbcryptprimitives -lsynchronization)
         ;;
-    linux-*) libraries=(-ldl -pthread -lm) ;;
+    linux-*) libraries+=(-ldl -pthread -lm) ;;
 esac
 "$cxx" "${flags[@]}" -c modules/crypto-stream/native-binding/Dependency.cpp -o "$build/crypto-native.o"
 "$cxx" "${flags[@]}" workflows/tls.stream/assets/CryptoStreamConsumer.cpp \
     "$build/crypto-native.o" "$sdk/share/pipelang-model/native-application/libpipelang_native_app_runtime.a" \
-    "$archive" "${libraries[@]}" -o "$build/crypto-consumer$suffix"
+    "${libraries[@]}" -o "$build/crypto-consumer$suffix"
 sha256sum "$archive" "$build/crypto-consumer$suffix"

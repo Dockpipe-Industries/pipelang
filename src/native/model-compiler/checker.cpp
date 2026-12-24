@@ -99,7 +99,6 @@ public:
             }
             checkClassOverrides();
             checkImplementations();
-            checkConstraints();
         }
         for (auto& declaration : program_.declarations) {
             for (auto& constant : declaration.constants)
@@ -126,6 +125,10 @@ public:
                 continue;
             owner_ = &declaration;
             for (auto& method : declaration.methods) {
+                // Keep ineligible signatures available for overload diagnostics,
+                // but never check or emit bodies outside their declared domain.
+                if (unsatisfiedConstraint(method))
+                    continue;
                 method_ = &method;
                 locals_.clear();
                 for (const auto& parameter : method.parameters)
@@ -215,6 +218,12 @@ public:
                         method.dispatchTargets = found->second;
                 }
             }
+        }
+        // No method pointers are used after this point.
+        for (auto& owner : program_.declarations) {
+            std::erase_if(owner.methods, [&](const Method& candidate) {
+                return unsatisfiedConstraint(candidate) != nullptr;
+            });
         }
     }
 private:
@@ -885,23 +894,15 @@ private:
             return field(*declaration(owner.baseClass), name);
         return nullptr;
     }
-    void checkConstraints() {
-        for (const auto& owner : program_.declarations) {
-            for (const auto& method : owner.methods) {
-                for (const auto& constraint : method.constraints) {
-                    const auto* contract = declaration(constraint.contract.name);
-                    if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
-                        assignable(constraint.parameter, constraint.contract))
-                        continue;
-                    Diagnostic diagnostic("type " + constraint.parameter.displayText() +
-                        " does not satisfy source interface constraint " + constraint.contract.displayText(),
-                        constraint.offset);
-                    diagnostic.module = constraint.module;
-                    diagnostic.path = constraint.path;
-                    throw diagnostic;
-                }
-            }
+    const MethodConstraint* unsatisfiedConstraint(const Method& candidate) const {
+        for (const auto& constraint : candidate.constraints) {
+            const auto* contract = declaration(constraint.contract.name);
+            if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
+                assignable(constraint.parameter, constraint.contract))
+                continue;
+            return &constraint;
         }
+        return nullptr;
     }
 
     void checkImplementations() {
@@ -1032,6 +1033,9 @@ private:
             else if (actual[index] != selected->parameters[index].type)
                 node->children[index + 1]->convertTo = selected->parameters[index].type;
         }
+        if (const auto* missing = unsatisfiedConstraint(*selected))
+            fail("type " + missing->parameter.displayText() + " does not satisfy source interface constraint " +
+                missing->contract.displayText(), node->children.front()->offset);
         return selected;
     }
     void same(const Type& actual, const Type& expected, std::size_t offset) {

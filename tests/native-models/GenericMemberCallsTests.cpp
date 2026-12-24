@@ -497,6 +497,16 @@ public model Class App {
 }
 
 void constraintDiagnostics() {
+    const std::string overloads = R"pipe(
+public source Interface ITagged { pure int Tag(); }
+public Class Readings {
+    public pure T Read<T>(T item) => item;
+    public pure int Read<T>(T item, int ignored) where T : ITagged => item.Tag();
+)pipe";
+    require(accept(overloads + "public pure int Run() => Read<int>(1); }").at("ok") == true,
+        "an unselected overload imposed its constraint");
+    refuse(overloads + "public pure int Run() => Read<int>(1, 2); }", "does not satisfy");
+
     const std::string contract = R"pipe(module Contracts;
 public source Interface IReader<T> { pure T Read(); }
 )pipe";

@@ -3999,10 +3999,13 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
            << "target triple = \"" << triple << "\"\n\n";
     // ELF can resolve the local tail jump without a relocation. COFF and
     // Mach-O retain a relocation per call and add one for the trampoline.
-    // Keep small ELF receivers direct below 24 KiB of poll relocations.
+    // Keep small ELF applications and receivers direct below 24 KiB of
+    // poll relocations. Standalone runtime functions retain byte roots at
+    // statement boundaries, so those calls cannot use the simple tail jump.
     constexpr std::size_t directPollLimit = 1024;
     const bool shareDebugCalls = shareStepRelocation(target, debug, program.hosted.has_value());
-    const bool countPolls = !debug && program.hosted && target.format == ObjectFormat::Elf;
+    const bool countPolls = !debug && target.format == ObjectFormat::Elf;
+    const bool retainsRoots = !program.hosted || program.hosted->retainsObjectGraphs;
     std::size_t directPolls = 0;
 
     // Each declaration gets an address-significant, module-private token.
@@ -4014,7 +4017,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                 if (countPolls && directPolls <= directPollLimit && function.usesRuntime()) {
                     const auto* step = std::get_if<BudgetStep>(&instruction.operation);
                     if (step && step->count == 1 &&
-                        (!step->atStatementBoundary || !program.hosted->retainsObjectGraphs || function.construction()))
+                        (!step->atStatementBoundary || !retainsRoots || function.construction()))
                         ++directPolls;
                 }
                 const auto* synchronization = std::get_if<SynchronizationOperation>(&instruction.operation);

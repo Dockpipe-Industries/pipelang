@@ -65,7 +65,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#360](https://github.com/Dockpipe-Industries/pipelang/issues/360) | Independent disconnected installation | Opt | Due | Due | Due | Due | Due |
 | [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
 | [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |
-| [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Dedicated analyzer SARIF campaign | Opt | Due | Due | Due | Due | Due |
+| [#166](https://github.com/Dockpipe-Industries/pipelang/issues/166) | Installed SARIF corpus and clean controls | Path | Path | Path | Path | Path | Path |
 | [#54](https://github.com/Dockpipe-Industries/pipelang/issues/54) | Settings screen pending PR 308 | Due | Due | Due | Due | Due | Due |
 | [#86](https://github.com/Dockpipe-Industries/pipelang/issues/86) | Native docs renderer | Path | Path | Path | Path | Path | Path |
 | [#366](https://github.com/Dockpipe-Industries/pipelang/issues/366) | Relocated examples and versioned support claims | Due | Due | Due | Due | Due | Due |

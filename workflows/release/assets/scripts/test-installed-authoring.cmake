@@ -45,7 +45,7 @@ function(check_authoring)
     # Use a disposable key and independently verify the detached payload.
     set(signer "${work}/local signer")
     file(MAKE_DIRECTORY "${signer}")
-    file(COPY "${author}/pipelang.json" "${author}/src" DESTINATION "${signer}")
+    file(COPY "${author}/pipelang.json" "${author}/README.md" "${author}/src" DESTINATION "${signer}")
     set(sign sign --project-root "${signer}" --publisher team --key "${work}/author.key")
     run_checked("${openssl}" ecparam -name prime256v1 -genkey -noout -out "${work}/author.key")
     run_checked("${openssl}" pkey -in "${work}/author.key" -pubout -out "${work}/author.pem")

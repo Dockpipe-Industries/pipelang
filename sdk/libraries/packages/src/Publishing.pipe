@@ -30,18 +30,9 @@ public Class Publishing {
 
             return Authorize(admin, registry, name, publisher, publicKey, token);
         }
-        if (operation == "publish" && (args.Count == 12 || args.Count == 14)) {
-            string primary = try Option(args, "--primary");
-            string mirror = try Option(args, "--mirror");
-            string identity = try Option(args, "--identity");
-            string mode = "publish";
-            if (args.Count == 14)
-                mode = try Option(args, "--mode");
-            try OfficialTrust.Operator(admin, registry, token);
-
-            Array<string> promote = ["publish", admin, registry, project, primary, mirror, identity, mode];
-            return Registry.Promote(promote, token);
-        }
+        if (operation == "publish")
+            return PublishPackage(args, new SystemProjectFiles(), new SystemRegistryStorage(),
+                new SystemSourceListing(), "/usr/bin/openssl", "/", token);
         if (operation == "upload" && (args.Count == 14 || args.Count == 16)) {
             string origin = try Option(args, "--origin");
             string account = try Option(args, "--account");
@@ -58,6 +49,38 @@ public Class Publishing {
         }
 
         return Result<void,string>.Failure("package.invalid_request");
+    }
+
+    /// <summary>Verify the operator before publishing a signed release to both local origins.</summary>
+    /// <param name="args">Installed publish request with the leased project and admin paths.</param>
+    /// <param name="provider">Physical files under the writer leases.</param>
+    /// <param name="storage">Exclusive manifest publication and staging cleanup.</param>
+    /// <param name="listing">Source inventory provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public static Result<void,string> PublishPackage(Array<string> args,
+        IProjectFiles provider,
+        IRegistryStorage storage,
+        ISourceListing listing,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if ((args.Count != 12 && args.Count != 14) || args.At(4) == "-" || !Format.Safe(args.At(5)))
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string primary = try Option(args, "--primary");
+        string mirror = try Option(args, "--mirror");
+        string identity = try Option(args, "--identity");
+        string mode = "publish";
+        if (args.Count == 14)
+            mode = try Option(args, "--mode");
+
+        string admin = args.At(4);
+        string registry = args.At(5);
+        try OfficialTrust.OperatorWithFiles(admin, registry, provider, program, directory, token);
+        Array<string> promote = ["publish", admin, registry, args.At(2), primary, mirror, identity, mode];
+        return Registry.PromoteWithFiles(promote, provider, storage, listing, program, directory, token);
     }
 
     /// <summary>Find an operator option without interpreting its value as a command.</summary>

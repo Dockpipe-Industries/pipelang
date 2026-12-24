@@ -38,8 +38,20 @@ public Class OfficialTrust {
     /// <param name="owner">Publisher bound to the package.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Publisher(string admin, string owner, CancellationToken token) {
+        return PublisherWithFiles(admin, owner, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Neither package authors nor a writable owner mapping can grant publication rights.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="owner">Publisher bound to the package.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> PublisherWithFiles(string admin,
+        string owner,
+        IProjectFiles provider,
+        CancellationToken token) {
         if (owner != OfficialTrust.PublisherId ||
-            try Host.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
+            try provider.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
             return Result<void,string>.Failure("registry.untrusted_publisher");
         return Result<void,string>.Success();
     }

@@ -7,6 +7,26 @@ public Class Registry {
     /// <param name="args">Operator request including registry, release identity and mode.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Promote(Array<string> args, CancellationToken token) {
+        return PromoteWithFiles(args, new SystemProjectFiles(), new SystemRegistryStorage(),
+            new SystemSourceListing(), "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Validate ownership and release contents before staging, publishing or withdrawing an
+    /// identity.</summary>
+    /// <param name="args">Operator request including registry, release identity and mode.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="storage">Exclusive manifest publication and staging cleanup.</param>
+    /// <param name="listing">Source inventory provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> PromoteWithFiles(Array<string> args,
+        IProjectFiles provider,
+        IRegistryStorage storage,
+        ISourceListing listing,
+        string program,
+        string directory,
+        CancellationToken token) {
         string admin = args.At(1);
         string registry = args.At(2);
         string source = args.At(3);
@@ -23,11 +43,11 @@ public Class Registry {
 
         bool official = RegistryOrigins.IsOfficial(registry);
         if (official) {
-            try OfficialTrust.Operator(admin, registry, token);
-            try OfficialTrust.Publisher(admin, owner, token);
+            try OfficialTrust.OperatorWithFiles(admin, registry, provider, program, directory, token);
+            try OfficialTrust.PublisherWithFiles(admin, owner, provider, token);
         }
 
-        string release = try Host.Verified(source + "/release", admin + "/" + owner + ".pem", admin, token);
+        string release = try Host.VerifiedWithFiles(source + "/release", admin + "/" + owner + ".pem", admin, provider, token);
         var lines = Format.Fields(release, "\n");
         var row = Format.Fields(lines.At(0), " ");
         if (lines.Count != 2 || lines.At(1) != "" || (row.Count != 6 && row.Count != 7) || row.At(0) != identity ||
@@ -38,15 +58,15 @@ public Class Registry {
         if ((official || (args.At(0) == "publish" && mode != "withdraw")) && row.Count != 7)
             return Result<void,string>.Failure("registry.metadata_required");
         if (row.Count == 7) {
-            var metadata = try ReleaseMetadata.Verify(source + "/release.json", identity, row.At(6), token);
+            var metadata = try ReleaseMetadata.VerifyWithFiles(source + "/release.json", identity, row.At(6), provider, token);
         }
 
-        var collected = try Inventory.Collect(source + "/src", token);
+        var collected = try Inventory.CollectWithFiles(source + "/src", provider, listing, token);
         string inventory = collected.Row;
         if (inventory != row.At(5))
             return Result<void,string>.Failure("registry.source_inventory");
 
-        string pin = try Host.Digest(source + "/library.json", token);
+        string pin = try provider.Digest(source + "/library.json", token);
         var expected = try LibraryMetadata.Encode(identity, collected.Sources, token);
         if (pin != row.At(3) || try Host.Read(source + "/library.json", token) != expected)
             return Result<void,string>.Failure("registry.descriptor");
@@ -58,8 +78,8 @@ public Class Registry {
             if (!Format.Hash(prior))
                 return Result<void,string>.Failure("registry.invalid_head");
 
-            string current = try Host.Verified(primary + "/indexes/" + prior, admin + "/" + registry + ".pem", admin, token);
-            if (try Host.Digest(admin + "/catalog.snapshot", token) != prior)
+            string current = try Host.VerifiedWithFiles(primary + "/indexes/" + prior, admin + "/" + registry + ".pem", admin, provider, token);
+            if (try provider.Digest(admin + "/catalog.snapshot", token) != prior)
                 return Result<void,string>.Failure("registry.head_changed");
 
             var rows = Format.Fields(current, "\n");
@@ -80,7 +100,7 @@ public Class Registry {
         }
 
         if (mode == "publish" || mode == "stage") {
-            if (try Storage.Exists(admin, identity + ".withdrawn", token))
+            if (try provider.Exists(admin, identity + ".withdrawn", token))
                 return Result<void,string>.Failure("registry.withdrawn");
             retained = retained + release;
         } else if (mode == "withdraw") {
@@ -89,20 +109,20 @@ public Class Registry {
             return Result<void,string>.Failure("registry.invalid_mode");
         }
 
-        try Replicate(admin, primary, source, row, release, token);
-        try Replicate(admin, mirror, source, row, release, token);
-        int now = try Catalog.Clock(token);
+        try Replicate(admin, primary, source, row, release, provider, storage, token);
+        try Replicate(admin, mirror, source, row, release, provider, storage, token);
+        int now = try provider.UnixTime(token);
         string catalog = "index-v1 " + registry + " " + string.FromInt(sequence + 1) + " " +
             string.FromInt(now + 3600) + "\n" + retained;
         string staged = admin + "/candidate";
         try Host.Write(staged, catalog, token);
 
-        string pointer = try Host.Digest(staged, token);
-        string signature = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", admin + "/signing.key",
+        string pointer = try provider.Digest(staged, token);
+        string signature = try Host.ExecuteAt("openssl", program, directory, ["dgst", "-sha256", "-sign", admin + "/signing.key",
             "-out", staged + ".sig", staged], token);
         var signedBytes = try File.ReadBytes(staged + ".sig", 4096, token);
-        try Stage(primary, pointer, catalog, signedBytes, admin, registry, token);
-        try Stage(mirror, pointer, catalog, signedBytes, admin, registry, token);
+        try Stage(primary, pointer, catalog, signedBytes, admin, registry, provider, token);
+        try Stage(mirror, pointer, catalog, signedBytes, admin, registry, provider, token);
         if (mode == "stage")
             return Result<void,string>.Success();
 
@@ -118,12 +138,13 @@ public Class Registry {
         ByteBuffer signature,
         string admin,
         string registry,
+        IProjectFiles provider,
         CancellationToken token) {
         string path = origin + "/indexes/" + digest;
         try Host.Write(path, index, token);
         try File.WriteBytesAtomic(path + ".sig", signature, 4096, token);
 
-        string verified = try Host.Verified(path, admin + "/" + registry + ".pem", admin, token);
+        string verified = try Host.VerifiedWithFiles(path, admin + "/" + registry + ".pem", admin, provider, token);
         if (verified != index)
             return Result<void,string>.Failure("registry.index_copy");
         return Result<void,string>.Success();
@@ -143,19 +164,40 @@ public Class Registry {
         string size,
         string digest,
         CancellationToken token) {
+        return PublishBlobWithFiles(admin, origin, bytes, size, digest,
+            new SystemProjectFiles(), new SystemRegistryStorage(), token);
+    }
+
+    /// <summary>Check the declared size and digest before admitting a blob to the origin.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="origin">Registry origin or local directory.</param>
+    /// <param name="bytes">Bytes to admit to storage.</param>
+    /// <param name="size">Declared object size in bytes.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="storage">Exclusive manifest publication and staging cleanup.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> PublishBlobWithFiles(string admin,
+        string origin,
+        ByteBuffer bytes,
+        string size,
+        string digest,
+        IProjectFiles provider,
+        IRegistryStorage storage,
+        CancellationToken token) {
         if (size != string.FromInt(bytes.Length))
             return Result<void,string>.Failure("registry.input_changed");
 
         string staged = admin + "/blob.snapshot";
         try File.WriteBytesAtomic(staged, bytes, 1048576, token);
-        if (try Host.Digest(staged, token) != digest) {
-            string discarded = try Host.Execute("unlink", [staged], token);
+        if (try provider.Digest(staged, token) != digest) {
+            try storage.Discard(staged, token);
             return Result<void,string>.Failure("registry.input_changed");
         }
 
         string destination = origin + "/blobs/" + digest;
         try File.WriteBytesAtomic(destination, bytes, 1048576, token);
-        if (try Host.Digest(destination, token) != digest)
+        if (try provider.Digest(destination, token) != digest)
             return Result<void,string>.Failure("registry.blob_copy");
         return Result<void,string>.Success();
     }
@@ -166,11 +208,12 @@ public Class Registry {
         string source,
         List<string> row,
         string release,
+        IProjectFiles provider,
+        IRegistryStorage storage,
         CancellationToken token) {
-        string created = try Host.Execute("mkdir", ["-p", origin + "/indexes", origin + "/blobs",
-            origin + "/manifests"], token);
+        try storage.Prepare(origin, token);
         string manifest = origin + "/manifests/" + row.At(0);
-        bool existing = try Storage.Exists(origin + "/manifests", row.At(0), token);
+        bool existing = try provider.Exists(origin + "/manifests", row.At(0), token);
         if (existing && try Host.Read(manifest, token) != release)
             return Result<void,string>.Failure("registry.version_replacement");
 
@@ -182,24 +225,23 @@ public Class Registry {
             var file = Format.Fields(files.At(index), ":");
             string path = source + "/src/" + file.At(0);
             var bytes = try File.ReadBytes(path, 1048576, token);
-            try PublishBlob(admin, origin, bytes, file.At(1), file.At(2), token);
+            try PublishBlobWithFiles(admin, origin, bytes, file.At(1), file.At(2), provider, storage, token);
         }
         if (row.Count == 7) {
             var metadata = try File.ReadBytes(source + "/release.json", 65536, token);
-            try PublishBlob(admin, origin, metadata, string.FromInt(metadata.Length), row.At(6), token);
+            try PublishBlobWithFiles(admin, origin, metadata, string.FromInt(metadata.Length), row.At(6), provider, storage, token);
         }
         if (!existing) {
             string candidate = origin + "/.manifest-candidate";
             try Host.Write(candidate, release, token);
-            string linked = try Host.Execute("ln", ["-T", candidate, manifest], token);
-            string discarded = try Host.Execute("unlink", [candidate], token);
+            try storage.Commit(candidate, manifest, token);
         }
-        if (!(try Storage.Exists(origin + "/manifests", row.At(0) + ".sig", token))) {
+        if (!(try provider.Exists(origin + "/manifests", row.At(0) + ".sig", token))) {
             var signature = try File.ReadBytes(source + "/release.sig", 4096, token);
             try File.WriteBytesAtomic(manifest + ".sig", signature, 4096, token);
         }
 
-        string verified = try Host.Verified(manifest, admin + "/" + row.At(1) + ".pem", admin, token);
+        string verified = try Host.VerifiedWithFiles(manifest, admin + "/" + row.At(1) + ".pem", admin, provider, token);
         if (verified != release)
             return Result<void,string>.Failure("registry.manifest_copy");
         return Result<void,string>.Success();

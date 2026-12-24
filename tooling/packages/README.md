@@ -5,7 +5,9 @@ the installed client from the Linux operator examples below. On macOS and
 Windows the client selects native project files for init, add, install, update
 and bind-host. All six targets use native file enumeration and hashing for
 pack, describe and sign. Signing uses the same explicit OpenSSL selection as
-catalog verification. Registry administration and publishing still require Linux.
+catalog verification. The installed client also uses private native staging for
+init-registry, owner leases for authorize and signed local publication for
+publish, stage and withdraw. Remote upload still requires Linux.
 The separate capabilities and stage commands precede dispatch.
 
 The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)

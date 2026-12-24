@@ -1,0 +1,41 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Immutable manifest creation and staging cleanup for registry publication.</summary>
+public Class NativeRegistryStorage : IRegistryStorage {
+    /// <summary>Prepare public registry subdirectories on the selected origin.</summary>
+    /// <param name="origin">Public root outside the operator directory.</param>
+    /// <param name="token">Cancels preparation.</param>
+    public Result<void,string> Prepare(string origin, CancellationToken token) {
+        var files = new NativeProjectFiles();
+        try files.EnsureDirectory(origin + "/indexes", token);
+        try files.EnsureDirectory(origin + "/blobs", token);
+        return files.EnsureDirectory(origin + "/manifests", token);
+    }
+
+    /// <summary>Commit a new manifest without replacing an existing version.</summary>
+    /// <param name="candidate">Private candidate on the origin volume.</param>
+    /// <param name="manifest">New immutable manifest path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public Result<void,string> Commit(string candidate, string manifest, CancellationToken token) {
+        var files = new NativeProjectFiles();
+        return files.Promote(candidate, manifest, token);
+    }
+
+    /// <summary>Discard rejected data held under the registry writer lease.</summary>
+    /// <param name="staged">Private staging file.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public Result<void,string> Discard(string staged, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(staged));
+        var result = Native.Call("unlink_regular", input, 0, token);
+        if (result.IsCancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (!result.IsSuccess)
+            return Result<void,string>.Failure("registry.discard_failed");
+
+        return Result<void,string>.Success();
+    }
+}

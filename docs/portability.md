@@ -21,8 +21,9 @@ workloads into operations and aggregate phases. The calibrated Linux x64
 resource regression and Linux ARM64 profiling still need desktop equivalents.
 
 The installed authoring test verifies a detached signature and rejects edits
-between review and signing. Registry administration and publishing still need
-desktop implementations. [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
+between review and signing. Local registry tests cover initialization, owner binding, staging, mirrored
+publication and withdrawal. Remote upload still needs desktop support.
+[DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
 proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
 requires verified bytes from a published six-target candidate.
 

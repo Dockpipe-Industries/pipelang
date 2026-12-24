@@ -1,13 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "TemporaryIdentifierLease.h"
+#include "Owner.hpp"
 
 #include <climits>
 #include <pthread.h>
 #include <thread>
-
-struct Owner {
-    int calls = 0;
-};
 
 extern "C" int borrowed_identifier(pthread_t owner, Owner* parent, unsigned long identifier, int mode) noexcept;
 

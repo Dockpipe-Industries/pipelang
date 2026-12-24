@@ -3,6 +3,9 @@
 
 #include "native/dependency_resource_v1.h"
 #include "native_lease.hpp"
+#ifdef _WIN32
+#include "StartupThreadMarker.hpp"
+#endif
 
 #include <atomic>
 #include <cstdint>
@@ -185,17 +188,6 @@ private:
     std::size_t written_ = 0;
     std::size_t reserved_ = 0;
 };
-
-#ifdef _WIN32
-// Checked dependency objects link into the application. The CRT marks its
-// startup thread before main, even when the first operation runs on a worker.
-// A thread-local flag cannot be inherited through a recycled thread ID.
-inline thread_local bool startupThread = false;
-struct StartupThreadMarker {
-    StartupThreadMarker() noexcept { startupThread = true; }
-};
-inline const StartupThreadMarker startupThreadMarker;
-#endif
 
 inline bool onApplicationThread() noexcept
 {

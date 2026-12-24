@@ -99,6 +99,18 @@ run("${CXX}" ${flags} "${private}" "${repo}/workflows/native.debug/assets/Portab
     "${archive}" ${libraries} -o "${WORK}/file-probe${suffix}")
 run("${WORK}/file-probe${suffix}")
 
+file(MAKE_DIRECTORY "${WORK}/signing-project/src")
+file(COPY "${assets}/Signing.pipe" DESTINATION "${WORK}/signing-project/src")
+string(JSON signing_references SET
+    [[{"protocol":"pipelang.source-library-references.v1","libraries":[{"sdk_library":"PipeLang.Signing"}]}]]
+    libraries 0 sdk_manifest_sha256 "\"${DIGEST}\"")
+file(WRITE "${WORK}/signing.json" "${signing_references}")
+build_consumer(signing Portable.Signing.Entry.Run
+    --project-root "${WORK}/signing-project" --project-entry Signing.pipe
+    --source-libraries "${WORK}/signing.json" --sdk-prefix "${SDK}"
+    --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${DIGEST}")
+run("${WORK}/signing${suffix}")
+
 set(tcp "${repo}/workflows/test/assets/tcp")
 file(MAKE_DIRECTORY "${WORK}/network/src")
 file(COPY "${tcp}/ByteLifetime.pipe" DESTINATION "${WORK}/network/src")
@@ -118,7 +130,7 @@ run("${WORK}/tcp-probe${suffix}")
 include("${CMAKE_CURRENT_LIST_DIR}/verify-interop.cmake")
 
 set(consumer_builds "")
-set(probes files file-probe networking tcp-probe interop/debug interop/release)
+set(probes signing files file-probe networking tcp-probe interop/debug interop/release)
 if(CMAKE_HOST_WIN32)
     # This boundary uses the installed handle API independently of the
     # optional SDK crypto provider used by the full workspace consumer.

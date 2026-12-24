@@ -1,0 +1,16 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Signing",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "DeveloperId.pipe",
+      "sha256": "3a20c8f0c188fbc511a6aa084eda90a32f4eda53446ab7715003afce92a24320"
+    },
+    {
+      "path": "Notarization.pipe",
+      "sha256": "021b9e2745e6aea895150e533f455d46c18fe41e20f9f4990f8db19bb0a3179f"
+    }
+  ]
+}

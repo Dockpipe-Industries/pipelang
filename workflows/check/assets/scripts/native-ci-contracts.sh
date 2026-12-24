@@ -15,6 +15,40 @@ reject() {
 }
 
 cmake -P workflows/check/assets/scripts/provider-targets.cmake
+
+# Check every binary format and reject a correct format with the wrong CPU.
+cat > "$workspace/check-machine.cmake" <<'EOF_MACHINE'
+include("${HELPER}")
+require_native_machine("${BINARY}" "${TARGET}")
+EOF_MACHINE
+check_machine() {
+    cmake "-DHELPER=$PWD/workflows/check/assets/scripts/native-machine.cmake" \
+        "-DBINARY=$workspace/program" "-DTARGET=$1" -P "$workspace/check-machine.cmake"
+}
+for cpu in x64 arm64; do
+    if [[ $cpu == x64 ]]; then
+        other=arm64
+        elf='\x3e\x00'
+        mach='\x07\x00\x00\x01'
+        pe='\x64\x86'
+    else
+        other=x64
+        elf='\xb7\x00'
+        mach='\x0c\x00\x00\x01'
+        pe='\x64\xaa'
+    fi
+    printf '\x7fELF\x02\x01%012d%b' 0 "$elf" > "$workspace/program"
+    check_machine "linux-$cpu"
+    reject check_machine "linux-$other"
+    printf '\xcf\xfa\xed\xfe%b' "$mach" > "$workspace/program"
+    check_machine "macos-$cpu"
+    reject check_machine "macos-$other"
+    printf 'MZ%058d\x40\x00\x00\x00PE\x00\x00%b' 0 "$pe" > "$workspace/program"
+    check_machine "windows-$cpu"
+    reject check_machine "windows-$other"
+done
+reject check_machine linux-x64
+reject check_machine unknown-x64
 (
     source workflows/packages/assets/scripts/independent-target.sh
     select_independent_target "Linux x86_64" x86_64

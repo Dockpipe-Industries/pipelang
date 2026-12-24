@@ -109,6 +109,8 @@ jobs:
         env:
           PIPELANG_INDEPENDENT_ARCH: ${{ inputs.architecture }}
         run: '"$DOCKPIPE_BIN" --workflow-file workflows/packages/independent.yml'
+      - name: Verify coordinator architecture independently of the SDK
+        run: cmake -P workflows/check/assets/scripts/coordinator-machine.cmake
       - name: Build and check through DockPipe
         env:
           PIPELANG_BUILD_LINUX_SHARED_RUNTIME: ${{ inputs.shared-runtime && 'ON' || 'OFF' }}

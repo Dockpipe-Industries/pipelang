@@ -44,6 +44,8 @@ jobs:
           }
           "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$env:RUNNER_TEMP/pipelang-native" >> $env:GITHUB_ENV
           "PIPELANG_CI_SDK_ARCHIVE=$env:RUNNER_TEMP/native-sdk.tar.gz" >> $env:GITHUB_ENV
+      - name: Verify coordinator architecture independently of the SDK
+        run: cmake -P workflows/check/assets/scripts/coordinator-machine.cmake
       - name: Build and check through DockPipe
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml

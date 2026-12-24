@@ -1022,13 +1022,17 @@ and parallel workers.
 | `Workspace.CreateDirectory(workspace, name, cancellation)` | `Result<string,string>` with the new absolute child path |
 | `Workspace.Dispose(workspace)` | `Result<void,string>` with the outcome of cleanup |
 
-This implementation uses Linux `openat2` (Linux 5.6 or later). Other hosts
-return `workspace.unsupported`. Select an existing absolute scratch directory
-with no symbolic links or empty, dot or parent components. The scratch path
-can occupy up to 3072 bytes. The directory must belong to the current user
-or root, with a sticky bit if group or other users can write there. Keep the
-scratch path and its ancestors stable while using the returned path. Creation
-is exclusive and requests owner-only permissions, subject to the process umask.
+Select a stable absolute scratch path of at most 3072 bytes without links,
+empty components or traversal. Linux requires `openat2` (5.6 or later). macOS
+walks directories relative to held descriptors. Both require a user-owned or
+root-owned scratch directory with the sticky bit if shared writable. They
+request owner-only permissions subject to the process umask.
+
+Windows accepts local drive paths on a filesystem with persistent ACLs. Use
+a scratch directory owned by the current user, Administrators or SYSTEM. The
+runtime rejects redirected path components, creates a protected user-only ACL
+and holds the root against renames. Cleanup removes junctions as entries.
+Windows device names, trailing spaces or periods and streams are invalid.
 Child names are single filesystem components of at most 255 bytes. Existing
 names return `workspace.child_exists`. Acquisition and child creation check
 the caller token and active task cancellation before filesystem creation.

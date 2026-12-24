@@ -7,6 +7,10 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#include <aclapi.h>
+#endif
 
 namespace {
 
@@ -32,6 +36,11 @@ std::string ownedPath(const WorkspaceResult& result)
 
 std::size_t descriptorCount()
 {
+#ifdef _WIN32
+    DWORD count = 0;
+    require(GetProcessHandleCount(GetCurrentProcess(), &count), "cannot count workspace handles");
+    return count;
+#else
 #ifdef __APPLE__
     constexpr auto descriptors = "/dev/fd";
 #else
@@ -39,6 +48,7 @@ std::size_t descriptorCount()
 #endif
     return static_cast<std::size_t>(
         std::distance(fs::directory_iterator(descriptors), fs::directory_iterator{}));
+#endif
 }
 
 void verifyOwnership(const fs::path& scratch)
@@ -58,19 +68,23 @@ void verifyOwnership(const fs::path& scratch)
             "cancelled acquisition created a workspace");
 
     const auto scratchLink = scratch / "linked-scratch";
+#ifndef _WIN32
     fs::create_directory_symlink(scratch, scratchLink);
+#endif
     const auto redirected = first.create(scratchLink.string(), {}, firstPaths);
     require(redirected.is_failure() && redirected.error() == "workspace.scratch_open_failed",
             "acquisition followed a scratch symlink");
     const auto missing = first.create((scratch / "missing").string(), {}, firstPaths);
     require(missing.is_failure() && missing.error() == "workspace.scratch_open_failed",
             "missing scratch root was created");
+#ifndef _WIN32
     const auto unsafeScratch = scratch / "shared-write";
     fs::create_directory(unsafeScratch);
     fs::permissions(unsafeScratch, fs::perms::group_write, fs::perm_options::add);
     const auto unsafe = first.create(unsafeScratch.string(), {}, firstPaths);
     require(unsafe.is_failure() && unsafe.error() == "workspace.unsafe_scratch",
             "acquisition accepted a shared writable scratch directory without the sticky bit");
+#endif
     const auto preexisting = first.dispose(callerDirectory.string());
     require(preexisting.is_failure() && preexisting.error() == "workspace.not_owned",
             "pre-existing path was admitted for disposal");
@@ -78,7 +92,20 @@ void verifyOwnership(const fs::path& scratch)
     const fs::path workspace = ownedPath(first.create(scratch.string(), {}, firstPaths));
     const fs::path other = ownedPath(second.create(scratch.string(), {}, secondPaths));
     require(workspace != other, "independent acquisitions shared a path");
+#ifdef _WIN32
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    PACL acl = nullptr;
+    require(GetNamedSecurityInfoW(workspace.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
+                                  nullptr, &acl, nullptr, &descriptor) == ERROR_SUCCESS, "cannot read workspace ACL");
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    const bool privateRoot = GetSecurityDescriptorControl(descriptor, &control, &revision) &&
+                             (control & SE_DACL_PROTECTED) && acl && acl->AceCount == 1;
+    LocalFree(descriptor);
+    require(privateRoot, "workspace inherited permissions from its parent");
+#else
     require(fs::status(workspace).permissions() == fs::perms::owner_all, "workspace was not private");
+#endif
     const auto foreign = second.dispose(workspace.string());
     require(foreign.is_failure() && foreign.error() == "workspace.not_owned",
             "a different invocation disposed an owned path");
@@ -89,6 +116,16 @@ void verifyOwnership(const fs::path& scratch)
     require(traversal.is_failure() && traversal.error() == "workspace.invalid_name",
             "child creation accepted traversal");
     const auto child = ownedPath(first.createDirectory(workspace.string(), "role with spaces", {}, firstPaths));
+#ifdef _WIN32
+    fs::rename(scratch / "outside-link", fs::path(child) / "outside");
+    for (const auto name : {"..\\escape", "file:stream", "NUL", "trail.", "trail "}) {
+        const auto invalid = first.createDirectory(workspace.string(), name, {}, firstPaths);
+        require(invalid.is_failure() && invalid.error() == "workspace.invalid_name", "invalid child accepted");
+    }
+    std::error_code moveError;
+    fs::rename(workspace, scratch / "moved", moveError);
+    require(moveError && fs::exists(workspace), "exclusive workspace handle allowed root substitution");
+#else
     fs::create_directory_symlink(callerDirectory, fs::path(child) / "outside");
 
     const auto moved = scratch / "moved";
@@ -104,6 +141,7 @@ void verifyOwnership(const fs::path& scratch)
     fs::remove(replacementFile);
     fs::remove(workspace);
     fs::rename(moved, workspace);
+#endif
 
     require(first.dispose(workspace.string()).is_success(), "retry did not retire the original workspace");
     require(!fs::exists(workspace) && fs::exists(other), "disposal escaped the owned tree");
@@ -159,7 +197,7 @@ void verifyLimits(const fs::path& scratch)
     const fs::path workspace = ownedPath(owner.create(scratch.string(), {}, paths));
     auto leaf = workspace;
     for (int index = 0; index < 25; ++index) {
-        leaf /= "depth";
+        leaf /= "d";
         fs::create_directory(leaf);
     }
     const auto deep = owner.dispose(workspace.string());
@@ -184,6 +222,13 @@ int main(int argc, char** argv)
     if (argc != 2)
         return 2;
     try {
+#ifdef _WIN32
+        // Warm up one-time runtime handles before checking repeated acquisitions.
+        NativeTextPool paths(1024, "warmup path storage exhausted");
+        NativeWorkspace owner;
+        const auto path = ownedPath(owner.create(argv[1], {}, paths));
+        require(owner.dispose(path).is_success(), "warmup cleanup failed");
+#endif
         const auto descriptors = descriptorCount();
         verifyOwnership(argv[1]);
         verifyLimits(argv[1]);

@@ -12,6 +12,8 @@ public Class Cancel {
     public static Result<int,string> Run(CancellationToken token) {
         string created = try Host.Execute("mktemp", ["-d", "/tmp/registry-cancel.XXXXXXXX"], token);
         string root = Format.Fields(created, "\n").At(0);
+        string scratch = try Host.Execute("mktemp", ["-d", "/dev/shm/pipelang-upload.XXXXXXXX"], token);
+        string parent = Format.Fields(scratch, "\n").At(0);
         string endpoint = "https://127.0.0.1:18443";
         var profile = StorageProfile(endpoint, "example", "auto", "/etc/ssl/certs/ca-certificates.crt",
             "EXAMPLE", "fixture");
@@ -27,7 +29,7 @@ public Class Cancel {
             return Result<int,string>.Failure("fixture.bind_failed");
 
         try {
-            var result = Publisher.Commit(item, token);
+            var result = Publisher.CommitWithScratch(item, parent, token);
             if (!result.IsCancelled)
                 return Result<int,string>.Failure("fixture.expected_cancellation");
 
@@ -37,6 +39,7 @@ public Class Cancel {
             var closed = Tcp.Close(connection.handle);
         } finally {
             var stopped = Tcp.Close(listener.handle);
+            var empty = Host.Execute("rmdir", ["--", parent], CancellationToken.None);
             var removed = Host.Execute("rm", ["-rf", "--", root], CancellationToken.None);
         }
 

@@ -317,7 +317,8 @@ int PackageSession::run(const std::string& operation,
         fs::path adminDirectory;
         if (!input.empty()) {
             const auto selected = fs::absolute(input);
-            if (operation == "init-registry" || operation == "authorize" || operation == "publish") {
+            if (operation == "init-registry" || operation == "authorize" ||
+                operation == "publish" || operation == "upload") {
                 require(selected.has_filename() && selected.filename() != "." && selected.filename() != "..",
                     "select a dedicated registry directory");
                 adminDirectory = fs::canonical(selected.parent_path()) / selected.filename();

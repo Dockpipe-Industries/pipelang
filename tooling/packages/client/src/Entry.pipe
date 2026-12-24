@@ -60,13 +60,24 @@ public Class App {
                 new NativeSourceListing(), program, directory, token);
         }
 
+        if (args.Count >= 6 && args.At(0) == "operator" && args.At(1) == "upload") {
+            string program = try DesktopTools.OpenSsl(token);
+            string directory = try DesktopTools.WorkingDirectory(token);
+            string parent = args.At(4);
+            if (string.StartsWith(target, "linux-"))
+                parent = "/dev/shm";
+
+            return Publishing.UploadPackage(args, new RegistryNetwork(parent),
+                new NativeProjectFiles(), program, directory, token);
+        }
+
         if (string.StartsWith(target, "linux-"))
-            return PackageClient.Run(args, new RegistryNetwork(), token);
+            return PackageClient.Run(args, new RegistryNetwork(""), token);
 
         if (args.Count == 0 || (args.At(0) != "add" && args.At(0) != "init" &&
             args.At(0) != "install" && args.At(0) != "update" && args.At(0) != "bind-host"))
             return Result<void,string>.Failure("package.unsupported_host_operation");
 
-        return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
+        return PackageClient.RunWithFiles(args, new RegistryNetwork(""), new NativeProjectFiles(), false, token);
     }
 }

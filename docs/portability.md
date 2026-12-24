@@ -22,7 +22,8 @@ resource regression and Linux ARM64 profiling still need desktop equivalents.
 
 The installed authoring test verifies a detached signature and rejects edits
 between review and signing. Local registry tests cover initialization, owner binding, staging, mirrored
-publication and withdrawal. Remote upload still needs desktop support.
+publication and withdrawal. The upload preflight rejects a mismatched destination
+before transfer. Desktop conditional writes and cancellation need qualification.
 [DockPipe #508](https://github.com/Dockpipe-Industries/dockpipe/pull/508)
 proposes the Windows ARM64 bootstrap archive. Replacing the existing lock
 requires verified bytes from a published six-target candidate.
@@ -78,7 +79,7 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#172](https://github.com/Dockpipe-Industries/pipelang/issues/172) | Live OpenAPI integration | Opt | Due | Due | Due | Due | Due |
 | [#332](https://github.com/Dockpipe-Industries/pipelang/issues/332) | Package init, add, install, update and bind-host | Path | Path | Path | Path | Path | Path |
 | [#358](https://github.com/Dockpipe-Industries/pipelang/issues/358) | Package pack and describe | Path | Path | Path | Path | Path | Path |
-| [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Gap | Gap | Gap | Gap |
+| [#359](https://github.com/Dockpipe-Industries/pipelang/issues/359) | Signed registry administration and publishing | Path | Path | Due | Due | Due | Due |
 | [#360](https://github.com/Dockpipe-Industries/pipelang/issues/360) | Independent disconnected installation | Path | Path | Due | Due | Due | Due |
 | [#370](https://github.com/Dockpipe-Industries/pipelang/issues/370) | Relocated overrides pending PR 353 | Due | Due | Due | Due | Due | Due |
 | [#52](https://github.com/Dockpipe-Industries/pipelang/issues/52) | Installed editor suite | Path | Path | Path | Path | Path | Path |

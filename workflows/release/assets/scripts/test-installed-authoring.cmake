@@ -107,6 +107,12 @@ function(check_authoring)
         run_checked("${openssl}" dgst -sha256 -verify "${admin}/local.pem"
             -signature "${origin}/indexes/${pointer}.sig" "${origin}/indexes/${pointer}")
     endforeach()
+    # An unreachable profile must be rejected before transport. Use no real credentials.
+    file(WRITE "${work}/wrong-profile.json"
+        [[{"endpoint":"https://example.invalid","bucket":"example","region":"auto","authority_file":"/invalid","access_key":"fixture","secret_key":"fixture"}]])
+    set(upload upload --admin "${admin}" --registry local --origin "${primary}"
+        --account 00000000000000000000000000000000 --profile "${work}/wrong-profile.json" --bucket example)
+    expect_package_failure("registry.invalid_profile" ${upload} --previous -)
     run_checked("${cli}" package ${publish} --mode withdraw)
     expect_package_failure("registry.withdrawn" ${publish})
     file(READ "${admin}/head" withdrawn)

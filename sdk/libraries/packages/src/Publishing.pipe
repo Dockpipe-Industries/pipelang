@@ -33,22 +33,42 @@ public Class Publishing {
         if (operation == "publish")
             return PublishPackage(args, new SystemProjectFiles(), new SystemRegistryStorage(),
                 new SystemSourceListing(), "/usr/bin/openssl", "/", token);
-        if (operation == "upload" && (args.Count == 14 || args.Count == 16)) {
-            string origin = try Option(args, "--origin");
-            string account = try Option(args, "--account");
-            string previous = try Option(args, "--previous");
-            string profile = try Option(args, "--profile");
-            if (args.Count == 14) {
-                Array<string> official = ["upload", admin, registry, origin, account, previous, profile];
-                return RegistryUpload.Run(official, network, token);
-            }
-
-            string bucket = try Option(args, "--bucket");
-            Array<string> custom = ["upload", admin, registry, origin, account, previous, profile, bucket];
-            return RegistryUpload.Run(custom, network, token);
-        }
+        if (operation == "upload")
+            return UploadPackage(args, network, new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
 
         return Result<void,string>.Failure("package.invalid_request");
+    }
+
+    /// <summary>Validate a leased upload request before any transfer.</summary>
+    /// <param name="args">Installed upload request.</param>
+    /// <param name="network">Registry transport.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public static Result<void,string> UploadPackage(Array<string> args,
+        IRegistryTransport network,
+        IProjectFiles provider,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (args.Count != 14 && args.Count != 16)
+            return Result<void,string>.Failure("package.invalid_request");
+
+        string admin = args.At(4);
+        string registry = args.At(5);
+        string origin = try Option(args, "--origin");
+        string account = try Option(args, "--account");
+        string previous = try Option(args, "--previous");
+        string profile = try Option(args, "--profile");
+        if (args.Count == 14) {
+            Array<string> official = ["upload", admin, registry, origin, account, previous, profile];
+            return RegistryUpload.RunWithFiles(official, network, provider, program, directory, token);
+        }
+
+        string bucket = try Option(args, "--bucket");
+        Array<string> custom = ["upload", admin, registry, origin, account, previous, profile, bucket];
+        return RegistryUpload.RunWithFiles(custom, network, provider, program, directory, token);
     }
 
     /// <summary>Verify the operator before publishing a signed release to both local origins.</summary>

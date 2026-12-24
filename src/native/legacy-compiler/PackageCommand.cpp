@@ -1,10 +1,10 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "PackageCommand.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 
-#include <cstdio>
 #ifdef _WIN32
 #include <sddl.h>
 #else
@@ -42,22 +42,21 @@ void physicalDirectory(const fs::path& directory)
     }
 }
 
-fs::path privateBuildDirectory()
+fs::path privateDirectory(const fs::path& parent, const std::string& prefix)
 {
-    const auto parent = fs::canonical(fs::temp_directory_path());
 #ifdef _WIN32
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr),
-        "cannot initialize private application directory permissions");
+        "cannot initialize private directory permissions");
     const std::unique_ptr<void, decltype(&LocalFree)> owner(descriptor, LocalFree);
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
-    const auto path = parent / ("pipelang-application-" + uniqueName());
-    require(CreateDirectoryW(path.c_str(), &attributes), "cannot reserve private application build directory");
+    const auto path = parent / (prefix + uniqueName());
+    require(CreateDirectoryW(path.c_str(), &attributes), "cannot reserve private build directory");
     return path;
 #else
-    auto path = (parent / "pipelang-application.XXXXXX").string();
-    require(mkdtemp(path.data()) != nullptr, "cannot reserve private application build directory");
+    auto path = (parent / (prefix + "XXXXXX")).string();
+    require(mkdtemp(path.data()) != nullptr, "cannot reserve private build directory");
     return path;
 #endif
 }
@@ -92,7 +91,29 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
     return process(command, {}, std::chrono::seconds(120));
 }
 
-#ifdef __linux__
+#ifdef _WIN32
+// A directory rename cannot replace a populated directory on Windows. Recover
+// either side of an interrupted publication while holding the project lease.
+void recoverRestore(const fs::path& directory)
+{
+    const auto previous = directory / "previous";
+    if (!fs::exists(fs::symlink_status(previous)))
+        return;
+
+    physicalDirectory(previous);
+    regularFile(previous / "install.receipt.json");
+    const auto current = directory / "restore";
+    if (!fs::exists(fs::symlink_status(current))) {
+        fs::rename(previous, current);
+        return;
+    }
+
+    physicalDirectory(current);
+    regularFile(current / "install.receipt.json");
+    fs::remove_all(previous);
+}
+#endif
+
 // Local restores share the project lease. Only a complete snapshot may replace
 // the prior one, and the compiler always sees the stable directory name.
 void publishRestore(const fs::path& pending)
@@ -103,13 +124,27 @@ void publishRestore(const fs::path& pending)
         return;
     }
 
-    require(fs::is_directory(fs::symlink_status(current)), "invalid local restore directory");
+    physicalDirectory(current);
     regularFile(current / "install.receipt.json");
+#ifdef _WIN32
+    const auto previous = pending.parent_path() / "previous";
+    fs::rename(current, previous);
+    std::error_code error;
+    fs::rename(pending, current, error);
+    if (error) {
+        fs::rename(previous, current);
+        throw fs::filesystem_error("cannot publish local restore", pending, current, error);
+    }
+
+    fs::remove_all(previous);
+#elif defined(__APPLE__)
+    require(renamex_np(pending.c_str(), current.c_str(), RENAME_SWAP) == 0,
+        "cannot exchange local restore directories");
+#else
     require(renameat2(AT_FDCWD, pending.c_str(), AT_FDCWD, current.c_str(), RENAME_EXCHANGE) == 0,
         "cannot exchange local restore directories");
-}
-
 #endif
+}
 
 #ifdef _WIN32
 // Create the cache privately from the first open. Keep a non-delete-sharing
@@ -187,12 +222,10 @@ int lease(const fs::path& directory)
 
 PackageSession::~PackageSession()
 {
-#ifdef __linux__
     if (!pendingRestore.empty()) {
         std::error_code ignored;
         fs::remove_all(pendingRestore, ignored);
     }
-#endif
     if (!linkDirectory.empty()) {
         std::error_code ignored;
         fs::remove_all(linkDirectory, ignored);
@@ -271,7 +304,7 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
 
         // The compiler can publish more than one file. Keep them private until
         // the installed PipeLang tool admits the complete asset inventory.
-        linkDirectory = privateBuildDirectory();
+        linkDirectory = privateDirectory(fs::canonical(fs::temp_directory_path()), "pipelang-application.");
         invocation.insert(invocation.end(), {"--output", packagePath(nativeExecutable(linkDirectory / "program"))});
     }
     if (root.empty())
@@ -324,9 +357,6 @@ int PackageSession::run(const std::string& operation,
     Arguments& arguments,
     bool building)
 {
-#ifndef __linux__
-    require(!local, "--local requires Linux");
-#endif
     const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
     const auto engine = nativeExecutable(model / "native-application/pipelang-packages");
     require(fs::is_regular_file(engine), "package management requires an SDK with pipelang-packages");
@@ -448,12 +478,28 @@ int PackageSession::run(const std::string& operation,
     physicalDirectory(state);
 #endif
     if (operation == "install") {
-#ifdef __linux__
-        const auto selected = fs::weakly_canonical(cache);
-        const auto relative = selected.lexically_relative(state / "local");
-        require(selected != state && !relative.empty() && *relative.begin() == "..",
-            "package cache cannot overlap local development state");
+        const auto directory = state / "local";
+        if (local) {
+            for (const auto& path : {directory, directory / "bin"}) {
+                fs::create_directory(path);
+                physicalDirectory(path);
+            }
+#ifdef _WIN32
+            recoverRestore(directory);
 #endif
+        }
+
+        // Compare existing ancestors by file identity so drive letters and
+        // case-insensitive aliases cannot redirect the cache into local state.
+        auto ancestor = fs::weakly_canonical(cache);
+        require(ancestor != state, "package cache cannot overlap local development state");
+        if (fs::exists(directory)) {
+            while (ancestor.has_relative_path()) {
+                require(!fs::exists(ancestor) || !fs::equivalent(ancestor, directory),
+                    "package cache cannot overlap local development state");
+                ancestor = ancestor.parent_path();
+            }
+        }
 #ifdef _WIN32
         openCache(cache, cacheDirectory);
 #else
@@ -475,20 +521,16 @@ int PackageSession::run(const std::string& operation,
         // Address the parent-held lease across exec and every nested tool. The
         // persistent compiler references must still use the user's cache path.
         command.push_back("/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(cacheLease));
-        if (local) {
-            const auto directory = state / "local";
-            for (const auto& path : {directory, directory / "bin"}) {
-                fs::create_directory(path);
-                require(fs::is_directory(fs::symlink_status(path)), "invalid local package directory");
-            }
-
-            auto temporary = (directory / "pending.XXXXXX").string();
-            require(mkdtemp(temporary.data()) != nullptr, "cannot reserve local restore directory");
-            pendingRestore = temporary;
-            command.push_back(pendingRestore.filename().string());
-        }
     }
+#else
+    if (local)
+        command.push_back(packagePath(cache));
 #endif
+    if (local) {
+        pendingRestore = privateDirectory(state / "local", "pending.");
+        command.push_back(packagePath(pendingRestore.filename()));
+    }
+
     const auto result = runPackageEngine(std::move(command));
 #ifndef _WIN32
     if (operation == "install") {
@@ -497,15 +539,13 @@ int PackageSession::run(const std::string& operation,
         require(fstat(cacheLease, &leased) == 0 && stat(cache.c_str(), &selected) == 0 &&
                 leased.st_dev == selected.st_dev && leased.st_ino == selected.st_ino,
             "package cache directory changed during install");
-#ifdef __linux__
-        if (local && result.exit == 0) {
-            publishRestore(pendingRestore);
-            std::cerr << "Local development packages active for this command. See "
-                      << (state / "local/restore/install.receipt.json") << '\n';
-        }
-#endif
     }
 #endif
+    if (local && result.exit == 0) {
+        publishRestore(pendingRestore);
+        std::cerr << "Local development packages active for this command. See "
+                  << packagePath(state / "local/restore/install.receipt.json") << '\n';
+    }
     std::cout << result.output;
     std::cerr << result.diagnostic;
     return result.exit;

@@ -91,9 +91,21 @@ public Class Cache {
         List<LibraryReference> references,
         string sdk,
         CancellationToken token) {
-        var receipt = try LocalRestore.Prepare(project, destination, graph, sdk, token);
+        return InstallLocalWithFiles(leased, graph, project, destination, references, sdk, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Stage local sources and restore remaining dependencies using the same host provider.</summary>
+    public Result<void,string> InstallLocalWithFiles(string leased,
+        string graph,
+        string project,
+        string destination,
+        List<LibraryReference> references,
+        string sdk,
+        IProjectFiles files,
+        CancellationToken token) {
+        var receipt = try LocalRestore.Prepare(project, destination, graph, sdk, files, token);
         scope = leased;
-        var result = Restore(graph, project, destination, references, receipt.Overrides, new SystemProjectFiles(), token);
+        var result = Restore(graph, project, destination, references, receipt.Overrides, files, token);
         scope = referenceRoot;
 
         return result;

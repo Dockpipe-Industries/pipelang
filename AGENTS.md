@@ -1,5 +1,20 @@
 # PipeLang
 
+## Cross-platform support
+
+PipeLang is a cross-platform language. Deliver language, compiler, runtime,
+SDK, package and CLI features on Linux, macOS and Windows across the supported
+architectures. Keep the public contract, diagnostics and safeguards consistent.
+Use the existing portable APIs and isolate necessary OS differences in the
+owning platform implementation. A missing host capability belongs in the
+language or SDK backlog and implementation. Do not turn it into a Linux-only
+product requirement or ask consumers to work around it.
+
+Exercise the same behavior on each supported host through the repository's
+DockPipe workflows and CI matrix. For installed tools, test the relocated SDK.
+Report the hosts and architectures actually verified, and identify any gaps
+before claiming parity. A passing run on one host covers only that host.
+
 ## Required direction: PipeLang engine first
 
 The user reaffirmed on 2026-11-05 that ForgePipe itself must be authored in

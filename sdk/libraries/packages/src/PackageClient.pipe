@@ -100,13 +100,13 @@ public Class PackageClient {
         string pinned = try LockedWithFiles(project, selection, files, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
         if (args.Count == 9 || local) {
-            if (!string.StartsWith(args.At(8), "/proc/"))
+            if (!string.StartsWith(args.At(8), "/proc/") && !(local && args.At(8) == cache))
                 return Result<void,string>.Failure("package.invalid_location");
 
             string leased = args.At(8) + "/" + selection.Registry;
             if (local) {
                 string destination = project + "/.pipelang/local/" + args.At(9);
-                return store.InstallLocal(leased, pinned, project, destination, references, sdk, token);
+                return store.InstallLocalWithFiles(leased, pinned, project, destination, references, sdk, files, token);
             }
 
             return store.InstallLeased(leased, pinned, project, references, token);
@@ -115,7 +115,8 @@ public Class PackageClient {
         return store.InstallToWithFiles(pinned, project, project + "/.pipelang", references, files, token);
     }
 
-    private static bool Absolute(string path) {
+    /// <summary>Recognize POSIX roots and Windows drive roots in portable package paths.</summary>
+    public static bool Absolute(string path) {
         if (string.StartsWith(path, "/"))
             return true;
 

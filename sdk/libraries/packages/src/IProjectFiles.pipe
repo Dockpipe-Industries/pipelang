@@ -3,6 +3,18 @@ module PipeLang.Packages;
 
 /// <summary>Host file operations required for locked SDK projects.</summary>
 public source Interface IProjectFiles {
+    /// <summary>Resolve an absolute directory without following symbolic links or junctions.</summary>
+    /// <param name="path">Absolute path that may contain relative components.</param>
+    /// <param name="token">Cancels directory validation.</param>
+    /// <returns>The physical directory or an error for a missing or unsafe path.</returns>
+    Result<string,string> ResolveDirectory(string path, CancellationToken token);
+
+    /// <summary>List a flat directory of regular files without following links.</summary>
+    /// <param name="root">Physical source directory.</param>
+    /// <param name="token">Cancels enumeration.</param>
+    /// <returns>Member names without directory prefixes.</returns>
+    Result<List<string>,string> SourceNames(string root, CancellationToken token);
+
     /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
     /// <param name="path">Absolute path to a regular input.</param>
     /// <param name="token">Cancels the request.</param>

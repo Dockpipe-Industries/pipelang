@@ -26,24 +26,27 @@ public Class App {
         if (args.Count == 2 && args.At(0) == "capabilities")
             return Capabilities.Report(target, args.At(1), token);
 
+        bool local = args.Count == 10 && args.At(0) == "install";
+        if (local)
+            try RequireDevelopmentHost(token);
+
+        try Dispatch(args, target, token);
+        if (!local)
+            return Result<void,string>.Success();
+
+        return ReportLocal(args.At(1) + "/.pipelang/local/" + args.At(9), token);
+    }
+
+    /// <summary>Use the host provider for both ordinary and local package restores.</summary>
+    private static Result<void,string> Dispatch(Array<string> args, string target, CancellationToken token) {
         if (string.StartsWith(target, "linux-"))
-            return RunLinux(args, token);
+            return PackageClient.Run(args, new RegistryNetwork(), token);
 
         if (args.Count == 0 || (args.At(0) != "add" && args.At(0) != "init" &&
             args.At(0) != "install" && args.At(0) != "update" && args.At(0) != "bind-host"))
             return Result<void,string>.Failure("package.unsupported_host_operation");
 
         return PackageClient.RunWithFiles(args, new RegistryNetwork(), new NativeProjectFiles(), false, token);
-    }
-
-    /// <summary>Check the development environment before restoring local snapshots on Linux.</summary>
-    private static Result<void,string> RunLinux(Array<string> args, CancellationToken token) {
-        if (args.Count != 10 || args.At(0) != "install")
-            return PackageClient.Run(args, new RegistryNetwork(), token);
-
-        try RequireDevelopmentHost(token);
-        try PackageClient.Run(args, new RegistryNetwork(), token);
-        return ReportLocal(args.At(1) + "/.pipelang/local/" + args.At(9), token);
     }
 
     /// <summary>Fail closed if CI is present or the launcher cannot inspect the environment.</summary>

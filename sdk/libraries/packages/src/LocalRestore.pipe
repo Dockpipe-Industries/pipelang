@@ -10,14 +10,16 @@ public Class LocalRestore {
     /// <param name="destination">New private directory which the launcher publishes only on success.</param>
     /// <param name="graph">Reviewed dependency closure in resolver order.</param>
     /// <param name="sdk">Consumer SDK digest after host admission.</param>
+    /// <param name="files">Operations for the selected host.</param>
     /// <param name="token">Cancels file operations and validation before publication.</param>
     /// <returns>Only the locally replaced releases, or an error without fallback to the registry.</returns>
     public static Result<LocalReceipt,string> Prepare(string project,
         string destination,
         string graph,
         string sdk,
+        IProjectFiles files,
         CancellationToken token) {
-        if (!(try Storage.Exists(project, "pipelang.local.json", token)))
+        if (!(try files.Exists(project, "pipelang.local.json", token)))
             return Result<LocalReceipt,string>.Failure("package.missing_local_selection");
 
         var bytes = try File.ReadBytes(project + "/pipelang.local.json", 65536, token);
@@ -34,7 +36,7 @@ public Class LocalRestore {
 
         var rows = Format.Fields(graph, "\n");
         string registry = Format.Fields(rows.At(0), " ").At(1);
-        string created = try Host.Execute("mkdir", ["--", destination + "/sources"], token);
+        try files.EnsureDirectory(destination + "/sources", token);
         var snapshots = List<LocalSnapshot>.Empty();
         foreach (LocalSelection item in config.Overrides) {
             if (token.IsCancellationRequested)
@@ -59,13 +61,13 @@ public Class LocalRestore {
             if (item.Publisher != row.At(1))
                 return Result<LocalReceipt,string>.Failure("package.local_publisher_mismatch " + item.Identity);
 
-            string path = try Directory(project, item.Path, token);
+            string path = try Directory(project, item.Path, files, token);
             try CheckManifest(path, registry, row, graph, token);
-            var replacement = try Snapshot(destination, path, row, token);
+            var replacement = try Snapshot(destination, path, row, files, token);
             snapshots.Add(replacement);
         }
 
-        string lockDigest = try Host.Digest(project + "/pipelang.lock.json", token);
+        string lockDigest = try files.Digest(project + "/pipelang.lock.json", token);
         var receipt = LocalReceipt("pipelang.packages.local-receipt.v1", lockDigest, sdk, snapshots);
         var encoded = try LocalReceiptJsonCodec.EncodeOwned(receipt, 65535, false, token);
         try Host.Write(destination + "/install.receipt.json", encoded.DecodeUtf8() + "\n", token);
@@ -107,6 +109,7 @@ public Class LocalRestore {
     /// <summary>Resolve relative to the configuration file. Reject links, aliases and control characters.</summary>
     private static Result<string,string> Directory(string project,
         string path,
+        IProjectFiles files,
         CancellationToken token) {
         if (path == "" || string.Utf8Length(path) > 4096)
             return Result<string,string>.Failure("package.invalid_local_path");
@@ -115,25 +118,20 @@ public Class LocalRestore {
                 return Result<string,string>.Failure("package.invalid_local_path");
         }
 
-        if (!string.StartsWith(path, "/"))
+        if (!PackageClient.Absolute(path))
             path = project + "/" + path;
 
-        string logical = try Host.Execute("realpath", ["-ms", "--", path], token);
-        var resolved = Host.Execute("realpath", ["-e", "--", path], token);
-        if (resolved.IsCancelled)
-            return Result<string,string>.Cancelled("package.cancelled");
-        if (resolved.IsFailure)
-            return Result<string,string>.Failure("package.missing_local_path " + path);
-
-        string physical = resolved.Value;
-        string directory = string.Utf8Slice(physical, 0, string.Utf8Length(physical) - 1);
-        if (physical != logical || directory == project || string.StartsWith(directory, project + "/.pipelang/"))
+        string directory = try files.ResolveDirectory(path, token);
+        string selected = Format.Fold(directory);
+        string consumer = Format.Fold(project);
+        if (selected == consumer || selected == consumer + "/.pipelang" ||
+            string.StartsWith(selected, consumer + "/.pipelang/"))
             return Result<string,string>.Failure("package.invalid_local_path");
 
-        if (!(try Storage.Exists(directory, "pipelang.json", token)))
+        if (!(try files.Exists(directory, "pipelang.json", token)))
             return Result<string,string>.Failure("package.missing_local_manifest");
-        string kind = try Host.Execute("find", [directory + "/src", "-maxdepth", "0", "-printf", "%y"], token);
-        if (kind != "d")
+        string source = try files.ResolveDirectory(directory + "/src", token);
+        if (source != directory + "/src")
             return Result<string,string>.Failure("package.invalid_source_root");
         return Result<string,string>.Success(directory);
     }
@@ -142,29 +140,30 @@ public Class LocalRestore {
     private static Result<LocalSnapshot,string> Snapshot(string destination,
         string path,
         List<string> row,
+        IProjectFiles files,
         CancellationToken token) {
         string identity = row.At(0);
         string root = destination + "/sources/" + Format.Fields(identity, "@").At(0);
-        string created = try Host.Execute("mkdir", ["--", root, root + "/src"], token);
+        try files.EnsureDirectory(root + "/src", token);
         string descriptor = root + "/library.json";
         string expected = try LibraryMetadata.Descriptor(identity, row.At(5), token);
         try Host.Write(descriptor, expected, token);
-        if (try Host.Digest(descriptor, token) != row.At(3))
+        if (try files.Digest(descriptor, token) != row.At(3))
             return Result<LocalSnapshot,string>.Failure("package.corrupt_descriptor " + identity);
 
-        var inventory = try Inventory.Collect(path + "/src", token);
+        var inventory = try Inventory.CollectWithFiles(path + "/src", files, token);
         foreach (LibrarySource file in inventory.Sources) {
             var data = try File.ReadBytes(path + "/src/" + file.Path, 1048576, token);
-            try Storage.Reserve(destination, data.Length + 4096, token);
+            try Storage.ReserveWithFiles(destination, data.Length + 4096, files, token);
             string copy = root + "/src/" + file.Path;
             try File.WriteBytesAtomic(copy, data, 1048576, token);
-            if (try Host.Digest(copy, token) != file.Sha256)
+            if (try files.Digest(copy, token) != file.Sha256)
                 return Result<LocalSnapshot,string>.Failure("package.local_source_changed " + file.Path);
         }
 
         string encoded = try LibraryMetadata.Encode(identity, inventory.Sources, token);
         try Host.Write(descriptor, encoded, token);
-        string digest = try Host.Digest(descriptor, token);
+        string digest = try files.Digest(descriptor, token);
         return Result<LocalSnapshot,string>.Success(LocalSnapshot(identity, row.At(1), row.At(3), path, digest));
     }
 }

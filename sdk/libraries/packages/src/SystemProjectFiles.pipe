@@ -3,6 +3,45 @@ module PipeLang.Packages;
 
 /// <summary>Use the host utilities of the Linux registry client.</summary>
 public Class SystemProjectFiles : IProjectFiles {
+    /// <summary>Resolve an absolute directory without following symbolic links or junctions.</summary>
+    /// <param name="path">Absolute path that may contain relative components.</param>
+    /// <param name="token">Cancels directory validation.</param>
+    /// <returns>The physical directory or an error for a missing or unsafe path.</returns>
+    public Result<string,string> ResolveDirectory(string path, CancellationToken token) {
+        string logical = try Host.Execute("realpath", ["-ms", "--", path], token);
+        var resolved = Host.Execute("realpath", ["-e", "--", path], token);
+        if (resolved.IsCancelled)
+            return Result<string,string>.Cancelled("package.cancelled");
+        if (resolved.IsFailure)
+            return Result<string,string>.Failure("package.missing_local_path " + path);
+        if (resolved.Value != logical)
+            return Result<string,string>.Failure("package.invalid_local_path");
+
+        return Result<string,string>.Success(string.Utf8Slice(logical, 0, string.Utf8Length(logical) - 1));
+    }
+
+    /// <summary>List a flat directory of regular files without following links.</summary>
+    /// <param name="root">Physical source directory.</param>
+    /// <param name="token">Cancels enumeration.</param>
+    /// <returns>Member names without directory prefixes.</returns>
+    public Result<List<string>,string> SourceNames(string root, CancellationToken token) {
+        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
+        int length = string.Utf8Length(entries);
+        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
+            return Result<List<string>,string>.Failure("package.empty_inventory");
+
+        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
+        var names = List<string>.Empty();
+        for (int index = 0; index < items.Count - 1; index = index + 1) {
+            string item = items.At(index);
+            if (!string.StartsWith(item, "f:"))
+                return Result<List<string>,string>.Failure("package.unsafe_entry");
+            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
+        }
+
+        return Result<List<string>,string>.Success(names);
+    }
+
     /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
     /// <param name="path">Absolute path to a regular input.</param>
     /// <param name="token">Cancels the request.</param>

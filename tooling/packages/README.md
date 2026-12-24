@@ -1,11 +1,11 @@
 # PipeLang source packages
 
-The Linux x64 and ARM64 SDK builds install [PipeLang.Packages](../../sdk/libraries/packages/src)
+Linux, macOS and Windows SDKs install [PipeLang.Packages](../../sdk/libraries/packages/src)
 and the `pipelang package` commands built from it. To use the library directly,
 reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the
 same installed SDK manifest digest. Import `PipeLang.Packages` in your source. The installed CLI resolves its engine relative to the executable.
 There is no DockPipe runtime, project configuration or server dependency.
-The client uses GNU core utilities and findutils, OpenSSL for index verification
+On Linux the client uses GNU core utilities and findutils, OpenSSL for index verification
 and Ubuntu 24.04 curl with OpenSSL for HTTPS. The native compiler still needs its
 [normal LLVM and link inputs](../../examples/native/README.md).
 
@@ -32,9 +32,9 @@ An ordinary install never creates or repairs a binding.
 
 ## Develop against a local package
 
-Local overrides require Linux. Start with a consumer that already builds
-from its reviewed lock. Keep
-`pipelang.json`, `pipelang.lock.json` and any `pipelang.host.json` unchanged.
+On Linux, macOS and Windows, start with a consumer that already builds
+from its reviewed lock. Keep `pipelang.json`, `pipelang.lock.json` and any
+`pipelang.host.json` unchanged.
 Add these patterns to the consumer's Git ignore rules before creating the file.
 
 ```gitignore
@@ -61,7 +61,8 @@ directory on your machine.
 }
 ```
 
-The path may be absolute or relative to the file. Point it at a physical
+The path may be absolute or relative to the file. Use forward slashes on
+Windows, for example `C:/work/development/host` or `../host`. Point it at a physical
 package directory or a staged copy containing the package's `pipelang.json`
 and `src/`. The same format works for a transitive package. List each
 replacement once. The directory's package metadata, registry, source SDK,
@@ -88,10 +89,11 @@ dependencies use verified restore and must already be cached for offline use.
 
 The client rescans local sources on every request, verifies each private
 copy and prints each local identity and source directory to standard error.
-The Linux launcher holds the project lease and atomically replaces
-`.pipelang/local/restore/` on success. Replacements require filesystem
-support for directory exchange. The receipt records the lock and host SDK
-hashes, the local paths and separate locked and development descriptor hashes.
+The launcher holds the project lease while publishing the completed snapshot
+to `.pipelang/local/restore/`. Linux and macOS exchange directories atomically.
+Windows retains the previous snapshot until publication succeeds and recovers
+an interrupted replacement on the next local restore. The receipt records
+the lock and host SDK hashes, the local paths and separate locked and development descriptor hashes.
 Inspect `sources/NAME/library.json` there for individual file hashes. Local
 bytes carry no publisher signature. References and binaries stay under
 `.pipelang/local/`, separate from ordinary references and the registry cache.
@@ -511,7 +513,7 @@ consumer receipts remain separate work.
 
 ## Offline SDK bootstrap and distribution
 
-The Linux x64 and ARM64 installer builds the client from this checkout and the SDK it just
+Each platform installer builds the client from this checkout and the SDK it just
 installed. The installer binds its imports to the intermediate manifest. CMake
 then seals the final manifest including the executable. No registry, package
 cache, prior SDK or DockPipe binary participates in installation.
@@ -569,7 +571,8 @@ their own `REGISTRY.ca`. No PATH search selects either tool. Windows defaults
 to `%LOCALAPPDATA%/pipelang/packages`. Set `--cache` to select a private
 directory. The project and cache leases remain held through compilation.
 
-Desktop clients support init, add, update, install and bind-host. Registry
+Desktop clients support init, add, update, install, bind-host and explicit local
+overrides for install and managed builds. Registry
 administration, authoring releases and publishing remain Linux operations.
 The release workflow runs a signed local registry and a typed external
 consumer on the relocated SDK. The Linux independence workflow additionally

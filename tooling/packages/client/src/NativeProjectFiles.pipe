@@ -53,6 +53,21 @@ public Class NativeProjectFiles : IProjectFiles {
         return Result<void,string>.Success();
     }
 
+    /// <summary>Inspect a directory under a verified parent without following links.</summary>
+    /// <param name="parent">Verified physical directory.</param>
+    /// <param name="name">Literal child name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>False for absence, failure for a conflicting entry.</returns>
+    public Result<bool,string> DirectoryExists(string parent, string name, CancellationToken token) {
+        var input = NativePacket(0, ByteBuffer.FromUtf8(parent + "/" + name));
+        var status = Native.Call("physical_stat", input, 0, token);
+        if (status.IsCancelled)
+            return Result<bool,string>.Cancelled("package.cancelled");
+        if (!status.IsSuccess || (status.Value.scalar != -1 && status.Value.scalar != -2))
+            return Result<bool,string>.Failure("package.invalid_cache_entry");
+        return Result<bool,string>.Success(status.Value.scalar == -2);
+    }
+
     /// <summary>Create or validate a directory under the lease.</summary>
     /// <param name="path">Absolute directory path.</param>
     /// <param name="token">Cancels the operation.</param>

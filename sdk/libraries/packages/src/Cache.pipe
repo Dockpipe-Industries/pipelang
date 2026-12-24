@@ -90,6 +90,18 @@ public Class Cache {
         return LibraryMetadata.Publish(destination + "/references.json", references, token);
     }
 
+    /// <summary>Charge new source directories only, so a full cache can still be restored offline.</summary>
+    private Result<void,string> EnsureSourceDirectory(string path, IProjectFiles storage, CancellationToken token) {
+        var components = Format.Fields(path, "/");
+        string leaf = components.At(components.Count - 1);
+        string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf) - 1);
+        if (try storage.DirectoryExists(parent, leaf, token))
+            return Result<void,string>.Success();
+
+        try Storage.ReserveWithFiles(scope, 4096, storage, token);
+        return storage.EnsureDirectory(path, token);
+    }
+
     /// <summary>Verify each blob and descriptor before returning the persistent source directory.</summary>
     private Result<string,string> Materialize(List<string> row,
         string registry,
@@ -116,10 +128,10 @@ public Class Cache {
             try tree.Add(file.At(0));
         }
 
-        try storage.EnsureDirectory(root, token);
-        try storage.EnsureDirectory(root + "/src", token);
+        try EnsureSourceDirectory(root, storage, token);
+        try EnsureSourceDirectory(root + "/src", storage, token);
         foreach (string parent in tree.Directories) {
-            try storage.EnsureDirectory(root + "/src/" + parent, token);
+            try EnsureSourceDirectory(root + "/src/" + parent, storage, token);
         }
 
         for (int index = 0; index < files.Count; index = index + 1) {
@@ -154,7 +166,7 @@ public Class Cache {
             string path = root + "/src/" + file.At(0);
             var components = Format.Fields(file.At(0), "/");
             string leaf = components.At(components.Count - 1);
-            string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf));
+            string parent = string.Utf8Slice(path, 0, string.Utf8Length(path) - string.Utf8Length(leaf) - 1);
             if (!(try storage.Exists(parent, leaf, token))) {
                 try Storage.ReserveWithFiles(scope, content.Length + 4096, storage, token);
                 try File.WriteBytesAtomic(path, content, 1048576, token);

@@ -46,6 +46,12 @@ public Class CacheTests {
             try cache.Install(graph, root, token);
         }
 
+        try Host.Write(scope + "/limit", "1", token);
+        try cache.Install(graph, root, token);
+        var limited = Nested(root, scope, digest, token);
+        if (!limited.IsFailure || limited.Error != "package.disk_limit")
+            return Result<void,string>.Failure("new source directories exceeded the cache limit");
+        string cleared = try Host.Execute("unlink", [scope + "/limit"], token);
         try Nested(root, scope, digest, token);
         string limit = try Host.Execute("truncate", ["-s", "65537", scope + "/limit"], token);
         var reservation = Storage.Reserve(scope, 1, token);

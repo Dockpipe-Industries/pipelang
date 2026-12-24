@@ -1,0 +1,27 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageProbe;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Keep snapshot enumeration active until the parent cancels the probe.</summary>
+public Class WaitingProjectFiles : SystemProjectFiles {
+    private string ready;
+
+    public WaitingProjectFiles(string path) {
+        ready = path;
+    }
+
+    /// <summary>Signal entry into source enumeration and propagate cancellation from the host wait.</summary>
+    /// <param name="root">Source directory selected for the snapshot.</param>
+    /// <param name="token">Process cancellation token signalled by the parent.</param>
+    /// <returns>Cancellation or a failure if the parent never signals.</returns>
+    public override Result<List<string>,string> SourceNames(string root, CancellationToken token) {
+        try Host.Write(ready, root, token);
+        var wait = Native.Call("wait_milliseconds", NativePacket(10000, ByteBuffer.Empty()), 0, token);
+        if (wait.IsCancelled)
+            return Result<List<string>,string>.Cancelled("package.cancelled");
+
+        return Result<List<string>,string>.Failure("expected cancellation during source enumeration");
+    }
+}

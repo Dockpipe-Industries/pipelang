@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Other;
+
+public Class OtherApi {
+    /// <summary>Identify the direct release independently of its transitive dependency.</summary>
+    public static int Version() {
+        return 10;
+    }
+}

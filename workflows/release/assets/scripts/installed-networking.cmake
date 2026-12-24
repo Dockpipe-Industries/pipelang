@@ -17,8 +17,15 @@ function(build_network_case name source entry profile)
     endif()
 endfunction()
 
+# Darwin requires an explicit interface alias to bind 127.0.0.2. Use the
+# configured primary loopback there while retaining alias coverage elsewhere.
+set(peer_entry NativeProof.Tcp.Entry.Run)
+if(CMAKE_HOST_APPLE)
+    set(peer_entry NativeProof.Tcp.Entry.RunPrimary)
+endif()
+
 foreach(profile IN ITEMS debug release)
-    build_network_case("peers-${profile}" Entry NativeProof.Tcp.Entry.Run "${profile}")
+    build_network_case("peers-${profile}" Entry "${peer_entry}" "${profile}")
     build_network_case("byte-lifetime-${profile}" SynchronousByteLifetime
         NativeProof.SynchronousByteLifetime.Entry.Run "${profile}" lifetime-input)
     build_network_case("root-release-${profile}" SynchronousByteRootRelease

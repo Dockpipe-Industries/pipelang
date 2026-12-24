@@ -1,0 +1,41 @@
+{
+  "abi": "pipelang.native-dependency.v1",
+  "target": "",
+  "archives": [
+    {
+      "path": "libpipelang_platform.a",
+      "sha256": "",
+      "operations": [
+        "archive_program",
+        "copy_exclusive",
+        "current_executable",
+        "environment_value",
+        "executable_target",
+        "host_target",
+        "physical_directory",
+        "physical_files",
+        "physical_measure",
+        "physical_member",
+        "physical_sha256",
+        "physical_stat",
+        "release_directory",
+        "release_tree",
+        "rename_exclusive",
+        "resolve_ipv4",
+        "same_tree",
+        "scratch_tree",
+        "system_root",
+        "temporary_directory",
+        "unique_directory",
+        "unix_seconds",
+        "unlink_regular",
+        "wait_milliseconds",
+        "write_stderr",
+        "write_stdout"
+      ]
+    }
+  ],
+  "cleanup_operations": [
+    "release_tree"
+  ]
+}

@@ -2,7 +2,9 @@
 #include "estate.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <sys/stat.h>
+#include <thread>
 
 namespace pipelang::contained {
 namespace {
@@ -25,6 +27,12 @@ std::uint64_t allocatedEstate(const std::filesystem::path& estate, std::uint64_t
     std::size_t entries = 0;
     std::uint64_t observed = 0;
     for (std::size_t attempt = 0; attempt < maximumAttempts; ++attempt) {
+        // A publisher can rename and retire a tree in one scheduling slice.
+        // Only ENOENT reaches a retry. Space the seven possible restarts
+        // over 28 ms so a single burst need not consume all eight scans.
+        if (attempt != 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(attempt));
+
         std::uint64_t total = 0;
         std::error_code error;
         // Default directory options never follow directory symlinks and do not

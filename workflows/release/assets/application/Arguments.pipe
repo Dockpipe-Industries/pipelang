@@ -1,0 +1,23 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Qualification;
+
+/// <summary>Qualify the operating system argument vector and process status contract.</summary>
+public Class Arguments {
+    /// <summary>Recognize literal arguments and return an explicit status without printing it.</summary>
+    /// <param name="args">The ordered argument vector without the executable name.</param>
+    /// <param name="token">Shutdown token for this invocation.</param>
+    /// <returns>Zero for the exact vector, one for the explicit exit case or failure for any mismatch.</returns>
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<int,string>.Cancelled("cancelled");
+
+        if (args.Count == 1 && args.At(0) == "exit-one")
+            return Result<int,string>.Success(1);
+
+        if (args.Count == 4 && args.At(0) == "" && args.At(1) == "café 雪" &&
+            args.At(2) == "a \"quote\" here" && args.At(3) == "--cancel")
+            return Result<int,string>.Success(0);
+
+        return Result<int,string>.Failure("unexpected argument vector");
+    }
+}

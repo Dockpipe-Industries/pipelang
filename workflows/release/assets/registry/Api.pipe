@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Example;
+
+/// <summary>Expose the installed version to the package consumer.</summary>
+public Class Api {
+    /// <summary>Read the major version.</summary>
+    /// <returns>One for the signed fixture.</returns>
+    public static int Version() {
+        return 1;
+    }
+}

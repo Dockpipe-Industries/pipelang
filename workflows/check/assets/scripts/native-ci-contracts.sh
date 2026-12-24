@@ -15,6 +15,29 @@ reject() {
     fi
 }
 
+# Synthetic archive contents exercise the inventory only. Native execution
+# and binary architecture checks belong to the package and staging jobs.
+bash workflows/release/assets/scripts/test-dev-sdk-inventory.sh "$workspace/inventory"
+
+gate=workflows/release/assets/scripts/require-desktop-tls.sh
+bash "$gate" true success success success success
+bash "$gate" false skipped skipped skipped skipped
+reject bash "$gate" true success failure success success
+reject bash "$gate" true success success skipped success
+reject bash "$gate" true success success success cancelled
+
+check_replay() {
+    jq -n --arg name "$1" '{name:$name, expired:false, workflow_run:{id:7, head_repository_id:11}}' |
+        bash workflows/tls.stream/assets/scripts/verify-replay-artifact.sh "$2" "${3:-7}" 11
+}
+
+check_replay native-sdk-macos-26-2 native-sdk-macos-26-
+check_replay native-sdk-macos-26-performance-1 native-sdk-macos-26-
+reject check_replay native-sdk-macos-26-performance-0 native-sdk-macos-26-
+reject check_replay native-sdk-macos-26-performance-1 native-sdk-macos-26-intel-
+reject check_replay native-sdk-macos-26-intel-performance-1 native-sdk-macos-26-intel-
+reject check_replay native-sdk-macos-26-2 native-sdk-macos-26- 8
+
 export GITHUB_OUTPUT="$workspace/output"
 export GITHUB_STEP_SUMMARY="$workspace/summary"
 export PIPELANG_NATIVE_TOOLCHAIN_PROOF="$workspace/sdk-proof"

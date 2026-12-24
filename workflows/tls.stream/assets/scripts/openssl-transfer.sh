@@ -7,8 +7,10 @@ stage_openssl_transfer() {
         "$PIPELANG_TLS_OPENSSL_ROOT" "$PIPELANG_TLS_OPENSSL_SSL_SHA256" "$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" \
         "${PIPELANG_TLS_OPENSSL_HEADERS_SHA256:-}"
 
-    if [[ "$target" == linux-x64 ]]; then
+    if [[ "$target" != linux-arm64 ]]; then
         provider_unit stage-transfer /usr/bin/env \
+            PIPELANG_TRANSFER_CXX="${PIPELANG_TRANSFER_CXX:-/usr/bin/c++}" \
+            PIPELANG_TRANSFER_AR="${PIPELANG_TRANSFER_AR:-/usr/bin/ar}" \
             PIPELANG_TLS_SDK_PREFIX="$sdk" PIPELANG_TLS_STREAM_PROOF="$proof" \
             PIPELANG_TLS_OPENSSL_ROOT="$proof/tls-build" \
             PIPELANG_TLS_OPENSSL_CRYPTO_SHA256="$PIPELANG_TLS_OPENSSL_CRYPTO_SHA256" \

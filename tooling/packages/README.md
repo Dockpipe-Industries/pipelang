@@ -32,7 +32,8 @@ An ordinary install never creates or repairs a binding.
 
 ## Develop against a local package
 
-Start with a consumer that already builds from its reviewed lock. Keep
+Local overrides require Linux. Start with a consumer that already builds
+from its reviewed lock. Keep
 `pipelang.json`, `pipelang.lock.json` and any `pipelang.host.json` unchanged.
 Add these patterns to the consumer's Git ignore rules before creating the file.
 
@@ -547,3 +548,29 @@ PACKAGE_TEST_CLI="$relocated/bin/pipelang" PACKAGE_TEST_PEER="$peer" \
 The peer accepts disposable requests for one fixture bucket. The test exercises
 conditional object creation, generation checks, full readback, identical retry recovery, stale write rejection,
 signed HTTPS installation, mirror restrictions and warm offline recovery.
+
+## Installed desktop client
+
+Run `pipelang package capabilities` on the execution host. Decode the result
+using `PackageCapabilitiesJsonCodec.DecodeOwned` from the matching installed
+`PipeLang.Packages` library. The report includes the host target, actual SDK
+manifest hash, local tool availability and reasons for unavailable operations.
+The HTTPS probe checks the executable. A transfer still requires a trusted
+CA bundle and a verified server. Catalog signatures and publisher bindings
+are checked separately. An offline install requires a reviewed lock and a
+complete cache.
+
+Linux uses its existing system utilities. macOS uses the SDK platform archive,
+`/usr/bin/openssl`, `/usr/bin/curl` and `/etc/ssl/cert.pem`. Windows uses the
+SDK archive and system curl. Select a trusted OpenSSL executable using an
+absolute `PIPELANG_PACKAGE_OPENSSL` and set `PIPELANG_PACKAGE_CA` to a PEM
+bundle for official downloads that lack a project CA. Custom origins use
+their own `REGISTRY.ca`. No PATH search selects either tool. Windows defaults
+to `%LOCALAPPDATA%/pipelang/packages`. Set `--cache` to select a private
+directory. The project and cache leases remain held through compilation.
+
+Desktop clients support init, add, update, install and bind-host. Registry
+administration, authoring releases and publishing remain Linux operations.
+The release workflow runs a signed local registry and a typed external
+consumer on the relocated SDK. The Linux independence workflow additionally
+runs the HTTPS and publication fixtures. Neither workflow publishes an SDK.

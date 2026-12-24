@@ -1,0 +1,75 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Host file operations required for locked SDK projects.</summary>
+public source Interface IProjectFiles {
+    /// <summary>Compute a file's SHA-256 without interpreting its name as a tool argument.</summary>
+    /// <param name="path">Absolute path to a regular input.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>The lowercase digest or a read failure.</returns>
+    Result<string,string> Digest(string path, CancellationToken token);
+
+    /// <summary>Distinguish a missing input from an unsafe file.</summary>
+    /// <param name="directory">Leased project directory.</param>
+    /// <param name="name">Literal member name.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>True for a regular file, false for absence or a failure for an unsafe input.</returns>
+    Result<bool,string> Exists(string directory, string name, CancellationToken token);
+
+    /// <summary>Create or validate the physical source directory.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="token">Cancels the request.</param>
+    /// <returns>Success for a directory or a failure for a link or conflicting file.</returns>
+    Result<void,string> EnsureSource(string project, CancellationToken token);
+
+    /// <summary>Create or validate a directory under the lease.</summary>
+    /// <param name="path">Absolute directory path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<void,string> EnsureDirectory(string path,
+        CancellationToken token);
+
+    /// <summary>Publish a verified cache blob under the writer lease.</summary>
+    /// <param name="staged">Verified temporary blob.</param>
+    /// <param name="destination">New cache entry.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<void,string> Promote(string staged,
+        string destination,
+        CancellationToken token);
+
+    /// <summary>Measure the occupied cache bytes without following links.</summary>
+    /// <param name="path">Leased cache scope.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<int,string> Usage(string path,
+        CancellationToken token);
+
+    /// <summary>Count files in a flat source tree, rejecting other entries.</summary>
+    /// <param name="path">Source directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<int,string> CountFiles(string path,
+        CancellationToken token);
+
+    /// <summary>Read Unix seconds for the catalog expiry check.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<int,string> UnixTime(CancellationToken token);
+
+    /// <summary>Verify the detached signature against the exact catalog snapshot.</summary>
+    /// <param name="key">Trusted registry public key.</param>
+    /// <param name="signature">Detached signature file.</param>
+    /// <param name="catalogCopy">Private catalog copy.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<void,string> Verify(string key,
+        string signature,
+        string catalogCopy,
+        CancellationToken token);
+
+    /// <summary>Locate the configured CA bundle for official downloads.</summary>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>The operation result, cancellation or a host error.</returns>
+    Result<string,string> CertificateBundle(CancellationToken token);
+}

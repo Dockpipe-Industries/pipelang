@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source workflows/tls.stream/assets/scripts/binding-tools.sh
 umask 077
 mkdir "$1"
 cd "$1"
@@ -17,7 +18,7 @@ leaf() {
         "$purpose" > "$name.ext"
     openssl x509 -req -in "$name.csr" -CA "$authority.pem" -CAkey "$authority.key" \
         -CAcreateserial -days 1 -sha256 -extfile "$name.ext" -out "$name.pem"
-    openssl x509 -in "$name.pem" -outform DER | sha256sum | cut -d ' ' -f 1 > "$name.sha256"
+    openssl x509 -in "$name.pem" -outform DER | sha256sum - | cut -d ' ' -f 1 > "$name.sha256"
 }
 authority trusted
 authority untrusted

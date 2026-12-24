@@ -13,6 +13,7 @@ work="$root/application"
 example="$repo/examples/native/application"
 mkdir -p "$work/project/src" "$work/away"
 cd "$work/project"
+cp "$repo/workflows/release/assets/application/Arguments.pipe" src/
 cp "$root/project/"{local.pem,local.floor,pipelang.lock.json} .
 cp "$example/src/Service.pipe" "$repo/workflows/release/assets/application/Probe.pipe" src/
 cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/
@@ -70,10 +71,13 @@ reject_stage application.copy_failed
 unlink data
 mv "$work/data" data
 
-for path in ../escape /etc/hosts data//bad SHA256SUMS pipelang.local.json data/pipelang.local.json; do
+for path in ../escape /etc/hosts data//bad SHA256SUMS sha256sums NUL.txt data./file pipelang.local.json data/pipelang.local.json data/PipeLang.Local.json; do
     jq --arg path "$path" '.assets[0].path = $path' "$example/application.json" > application.json
     reject_stage application.invalid_asset
 done
+jq '.assets += .assets | .assets[1].path = "DATA/core-tools.v1.json"' \
+    "$example/application.json" > application.json
+reject_stage application.invalid_asset
 jq '.assets += .assets' "$example/application.json" > application.json
 reject_stage application.copy_failed
 cp "$example/application.json" .
@@ -93,6 +97,9 @@ status_build=("${build[@]}" --offline --project-entry Probe.pipe --entry Qualifi
 "${status_build[@]}" --output "$work/legacy"
 "${status_build[@]}" --process-entry --output "$work/status"
 
+"${build[@]}" --offline --project-entry Arguments.pipe --entry Qualification.Arguments.Run \
+    --process-entry --output "$work/arguments"
+
 mv "$work/offline" "$work/relocated"
 cd "$work/away"
 app="$work/relocated/sample"
@@ -109,6 +116,8 @@ expect() {
     printf '%s' "$error" | cmp - stderr
 }
 
+expect 0 '' '' "$work/arguments" '' 'café 雪' 'a "quote" here' --cancel
+expect 1 '' '' "$work/arguments" exit-one
 expect 0 $'42\n' '' "$work/legacy" value
 for binary in "$work/legacy" "$work/status"; do
     expect 1 '' $'failed\n' "$binary" failure

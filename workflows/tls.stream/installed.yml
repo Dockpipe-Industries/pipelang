@@ -1,5 +1,5 @@
 name: pipelang-installed-tls
-description: Verify installed Linux native dependencies and TLS handoff on x64 and ARM64
+description: Verify the selected native TLS provider against a restored PipeLang SDK
 docker_preflight: false
 steps:
   - id: installed-tls

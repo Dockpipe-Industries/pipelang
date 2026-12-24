@@ -80,8 +80,10 @@ the separately pinned optional Crypto ABI 1 provider. UUIDv4 entropy comes from 
 - Cooperative lock admission:1second, with cancellation checks.
 - Directory page:1..150 entries; at most10,000 scanned names and250ms of userspace
   work;64KiB materialized entry metadata. Cursor is opaque stamped state containing
-  directory identity/mtime/ctime and the last name. A changed directory rejects the
-  cursor. Forbidden, symlink and non-regular/non-directory entries are omitted.
+  directory identity/mtime/ctime and the last name. Windows also includes a digest
+  of visible names and file IDs so changes within one timestamp tick invalidate
+  the cursor. A changed directory rejects the cursor. Forbidden, symlink and
+  non-regular/non-directory entries are omitted.
 - Git:at most64 operator-selected aliases; exact checkout root required; fixed
   readonly rev-parse/config argv; no shell, hooks, network, checkout, clone, commit
   or publish. Child environment excludes inherited GIT_* overrides, while HOME

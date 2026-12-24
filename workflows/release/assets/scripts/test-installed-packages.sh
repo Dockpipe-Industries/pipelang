@@ -6,6 +6,8 @@ sdk=$2
 root=$3
 compiler=$4
 digest=$5
+llc=${6:-/usr/bin/llc}
+[[ "$llc" == /* && -x "$llc" ]]
 case "$(uname -m)" in
     x86_64) target=linux-x64 ;;
     aarch64) target=linux-arm64 ;;
@@ -23,7 +25,7 @@ bash "$repo/workflows/native.debug/assets/scripts/stage-runtime-sdk.sh" \
 # Build the disposable registry fixture using the same SDK as the consumer.
 jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}] | .libraries[].sdk_manifest_sha256 = $digest' \
     "$repo/tooling/packages/libraries.json" > "$root/libraries.json"
-native=(--llc /usr/bin/llc --linker /usr/bin/ld --link-sdk "$root/link"
+native=(--llc "$llc" --linker /usr/bin/ld --link-sdk "$root/link"
     --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target "$target" --profile release)
 "$sdk/bin/pipelang" build --project-root "$repo/tooling/packages" --project-entry Entry.pipe --resource-budget "$repo/tooling/packages/compiler-budget.json" \
     --entry Packages.App.Run --source-libraries "$root/libraries.json" \
@@ -31,7 +33,7 @@ native=(--llc /usr/bin/llc --linker /usr/bin/ld --link-sdk "$root/link"
     "${native[@]}" --output "$root/operator"
 "$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
 "$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
-    /usr/bin/llc "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"
+    "$llc" "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"
 
 cd "$root/project"
 cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/

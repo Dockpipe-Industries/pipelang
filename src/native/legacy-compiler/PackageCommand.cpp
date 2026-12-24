@@ -4,8 +4,10 @@
 #include <cstdlib>
 #include <iostream>
 
-#ifdef __linux__
 #include <cstdio>
+#ifdef _WIN32
+#include <sddl.h>
+#else
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/file.h>
@@ -17,8 +19,56 @@ namespace pipelang::cli {
 using namespace tools;
 
 namespace {
+std::string packagePath(const fs::path& path)
+{
+    const auto bytes = path.generic_u8string();
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
+void physicalDirectory(const fs::path& directory)
+{
+    auto path = directory.root_path();
+    for (const auto& component : directory.relative_path()) {
+        if (component.empty() || component == ".")
+            continue;
+        require(component != "..", "package directory contains traversal");
+        path /= component;
+        require(fs::is_directory(fs::symlink_status(path)), "expected a physical directory: " + path.string());
+#ifdef _WIN32
+        const auto attributes = GetFileAttributesW(path.c_str());
+        require(attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT),
+            "package directory is a reparse point: " + path.string());
+#endif
+    }
+}
+
+fs::path privateBuildDirectory()
+{
+    const auto parent = fs::canonical(fs::temp_directory_path());
+#ifdef _WIN32
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr),
+        "cannot initialize private application directory permissions");
+    const std::unique_ptr<void, decltype(&LocalFree)> owner(descriptor, LocalFree);
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    const auto path = parent / ("pipelang-application-" + uniqueName());
+    require(CreateDirectoryW(path.c_str(), &attributes), "cannot reserve private application build directory");
+    return path;
+#else
+    auto path = (parent / "pipelang-application.XXXXXX").string();
+    require(mkdtemp(path.data()) != nullptr, "cannot reserve private application build directory");
+    return path;
+#endif
+}
+
 fs::path defaultCache()
 {
+#ifdef _WIN32
+    const auto* local = _wgetenv(L"LOCALAPPDATA");
+    require(local && fs::path(local).is_absolute(), "select --cache or set an absolute LOCALAPPDATA");
+    return fs::path(local) / "pipelang/packages";
+#else
     const char* cache = std::getenv("XDG_CACHE_HOME");
     if (cache && fs::path(cache).is_absolute())
         return fs::path(cache) / "pipelang/packages";
@@ -26,13 +76,19 @@ fs::path defaultCache()
     const char* home = std::getenv("HOME");
     require(home && fs::path(home).is_absolute(), "select --cache or set an absolute HOME");
     return fs::path(home) / ".cache/pipelang/packages";
+#endif
 }
 
 // Allow a bounded multi-library graph without changing ordinary application limits.
 ProcessResult runPackageEngine(std::vector<std::string> command)
 {
+#ifdef _WIN32
+    if (!std::getenv("PIPELANG_APPLICATION_STEPS"))
+        require(_putenv_s("PIPELANG_APPLICATION_STEPS", "33554432") == 0, "cannot configure package budget");
+#else
     if (!std::getenv("PIPELANG_APPLICATION_STEPS"))
         command.insert(command.begin(), {"/usr/bin/env", "PIPELANG_APPLICATION_STEPS=33554432"});
+#endif
     return process(command, {}, std::chrono::seconds(120));
 }
 
@@ -53,6 +109,50 @@ void publishRestore(const fs::path& pending)
         "cannot exchange local restore directories");
 }
 
+#endif
+
+#ifdef _WIN32
+// Create the cache privately from the first open. Keep a non-delete-sharing
+// directory handle as well as the cooperating writers' exclusive file lease.
+void openCache(const fs::path& directory, windows_process::Handle& handle)
+{
+    require(directory.has_filename(), "expected a dedicated package cache directory");
+    const auto parent = directory.parent_path();
+    fs::create_directories(parent);
+    physicalDirectory(parent);
+
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr),
+        "cannot initialize private package cache permissions");
+    const std::unique_ptr<void, decltype(&LocalFree)> owner(descriptor, LocalFree);
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    require(CreateDirectoryW(directory.c_str(), &attributes) || GetLastError() == ERROR_ALREADY_EXISTS,
+        "cannot create private package cache");
+
+    *handle.address() = CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    BY_HANDLE_FILE_INFORMATION info{};
+    require(handle.get() != INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle.get(), &info) &&
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT),
+        "expected a physical package cache");
+}
+
+void lease(const fs::path& directory, windows_process::Handle& handle)
+{
+    physicalDirectory(directory);
+    // Open a stable, non-inheritable lease with no sharing. Never truncate
+    // an existing file or follow a junction at the lease path.
+    const auto path = directory / ".pipelang-lease";
+    *handle.address() = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+        OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_HIDDEN, nullptr);
+    BY_HANDLE_FILE_INFORMATION metadata{};
+    require(handle.get() != INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle.get(), &metadata) &&
+        !(metadata.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        metadata.nNumberOfLinks == 1, "package directory is busy or unsafe: " + directory.string());
+}
+#else
 int lease(const fs::path& directory)
 {
     // Each directory is selected independently by the caller. Lock the same
@@ -92,10 +192,12 @@ PackageSession::~PackageSession()
         std::error_code ignored;
         fs::remove_all(pendingRestore, ignored);
     }
+#endif
     if (!linkDirectory.empty()) {
         std::error_code ignored;
         fs::remove_all(linkDirectory, ignored);
     }
+#ifndef _WIN32
     if (cacheLease >= 0)
         close(cacheLease);
     if (projectLease >= 0)
@@ -106,7 +208,8 @@ PackageSession::~PackageSession()
 int PackageSession::command(int argc, char** argv)
 {
     if (argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--help")) {
-        std::cout << "pipelang package init NAME --author NAME --license ID --repository HTTPS_URL\n"
+        std::cout << "pipelang package capabilities  Report installed operations and prerequisites as JSON.\n"
+                     "pipelang package init NAME --author NAME --license ID --repository HTTPS_URL\n"
                      "  [--version VERSION] [--description TEXT] [--homepage URL] [--registry ID]\n"
                      "pipelang package describe  Refresh the current SDK source library descriptor.\n"
                      "pipelang package bind-host  Bind the reviewed lock to this installed SDK.\n"
@@ -131,6 +234,18 @@ int PackageSession::command(int argc, char** argv)
     Arguments arguments(argc, argv, 3);
     local = arguments.flag("--local");
     require(!local || operation == "install", "--local is only allowed for install or managed build");
+
+    if (operation == "capabilities") {
+        arguments.finish();
+        const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
+        const auto engine = nativeExecutable(model / "native-application/pipelang-packages");
+        regularFile(engine);
+        const auto result = runPackageEngine({packagePath(engine), operation, packagePath(model / "sdk-manifest.json")});
+        std::cout << result.output;
+        std::cerr << result.diagnostic;
+        return result.exit;
+    }
+
     const auto project = fs::canonical(arguments.optional("--project-root", "."));
     return run(operation, project, arguments, false);
 }
@@ -144,26 +259,25 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
     require(!local || (!root.empty() && fs::is_regular_file(root / "pipelang.json")),
         "--local requires a package-managed --project-root");
     if (!applicationManifest.empty()) {
-#ifdef __linux__
         require(!root.empty() && fs::is_regular_file(root / "pipelang.lock.json"),
             "--stage requires a locked project");
         applicationProject = fs::absolute(root);
+        physicalDirectory(applicationProject);
+        // Validate the caller's path before removing harmless dot components.
+        applicationProject = fs::canonical(applicationProject);
+        require(arguments.optional("--pdb").empty(), "--stage owns the private debug symbol path");
         applicationOutput = fs::absolute(arguments.take("--output"));
         require(applicationOutput.has_filename(), "--stage requires a new output directory");
 
         // The compiler can publish more than one file. Keep them private until
         // the installed PipeLang tool admits the complete asset inventory.
-        auto directory = (fs::temp_directory_path() / "pipelang-application.XXXXXX").string();
-        require(mkdtemp(directory.data()) != nullptr, "cannot reserve private application build directory");
-        linkDirectory = directory;
-        invocation.insert(invocation.end(), {"--output", (linkDirectory / "program").string()});
-#else
-        throw std::runtime_error("--stage requires a Linux SDK");
-#endif
+        linkDirectory = privateBuildDirectory();
+        invocation.insert(invocation.end(), {"--output", packagePath(nativeExecutable(linkDirectory / "program"))});
     }
     if (root.empty())
         return 0;
-    invocation.insert(invocation.end(), {"--project-root", root.string()});
+    const auto& compilerRoot = applicationProject.empty() ? root : applicationProject;
+    invocation.insert(invocation.end(), {"--project-root", compilerRoot.string()});
     if (!fs::exists(fs::symlink_status(root / "pipelang.json")) &&
         !fs::exists(fs::symlink_status(root / "pipelang.lock.json")))
         return 0;
@@ -195,11 +309,11 @@ int PackageSession::publishApplication() const
         return 0;
 
     const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
-    const auto engine = model / "native-application/pipelang-packages";
+    const auto engine = nativeExecutable(model / "native-application/pipelang-packages");
     regularFile(engine);
-    const auto result = runPackageEngine({engine.string(), "stage", applicationProject.string(),
-        applicationManifest, linkDirectory.string(), applicationOutput.parent_path().string(),
-        applicationOutput.filename().string()});
+    const auto result = runPackageEngine({packagePath(engine), "stage", packagePath(applicationProject),
+        applicationManifest, packagePath(linkDirectory), packagePath(applicationOutput.parent_path()),
+        packagePath(applicationOutput.filename())});
     std::cout << result.output;
     std::cerr << result.diagnostic;
     return result.exit;
@@ -210,9 +324,12 @@ int PackageSession::run(const std::string& operation,
     Arguments& arguments,
     bool building)
 {
+#ifndef __linux__
+    require(!local, "--local requires Linux");
+#endif
     const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
-    const auto engine = model / "native-application/pipelang-packages";
-    require(fs::is_regular_file(engine), "package management requires a Linux SDK with pipelang-packages");
+    const auto engine = nativeExecutable(model / "native-application/pipelang-packages");
+    require(fs::is_regular_file(engine), "package management requires an SDK with pipelang-packages");
     regularFile(engine);
     for (const auto* name : {"pipelang.json", "pipelang.lock.json", "pipelang.host.json"}) {
         const auto path = project / name;
@@ -235,8 +352,8 @@ int PackageSession::run(const std::string& operation,
                 cacheLease = lease(path);
 #endif
         }
-        std::vector<std::string> command{engine.string(), "operator", operation, project.string(),
-            manifest.string(), admin, arguments.optional("--registry", "-")};
+        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(project),
+            packagePath(manifest), admin, arguments.optional("--registry", "-")};
         const auto options = arguments.rest();
         for (std::size_t index = 0; index < options.size(); index += 2) {
             require(index + 1 < options.size(), "expected a value for " + options[index]);
@@ -283,7 +400,7 @@ int PackageSession::run(const std::string& operation,
     if (offline)
         source = "-";
     else if (!origin.empty())
-        source = fs::canonical(origin).string();
+        source = packagePath(fs::canonical(origin));
 
     std::string registry = "-";
     std::string identity = "-";
@@ -319,24 +436,39 @@ int PackageSession::run(const std::string& operation,
     if (!building)
         arguments.finish();
 
-#ifdef __linux__
+#ifdef _WIN32
+    lease(project, projectLease);
+#else
     projectLease = lease(project);
+#endif
     const auto state = project / ".pipelang";
     fs::create_directory(state);
     require(!fs::is_symlink(state), "package state must be a project directory");
+#ifdef _WIN32
+    physicalDirectory(state);
+#endif
     if (operation == "install") {
+#ifdef __linux__
         const auto selected = fs::weakly_canonical(cache);
         const auto relative = selected.lexically_relative(state / "local");
         require(selected != state && !relative.empty() && *relative.begin() == "..",
             "package cache cannot overlap local development state");
+#endif
+#ifdef _WIN32
+        openCache(cache, cacheDirectory);
+#else
         if (fs::create_directories(cache))
             fs::permissions(cache, fs::perms::owner_all);
-        require(fs::canonical(cache) != project, "choose a separate package cache directory");
-        cacheLease = lease(cache);
-    }
 #endif
-    std::vector<std::string> command{engine.string(), operation, project.string(), manifest.string(),
-        cache.string(), source, registry, identity, publisher};
+        require(fs::canonical(cache) != project, "choose a separate package cache directory");
+#ifdef _WIN32
+        lease(cache, cacheLease);
+#else
+        cacheLease = lease(cache);
+#endif
+    }
+    std::vector<std::string> command{packagePath(engine), operation, packagePath(project), packagePath(manifest),
+        packagePath(cache), source, registry, identity, publisher};
     command.insert(command.end(), metadata.begin(), metadata.end());
 #ifdef __linux__
     if (operation == "install") {
@@ -358,18 +490,20 @@ int PackageSession::run(const std::string& operation,
     }
 #endif
     const auto result = runPackageEngine(std::move(command));
-#ifdef __linux__
+#ifndef _WIN32
     if (operation == "install") {
         struct stat leased {};
         struct stat selected {};
         require(fstat(cacheLease, &leased) == 0 && stat(cache.c_str(), &selected) == 0 &&
                 leased.st_dev == selected.st_dev && leased.st_ino == selected.st_ino,
             "package cache directory changed during install");
+#ifdef __linux__
         if (local && result.exit == 0) {
             publishRestore(pendingRestore);
             std::cerr << "Local development packages active for this command. See "
                       << (state / "local/restore/install.receipt.json") << '\n';
         }
+#endif
     }
 #endif
     std::cout << result.output;

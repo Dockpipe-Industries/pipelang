@@ -35,7 +35,10 @@ extract_step 'Require the selected native targets and SDK inventory' "$workspace
 gh() {
     case "$2" in
         */pulls/42)
-            jq -n '{base:{ref:env.BASE_REF}, stack:{base:{ref:env.LANDING}}}'
+            jq -n '{
+                base: {ref: env.BASE_REF},
+                stack: (if env.LANDING == "" then null else {base: {ref: env.LANDING}} end)
+            }'
             ;;
         *) return 1 ;;
     esac
@@ -59,6 +62,9 @@ for branch in dev staging master; do
     done
     route pull_request feature "$expected" "$branch"
 done
+route pull_request dev full staging
+route pull_request dev full master
+route pull_request staging dev dev
 route workflow_dispatch dev full
 
 export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false ARCHIVES=success

@@ -30,3 +30,7 @@ for workflow in workflows/release/exchange.yml workflows/test/openapi.yml; do
     [[ $(grep -Fc -- "--workflow-file $workflow" <<< "$exchange") == 2 ]]
 done
 grep -Fxq '          test "$EXCHANGE" = success' "$workflows/ci.yml"
+arm_relocation=$(sed -n '/^  macos-arm64:$/,/^  macos-arm64-hosted-performance:$/p' "$workflows/ci.yml")
+grep -Fq 'for probe in hosted standalone; do' <<< "$arm_relocation"
+grep -Fq 'macos-arm64 $probe breakpoint, locals, step, exit and relocated source verified' <<< "$arm_relocation"
+grep -Fq '$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt' <<< "$arm_relocation"

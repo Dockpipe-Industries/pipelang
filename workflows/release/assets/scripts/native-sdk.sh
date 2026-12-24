@@ -40,7 +40,13 @@ if [ "${1:-}" != --inside ]; then
             -P "$platform_directory/archive-input.cmake"
     fi
     if [ "${GITHUB_ACTIONS:-}" = true ]; then
-        PIPELANG_TEST_DEBUGGER=1
+        # The non-interactive M6 cannot authorize LLDB. Its exact bundle
+        # must pass both debugger probes on the hosted ARM64 runner.
+        if [ -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+            PIPELANG_TEST_DEBUGGER=0
+        else
+            PIPELANG_TEST_DEBUGGER=1
+        fi
     fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \

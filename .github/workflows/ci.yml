@@ -373,6 +373,10 @@ jobs:
           "$DOCKPIPE_BIN" --workflow-file workflows/release/config.yml
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
           test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
+          for probe in hosted standalone; do
+            grep -Fx "macos-arm64 $probe breakpoint, locals, step, exit and relocated source verified" \
+              "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt"
+          done
           cmake -DPROFILE=package "-DPROOF=$PIPELANG_NATIVE_PACKAGE_PROOF" -P workflows/disk/assets/scripts/native-job.cmake
       - name: Share the public signed package fixture
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

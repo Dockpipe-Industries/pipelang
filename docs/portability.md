@@ -328,6 +328,9 @@ before loading symbols. The hosted test steps into `CheckInput`, checks
 async wait, checks `index` and `acquired`, and steps to the next list update.
 Both require authored source text, stack frames and a successful exit.
 Set `PIPELANG_TEST_DEBUGGER=1` to include these checks in local packaging.
+The non-interactive M6 rejects LLDB process launches. The hosted macOS
+ARM64 relocation job restores the exact M6 SDK by digest and requires
+both debugger receipts. The M6 still runs the installed fault checks.
 
 The Linux x64 conditions in `shareStepRelocation` and the hosted register
 allocator select code generation optimizations. They do not gate debug

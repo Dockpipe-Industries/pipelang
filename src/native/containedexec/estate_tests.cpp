@@ -102,6 +102,24 @@ void probeEstate(const fs::path& output) {
     require(std::chrono::steady_clock::now() - missingSince >= std::chrono::milliseconds(28),
         "missing estate exhausted the retry budget without spacing out scans");
 
+    // A late publication must be traversed in full and a workload stop must
+    // interrupt the wait even if the directory still has not appeared.
+    const auto delayed = output / "delayed-estate";
+    const auto publicationStart = std::chrono::steady_clock::now();
+    const auto publishAfterBurst = [&] {
+        if (std::chrono::steady_clock::now() - publicationStart >= std::chrono::milliseconds(80) &&
+            fs::create_directory(delayed))
+            writeAllocatedFile(delayed / "retained", 512);
+    };
+    const auto delayedBytes = allocatedEstate(delayed, testLimit, publishAfterBurst);
+    require(delayedBytes > 0 && delayedBytes == probeFileAllocation(delayed / "retained"),
+        "monitored scan missed a late allocation");
+    refuses([&] {
+        allocatedEstate(output / "cancelled-estate", testLimit, [] {
+            throw std::runtime_error("workload cancelled during rescan");
+        });
+    }, "workload cancelled during rescan");
+
     // Real rename/remove churn exercises iterator increment, not just lstat.
     // A continuously unscannable tree may fail closed; a successful sample must
     // still include the stable dense file. Quiescent completion is mandatory.

@@ -40,6 +40,8 @@ before transfer. Desktop conditional writes and cancellation need qualification.
 published [six native CLI archives](https://github.com/Dockpipe-Industries/dockpipe/releases/tag/cli-candidate-0.6.50-staging.8327f97bca2aa1978c5fd51f3a383535ff07eae7).
 The lock requires all six binaries and checks the coordinator architecture
 independently of the SDK. Windows ARM64 cannot select the x64 coordinator.
+The [Windows ARM64 build](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51649665254/job/159652581723)
+verified the published coordinator as ARM64 before building and checking.
 
 ### Shared native applications
 
@@ -161,6 +163,11 @@ and Clang 18 with ASan, UBSan and leak detection for sanitizer builds.
 The four-second deadline and 2,200 scope iterations are unchanged.
 Windows ARM64 uses UBSan alone. Qt receiver teardown, WASM and
 focused installed project variants need independent results.
+
+The [Linux ARM64 injection job](https://github.com/Dockpipe-Industries/pipelang/actions/runs/51649665254/job/159662935375)
+at `dd2e1da8` recorded 0.183 seconds for the instrumented integration
+test and 0.251 seconds for lifecycle integration. All six sanitizer
+executions passed. Total measured process time was 413.397 seconds.
 
 A Linux x64 test with Qt 6.10.3 and SDK manifest
 `702e31fc65a8f08f4c09fb18f45e5390a891578285eee924842fe881c0ac2895`

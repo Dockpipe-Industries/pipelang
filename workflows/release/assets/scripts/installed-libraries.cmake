@@ -130,6 +130,16 @@ if(CMAKE_HOST_WIN32)
         "${archive}" ${libraries} -o "${WORK}/workspace-paths${suffix}")
     run("${WORK}/workspace-paths${suffix}" "${WORK}/checkout-parent" "${GIT}")
     list(APPEND probes workspace-paths)
+else()
+    set(scratch "${WORK}/ownership-scratch")
+    file(MAKE_DIRECTORY "${scratch}")
+    file(CHMOD "${scratch}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(REAL_PATH "${scratch}" scratch)
+    run("${CXX}" ${flags} ${runtime_link} "-I${repo}/sdk/pipeview/model/native/src"
+        "${repo}/workflows/native.debug/assets/WorkspaceOwnership.cpp" "${archive}" ${libraries}
+        -o "${WORK}/workspace-ownership")
+    run("${WORK}/workspace-ownership" "${scratch}")
+    list(APPEND probes workspace-ownership)
 endif()
 if(EXISTS "${runtime}/crypto.json" OR EXISTS "${runtime}/libpipelang_sdk_crypto.a" OR
         EXISTS "${runtime}/crypto/receipt.json")

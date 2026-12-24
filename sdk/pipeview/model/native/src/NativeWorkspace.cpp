@@ -9,13 +9,17 @@
 #include <utility>
 #include <vector>
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 #include <dirent.h>
 #include <fcntl.h>
+#ifdef __linux__
 #include <linux/openat2.h>
 #include <sys/random.h>
-#include <sys/stat.h>
 #include <sys/syscall.h>
+#else
+#include <cstdlib>
+#endif
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -24,7 +28,7 @@ namespace {
 
 using WorkspaceResult = model::Result<TextView>;
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
 constexpr std::size_t maximumWorkspaces = 8;
 constexpr std::size_t maximumEntries = 4096;
 constexpr std::size_t maximumDepth = 24;
@@ -49,12 +53,32 @@ public:
     }
 
     int get() const { return descriptor_; }
-private:
+
     int release() { return std::exchange(descriptor_, -1); }
 
+private:
     int descriptor_;
 };
 
+#ifdef __APPLE__
+// Reject links in every component of the admitted scratch path. Child
+// traversal uses single components relative to the held parent.
+int openScratch(const char* path)
+{
+    return ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY);
+}
+
+int openChild(int parent, const char* name)
+{
+    DirectoryDescriptor child(::openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+    struct stat parentInfo {};
+    struct stat childInfo {};
+    if (child.get() < 0 || ::fstat(parent, &parentInfo) != 0 || ::fstat(child.get(), &childInfo) != 0 ||
+        parentInfo.st_dev != childInfo.st_dev)
+        return -1;
+    return child.release();
+}
+#else
 int openDirectory(int parent, const char* name, std::uint64_t resolution, std::uint64_t access = O_RDONLY)
 {
     const open_how options{
@@ -64,6 +88,17 @@ int openDirectory(int parent, const char* name, std::uint64_t resolution, std::u
     };
     return static_cast<int>(::syscall(SYS_openat2, parent, name, &options, sizeof(options)));
 }
+
+int openScratch(const char* path)
+{
+    return openDirectory(AT_FDCWD, path, 0, O_PATH);
+}
+
+int openChild(int parent, const char* name)
+{
+    return openDirectory(parent, name, RESOLVE_NO_XDEV);
+}
+#endif
 
 bool validName(std::string_view name)
 {
@@ -102,9 +137,13 @@ bool trustedScratch(int descriptor)
 std::string workspaceName()
 {
     std::array<unsigned char, 16> random{};
+#ifdef __APPLE__
+    ::arc4random_buf(random.data(), random.size());
+#else
     if (::getrandom(random.data(), random.size(), GRND_NONBLOCK) != static_cast<ssize_t>(random.size()))
         return {};
 
+#endif
     constexpr std::string_view hex = "0123456789abcdef";
     std::string name = "pipelang-";
     for (const auto byte : random) {
@@ -127,7 +166,7 @@ using CleanupError = const char*;
 
 CleanupError removeContents(int directory, std::size_t depth, std::size_t& remaining)
 {
-    const int scan = openDirectory(directory, ".", RESOLVE_NO_XDEV);
+    const int scan = openChild(directory, ".");
     if (scan < 0)
         return "workspace.cleanup_open_failed";
     DIR* stream = ::fdopendir(scan);
@@ -162,7 +201,7 @@ CleanupError removeContents(int directory, std::size_t depth, std::size_t& remai
 
         if (depth == maximumDepth)
             return "workspace.cleanup_depth_limit";
-        const DirectoryDescriptor child(openDirectory(directory, entry->d_name, RESOLVE_NO_XDEV));
+        const DirectoryDescriptor child(openChild(directory, entry->d_name));
         if (child.get() < 0)
             return "workspace.cleanup_open_failed";
         if (const auto error = removeContents(child.get(), depth + 1, remaining))
@@ -200,7 +239,7 @@ struct OwnedDirectory {
 }
 
 struct NativeWorkspace::Registry {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     std::vector<OwnedDirectory> directories;
 
     Registry() { directories.reserve(maximumWorkspaces); }
@@ -227,12 +266,12 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (!validScratch(scratch))
         return WorkspaceResult::Failure("workspace.invalid_scratch");
     const std::string scratchPath(scratch);
     // The parent anchors relative operations and does not need to be listed.
-    DirectoryDescriptor parent(openDirectory(AT_FDCWD, scratchPath.c_str(), 0, O_PATH));
+    DirectoryDescriptor parent(openScratch(scratchPath.c_str()));
     if (parent.get() < 0) {
         if (errno == ENOSYS)
             return WorkspaceResult::Failure("workspace.unsupported");
@@ -259,7 +298,7 @@ WorkspaceResult NativeWorkspace::create(std::string_view scratch, const model::C
                 continue;
             return WorkspaceResult::Failure("workspace.create_failed");
         }
-        DirectoryDescriptor root(openDirectory(parent.get(), name.c_str(), RESOLVE_NO_XDEV));
+        DirectoryDescriptor root(openChild(parent.get(), name.c_str()));
         if (root.get() < 0) {
             if (::unlinkat(parent.get(), name.c_str(), AT_REMOVEDIR) != 0)
                 return WorkspaceResult::Failure("workspace.open_failed | cleanup workspace.cleanup_remove_failed");
@@ -283,7 +322,7 @@ WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std
     if (cancellation.is_cancelled())
         return WorkspaceResult::Cancelled("workspace.cancelled");
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (!validName(name) || name.size() > maximumChildNameBytes)
         return WorkspaceResult::Failure("workspace.invalid_name");
     if (!registry_)
@@ -314,7 +353,7 @@ WorkspaceResult NativeWorkspace::createDirectory(std::string_view workspace, std
 
 WorkspaceResult NativeWorkspace::dispose(std::string_view workspace)
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (!registry_)
         return WorkspaceResult::Failure("workspace.not_owned");
     const auto directory = registry_->find(workspace);

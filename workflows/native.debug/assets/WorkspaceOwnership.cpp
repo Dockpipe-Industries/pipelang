@@ -32,8 +32,13 @@ std::string ownedPath(const WorkspaceResult& result)
 
 std::size_t descriptorCount()
 {
+#ifdef __APPLE__
+    constexpr auto descriptors = "/dev/fd";
+#else
+    constexpr auto descriptors = "/proc/self/fd";
+#endif
     return static_cast<std::size_t>(
-        std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator{}));
+        std::distance(fs::directory_iterator(descriptors), fs::directory_iterator{}));
 }
 
 void verifyOwnership(const fs::path& scratch)
@@ -46,6 +51,11 @@ void verifyOwnership(const fs::path& scratch)
     fs::create_directory(callerDirectory);
     const auto sentinel = callerDirectory / "keep";
     std::ofstream(sentinel) << "previous caller data";
+
+    pipelang::model::CancellationSource cancelled;
+    cancelled.cancel();
+    require(first.create(scratch.string(), cancelled.token(), firstPaths).is_cancelled(),
+            "cancelled acquisition created a workspace");
 
     const auto scratchLink = scratch / "linked-scratch";
     fs::create_directory_symlink(scratch, scratchLink);
@@ -73,6 +83,8 @@ void verifyOwnership(const fs::path& scratch)
     require(foreign.is_failure() && foreign.error() == "workspace.not_owned",
             "a different invocation disposed an owned path");
 
+    require(first.createDirectory(workspace.string(), "cancelled", cancelled.token(), firstPaths).is_cancelled() &&
+            !fs::exists(workspace / "cancelled"), "cancelled child creation changed the workspace");
     const auto traversal = first.createDirectory(workspace.string(), "../escaped", {}, firstPaths);
     require(traversal.is_failure() && traversal.error() == "workspace.invalid_name",
             "child creation accepted traversal");

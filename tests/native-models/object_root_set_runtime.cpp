@@ -105,6 +105,29 @@ GcRef create(GraphTransaction& transaction, ObjectId edge = {}, std::size_t byte
     return transaction.create<GcState>(GcTag{}, std::move(state));
 }
 
+void sparseRootsRetainTheirResourceCost() {
+    ObjectOwner owner;
+    GraphTransaction transaction(owner.domain());
+    auto first = create(transaction);
+    auto middle = create(transaction);
+    auto last = create(transaction, {}, ObjectDomain::maximumBytes * 3 / 4);
+    transaction.commit();
+    middle = {};
+    owner.domain()->collect();
+    check(owner.domain()->liveCount() == 2, "middle slot was not reclaimed");
+    check(last.identity().slot >= owner.domain()->liveCount(), "expected a sparse domain");
+
+    fails([&] { (void)create(transaction, {}, ObjectDomain::maximumBytes / 2); });
+    first.require();
+    last.require();
+    check(owner.domain()->liveCount() == 2, "capacity check lost a sparse root");
+
+    first = {};
+    last = {};
+    owner.domain()->collect();
+    check(owner.domain()->liveCount() == 0, "sweep stopped before the final occupied slot");
+}
+
 void readOnlyAndRootPublication() {
     ObjectOwner owner;
     GraphTransaction transaction(owner.domain());
@@ -355,6 +378,7 @@ void reacquisitionAndGuardChecks() {
 int main() {
     try {
         readOnlyAndRootPublication();
+        sparseRootsRetainTheirResourceCost();
         sameCommitDestructionAndRootStateDrop();
         rootDropDuringSweep();
         publicationDiscardAndOverlayReplacement();

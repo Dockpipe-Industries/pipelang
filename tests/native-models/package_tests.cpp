@@ -84,6 +84,52 @@ void testPublicationRetries()
     require(conflict == occupied && calls == 7 && waited == 775ms, "existing output was retried");
 }
 
+void denyPublication(const fs::path& stage, const fs::path& destination, std::error_code& error)
+{
+    require(fs::is_directory(stage), "publication missing extraction stage");
+    require(!fs::exists(destination), "publication unexpectedly found an installation");
+#ifdef _WIN32
+    // Omit FILE_SHARE_DELETE to hold the directory through the rename only.
+    const auto handle = CreateFileW(stage.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    require(handle != INVALID_HANDLE_VALUE, "could not acquire publication test handle");
+    fs::rename(stage, destination, error);
+    require(CloseHandle(handle) != 0, "failed to release publication test handle");
+#else
+    // POSIX permits renaming an open directory. Inject the same denial here.
+    error = std::make_error_code(std::errc::permission_denied);
+#endif
+}
+
+void verifyPublicationFailure(const fs::path& manifest, const std::string& expected, const fs::path& destination)
+{
+    fs::path stage;
+    try {
+        package_detail::extractWithPublisher(manifest, expected, destination, denyPublication);
+    } catch (const fs::filesystem_error& error) {
+        require(error.path2() == destination && error.path1().parent_path() == destination.parent_path() &&
+                error.path1().filename().string().starts_with(".pipelang-extract-"),
+                "extraction failure did not identify the final rename");
+        stage = error.path1();
+    }
+    require(!stage.empty(), "publication succeeded despite the denial");
+    require(!fs::exists(stage) && !fs::exists(destination), "failed extraction left staged or published files");
+}
+
+void testExtractionRecovery(const fs::path& manifest, const fs::path& installed, const std::string& sdkHash)
+{
+    const auto expected = fileHash(manifest);
+    const auto destination = installed.parent_path() / "retry";
+    verifyPublicationFailure(manifest, expected, destination);
+    verifyManifest(installed, installed / "share/sdk-manifest.json", sdkHash);
+
+    extractSdk(manifest, expected, destination);
+    verifyManifest(destination, destination / "share/sdk-manifest.json", sdkHash);
+    require(fileHash(destination / "bin/tool") == fileHash(installed / "bin/tool"),
+            "retried extraction changed the installed tool");
+    cases.push_back({{"id", "package/recover-failed-publication"}, {"outcome", "passed"}});
+}
+
 void test(const fs::path& output) {
     const auto sdk = output / "sdk";
     atomicWrite(sdk / "bin/tool", std::string("native\0binary", 13));
@@ -109,6 +155,7 @@ void test(const fs::path& output) {
     require((fs::status(installed / "bin/tool").permissions() & fs::perms::owner_exec) != fs::perms::none, "package lost executable mode");
     cases.push_back({{"id", "package/deterministic-round-trip"}, {"outcome", "passed"}});
     refuses("existing-extraction-output", [&] { extractSdk(manifest, fileHash(manifest), installed); });
+    testExtractionRecovery(manifest, installed, sdkHash);
     require(readFile(installed / "bin/tool", 128) == std::string("native\0binary", 13), "refused extraction changed existing output");
     refuses("existing-package-output", [&] { packageSdk(sdk, sdkManifest, sdkHash, first); });
     refuses("wrong-metadata-pin", [&] { extractSdk(manifest, std::string(64, '0'), output / "wrong-pin"); });
@@ -181,6 +228,11 @@ void test(const fs::path& output) {
 int main(int argc, char** argv) {
     using namespace pipelang::tools;
     try {
+        if (argc == 5 && std::string_view(argv[1]) == "--deny-publication") {
+            verifyPublicationFailure(argv[2], argv[3], argv[4]);
+            std::cout << "Final SDK rename refused and staging retired before retry\n";
+            return 0;
+        }
         require(argc == 2, "package tests require a fresh absolute proof directory");
         const fs::path output = argv[1];
         require(output.is_absolute() && !fs::exists(output), "package proof must be fresh and absolute");

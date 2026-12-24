@@ -67,6 +67,6 @@ The columns cover Linux, macOS and Windows in x64 and ARM64 order.
 | [#201](https://github.com/Dockpipe-Industries/pipelang/issues/201) | Compiler performance dispatch | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#202](https://github.com/Dockpipe-Industries/pipelang/issues/202) | Fixture regression budgets | Path | Path | Due | Due | Due | Due |
 | [#374](https://github.com/Dockpipe-Industries/pipelang/issues/374) | Native build coordinator without emulation | Path | Path | Path | Path | Path | Gap |
-| [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Due | Due | Due | Due | Due | Due |
+| [#84](https://github.com/Dockpipe-Industries/pipelang/issues/84) | Extraction retry after publication failure | Path | Path | Path | Path | Path | Path |
 | [#61](https://github.com/Dockpipe-Industries/pipelang/issues/61) | Manual SDK candidate | Opt | Opt | Opt | Opt | Opt | Opt |
 | [#362](https://github.com/Dockpipe-Industries/pipelang/issues/362) | Selectable fixture inventory on native CI | Path | Path | Path | Path | Path | Path |

@@ -91,6 +91,7 @@ unit archive "$tool" sdk-package --prefix "$sdk" --manifest "$manifest" --sha256
 unit independent-archive-reader "$PIPELANG_CMAKE" -E tar tf "$proof/package/pipelang-native-sdk.tar"
 package_manifest="$proof/package/sdk-package.json"
 package_hash=$(sha256sum "$package_manifest" | cut -d' ' -f1)
+unit deny-publication "$build/sdk-tools/pipelang-package-tests" --deny-publication "$package_manifest" "$package_hash" "$proof/relocated-sdk"
 unit extract "$tool" sdk-extract --manifest "$package_manifest" --sha256 "$package_hash" --output "$proof/relocated-sdk"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then

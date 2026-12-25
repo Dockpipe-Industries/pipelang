@@ -1193,6 +1193,14 @@ private:
                 fail("float literal outside finite binary64 range", node->offset);
             node->resolution = std::to_string(std::bit_cast<std::uint64_t>(parsed));
             result = floatType;
+        } else if (node->kind == "interpolation") {
+            for (const auto& part : node->children) {
+                const auto type = expression(part);
+                if (type != stringType && type != integerType && type != unsignedType && type != booleanType)
+                    fail("interpolation requires string, int, uint32 or bool, received " + type.displayText(),
+                         part->offset);
+            }
+            result = stringType;
         } else if (node->kind == "text") {
             result = stringType;
         } else if (node->kind == "boolean") {

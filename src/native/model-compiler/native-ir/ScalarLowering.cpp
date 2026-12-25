@@ -1544,6 +1544,19 @@ private:
         if (function_.usesRuntime() || function_.construction()) {
             if (expression->kind == "conditional")
                 return conditionalValue(expression, bindings, block);
+            if (expression->kind == "interpolation") {
+                auto parts = evaluateOperands(expression->children, bindings, block);
+                for (std::size_t index = 0; index < parts.size(); ++index) {
+                    auto& part = parts[index];
+                    if (part.type == ScalarType::Text)
+                        continue;
+                    const auto conversion = part.type == ScalarType::Boolean
+                        ? TextOperation::FromBool : TextOperation::FromInt;
+                    part = emitTextCall(conversion, {part}, ScalarType::Text,
+                                        expression->children[index]->offset, block);
+                }
+                return emitTextCall(TextOperation::Join, std::move(parts), ScalarType::Text, expression->offset, block);
+            }
             if (expression->resolution.starts_with("string_"))
                 return textCall(expression, bindings, block);
             if (expression->kind == "text") {
@@ -4929,7 +4942,7 @@ private:
         stackWords += scratch.fixedArrayWords + scratch.resultInterfaceInputWords +
             scratch.resultInterfaceOutputWords + function.parallelCaptureWords + function.parallelCancellationSlots +
             function.concurrentSequenceWords + function.concurrentDictionaryWords +
-            2 * scratch.comparisonWords + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
+            2 * (scratch.comparisonWords + scratch.textParts) + (scratch.textCalls ? 6 : 0) + (scratch.byteCalls ? 9 : 0);
         if (scratch.ownedCapabilityCalls)
             stackWords += 2;
         if (function.usesRuntime()) {

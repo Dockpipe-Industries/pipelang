@@ -58,6 +58,22 @@ void helloRoundTrip(const std::shared_ptr<Reader>& reader) {
     require(again.is_success() && again.value() == value, "Hello typed round trip changed");
 }
 
+void literalKeysRoundTrip(const std::shared_ptr<Reader>& reader) {
+    constexpr std::string_view json = R"({"${name}":"tea","$price":3})";
+    auto output = std::make_shared<Output>(reader->nativeReader(), 8192);
+    dto::LiteralKeysJsonCodec codec(reader, output);
+    const auto decoded = codec.Decode(input(json), limits(), true, {});
+    require(decoded.is_success(), "literal dollar keys failed to decode");
+    require(decoded.value().Name == "tea" && decoded.value().Price == 3, "literal dollar keys mapped incorrectly");
+
+    const auto encoded = codec.Encode(decoded.value(), true, {});
+    require(encoded.is_success() && encoded.value().decodeUtf8() == json, "literal dollar keys changed during encoding");
+
+    const auto invalid = codec.Decode(input(R"({"${name}":1,"$price":3})"), limits(), true, {});
+    require(invalid.is_failure() && invalid.error() == "json.codec.kind:$.${name}",
+            "codec diagnostic changed the literal key");
+}
+
 void helloRefusals(const std::shared_ptr<Reader>& reader) {
     auto output = std::make_shared<Output>(reader->nativeReader(), 8192);
     dto::HelloJsonCodec codec(reader, output);
@@ -255,6 +271,7 @@ int main() {
     try {
         auto reader = std::make_shared<Reader>();
         helloRoundTrip(reader);
+        literalKeysRoundTrip(reader);
         helloRefusals(reader);
         optionalAndDictionary(reader);
         permissionRoundTrip(reader);

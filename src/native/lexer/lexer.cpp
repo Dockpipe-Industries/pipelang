@@ -133,8 +133,12 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax) {
     return lex(source, numericSyntax, std::numeric_limits<std::size_t>::max());
 }
 
-LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_t maximumTokens,
-              bool retainDocumentation, LexicalExtent extent) {
+LexResult lex(const std::string& source,
+    NumericSyntax numericSyntax,
+    std::size_t maximumTokens,
+    bool retainDocumentation,
+    LexicalExtent extent,
+    StringSyntax strings) {
     if (maximumTokens == 0)
         return failure("PL1009", "token resource budget exceeded; configure tokens", 0, 0);
     LexResult result;
@@ -152,6 +156,13 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
             (!isIdentifierStart(remaining[keyword.size()]) && !isDigit(remaining[keyword.size()]));
     };
 
+    // Track embedded expressions iteratively. Quoted strings and comments inside
+    // each expression use the ordinary scanner, including nested interpolation.
+    struct Interpolation {
+        std::size_t opening;
+        std::size_t braces;
+    };
+    std::vector<Interpolation> interpolations;
     while (offset < source.size()) {
         const auto character = static_cast<unsigned char>(source[offset]);
         if (isSpace(character)) {
@@ -232,9 +243,13 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
             }
             continue;
         }
-        if (character == '"') {
+        const bool resume = character == '}' && !interpolations.empty() && interpolations.back().braces == 0;
+        if (character == '"' || resume) {
+            if (resume)
+                interpolations.pop_back();
             const auto start = offset++;
             std::string decoded;
+            bool embedded = false;
             bool terminated = false;
             while (offset < source.size()) {
                 if (source[offset] == '"') {
@@ -242,7 +257,23 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
                     terminated = true;
                     break;
                 }
+                if (strings == StringSyntax::Interpolated && source[offset] == '$' &&
+                    offset + 1 < source.size() && source[offset + 1] == '{') {
+                    if (interpolations.size() >= 96)
+                        return failure("PL1009", "interpolation nesting limit exceeded", offset, offset + 2);
+                    interpolations.push_back({offset, 0});
+                    offset += 2;
+                    embedded = true;
+                    terminated = true;
+                    break;
+                }
                 if (source[offset] == '\\') {
+                    if (strings == StringSyntax::Interpolated && offset + 2 < source.size() &&
+                        source[offset + 1] == '$' && source[offset + 2] == '{') {
+                        decoded += '$';
+                        offset += 2;
+                        continue;
+                    }
                     if (offset + 1 == source.size())
                         return failure("PL1004", "unterminated escape sequence", start, source.size());
                     const auto escaped = decodeEscape(source[offset + 1]);
@@ -254,14 +285,26 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
                 }
                 decoded += source[offset++];
             }
-            if (!terminated)
+            if (!terminated) {
+                if (!interpolations.empty())
+                    return failure("PL1004", "unterminated interpolation", interpolations.back().opening, source.size());
                 return failure("PL1004", "unterminated string literal", start, source.size());
-            result.tokens.push_back({"text", std::move(decoded), start, offset});
+            }
+            const char* kind = resume ? "text_tail" : "text";
+            if (embedded)
+                kind = resume ? "text_middle" : "text_head";
+            result.tokens.push_back({kind, std::move(decoded), start, offset});
             continue;
         }
 
         const auto start = offset;
         std::string kind;
+        if (!interpolations.empty()) {
+            if (character == '{')
+                ++interpolations.back().braces;
+            else if (character == '}')
+                --interpolations.back().braces;
+        }
         switch (character) {
         case '{':
             kind = "lbrace";
@@ -368,6 +411,8 @@ LexResult lex(const std::string& source, NumericSyntax numericSyntax, std::size_
         ++offset;
         append(std::move(kind), start, offset);
     }
+    if (!interpolations.empty())
+        return failure("PL1004", "unterminated interpolation", interpolations.back().opening, source.size());
     result.tokens.push_back({"eof", "", source.size(), source.size()});
     return result;
 }

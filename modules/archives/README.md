@@ -38,6 +38,19 @@ uses the archive and native libraries with the providers below. Run
 archive tooling budget of `PIPELANG_APPLICATION_STEPS=33554432`. Expect a
 result of zero.
 
+## Installed qualification
+
+The release workflow uses the zlib source archive from `zlib.lock.json`.
+For offline runs set `PIPELANG_ZLIB_ARCHIVE` to the matching local file.
+Hosted package jobs verify the pin before extraction. The separate hosted
+ARM Mac job supplies this input when the self-hosted job runs offline.
+
+Each host compares complete ZIP and TAR.GZ digests with the same fixture
+and extracts both with CMake for independent readback. The TAR.GZ member
+uses a UTF-8 name. The flat ZIP profile requires ASCII and checks that
+unsupported names fail. Invalid paths, truncation and expansion limits
+are tested separately. Mid-stream cancellation still needs qualification.
+
 ## Native providers
 
 Compile the C++20 adapters under native-binding against the installed v1

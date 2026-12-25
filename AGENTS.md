@@ -1,5 +1,24 @@
 # PipeLang
 
+## Portability freeze and permanent acceptance rule
+
+Freeze new features until the portability stack tracked by #362 has landed.
+Keep changes focused on closing the recorded gaps, conformance and qualification.
+Do not count a story as complete from a green build or a cross-link alone.
+
+Every portable capability must have the same observable contract and native
+tests on Linux, macOS and Windows, each on x64 and ARM64. Register every new
+selectable model fixture in workflows/test/assets/scripts/portable-fixtures.txt
+and exercise it in both runner families. For other suites include positive,
+failure and cancellation cases where applicable in each native campaign.
+Use OS-specific implementations where needed. Test the common outcome on all
+six hosts and separately verify hardware or OS-specific details where present.
+
+Missing native coverage, silent skips and reduced test selections block
+qualification. Keep optional provider receipts separate from core results.
+Record the revision, native architecture, SDK identity and executed cases.
+Preserve existing resource ceilings and approved runner trust boundaries.
+
 ## Cross-platform support
 
 PipeLang is a cross-platform language. Deliver language, compiler, runtime,
@@ -192,3 +211,13 @@ build and verify it before use. Compare old and new plans, including headers,
 signature sidecars, dry runs and failure paths. A failed payload receipt or
 a change to any metadata file must block every metadata write. Test the
 installed artifact outside the source checkout before retiring the old path.
+
+## Native CI targets
+
+Use the landing branch for native CI, including upper GitHub stack layers and
+merge groups. Keep dev at five targets (Linux and Windows x64 and ARM64,
+macOS ARM64). Require native Intel macOS too for staging, master and full
+manual qualification. Preserve the independent nightly Intel regression.
+Keep producer, provider, archive and aggregate checks aligned with the
+selected targets. Only dev pushes may publish the five-target dev SDK.
+See [native validation](docs/agents/core/validation.md).

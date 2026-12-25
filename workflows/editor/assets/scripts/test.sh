@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 set -eu
+. "$(dirname "$0")/../../../build/assets/scripts/platform.sh"
 
 : "${PIPELANG_NATIVE_TOOLCHAIN_PROOF:?Select the completed build proof}"
 : "${PIPELANG_EDITOR_PROOF:?Select a fresh absolute editor proof path}"
@@ -8,6 +9,9 @@ proof=$PIPELANG_EDITOR_PROOF
 node=$PIPELANG_EDITOR_NODE
 sdk="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/sdk"
 runner="$sdk/bin/pipelang-contained"
+if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
+    runner="$PIPELANG_NATIVE_TOOLCHAIN_PROOF/build/containedexec/pipelang-contained"
+fi
 source="$PWD/tooling/vscode-extensions/pipelang-language-support"
 editor="$proof/editor"
 
@@ -42,7 +46,11 @@ if [ "${1:-}" != --inside ]; then
     exit
 fi
 
-: "${CONTAINED_JOB_SLICE:?Editor tests require aggregate containment}"
+if [ "$PIPELANG_NATIVE_PLATFORM" = macos ]; then
+    : "${PIPELANG_MACOS_COORDINATOR:?Editor tests require a macOS coordinator}"
+else
+    : "${CONTAINED_JOB_SLICE:?Editor tests require aggregate containment}"
+fi
 mkdir "$proof/units"
 unit() {
     name=$1

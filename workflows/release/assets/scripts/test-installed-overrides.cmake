@@ -1,4 +1,16 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+function(expect_override_refusal diagnostic)
+    file(SHA256 "${receipt}" previous)
+    execute_process(COMMAND ${developer} "${cli}" package ${install} --local --offline
+        WORKING_DIRECTORY "${work}" TIMEOUT 120 RESULT_VARIABLE status
+        ERROR_VARIABLE errors OUTPUT_VARIABLE errors)
+    file(SHA256 "${receipt}" after)
+    string(FIND "${errors}" "${diagnostic}" found)
+    if(NOT status MATCHES "^[1-9][0-9]*$" OR found EQUAL -1 OR NOT after STREQUAL previous)
+        message(FATAL_ERROR "Expected ${diagnostic} and an unchanged restore receipt: ${status} ${errors}")
+    endif()
+endfunction()
+
 # Use the signed registry fixture and verified installed toolchain from check_registry.
 function(check_overrides)
     set(source "${work}/editable library")
@@ -37,9 +49,28 @@ function(check_overrides)
     endif()
     run_checked(${developer} "${cli}" package ${install} --local --offline)
 
+    file(READ "${selection}" selected)
+    create_directory_redirect("${work}/linked library" "${source}")
+    string(REPLACE "../editable library" "../linked library" linked "${selected}")
+    file(WRITE "${selection}" "${linked}")
+    expect_override_refusal(package.invalid_local_path)
+
+    # Even case-insensitive volumes must distinguish identities in the lock.
+    string(REPLACE "Example@1.0.0" "example@1.0.0" alias "${selected}")
+    file(WRITE "${selection}" "${alias}")
+    expect_override_refusal(package.local_not_locked)
+    file(WRITE "${selection}" "${selected}")
+    if(NOT EXISTS "${source}/src/api.pipe")
+        file(COPY_FILE "${source}/src/Api.pipe" "${source}/src/api.pipe")
+        expect_override_refusal(package.duplicate_source)
+        file(REMOVE "${source}/src/api.pipe")
+    endif()
+
     set(build "${cli}" build --project-root "${consumer}" --cache "${cache}" --offline
         --project-entry Consumer.pipe --entry Consumer.Program.Run ${application_tools})
     foreach(version IN ITEMS 2 3)
+        # A stale restore is output, never an authority for the next build.
+        file(WRITE "${receipt}" "{}")
         string(REPLACE "return 1;" "return ${version};" edited "${api}")
         file(WRITE "${source}/src/Api.pipe" "${edited}")
         if(CMAKE_HOST_WIN32 AND version EQUAL 3)
@@ -64,8 +95,12 @@ function(check_overrides)
     endforeach()
 
     file(SHA256 "${consumer}/.pipelang/references.json" after)
-    if(NOT after STREQUAL pinned)
-        message(FATAL_ERROR "Local override changed ordinary references")
+    file(SHA256 "${consumer}/pipelang.lock.json" locked_after)
+    file(SHA256 "${cache}/local/blobs/${blob}" cached)
+    file(SHA256 "${cache}/local/sources-v1/${descriptor}/src/Api.pipe" materialized)
+    if(NOT after STREQUAL pinned OR NOT locked_after STREQUAL lock OR
+       NOT cached STREQUAL blob OR NOT materialized STREQUAL blob)
+        message(FATAL_ERROR "Local override changed ordinary references, lock or cache")
     endif()
     run_checked(${build} --output "${work}/pinned${suffix}")
     execute_process(COMMAND "${work}/pinned${suffix}" OUTPUT_VARIABLE output TIMEOUT 10 COMMAND_ERROR_IS_FATAL ANY)

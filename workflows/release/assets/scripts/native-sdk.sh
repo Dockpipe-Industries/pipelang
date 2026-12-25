@@ -35,9 +35,23 @@ if [ "${1:-}" != --inside ]; then
             -P "$platform_directory/sqlite-input.cmake"; then
         printf 'SQLite input qualification failed.\n' > "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.failed"
     fi
+    if [ ! -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+        "$PIPELANG_CMAKE" "-DOUTPUT=$PIPELANG_NATIVE_PACKAGE_PROOF/zlib.tar.gz" \
+            -P "$platform_directory/archive-input.cmake"
+    fi
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        # The non-interactive M6 cannot authorize LLDB. Its exact bundle
+        # must pass both debugger probes on the hosted ARM64 runner.
+        if [ -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+            PIPELANG_TEST_DEBUGGER=0
+        else
+            PIPELANG_TEST_DEBUGGER=1
+        fi
+    fi
     run_native_job "$runner" "$PIPELANG_NATIVE_PACKAGE_PROOF/job" --estate "$estate" --timeout 3600 -- \
         /usr/bin/env PIPELANG_NATIVE_TOOLCHAIN_PROOF="$PIPELANG_NATIVE_TOOLCHAIN_PROOF" \
         PIPELANG_DISK_SCRATCH="${PIPELANG_DISK_SCRATCH:-}" \
+        PIPELANG_TEST_DEBUGGER="${PIPELANG_TEST_DEBUGGER:-0}" \
         PIPELANG_NATIVE_PACKAGE_PROOF="$PIPELANG_NATIVE_PACKAGE_PROOF" PIPELANG_NATIVE_BUILD_DIRECTORY="$build" \
         PIPELANG_NATIVE_RUNNER="$runner" PIPELANG_NATIVE_RUNNER_SHA256="$PIPELANG_NATIVE_RUNNER_SHA256" \
         PIPELANG_NATIVE_TOOL_PATH="${PIPELANG_NATIVE_TOOL_PATH:-}" sh "$0" --inside
@@ -91,6 +105,7 @@ unit archive "$tool" sdk-package --prefix "$sdk" --manifest "$manifest" --sha256
 unit independent-archive-reader "$PIPELANG_CMAKE" -E tar tf "$proof/package/pipelang-native-sdk.tar"
 package_manifest="$proof/package/sdk-package.json"
 package_hash=$(sha256sum "$package_manifest" | cut -d' ' -f1)
+unit deny-publication "$build/sdk-tools/pipelang-package-tests" --deny-publication "$package_manifest" "$package_hash" "$proof/relocated-sdk"
 unit extract "$tool" sdk-extract --manifest "$package_manifest" --sha256 "$package_hash" --output "$proof/relocated-sdk"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] &&
     [ -x "$sdk/share/pipelang-model/native-application/pipelang-objectc" ]; then
@@ -140,7 +155,19 @@ if [ -x "$proof/relocated-sdk/share/pipelang-model/native-application/pipelang-o
         library_llc=$(command -v llc)
     fi
     unit installed-libraries "$PIPELANG_CMAKE" "-DSDK=$proof/relocated-sdk" "-DDIGEST=$expected" \
-        "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+        "-DTEST_DEBUGGER=${PIPELANG_TEST_DEBUGGER:-0}" "-DLLC=$library_llc" "-DWORK=$proof/libraries" "-DCXX=$PIPELANG_CXX" -P "$platform_directory/installed-libraries.cmake"
+    if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "${PIPELANG_TEST_DEBUGGER:-0}" = 1 ]; then
+        # strace and LLDB cannot both own a tracee. Only the debugger runs
+        # separately. Compilation remains under the normal exec audit.
+        prefix="$proof/units/source-debugger"
+        "$runner" unit --output "$prefix" --estate "$estate" --timeout 150 -- \
+            "$PIPELANG_CMAKE" "-DWORK=$proof/libraries" -P "$platform_directory/installed-debugger.cmake" \
+            > "$prefix.launcher.log" 2>&1 || {
+                tail -c 6000 "$prefix.output" >&2
+                exit 1
+            }
+        cat "$prefix.output"
+    fi
 fi
 if [ -f "$proof/sqlite.failed" ]; then
     cat "$proof/sqlite.failed" >&2

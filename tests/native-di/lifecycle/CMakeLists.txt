@@ -25,8 +25,9 @@ pipelang_add_model(lifecycle_model
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 if(DI_ENABLE_SANITIZERS)
-    target_compile_options(lifecycle_model INTERFACE -O1 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(lifecycle_model INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    include("${CMAKE_CURRENT_LIST_DIR}/../Sanitizers.cmake")
+    target_compile_options(lifecycle_model INTERFACE -O1 -g1 -fsanitize=${di_sanitizers} -fno-omit-frame-pointer)
+    target_link_options(lifecycle_model INTERFACE -fsanitize=${di_sanitizers} -fno-omit-frame-pointer)
 else()
     target_compile_options(lifecycle_model INTERFACE -O3)
 endif()

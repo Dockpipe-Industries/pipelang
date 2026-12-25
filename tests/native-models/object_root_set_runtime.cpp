@@ -10,6 +10,7 @@
 thread_local int gcAllocationCountdown = -1;
 thread_local bool gcFailAfterScratch = false;
 thread_local bool gcSawScratch = false;
+thread_local std::size_t gcScratchBytes = 0;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define GC_TEST_NOINLINE __attribute__((noinline))
@@ -24,7 +25,7 @@ GC_TEST_NOINLINE void* operator new(std::size_t bytes) {
     if (gcFailAfterScratch) {
         if (gcSawScratch)
             throw std::bad_alloc();
-        if (bytes == pipelang::model::ObjectDomain::maximumCells * sizeof(pipelang::model::ObjectId))
+        if (bytes == gcScratchBytes)
             gcSawScratch = true;
     }
     if (void* memory = std::malloc(bytes == 0 ? 1 : bytes))
@@ -103,6 +104,29 @@ GcRef create(GraphTransaction& transaction, ObjectId edge = {}, std::size_t byte
     state.payload.resize(bytes);
     state.lifetime = std::move(lifetime);
     return transaction.create<GcState>(GcTag{}, std::move(state));
+}
+
+void sparseRootsRetainTheirResourceCost() {
+    ObjectOwner owner;
+    GraphTransaction transaction(owner.domain());
+    auto first = create(transaction);
+    auto middle = create(transaction);
+    auto last = create(transaction, {}, ObjectDomain::maximumBytes * 3 / 4);
+    transaction.commit();
+    middle = {};
+    owner.domain()->collect();
+    check(owner.domain()->liveCount() == 2, "middle slot was not reclaimed");
+    check(last.identity().slot >= owner.domain()->liveCount(), "expected a sparse domain");
+
+    fails([&] { (void)create(transaction, {}, ObjectDomain::maximumBytes / 2); });
+    first.require();
+    last.require();
+    check(owner.domain()->liveCount() == 2, "capacity check lost a sparse root");
+
+    first = {};
+    last = {};
+    owner.domain()->collect();
+    check(owner.domain()->liveCount() == 0, "sweep stopped before the final occupied slot");
 }
 
 void readOnlyAndRootPublication() {
@@ -305,6 +329,7 @@ void failureRestoreAndTemporaryCandidate() {
     candidate.edge = identity;
     candidate.payload.resize(ObjectDomain::maximumBytes / 2);
     GraphTransaction construction(owner.domain());
+    gcScratchBytes = owner.domain()->liveCount() * sizeof(ObjectId);
     gcSawScratch = false;
     gcFailAfterScratch = true;
     bool refused = false;
@@ -355,6 +380,7 @@ void reacquisitionAndGuardChecks() {
 int main() {
     try {
         readOnlyAndRootPublication();
+        sparseRootsRetainTheirResourceCost();
         sameCommitDestructionAndRootStateDrop();
         rootDropDuringSweep();
         publicationDiscardAndOverlayReplacement();

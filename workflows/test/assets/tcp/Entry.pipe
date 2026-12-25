@@ -64,7 +64,14 @@ public Class Entry {
     }
 
     public static int Run() {
-        int loopback = 2130706434;
+        return Exercise(2130706434);
+    }
+
+    public static int RunPrimary() {
+        return Exercise(2130706433);
+    }
+
+    private static int Exercise(int loopback) {
         var before = Tcp.OpenCount();
         var setup = Tcp.DeadlineAfter(2000);
         var listener = Tcp.Listen(loopback, 0, setup.deadline, CancellationToken.None);

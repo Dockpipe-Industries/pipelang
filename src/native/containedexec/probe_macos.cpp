@@ -112,6 +112,9 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
             "native policy receipt overclaims guarantees or changes limits");
         require(fs::exists(marker) && receipt.at("sampled_descendants_removed") == true, "native workload start or cleanup was not observed");
         require((result.exit == 0) == success, "unexpected native outcome: " + mode + ": " + result.output + result.diagnostic);
+        if (mode == "timeout")
+            require(receipt.value("error", "") == "native process or protocol stream timed out",
+                "deadline probe failed before the timeout");
         if (mode == "memory")
             require(receipt.value("error", "").find("proactive memory stop") != std::string::npos,
                 "memory probe failed for another reason: " + receipt.dump(2) + "\n" + result.output + result.diagnostic);

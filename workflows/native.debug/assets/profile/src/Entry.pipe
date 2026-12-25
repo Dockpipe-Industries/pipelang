@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProfile;
+
+public Class Entry {
+    public static Result<void,string> Run(Array<string> arguments, CancellationToken token) {
+        if (Work.Compute(4096) != 8386560)
+            return Result<void,string>.Failure("Unexpected sum");
+        if (Work.Allocate(32) != 496)
+            return Result<void,string>.Failure("Unexpected array content");
+        return Result<void,string>.Success();
+    }
+}

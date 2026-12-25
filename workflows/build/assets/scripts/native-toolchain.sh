@@ -112,22 +112,22 @@ if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$native_objects" = ON ]; then
     set -- /usr/bin/env PATH="$PATH" "$@"
 fi
 unit install "$@"
-if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
-    stream_manifest="$proof/sdk/share/pipelang-model/sdk-manifest.json"
-    stream_digest=$(sha256sum "$stream_manifest" | cut -d' ' -f1)
-    unit byte-stream-sdk-verify "$proof/sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/sdk" \
-        --manifest "$stream_manifest" --sha256 "$stream_digest"
-    mkdir "$proof/byte-stream-source"
-    cp tests/installed-byte-stream/* "$proof/byte-stream-source/"
-    unit byte-stream-configure "$PIPELANG_CMAKE" -S "$proof/byte-stream-source" -B "$proof/byte-stream-build" \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DPIPELANG_STREAM_TEST_SDK="$proof/sdk"
-    unit byte-stream-build "$PIPELANG_CMAKE" --build "$proof/byte-stream-build" --parallel 1
-    linux_x64_test_unit 10 byte-stream-run "$proof/byte-stream-build/installed-byte-stream" "$proof/byte-stream-fixture"
-fi
+stream_manifest="$proof/sdk/share/pipelang-model/sdk-manifest.json"
+stream_digest=$(sha256sum "$stream_manifest" | cut -d' ' -f1)
+unit byte-stream-sdk-verify "$proof/sdk/bin/pipelang-sdk-tool" verify --prefix "$proof/sdk" \
+    --manifest "$stream_manifest" --sha256 "$stream_digest"
+mkdir "$proof/byte-stream-source"
+cp tests/installed-byte-stream/* "$proof/byte-stream-source/"
+unit byte-stream-configure "$PIPELANG_CMAKE" -S "$proof/byte-stream-source" -B "$proof/byte-stream-build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DPIPELANG_STREAM_TEST_SDK="$proof/sdk"
+unit byte-stream-build "$PIPELANG_CMAKE" --build "$proof/byte-stream-build" --parallel 1
+unit_with_deadline 10 byte-stream-run "$proof/byte-stream-build/installed-byte-stream" "$proof/byte-stream-fixture"
 if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ -f "$PIPELANG_NATIVE_TOOLCHAIN_PROOF-bootstrap/build.exec" ]; then
     unit bootstrap-exec-audit "$proof/sdk/bin/pipelang-sdk-tool" audit-exec --trace "$PIPELANG_NATIVE_TOOLCHAIN_PROOF-bootstrap/build.exec" --output "$proof/bootstrap.exec.audit.json"
 fi
 unit inventory "$proof/sdk/bin/pipelang-sdk-tool" inventory --source-root "$PWD" --output "$proof/inventory.json"
+unit tool-audit "$PIPELANG_CMAKE" "-DTOOL=$proof/sdk/bin/pipelang-sdk-tool" "-DWORK=$proof/tool-audit" \
+    -P "$platform_directory/tool-audit.cmake"
 unit sdk-tests "$build/sdk-tools/pipelang-sdk-tool-tests" "$PWD" "$proof/sdk" "$proof/sdk-tests"
 unit resource-budget-tests "$build/sdk-tools/pipelang-resource-budget-tests" "$proof/resource-budget-tests"
 unit resource-budget-sdk-tests "$build/sdk-tools/pipelang-resource-budget-tests" --sdk "$proof/sdk" "$proof/resource-budget-sdk-tests"
@@ -135,6 +135,7 @@ linux_x64_test_unit 2 composition-planner-tests "$build/sdk-tools/pipelang-compo
 linux_x64_test_unit 2 composition-lifecycle-tests "$build/sdk-tools/pipelang-composition-lifecycle-tests"
 unit composition-sdk-tests "$build/sdk-tools/pipelang-composition-sdk-tests" "$proof/sdk" "$proof/composition-sdk-tests"
 linux_x64_test_unit 2 composition-factory-profile-tests "$build/sdk-tools/pipelang-composition-factory-profile-tests"
+linux_x64_test_unit 2 context-source-profile-tests "$build/sdk-tools/pipelang-context-source-profile-tests"
 linux_x64_test_unit 2 di-scope-tests "$build/sdk-tools/pipelang-di-scope-tests"
 linux_x64_test_unit 2 di-execution-tests "$build/sdk-tools/pipelang-di-execution-tests"
 for lifecycle_test in ResourceJournal AsyncScopeExecution TaskGroupRuntime OrdinaryExecutionAllocation; do

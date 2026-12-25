@@ -3,6 +3,10 @@
 #include "../primitives/Hashing.hpp"
 #include "../primitives/WorkspacePath.hpp"
 #include <aclapi.h>
+#include "../primitives/Uuid.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cstring>
 #include <array>
 #include <memory>
 
@@ -148,19 +152,205 @@ std::string FileIo::resolve(const std::string& relative) const
     return home_ + "/" + relative;
 }
 
-void FileIo::writeNew(const std::string&, const std::vector<std::uint8_t>&) const
+namespace {
+using NativeHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
+constexpr auto collision = static_cast<NTSTATUS>(0xc0000035u);
+
+class MutationLock {
+    NativeHandle mutex_{nullptr, CloseHandle};
+
+public:
+    MutationLock(const Metadata& root, const Cancellation& cancelled)
+    {
+        const auto identity = root.identity();
+        const auto name = L"Global\\PipeLangWorkspace-" + std::wstring(identity.begin(), identity.end());
+        mutex_.reset(CreateMutexW(nullptr, FALSE, name.c_str()));
+        if (!mutex_)
+            throw WorkspaceError("lock_failed");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        for (;;) {
+            checkCancellation(cancelled);
+            const auto result = WaitForSingleObject(mutex_.get(), 10);
+            if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED)
+                return;
+            if (result != WAIT_TIMEOUT)
+                throw WorkspaceError("lock_failed");
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw WorkspaceError("busy");
+        }
+    }
+
+    ~MutationLock() { ReleaseMutex(mutex_.get()); }
+};
+
+std::wstring wideComponent(const std::string& component)
 {
-    throw WorkspaceError("unsupported");
+    std::wstring result(component.size(), wchar_t{});
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, component.data(),
+        static_cast<int>(component.size()), result.data(), static_cast<int>(result.size()));
+    if (!count)
+        throw WorkspaceError("invalid_path");
+    result.resize(count);
+    return result;
 }
 
-void FileIo::replace(const std::string&, const std::string&, const std::vector<std::uint8_t>&) const
+// The validated root's user is also the owner of new entries on elevated hosts.
+// Set the private ACL at creation so a staging file never inherits wider access.
+NativeHandle createEntry(HANDLE root, HANDLE parent, const std::string& component, bool directory)
 {
-    throw WorkspaceError("unsupported");
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    if (GetSecurityInfo(root, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr,
+                        nullptr, nullptr, &raw) != ERROR_SUCCESS)
+        throw WorkspaceError("io_failure");
+    std::unique_ptr<void, decltype(&LocalFree)> original(raw, LocalFree);
+    alignas(ACL) std::array<unsigned char, sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE> storage{};
+    auto* acl = reinterpret_cast<ACL*>(storage.data());
+    SECURITY_DESCRIPTOR security{};
+    if (!owner || !InitializeAcl(acl, storage.size(), ACL_REVISION) ||
+        !AddAccessAllowedAceEx(acl, ACL_REVISION, directory ? OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE : 0,
+                               FILE_ALL_ACCESS, owner) ||
+        !InitializeSecurityDescriptor(&security, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&security, owner, FALSE) ||
+        !SetSecurityDescriptorDacl(&security, TRUE, acl, FALSE) ||
+        !SetSecurityDescriptorControl(&security, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+        throw WorkspaceError("io_failure");
+
+    auto wide = wideComponent(component);
+    const auto length = static_cast<USHORT>(wide.size() * sizeof(wchar_t));
+    UNICODE_STRING name{length, length, wide.data()};
+    OBJECT_ATTRIBUTES attributes{};
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE, parent, &security);
+    IO_STATUS_BLOCK io{};
+    HANDLE opened = nullptr;
+    const auto access = directory ? FILE_TRAVERSE : FILE_WRITE_DATA | DELETE;
+    const auto kind = directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE;
+    const auto status = NtCreateFile(&opened, access | READ_CONTROL | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        &attributes, &io, nullptr, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_CREATE,
+        kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
+    if (directory && status == collision)
+        return {nullptr, CloseHandle};
+    if (status < 0)
+        throw WorkspaceError("io_failure");
+    return {opened, CloseHandle};
 }
 
-void FileIo::makeDirectory(const std::string&) const
+void publishByHandle(HANDLE file, HANDLE parent, const std::string& name, bool replace)
 {
-    throw WorkspaceError("unsupported");
+    const auto destination = wideComponent(name);
+    alignas(FILE_RENAME_INFORMATION) std::array<unsigned char,
+        sizeof(FILE_RENAME_INFORMATION) + 255 * sizeof(wchar_t)> buffer{};
+    auto* rename = reinterpret_cast<FILE_RENAME_INFORMATION*>(buffer.data());
+    rename->ReplaceIfExists = replace;
+    rename->RootDirectory = parent;
+    rename->FileNameLength = static_cast<ULONG>(destination.size() * sizeof(wchar_t));
+    std::memcpy(rename->FileName, destination.data(), rename->FileNameLength);
+    IO_STATUS_BLOCK io{};
+    const auto size = static_cast<ULONG>(offsetof(FILE_RENAME_INFORMATION, FileName) + rename->FileNameLength);
+    const auto result = NtSetInformationFile(file, &io, rename, size, FileRenameInformation);
+    if (!replace && result == collision)
+        throw WorkspaceError("already_exists");
+    if (result < 0)
+        throw WorkspaceError("io_failure");
+}
 }
 
+void FileIo::writeNew(const std::string& relative, const std::vector<std::uint8_t>& bytes) const
+{
+    publish(relative, bytes, nullptr);
+}
+
+void FileIo::replace(const std::string& relative, const std::string& expectedHash,
+                     const std::vector<std::uint8_t>& bytes) const
+{
+    if (expectedHash.size() != 64 || expectedHash.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw WorkspaceError("invalid_revision");
+    publish(relative, bytes, &expectedHash);
+}
+
+void FileIo::publish(const std::string& relative, const std::vector<std::uint8_t>& bytes,
+                     const std::string* expectedHash) const
+{
+    const auto name = WorkspacePath::components(relative).back();
+    if (bytes.size() > 1024 * 1024)
+        throw WorkspaceError("limit");
+    MutationLock lock(rootIdentity_, cancelled_);
+    const auto parentPath = parentOf(relative);
+    auto parent = openDirectory(parentPath);
+    const auto identity = WorkspacePath::metadata(parent.get());
+    Metadata previous;
+    if (expectedHash) {
+        auto current = WorkspacePath::openWorkspaceChild(parent.get(), name, READ_CONTROL);
+        if (!current)
+            throw WorkspaceError("not_found");
+        previous = WorkspacePath::metadata(current.get());
+        if (read(relative).hash != *expectedHash)
+            throw WorkspaceError("stale_revision");
+    }
+
+    checkCancellation(cancelled_);
+    auto file = createEntry(root_.get(), parent.get(), ".workspace-save-" + Uuid::create(), false);
+    bool published = false;
+    try {
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            checkCancellation(cancelled_);
+            DWORD written = 0;
+            const auto count = static_cast<DWORD>(std::min<std::size_t>(65536, bytes.size() - offset));
+            if (!WriteFile(file.get(), bytes.data() + offset, count, &written, nullptr) || !written)
+                throw WorkspaceError("io_failure");
+            offset += written;
+        }
+        if (!FlushFileBuffers(file.get()))
+            throw WorkspaceError("io_failure");
+        const auto staged = WorkspacePath::metadata(file.get());
+        const auto currentParent = openDirectory(parentPath);
+        if (!identity.sameObject(WorkspacePath::metadata(currentParent.get())) || staged.st_nlink != 1)
+            throw WorkspaceError("changed");
+        if (expectedHash) {
+            auto current = WorkspacePath::openWorkspaceChild(parent.get(), name, READ_CONTROL);
+            if (!current || previous != WorkspacePath::metadata(current.get()))
+                throw WorkspaceError("stale_revision");
+        }
+        checkCancellation(cancelled_);
+        publishByHandle(file.get(), parent.get(), name, expectedHash != nullptr);
+        published = true;
+        file.reset();
+        if (read(relative).hash != Hashing::bytes(bytes))
+            throw WorkspaceError("unknown_effect");
+    } catch (...) {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        if (published || !SetFileInformationByHandle(file.get(), FileDispositionInfo,
+                                                     &disposition, sizeof(disposition)))
+            throw WorkspaceError("unknown_effect");
+        throw;
+    }
+}
+
+void FileIo::makeDirectory(const std::string& relative) const
+{
+    const auto components = WorkspacePath::components(relative);
+    MutationLock lock(rootIdentity_, cancelled_);
+    auto parent = openDirectory("");
+    std::string prefix;
+    bool changed = false;
+    try {
+        for (const auto& component : components) {
+            checkCancellation(cancelled_);
+            auto created = createEntry(root_.get(), parent.get(), component, true);
+            if (created) {
+                changed = true;
+                created.reset();
+            }
+            if (!prefix.empty())
+                prefix += '/';
+            prefix += component;
+            parent = openDirectory(prefix);
+        }
+    } catch (...) {
+        if (changed)
+            throw WorkspaceError("unknown_effect");
+        throw;
+    }
+}
 }

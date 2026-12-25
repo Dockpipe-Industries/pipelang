@@ -161,6 +161,15 @@ function(pipelang_add_desktop_form target)
     configure_file(pipelang.json "${project}/pipelang.json" COPYONLY)
     configure_file(pipelang.lock.json "${project}/pipelang.lock.json" COPYONLY)
 
+    # A consumer may explicitly bind an immutable package lock to another
+    # installed SDK. Reconfigure on addition or removal as well as edits.
+    file(GLOB host_binding CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/pipelang.host.json")
+    if(host_binding)
+        configure_file(pipelang.host.json "${project}/pipelang.host.json" COPYONLY)
+    else()
+        file(REMOVE "${project}/pipelang.host.json")
+    endif()
+
     # A warm build must still verify the lock and every cached declaration.
     add_custom_target("${target}-bindings"
         COMMAND "${PipeLangModel_SDK_PREFIX}/bin/pipelang" bindings

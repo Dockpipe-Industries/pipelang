@@ -3,7 +3,12 @@
 set -euo pipefail
 
 cd "$1"
-platforms=(linux-{x64,arm64} macos-{x64,arm64} windows-{x64,arm64})
+platforms=(linux-{x64,arm64} macos-arm64 windows-{x64,arm64})
+case "$4" in
+    dev) ;;
+    full) platforms+=(macos-x64) ;;
+    *) exit 2 ;;
+esac
 jq -e --arg revision "$2" --arg run "$3" --args '
     .schema == "pipelang.dev-sdk.v1" and .source_commit == $revision and .run_id == $run and
     (.sdk | keys) == ($ARGS.positional | sort) and

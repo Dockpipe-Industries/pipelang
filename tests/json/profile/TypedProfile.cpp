@@ -1,4 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "ResidentMemory.hpp"
+
 #include "Model.hpp"
 
 #include <pipelang/json/DocumentWriterAdapter.hpp>
@@ -10,7 +12,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <sys/resource.h>
 
 namespace {
 namespace api = pipelang_json_tests::source::PipeLang::Json;
@@ -97,13 +98,11 @@ int main(int argc, char** argv) {
     if (reader->nativeReader().liveDocuments() != 0 || pipelang::json::Reader::aggregateRetainedBytes() != 0)
         throw std::runtime_error("generated codec retained document storage");
 
-    rusage usage{};
-    if (::getrusage(RUSAGE_SELF, &usage) != 0)
-        throw std::runtime_error("rusage unavailable");
+    const auto peakKiB = json_profile::peakResidentKiB();
     const auto avg = [&](Clock::duration time) {
         return std::chrono::duration<double, std::micro>(time).count() / repeats;
     };
     std::cout << "bytes=" << bytes << " repeats=" << repeats << " parse_us=" << avg(parse)
               << " decode_us=" << avg(decode) << " encode_us=" << avg(encode) << " cleanup_us=" << avg(cleanup)
-              << " peak_rss_kib=" << usage.ru_maxrss << '\n';
+              << " peak_rss_kib=" << peakKiB << '\n';
 }

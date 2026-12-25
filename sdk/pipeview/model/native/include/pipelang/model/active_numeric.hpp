@@ -2,8 +2,10 @@
 #pragma once
 
 #include "numeric.hpp"
-#if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__)
+#if defined(__x86_64__) && defined(__SSE2__)
 #include <emmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 #if !defined(PIPELANG_ACTIVE_HOST_FLOATING) || PIPELANG_ACTIVE_HOST_FLOATING != 1
@@ -70,24 +72,27 @@ Float activeFromInteger(std::int64_t value) noexcept {
     return result;
 }
 
-// This selected operation is qualified for Linux x86-64 SSE2. The intrinsic
-// defines overflow, underflow and directed rounding without a C++ out-of-range
-// floating cast. Other active operations remain available on their own profiles.
+// Use the active hardware rounding and denormal controls even outside the
+// finite float range. Canonicalize NaNs only after raising conversion flags.
 template<class Platform = void>
 float activeNarrowFloat([[maybe_unused]] double value) noexcept
 {
-#if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__)
+#if defined(__x86_64__) && defined(__SSE2__)
     volatile double input = value;
     volatile float converted = _mm_cvtss_f32(_mm_cvtsd_ss(_mm_setzero_ps(), _mm_set_sd(input)));
+#elif defined(__aarch64__)
+    volatile double input = value;
+    const float64x2_t lanes = vsetq_lane_f64(input, vdupq_n_f64(0.0), 0);
+    volatile float converted = vget_lane_f32(vcvt_f32_f64(lanes), 0);
+#else
+    static_assert(!std::is_same_v<Platform, Platform>,
+        "Active float32.FromFloat requires x64 SSE2 or ARM64");
+    constexpr float converted = 0.0f;
+#endif
     const auto bits = std::bit_cast<std::uint32_t>(static_cast<float>(converted));
     if ((bits & UINT32_C(0x7fffffff)) > UINT32_C(0x7f800000))
         return std::bit_cast<float>((bits & UINT32_C(0x80000000)) | UINT32_C(0x7fc00000));
     return converted;
-#else
-    static_assert(!std::is_same_v<Platform, Platform>,
-        "Active float32.FromFloat requires the qualified Linux x86-64 SSE2 profile");
-    return 0.0f;
-#endif
 }
 
 }

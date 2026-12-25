@@ -12,7 +12,22 @@ public Class Host {
     public static Result<string,string> Execute(string tool,
         Array<string> arguments,
         CancellationToken token) {
-        var result = Process.Run("/usr/bin/" + tool, arguments, "/", 10000, 65536, 4096, token);
+        return ExecuteAt(tool, "/usr/bin/" + tool, "/", arguments, token);
+    }
+
+    /// <summary>Execute an explicitly selected host utility without a shell.</summary>
+    /// <param name="tool">Diagnostic name of the selected tool.</param>
+    /// <param name="program">Absolute path to the utility.</param>
+    /// <param name="directory">Trusted working directory.</param>
+    /// <param name="arguments">Literal argument vector.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>Bounded standard output or a tool failure.</returns>
+    public static Result<string,string> ExecuteAt(string tool,
+        string program,
+        string directory,
+        Array<string> arguments,
+        CancellationToken token) {
+        var result = Process.Run(program, arguments, directory, 10000, 65536, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<string,string>.Cancelled("package.cancelled");
         if (result.outcome != ProcessOutcome.Exited || result.exitCode != 0 ||

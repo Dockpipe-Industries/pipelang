@@ -18,12 +18,28 @@ ASan/UBSan counterparts. Packaging verifies the installed manifest, writes a
 bounded deterministic archive, extracts by exact checksum, and qualifies relocated
 tools and an installed CMake consumer. Publication is separate.
 
+Native CI selects the inventory by landing branch for pushes, PRs (including
+the base of a native stack) and merge groups. A dev run requires Linux x64
+and ARM64, Windows x64 and ARM64 and macOS ARM64. Intel build and TLS jobs
+are skipped before runner allocation. Staging, master and full manual runs
+require all six, including native macOS x64. Desktop TLS for native qualification
+requires three dev results or four full results. The required `test` job
+checks scope, each selected producer, package exchange and the matching verified archives.
+Forks verify the same archives. Only a dev push in Dockpipe-Industries/pipelang
+can retain the release for publication and publish it. The manual package candidate
+workflow always verifies six SDKs and requires the desktop providers.
+
+The independent Intel workflow runs at 04:23 UTC on GitHub's default branch
+once it reaches master. Failures remain visible without gating dev.
+Run `bash workflows/check/assets/scripts/native-ci-contracts.sh` on Linux
+for offline routing, aggregate, TLS and archive inventory fixtures.
+
 Full hosted CI runs these workflows on Linux x64 and ARM64, Windows x64 and ARM64,
 and macOS 26 on ARM64 and Intel. The platform jobs select the matching DockPipe archive from
 the same checksum lock. Source debugging on the physical Windows and M6 hosts
 has separate qualification receipts.
-The selected active-host narrowing fixture requires Linux x64 SSE2. All host
-lanes run the portable numeric fixtures and their sanitizer counterparts.
+All six hosted project shards select active-host narrowing and portable numeric
+fixtures in normal and sanitizer modes. Check each native result separately.
 Linux ARM64 tests select the installed conservative GCC resource profile to
 keep generated sanitizer builds within the native containment memory cap.
 Each hosted CI lane builds and checks once, then passes its installed SDK
@@ -34,14 +50,14 @@ runner. Each platform check requires its build, tests and package to succeed.
 The manual `desktop_replay` mode of Native PipeLang restores a selected
 same-repository SDK artifact to diagnose application and TLS failures on one
 host. Follow [the installed provider guide](../../../workflows/tls.stream/README.md)
-for inputs. This mode skips staging and publication. Keep the ordinary
-six-host matrix and independent provider results as the qualification gate.
+for inputs. This mode skips staging and publication. Keep the selected
+host matrix and independent provider results as the qualification gate.
 
 For every dev SDK, the package job verifies the producer SHA-256 on a separate
 runner, extracts and relocates the installed SDK and builds and runs the
 multi-file `tests/sdk-source-set-consumer` through the exact installed CMake
 package. Staging records the same producer digest, compares the SDK tree with
-the unpacked release archive and independently verifies all six manifest and
+the unpacked release archive and independently verifies all five dev manifest and
 archive identities against the generated checksum list. The runner label is a
 target selection. Use the Actions job log to distinguish hosted and physical
 runs, including the pinned M6 lane. See the [original source debugger evidence](../../concepts/pipelang-direct-native.md).
@@ -64,18 +80,97 @@ Select `PIPELANG_JSON_TEST_MODE=normal` or `sanitizer` and supply the matching
 generation, SDK checks and the full CTest inventory always run. See the
 [native CI measurements and trust rules](../../research/native-ci-qualification.md).
 
-For pull requests and pushes on protected branches other than `staging` and
-`master`, the path filter allows only the prose and CodeQL paths listed in
+For pull requests and pushes landing on `dev`, the path filter allows
+only the prose and CodeQL paths listed in
 `ci.yml`. A PR into `dev` may also change just the pinned revision of the
 manual analyzer upload. Every other byte of the native workflow must match.
-The existing identical-tree rule still applies. Unverified comparisons require
+Dev retains the identical-tree exclusion. Unverified comparisons require
 fresh validation. GitHub supplies the protection status for
 pushes. Pull requests into other branches check the target through the GitHub
-API and run the full matrix if the lookup fails. Pull request edits recompute
-scope, including when the base branch changes without a new commit. Manual
+API. A failed lookup fails the required check. Pull request edits recompute
+scope, including when the base branch changes without a new commit. Full manual
 runs always qualify all six hosts, and CodeQL runs independently. New pull
 request events cancel earlier native runs for that PR. Branch runs remain
 independent.
+
+### Cancelling merged pull requests
+
+On merge, `cancel-merged-pr.yml` uses the PR number to join the native,
+CodeQL and stack title concurrency groups. GitHub cancels earlier work in
+those groups. The two short cleanup jobs have no repository permissions
+and do not check out code. Closing without merging leaves those groups alone.
+Keep the group names aligned when renaming a workflow. Manual title checks
+have separate groups, as do branch builds and merge candidates.
+
+Skipped checks from unprotected branch pushes use separate names so they
+cannot substitute for the required PR checks. Cancelled PRs can release
+their summary jobs. Queue candidates still evaluate both required checks
+even when a dependency fails or is cancelled.
+
+### Native PR stacks targeting dev
+
+Only the top PR runs the native matrix during review when the merge queue
+protects every landing candidate. CodeQL stays independent on every PR.
+The pinned shared classifier reads the event. The scope job checks the live
+PR head, stack position, size and landing revision before deferring a lower
+layer. A changed stack triggers another decision through the `stacked` event.
+A missing rule or failed API lookup retains full native CI for a stacked PR.
+
+Deferral requires the effective `dev` rules to require PRs, an `ALLGREEN`
+merge queue and the four GitHub Actions checks `test`, `test-windows`,
+`CodeQL (Actions)` and `CodeQL (C/C++)`. Keep the rules free of bypass actors.
+The two native checks explicitly report intermediate eligibility. They do
+not certify a build of that revision. A tip compares against the stack base
+so a prose-only final layer cannot hide a TLS change lower in the stack.
+
+### One native run for a complete dev stack
+
+For a single queue candidate, review the individual PRs first. Keep the entire
+stack based on current `dev` and wait for the full tip run to finish. Fetch the
+stack heads and dev, then preview the landing from a local checkout.
+
+    bash workflows/check/assets/scripts/stack-landing.sh STACK_NUMBER
+
+Use `--create` to open a separate draft against dev at the exact tip commit.
+The helper creates one new branch without squashing, rebasing or editing the
+review PRs. It rejects queued layers, outstanding reviews, unresolved threads,
+missing required results and branches without proven ancestry. Review the
+combined diff and satisfy the landing PR's own requirements. Enqueue only
+that PR. Check the original PRs for indirect merges after landing. Approvals
+are not transferred and the landing branch is a snapshot. If the stack
+changes, review the new tip and create a fresh snapshot.
+
+GitHub's **Enqueue stack** can still request one candidate per prefix.
+Use it when each prefix must land independently. A lower prefix cannot
+inherit a different tree's result. Never enqueue both routes.
+
+For an in-progress PR, the scope job announces its dev base, source commit
+and checked-out tree before starting native work. A matching queue or landing
+run polls GitHub every 30 seconds for up to two hours, including up to two
+minutes to discover the initial scope result. Only a matching announcement
+allows the longer wait. A different candidate, failed or cancelled run,
+unverified result or timeout falls back to normal native qualification.
+The waiting job uses one Linux runner. CodeQL can proceed independently.
+
+The archive job records the dev base, PR head and exact checked-out tree
+after native SDK verification. A landing PR or dev merge group can reuse a
+successful same-repository Native PipeLang PR run with all three identities
+and the five native build jobs plus both required checks. The candidate
+must contain the base and match the source tree. Read the scope summary
+for the original run. No artifacts or executable files are restored for reuse.
+A changed base, different tree, incomplete API response or missing receipt
+requires ordinary qualification. Rerun the original tip to refresh evidence
+after external runner changes that Git cannot detect.
+
+CodeQL runs independently. Staging and master keep all six hosts.
+Dev publication still builds fresh release artifacts on protected push.
+Neither a deferred nor a reused run can issue a qualification receipt.
+
+Before removing the queue, first disable deferral, refresh all outstanding
+deferred checks with full runs and verify the results on current heads.
+Removing a rule alone cannot invalidate green checks already reported.
+Run `bash workflows/check/assets/scripts/native-ci-contracts.sh` to exercise
+routing, candidate checkout and required checks without credentials.
 
 GitHub Actions keeps disposable native SDK archives, toolchains, installed SDKs,
 and build, test, check, JSON, and package proofs under the runner's job temp
@@ -394,3 +489,25 @@ with 2 s deadlines. The installed build and five contained replays of each
 executable took at most 0.068 s, including execution tracing. Hosted builds
 report these and the other contained phases as the `toolchain-build` timing
 group, with one elapsed value per phase or test unit.
+
+## Native portability gate
+
+The required `test` job collects all six native results on full pull requests
+and merge groups. Full pull requests also require exact SDK staging and desktop
+OpenSSL and Rustls jobs. The Linux library shards exercise both providers.
+The existing scoped exclusions are recorded by the change-scope job. Manual
+desktop replay is diagnostic evidence only.
+
+The model harness records `executed-fixtures.txt` in each fresh proof. Full
+hosted runs must match the expected IDs in
+`workflows/test/assets/scripts/portable-fixtures.txt` for the selected shard.
+Linux splits the compiler and library groups. Desktop jobs combine them.
+This check covers selectable model fixtures. Provider, application, native ABI
+and individual assertions inside those fixtures need their own evidence.
+
+The manual **Native SDK package candidate** workflow runs six native producers,
+the Linux disconnected installation test and the desktop provider matrix. The
+candidate contains six normalized SDK archives, `sdk-release.json` and
+`SHA256SUMS.txt`. The shared staging action checks six distinct producer IDs,
+each input digest, the compiler format and the extracted SDK contents before
+upload. It does not publish a release or promote a version.

@@ -45,6 +45,24 @@ public Class ReleaseMetadata {
         string sdk,
         string edges,
         CancellationToken token) {
+        return GenerateWithFiles(directory, identity, sdk, edges,
+            new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Encode release metadata using the selected file provider.</summary>
+    /// <param name="directory">Physical package directory.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="sdk">Installed SDK manifest digest.</param>
+    /// <param name="edges">Canonical dependency identities.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>Generated metadata digest or an error.</returns>
+    public static Result<string,string> GenerateWithFiles(string directory,
+        string identity,
+        string sdk,
+        string edges,
+        IProjectFiles files,
+        CancellationToken token) {
         var manifest = try ProjectManifest.Read(directory, sdk, token);
         if (!manifest.Package.HasValue || !Valid(manifest.Package.Value, identity))
             return Result<string,string>.Failure("package.invalid_metadata");
@@ -56,7 +74,7 @@ public Class ReleaseMetadata {
             return Result<string,string>.Failure("package.metadata_dependencies");
 
         var metadata = manifest.Package.Value;
-        if (!(try Storage.Exists(directory, metadata.Readme, token)))
+        if (!(try files.Exists(directory, metadata.Readme, token)))
             return Result<string,string>.Failure("package.missing_readme");
 
         string readme = try Host.Read(directory + "/" + metadata.Readme, token);
@@ -68,7 +86,7 @@ public Class ReleaseMetadata {
         string path = directory + "/release.json";
         try Host.Write(path, bytes.DecodeUtf8() + "\n", token);
 
-        return Host.Digest(path, token);
+        return files.Digest(path, token);
     }
 
     /// <summary>Verify the exact signed bytes before publishing any metadata object.</summary>
@@ -81,7 +99,22 @@ public Class ReleaseMetadata {
         string identity,
         string digest,
         CancellationToken token) {
-        if (!Format.Hash(digest) || try Host.Digest(path, token) != digest)
+        return VerifyWithFiles(path, identity, digest, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Verify the exact signed bytes before publishing any metadata object.</summary>
+    /// <param name="path">Path of the selected file.</param>
+    /// <param name="identity">Exact package name and version.</param>
+    /// <param name="digest">Expected SHA-256 digest.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    /// <returns>Verified metadata bytes or an identity mismatch.</returns>
+    public static Result<ByteBuffer,string> VerifyWithFiles(string path,
+        string identity,
+        string digest,
+        IProjectFiles provider,
+        CancellationToken token) {
+        if (!Format.Hash(digest) || try provider.Digest(path, token) != digest)
             return Result<ByteBuffer,string>.Failure("registry.metadata_digest");
 
         var bytes = try File.ReadBytes(path, 65536, token);

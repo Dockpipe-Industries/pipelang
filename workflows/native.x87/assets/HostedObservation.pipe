@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.HostedObservation;
+
+public model Class Session {
+    public Session() {}
+
+    public Result<int,string> Run(int scenario, CancellationToken token) {
+        uint32 facts = FloatingEnvironment.Observe();
+        if ((facts & FloatingEnvironment.PortableRoundingKnown) == 0u)
+            return Result<int,string>.Failure("missing portable rounding mode");
+        if (token.IsCancellationRequested)
+            return Result<int,string>.Cancelled("observation cancelled");
+        if (scenario != 0)
+            return Result<int,string>.Failure("observation refused");
+
+        return Result<int,string>.Success(int.FromUInt32(facts));
+    }
+}

@@ -227,8 +227,6 @@ static int runCommand(int argc, char** argv)
                 tools::require(models::validNativeOperation(operation), "invalid native dependency operation");
             tools::require(targetName == models::native_ir::hostTargetName(),
                 "C interop requires the native host target");
-            tools::require(targetName == "linux-x64" || (operation.empty() && module.empty() && !borrowed.enabled),
-                "C interop operation, module and borrowed identifier profiles require Linux x64");
             tools::require(!sourceFile.empty() && sourceFile.extension() == ".pipe" && modelFile.empty() &&
                 modelExports.empty() && !runtime && !sourceTrace && requestedLlc.empty() &&
                 numericSymbols.empty() && numericEnvironments.empty() && hostSymbol.empty() &&
@@ -261,8 +259,8 @@ static int runCommand(int argc, char** argv)
         const bool activeHostFloating = !numericEnvironments.empty();
         tools::require(!activeHostFloating || numericEnvironments.front() == "active-host",
             "native numeric environment must be active-host when specified");
-        tools::require(!activeHostFloating || (targetName == "linux-x64" && (runtime || !hostSymbol.empty() || numeric)),
-            "active-host floating point requires a Linux x64 native runtime or hosted object or numeric export");
+        tools::require(!activeHostFloating || runtime || !hostSymbol.empty() || numeric,
+            "active-host floating point requires a native runtime or hosted object or numeric export");
         tools::require(!numeric || (activeHostFloating && !runtime && hostSymbol.empty()),
             "--numeric-symbol requires a separate active-host numeric object");
         tools::require(owner || !clang.empty() || requestedLlc.is_absolute(), "--llc must be an absolute LLVM executable path");
@@ -435,6 +433,14 @@ static int runCommand(int argc, char** argv)
         }
         if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
             codeGenerator.push_back("-relocation-model=pic");
+        // GlobalISel drops the locations of async frame slots on AArch64
+        // at -O0. Keep debug builds unoptimized and preserve the DWARF
+        // locations of both the resumed parameter and its locals.
+        if (runtime && debug && (targetName == "linux-arm64" || targetName == "macos-arm64")) {
+            if (!clang.empty())
+                codeGenerator.push_back("-mllvm");
+            codeGenerator.push_back("-global-isel=false");
+        }
         // FastISel materializes packed receiver slot addresses and spills
         // them across blocks at -O0. Select via SelectionDAG so ordinary
         // stack addressing folds without optimizing away debug variables.

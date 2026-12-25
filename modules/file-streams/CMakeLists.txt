@@ -69,7 +69,7 @@ else()
     target_link_libraries(pipelang_file_streams INTERFACE PipeLang::CryptoStream)
 endif()
 if(WIN32)
-    target_link_libraries(pipelang_file_streams INTERFACE ntdll)
+    target_link_libraries(pipelang_file_streams INTERFACE ntdll advapi32)
 endif()
 
 set(package_share "${CMAKE_INSTALL_DATADIR}/pipelang-file-streams")

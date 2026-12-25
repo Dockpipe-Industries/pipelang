@@ -1,5 +1,15 @@
 # PipeLang source packages
 
+For the current [six-target register](../../docs/portability.md), distinguish
+the installed client from the Linux operator examples below. On macOS and
+Windows the client selects native project files for init, add, install, update
+and bind-host. All six targets use native file enumeration and hashing for
+pack, describe and sign. Signing uses the same explicit OpenSSL selection as
+catalog verification. The installed client also uses private native staging for
+init-registry, owner leases for authorize and signed local publication for
+publish, stage and withdraw. Upload uses private per-transfer scratch space and a pinned destination.
+The separate capabilities and stage commands precede dispatch.
+
 Linux, macOS and Windows SDKs install [PipeLang.Packages](../../sdk/libraries/packages/src)
 and the `pipelang package` commands built from it. To use the library directly,
 reference `PipeLang.Packages`, `PipeLang.Native`, `PipeLang.Json` and `PipeLang.Processes` with the
@@ -591,9 +601,10 @@ their own `REGISTRY.ca`. No PATH search selects either tool. Windows defaults
 to `%LOCALAPPDATA%/pipelang/packages`. Set `--cache` to select a private
 directory. The project and cache leases remain held through compilation.
 
-Desktop clients support init, add, update, install, bind-host and explicit local
-overrides for install and managed builds. Registry
-administration, authoring releases and publishing remain Linux operations.
+Desktop clients also support explicit local overrides for install and managed builds.
+Desktop operator commands require the same explicit OpenSSL selection. Upload
+also requires curl with SigV4 support. The offline tests use an invalid profile
+to verify that the client refuses a destination mismatch before network I/O.
 The release workflow runs a signed local registry and a typed external
 consumer on the relocated SDK. The Linux independence workflow additionally
 runs the HTTPS and publication fixtures. Neither workflow publishes an SDK.

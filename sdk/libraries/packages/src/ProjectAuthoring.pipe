@@ -69,10 +69,24 @@ public Class ProjectAuthoring {
     /// <returns>Success, cancellation or a descriptor or source validation error.</returns>
     public static Result<void,string> Describe(string project,
         CancellationToken token) {
-        if (try Storage.Exists(project, "pipelang.json", token))
+        return DescribeWithFiles(project,
+            new SystemSourceListing(), new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Refresh a standalone descriptor with the selected host providers.</summary>
+    /// <param name="project">Leased project directory.</param>
+    /// <param name="listing">Physical source directory provider.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="token">Cancels the operation.</param>
+    /// <returns>Success or the first validation or publication error.</returns>
+    public static Result<void,string> DescribeWithFiles(string project,
+        ISourceListing listing,
+        IProjectFiles files,
+        CancellationToken token) {
+        if (try files.Exists(project, "pipelang.json", token))
             return Result<void,string>.Failure("package.use_pack_for_release");
 
-        if (!(try Storage.Exists(project, "library.json", token)))
+        if (!(try files.Exists(project, "library.json", token)))
             return Result<void,string>.Failure("package.missing_descriptor");
 
         string path = project + "/library.json";
@@ -84,7 +98,7 @@ public Class ProjectAuthoring {
             !Format.Identity(identity))
             return Result<void,string>.Failure("package.invalid_descriptor");
 
-        var inventory = try Inventory.Collect(project + "/src", token);
+        var inventory = try Inventory.CollectWithListing(project + "/src", files, listing, token);
         string descriptor = try LibraryMetadata.Encode(identity, inventory.Sources, token);
         return Host.Write(path, descriptor, token);
     }

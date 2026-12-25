@@ -34,6 +34,7 @@ case "${1:-}" in
             build/scalar-compiler/pipelang-scalar-tests \
             build/sdk-tools/pipelang-extended-tests \
             build/sdk-tools/pipelang-model-compat-tests \
+            build/sdk-tools/pipelang-package-tests \
             build/sdk-tools/pipelang-sdk-tool-tests
         ;;
     restore)

@@ -35,6 +35,7 @@ if ($Operation -eq 'Create') {
         'build/scalar-compiler/pipelang-scalar-tests.exe',
         'build/sdk-tools/pipelang-extended-tests.exe',
         'build/sdk-tools/pipelang-model-compat-tests.exe',
+        'build/sdk-tools/pipelang-package-tests.exe',
         'build/sdk-tools/pipelang-sdk-tool-tests.exe'
     )
     Invoke-Native $tar (@('-czf', $archive, '-C', $proof) + $members)

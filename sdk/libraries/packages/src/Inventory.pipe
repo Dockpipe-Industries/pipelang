@@ -16,28 +16,22 @@ public Class Inventory {
     /// <param name="token">Cancellation requested by the caller.</param>
     /// <returns>Ordered paths, lengths and digests with the matching catalog row.</returns>
     public static Result<SourceInventory,string> Collect(string root, CancellationToken token) {
-        string entries = try Host.Execute("find", [root, "-mindepth", "1", "-printf", "%y:%P\\0"], token);
-        int length = string.Utf8Length(entries);
-        if (length == 0 || string.ByteAtOr(entries, length - 1, -1) != 0)
-            return Result<SourceInventory,string>.Failure("package.empty_inventory");
+        return CollectWithListing(root, new SystemProjectFiles(), new SystemSourceListing(), token);
+    }
 
-        var items = Format.Fields(entries, string.Utf8Slice(entries, length - 1, 1));
-        if (items.Count < 2 || items.Count > 257)
-            return Result<SourceInventory,string>.Failure("package.source_count");
-
-        var names = List<string>.Empty();
-        int directories = 0;
-        for (int index = 0; index < items.Count - 1; index = index + 1) {
-            string item = items.At(index);
-            if (string.StartsWith(item, "d:")) {
-                directories = directories + 1;
-                continue;
-            }
-            if (!string.StartsWith(item, "f:"))
-                return Result<SourceInventory,string>.Failure("package.unsafe_entry");
-            names.Add(string.Utf8Slice(item, 2, string.Utf8Length(item) - 2));
-        }
-        return Build(root, names, directories, new SystemProjectFiles(), token);
+    /// <summary>Validate and hash a source tree with the selected host providers.</summary>
+    /// <param name="root">Absolute directory containing source files.</param>
+    /// <param name="host">Physical file digest provider.</param>
+    /// <param name="listing">Source directory provider.</param>
+    /// <param name="token">Cancels enumeration or hashing.</param>
+    /// <returns>The same canonical inventory on every host.</returns>
+    public static Result<SourceInventory,string> CollectWithListing(string root,
+        IProjectFiles host,
+        ISourceListing listing,
+        CancellationToken token) {
+        var names = try listing.Names(root, token);
+        int entries = try host.CountEntries(root, token);
+        return Build(root, names, entries - names.Count, host, token);
     }
 
     /// <summary>Validate and order physical sources using the selected host provider.</summary>

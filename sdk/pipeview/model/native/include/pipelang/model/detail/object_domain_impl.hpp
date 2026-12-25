@@ -255,11 +255,17 @@ PIPELANG_MODEL_RUNTIME_INLINE std::pair<std::size_t, std::size_t> ObjectDomain::
     // Published/provisional base versions are unique to one cell. Only overlay
     // and savepoint versions need deduplication, avoiding allocation per live
     // cell during the common creation/read-only path.
+    // Count occupied slots, including provisional ones. A hole can precede
+    // a live object, so the live count is not an upper bound on slot IDs.
+    auto remaining = liveCells_;
     for (const auto& cell : cells_) {
-        if (cell.state) {
-            bytes = boundedOwnedSum(bytes, cell.state->bytes, maximumBytes);
-            edges = boundedOwnedSum(edges, cell.state->edges.size(), maximumEdges);
-        }
+        if (remaining == 0)
+            break;
+        if (!cell.state)
+            continue;
+        bytes = boundedOwnedSum(bytes, cell.state->bytes, maximumBytes);
+        edges = boundedOwnedSum(edges, cell.state->edges.size(), maximumEdges);
+        --remaining;
     }
     for (auto* transaction : transactions_) {
         if (!transaction)
@@ -359,7 +365,9 @@ PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::collect(const std::vector<Objec
         }
         std::array<bool, maximumCells> marked{};
         std::vector<ObjectId> pending;
-        pending.reserve(maximumCells);
+        // Each live cell can be marked only once, even when savepoints
+        // and application roots reach the same object. Reserve before tracing.
+        pending.reserve(liveCells_);
         const auto mark = [&](ObjectId id) {
             if (id.isNull())
                 return;
@@ -369,9 +377,16 @@ PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::collect(const std::vector<Objec
                 pending.push_back(id);
             }
         };
-        for (std::size_t index = 0; index < maximumCells; ++index) {
+        // Capture the sweep boundary before destruction changes liveCells_.
+        std::size_t sweepEnd = 0;
+        auto remaining = liveCells_;
+        while (remaining != 0 && sweepEnd < maximumCells) {
+            const auto index = sweepEnd++;
             const auto& cell = cells_[index];
-            if (cell.state && !cell.root.expired())
+            if (!cell.state)
+                continue;
+            --remaining;
+            if (!cell.root.expired())
                 mark({static_cast<std::uint32_t>(index), cell.generation});
         }
         for (auto id : extraRoots)
@@ -398,7 +413,7 @@ PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::collect(const std::vector<Objec
                 }
             }
         }
-        for (std::size_t index = 0; index < maximumCells; ++index) {
+        for (std::size_t index = 0; index < sweepEnd; ++index) {
             auto& cell = cells_[index];
             if (!cell.state || marked[index])
                 continue;

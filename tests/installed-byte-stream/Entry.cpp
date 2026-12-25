@@ -9,6 +9,9 @@
 #include <iostream>
 #include <latch>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -156,13 +159,29 @@ void verifyFailures()
 
 std::size_t descriptors()
 {
+#ifdef _WIN32
+    DWORD count = 0;
+    require(GetProcessHandleCount(GetCurrentProcess(), &count), "count process handles");
+    return count;
+#else
+#ifdef __APPLE__
+    const std::filesystem::directory_iterator begin("/dev/fd");
+#else
     const std::filesystem::directory_iterator begin("/proc/self/fd");
+#endif
     return static_cast<std::size_t>(std::distance(begin, std::filesystem::directory_iterator{}));
+#endif
 }
 
-void verifyFile(const std::filesystem::path& directory)
+std::string utf8Path(const std::filesystem::path& path)
 {
-    const auto asset = directory / "asset.bin";
+    const auto bytes = path.u8string();
+    return {bytes.begin(), bytes.end()};
+}
+
+void verifyFile(const std::filesystem::path& directory, const std::filesystem::path& link)
+{
+    const auto asset = directory / u8"asset-\u00e9.bin";
     constexpr auto assetBytes = maximumByteBufferBytes + 1;
     {
         std::ofstream file(asset, std::ios::binary);
@@ -180,13 +199,17 @@ void verifyFile(const std::filesystem::path& directory)
     require(unopened.open(oversizedPath, active).error() == ByteStreamError::InvalidPath, "bounded path admission");
     {
         RegularFileByteSource file;
-        const auto link = directory / "asset-link";
-        std::filesystem::create_symlink(asset, link);
-        require(file.open(link.string(), active).error() == ByteStreamError::OpenFailed, "final symlink refused");
-        require(file.open(directory.string(), active).error() == ByteStreamError::NotRegular, "non-regular input refused");
+        require(file.open(utf8Path(link), active).error() == ByteStreamError::OpenFailed, "final symlink refused");
+        require(file.open(utf8Path(directory), active).error() == ByteStreamError::NotRegular, "non-regular input refused");
         require(descriptors() == baseline, "failed opens release provisional descriptor");
-        require(file.open(asset.string(), active).is_success() && descriptors() == baseline + 1, "file owns descriptor");
-        require(file.open(asset.string(), active).error() == ByteStreamError::AlreadyOpen, "active file is single-owner");
+        require(file.open(utf8Path(asset), active).is_success() && descriptors() == baseline + 1, "file owns descriptor");
+        require(file.open(utf8Path(asset), active).error() == ByteStreamError::AlreadyOpen, "active file is single-owner");
+        CancellationSource cancellation;
+        cancellation.cancel();
+        const ByteStreamContext cancelled{active.deadline, cancellation.token()};
+        std::uint8_t probe = 0;
+        require(file.readSome(std::span(&probe, 1), cancelled).is_cancelled(),
+                "cancelled read leaves the first byte available");
         CheckingSink sink;
         const auto result = transferBytes(file, sink, {chunkBytes, assetBytes}, active);
         require(result.status.is_success() && sink.bytesWritten == assetBytes, "file beyond scalar ceiling");
@@ -196,7 +219,7 @@ void verifyFile(const std::filesystem::path& directory)
         require(file.close().is_success() && file.close().is_success(), "idempotent file close");
         require(file.readSome(std::span(&byte, 1), active).error() == ByteStreamError::Closed, "read after close");
         require(descriptors() == baseline, "explicit close releases descriptor");
-        require(file.open(asset.string(), active).is_success(), "reopen is a new lifetime");
+        require(file.open(utf8Path(asset), active).is_success(), "reopen is a new lifetime");
     }
     require(descriptors() == baseline, "scope exit releases descriptor");
 }
@@ -206,7 +229,13 @@ void verifyFile(const std::filesystem::path& directory)
 int main(int argc, char** argv)
 {
     try {
+#ifdef _WIN32
+        require(argc == 3, "expected a fresh directory and junction");
+        const std::filesystem::path link(argv[2]);
+#else
         require(argc == 2, "expected a fresh absolute fixture directory");
+        const auto link = std::filesystem::path(argv[1]) / "asset-link";
+#endif
         const std::filesystem::path directory(argv[1]);
         require(std::filesystem::create_directory(directory), "fixture directory already exists");
         verifyLargeTransfer();
@@ -214,7 +243,10 @@ int main(int argc, char** argv)
         verifyDeadline();
         verifyCancellation();
         verifyFailures();
-        verifyFile(directory);
+#ifndef _WIN32
+        std::filesystem::create_symlink(directory / u8"asset-\u00e9.bin", link);
+#endif
+        verifyFile(directory, link);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

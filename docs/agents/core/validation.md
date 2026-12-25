@@ -130,6 +130,14 @@ GitHub's **Enqueue stack** can still request one candidate per prefix.
 Use it when each prefix must land independently. A lower prefix cannot
 inherit a different tree's result. Never enqueue both routes.
 
+For an in-progress PR, the scope job announces its dev base, source commit
+and checked-out tree before starting native work. A matching queue or landing
+run polls GitHub every 30 seconds for up to two hours, including up to two
+minutes to discover the initial scope result. Only a matching announcement
+allows the longer wait. A different candidate, failed or cancelled run,
+unverified result or timeout falls back to normal native qualification.
+The waiting job uses one Linux runner. CodeQL can proceed independently.
+
 The archive job records the dev base, PR head and exact checked-out tree
 after native SDK verification. A landing PR or dev merge group can reuse a
 successful same-repository Native PipeLang PR run with all three identities

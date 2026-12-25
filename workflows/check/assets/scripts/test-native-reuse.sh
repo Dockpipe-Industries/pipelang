@@ -82,6 +82,70 @@ candidate() {
 candidate "$tree" "$base" "$source"
 expect "$hit"
 GITHUB_RUN_ID=123 expect ''
+# Advance the fake Actions service on each poll, without using runner time.
+sleep() {
+    echo poll >> polls
+    case "$TRANSITION" in
+        success)
+            cp original-runs runs
+            cp original-jobs ./jobs
+            ;;
+        startup)
+            cp running-jobs ./jobs
+            TRANSITION=success
+            ;;
+        failure|cancelled)
+            jq --arg result "$TRANSITION" '.workflow_runs[0].conclusion=$result' original-runs > runs
+            ;;
+        missing)
+            cp original-runs runs
+            ;;
+        superseded)
+            jq '.workflow_runs |= ([ (.[0] | .id=124 | .conclusion="failure") ] + .)' original-runs > runs
+            ;;
+        timeout) SECONDS=7201 ;;
+        *) return 1 ;;
+    esac
+}
+export -f sleep
+jq '.workflow_runs[0] |= (.status="in_progress" | .conclusion=null)' original-runs > running
+jq -n --arg marker "Qualifying $identity" '{
+    total_count:1, jobs:[{name:"Check native change scope", status:"completed",
+        conclusion:"success", steps:[{name:$marker, conclusion:"success"}]}]
+}' > running-jobs
+for transition in success failure cancelled missing superseded timeout; do
+    cp running runs
+    cp running-jobs ./jobs
+    : > polls
+    if [[ "$transition" == success ]]; then
+        TRANSITION=$transition expect "$hit"
+    else
+        TRANSITION=$transition expect ''
+    fi
+    test "$(wc -l < polls)" = 1
+done
+
+cp running runs
+echo '{"jobs":[],"total_count":0}' > ./jobs
+: > polls
+TRANSITION=startup expect "$hit"
+test "$(wc -l < polls)" = 2
+
+cp running runs
+for mutation in '.name="Qualifying other-tree"' '.conclusion="skipped"'; do
+    jq ".jobs[0].steps[0] |= ($mutation)" running-jobs > ./jobs
+    : > polls
+    TRANSITION=unexpected expect ''
+    test ! -s polls
+done
+cp running-jobs ./jobs
+: > polls
+GITHUB_RUN_ID=123 TRANSITION=unexpected expect ''
+MATRIX=full TRANSITION=unexpected expect ''
+test ! -s polls
+cp original-runs runs
+cp original-jobs ./jobs
+echo 'In-flight native matrix waiting and fallback passed'
 jq '.workflow_runs |= ([ (.[0] | .id=124 | .conclusion="failure") ] + .)' original-runs > runs
 expect ''
 cp original-runs runs

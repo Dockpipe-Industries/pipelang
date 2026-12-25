@@ -66,7 +66,8 @@ jobs:
       ${{ github.event_name != 'push' || github.ref_protected ||
       contains(fromJSON('["dev","staging","master"]'), github.ref_name) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # Leave time for an identical PR matrix to finish and for fallback routing.
+    timeout-minutes: 130
     outputs:
       matrix: ${{ steps.route.outputs.matrix }}
       deferred: ${{ steps.stack.outputs.deferred }}
@@ -145,7 +146,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STACK_ROLE: ${{ steps.position.outputs.role }}
         run: bash workflows/check/assets/scripts/stack-ci.sh
-      - name: Match a completed native matrix to the dev candidate
+      - name: Match native qualification to the dev candidate
         id: reuse
         if: >-
           ${{ steps.route.outputs.matrix == 'dev' && steps.stack.outputs.deferred != 'true' &&
@@ -242,6 +243,12 @@ jobs:
 
           echo 'Native matrix skipped for a verified prose, CodeQL or manual SARIF pin change.' >> "$GITHUB_STEP_SUMMARY"
           echo 'skip_native=true' >> "$GITHUB_OUTPUT"
+
+      - name: Qualifying ${{ steps.reuse.outputs.identity }}
+        if: >-
+          ${{ github.event_name == 'pull_request' && steps.reuse.outputs.identity != '' &&
+          steps.reuse.outputs.skip != 'true' && steps.diff.outputs.skip_native != 'true' }}
+        run: echo 'Starting native qualification. Only verified SDK staging can authorize reuse.'
 
   linux-x64:
     needs: change-scope

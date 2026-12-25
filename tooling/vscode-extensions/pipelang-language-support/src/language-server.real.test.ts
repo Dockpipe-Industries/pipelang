@@ -50,7 +50,7 @@ async function main() {
     sourceRoots.push(librarySource);
   }
 
-  const directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "pipelang-real-lsp-"));
+  const directory = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "pipelang café-lsp-"));
   sourceRoots.push(directory);
   const child = spawn(process.execPath, [path.join(__dirname, "language-server.js"), "--stdio"], { stdio: ["pipe", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill(), 60000);

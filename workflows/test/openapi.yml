@@ -1,0 +1,8 @@
+name: installed-openapi
+description: Verify installed schemas, HTML and Linux PipeServe responses.
+docker_preflight: false
+steps:
+  - id: installed-openapi
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/test/assets/scripts/openapi-reference.cmake

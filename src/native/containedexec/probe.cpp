@@ -138,7 +138,9 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
     unit("estate-churn", true);
     const auto error = unit("error", false);
     require(error.at("workload").at("exit") == 17, "child failure exit was lost");
-    unit("timeout", false, 1);
+    const auto timeoutReceipt = unit("timeout", false, 1);
+    require(timeoutReceipt.at("workload").at("error") == "native process or protocol stream timed out",
+        "deadline probe failed before the timeout");
     unit("descendant", false, 1);
 #ifndef _WIN32
     const auto descendant = std::stol(readFile(output / "descendant.marker.pid", 128));
@@ -148,8 +150,19 @@ void inside(const fs::path& runner, const fs::path& self, const fs::path& output
         require(nameEnd != std::string::npos && status.substr(nameEnd + 2, 1) == "Z", "escaped-session descendant survived cleanup");
     }
 #endif
-    unit("memory", false);
-    unit("logs", false);
+    const auto memory = unit("memory", false);
+    // Linux may throttle at memory.high until the deadline before the
+    // supervisor observes the proactive stop threshold. Require evidence of
+    // pressure in this unit in addition to the specific failure reason.
+    const bool throttled = memory.at("memory_events_after").at("high").get<std::uint64_t>() >
+        memory.at("memory_events_before").at("high").get<std::uint64_t>();
+    const bool stopped = memory.value("error", "") == "proactive memory stop" ||
+        memory.at("workload").value("error", "") == "proactive memory stop";
+    require(stopped || (throttled && memory.at("workload").value("error", "") == "native process or protocol stream timed out"),
+        "memory probe failed without a memory stop or throttled timeout");
+    const auto logs = unit("logs", false);
+    require(logs.at("workload").at("error") == "native process output exceeds its capacity",
+        "output probe failed for another reason");
     const auto growthEstate = output / "estate-growth";
     fs::create_directory(growthEstate);
     const auto growth = process({runner.string(), "unit", "--output", (growthEstate / "growth").string(),

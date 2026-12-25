@@ -1,0 +1,45 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageProbe;
+
+import PipeLang.Packages;
+
+public Class Cancel {
+    /// <summary>Verify CI refusal and cancellation during snapshot enumeration.</summary>
+    /// <param name="args">Project directory and optional SDK manifest for the CI check.</param>
+    /// <param name="token">Signalled by the test after snapshot preparation begins.</param>
+    /// <returns>Zero when restore propagates cancellation and leaves references unpublished.</returns>
+    public static Result<int,string> Run(Array<string> args, CancellationToken token) {
+        if (args.Count != 1 && args.Count != 2)
+            return Result<int,string>.Failure("missing project");
+
+        string project = args.At(0);
+        string graph = try ProjectLock.Read(project, token);
+        var document = try ProjectLock.FromGraph(graph, token);
+        var manifest = try ProjectManifest.Read(project, document.SdkSha256, token);
+        string checked = try PackageClient.Locked(project, manifest, token);
+        string directory = project + "/.pipelang/local/cancel";
+        var store = new Cache(directory, "-", new OfflineTransport());
+        var references = List<LibraryReference>.Empty();
+        if (args.Count == 2) {
+            var refused = store.InstallLocal(directory, checked, project, directory, references, manifest.SdkSha256, token);
+            if (!refused.IsFailure || refused.Error != "package.local_forbidden_in_ci CI")
+                return Result<int,string>.Failure("expected SDK cache refusal in CI");
+
+            Array<string> request = ["install", project, args.At(1), directory, "-", "-", "-", "-",
+                directory, "pending.probe"];
+            var install = PackageClient.Run(request, new OfflineTransport(), token);
+            if (!install.IsFailure || install.Error != "package.local_forbidden_in_ci CI")
+                return Result<int,string>.Failure("expected SDK client refusal in CI");
+
+            return Result<int,string>.Success(0);
+        }
+
+        var files = new WaitingProjectFiles(directory + "/ready");
+        var result = store.InstallLocalWithFiles(directory, checked, project, directory,
+            references, manifest.SdkSha256, files, token);
+        if (!result.IsCancelled)
+            return Result<int,string>.Failure("expected cancellation");
+
+        return Result<int,string>.Success(0);
+    }
+}

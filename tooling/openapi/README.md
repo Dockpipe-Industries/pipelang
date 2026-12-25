@@ -80,6 +80,16 @@ The hosted Projects shard builds and installs the standalone exporter and runs
 a deterministic offline smoke against the installed SDK. Its tooling stays
 independent of the SDK payload.
 
+The package exchange job runs `workflows/test/openapi.yml` on each native
+target. It installs the locked tools from `tests/openapi/validator` with
+install scripts disabled, lints the installed export and checks the SHA-256
+of the rendered HTML after normalizing CRLF. Review the HTML before updating
+the expected digest when changing the exporter, fixture or renderer.
+
+Linux also builds the pinned PipeServe source with the distribution socket
+provider and replays the mutual TLS cases. The pinned transport uses Linux
+`accept4`. Live macOS and Windows qualification remains open.
+
 
 The replay uses exporter 0.1.0, OpenAPI 3.1.1, the PipeLang 0.1.0 model SDK
 with `project-docs`, and the exact

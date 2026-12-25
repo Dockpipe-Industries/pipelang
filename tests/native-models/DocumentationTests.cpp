@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <map>
 
+#ifdef __linux__
+#include <cstdlib>
+#endif
+
 namespace {
 using namespace pipelang::tools;
 using namespace std::chrono_literals;
@@ -283,20 +287,29 @@ void outputDirectoryContract(const fs::path& proof)
     fs::remove(directory);
 #endif
 #ifdef __linux__
-    const auto searchOnly = proof / "search-only";
-    const auto writable = searchOnly / "output";
-    fs::create_directories(writable);
-    fs::permissions(searchOnly, fs::perms::owner_exec);
+    // The estate monitor must reject unreadable directories. Exercise the
+    // search-only ancestor in a private sibling of the monitored test tree,
+    // then return the complete, readable fixture to the proof for accounting.
+    auto pattern = (proof.parent_path().parent_path() / "pipelang-search-XXXXXX").string();
+    require(::mkdtemp(pattern.data()) != nullptr, "cannot reserve documentation permission fixture");
+    const fs::path searchOnly(pattern);
     try {
-        const DocumentationOutput traversed(writable / "graph.json");
-        traversed.write("searchable");
+        const auto writable = searchOnly / "output";
+        fs::create_directory(writable);
+        fs::permissions(searchOnly, fs::perms::owner_exec);
+        {
+            const DocumentationOutput traversed(writable / "graph.json");
+            traversed.write("searchable");
+        }
+        fs::permissions(searchOnly, fs::perms::owner_all);
+        require(readFile(writable / "graph.json", 32) == "searchable",
+                "documentation output needed listing permissions on an ancestor");
+        fs::rename(searchOnly, proof / "search-only");
     } catch (...) {
         fs::permissions(searchOnly, fs::perms::owner_all);
+        fs::remove_all(searchOnly);
         throw;
     }
-    fs::permissions(searchOnly, fs::perms::owner_all);
-    require(readFile(writable / "graph.json", 32) == "searchable",
-            "documentation output needed listing permissions on an ancestor");
 #endif
 }
 

@@ -1403,9 +1403,28 @@ int pl_enum_status(Enum value) {
     {
         constexpr auto allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
         if (!module.starts_with("lib") || module.size() > 128 ||
-            module.find(".so.") == std::string_view::npos || module.back() < '0' || module.back() > '9' ||
             module.find("..") != std::string_view::npos || module.find_first_not_of(allowed) != std::string_view::npos)
             refuse(0, "expected a versioned shared library soname");
+
+#if defined(_WIN32) || defined(__APPLE__)
+#ifdef _WIN32
+        constexpr std::string_view suffix = ".dll";
+        constexpr char separator = '-';
+#else
+        constexpr std::string_view suffix = ".dylib";
+        constexpr char separator = '.';
+#endif
+        if (!module.ends_with(suffix))
+            refuse(0, "expected a versioned shared library soname");
+        const auto stem = module.substr(0, module.size() - suffix.size());
+        const auto position = stem.rfind(separator);
+        if (position == std::string_view::npos || position <= 3 || position + 1 == stem.size() ||
+            stem.find_first_not_of("0123456789", position + 1) != std::string_view::npos)
+            refuse(0, "expected a versioned shared library soname");
+#else
+        if (module.find(".so.") == std::string_view::npos || module.back() < '0' || module.back() > '9')
+            refuse(0, "expected a versioned shared library soname");
+#endif
         if (imports_.empty())
             refuse(0, "an optional module requires C imports");
 

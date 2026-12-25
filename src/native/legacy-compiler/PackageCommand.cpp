@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "PackageCommand.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 
@@ -24,6 +25,23 @@ std::string packagePath(const fs::path& path)
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
+// Existing ancestors can have multiple spellings on case-insensitive hosts.
+// Resolve identity before allowing an origin to contain private registry data.
+bool containsDirectory(const fs::path& parent, fs::path child)
+{
+    if (!fs::exists(parent))
+        return false;
+
+    while (!child.empty()) {
+        if (fs::exists(child) && fs::equivalent(parent, child))
+            return true;
+        if (child == child.root_path())
+            break;
+        child = child.parent_path();
+    }
+    return false;
+}
+
 void physicalDirectory(const fs::path& directory)
 {
     auto path = directory.root_path();
@@ -41,22 +59,21 @@ void physicalDirectory(const fs::path& directory)
     }
 }
 
-fs::path privateBuildDirectory()
+fs::path privateDirectory(const fs::path& parent, const std::string& prefix)
 {
-    const auto parent = fs::canonical(fs::temp_directory_path());
 #ifdef _WIN32
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     require(ConvertStringSecurityDescriptorToSecurityDescriptorW(
         L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr),
-        "cannot initialize private application directory permissions");
+        "cannot initialize private directory permissions");
     const std::unique_ptr<void, decltype(&LocalFree)> owner(descriptor, LocalFree);
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
-    const auto path = parent / ("pipelang-application-" + uniqueName());
-    require(CreateDirectoryW(path.c_str(), &attributes), "cannot reserve private application build directory");
+    const auto path = parent / (prefix + uniqueName());
+    require(CreateDirectoryW(path.c_str(), &attributes), "cannot reserve private build directory");
     return path;
 #else
-    auto path = (parent / "pipelang-application.XXXXXX").string();
-    require(mkdtemp(path.data()) != nullptr, "cannot reserve private application build directory");
+    auto path = (parent / (prefix + "XXXXXX")).string();
+    require(mkdtemp(path.data()) != nullptr, "cannot reserve private build directory");
     return path;
 #endif
 }
@@ -89,6 +106,84 @@ ProcessResult runPackageEngine(std::vector<std::string> command)
         command.insert(command.begin(), {"/usr/bin/env", "PIPELANG_APPLICATION_STEPS=33554432"});
 #endif
     return process(command, {}, std::chrono::seconds(120));
+}
+
+// Newly written files can briefly be open without delete sharing. Keep the
+// project lease and retry only the same move, never replacing a destination.
+void moveRestore(const fs::path& source, const fs::path& destination)
+{
+#ifdef _WIN32
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (MoveFileW(source.c_str(), destination.c_str()))
+            return;
+
+        const auto error = GetLastError();
+        if (attempt == 20 || (error != ERROR_ACCESS_DENIED &&
+                error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)) {
+            throw fs::filesystem_error("cannot move local restore", source, destination,
+                std::error_code(static_cast<int>(error), std::system_category()));
+        }
+
+        Sleep(50);
+    }
+#else
+    fs::rename(source, destination);
+#endif
+}
+
+#ifdef _WIN32
+// A directory rename cannot replace a populated directory on Windows. Recover
+// either side of an interrupted publication while holding the project lease.
+void recoverRestore(const fs::path& directory)
+{
+    const auto previous = directory / "previous";
+    if (!fs::exists(fs::symlink_status(previous)))
+        return;
+
+    physicalDirectory(previous);
+    regularFile(previous / "install.receipt.json");
+    const auto current = directory / "restore";
+    if (!fs::exists(fs::symlink_status(current))) {
+        moveRestore(previous, current);
+        return;
+    }
+
+    physicalDirectory(current);
+    regularFile(current / "install.receipt.json");
+    fs::remove_all(previous);
+}
+#endif
+
+// Local restores share the project lease. Only a complete snapshot may replace
+// the prior one, and the compiler always sees the stable directory name.
+void publishRestore(const fs::path& pending)
+{
+    const auto current = pending.parent_path() / "restore";
+    if (!fs::exists(fs::symlink_status(current))) {
+        moveRestore(pending, current);
+        return;
+    }
+
+    physicalDirectory(current);
+    regularFile(current / "install.receipt.json");
+#ifdef _WIN32
+    const auto previous = pending.parent_path() / "previous";
+    moveRestore(current, previous);
+    try {
+        moveRestore(pending, current);
+    } catch (const fs::filesystem_error&) {
+        moveRestore(previous, current);
+        throw;
+    }
+
+    fs::remove_all(previous);
+#elif defined(__APPLE__)
+    require(renamex_np(pending.c_str(), current.c_str(), RENAME_SWAP) == 0,
+        "cannot exchange local restore directories");
+#else
+    require(renameat2(AT_FDCWD, pending.c_str(), AT_FDCWD, current.c_str(), RENAME_EXCHANGE) == 0,
+        "cannot exchange local restore directories");
+#endif
 }
 
 #ifdef _WIN32
@@ -167,6 +262,10 @@ int lease(const fs::path& directory)
 
 PackageSession::~PackageSession()
 {
+    if (!pendingRestore.empty()) {
+        std::error_code ignored;
+        fs::remove_all(pendingRestore, ignored);
+    }
     if (!linkDirectory.empty()) {
         std::error_code ignored;
         fs::remove_all(linkDirectory, ignored);
@@ -195,7 +294,8 @@ int PackageSession::command(int argc, char** argv)
                      "pipelang package publish --admin DIR --registry ID --primary DIR --mirror DIR --identity NAME@VERSION [--mode publish|stage|withdraw]\n"
                      "pipelang package upload --admin DIR --registry ID --origin DIR --account ID --previous SHA256|- --profile FILE [--bucket NAME]\n"
                      "pipelang package update\n"
-                     "pipelang package install [--offline] [--cache DIR]\n"
+                     "pipelang package install [--offline] [--cache DIR] [--local]\n"
+                     "  --local explicitly selects pipelang.local.json for this install only.\n"
                      "  --project-root DIR defaults to the current directory.\n"
                      "  pipelang.json declares exact versions. Review and commit pipelang.lock.json.\n"
                      "  --origin DIR selects a local registry instead of HTTPS.\n"
@@ -205,6 +305,9 @@ int PackageSession::command(int argc, char** argv)
     }
     const std::string operation = argv[2];
     Arguments arguments(argc, argv, 3);
+    local = arguments.flag("--local");
+    require(!local || operation == "install", "--local is only allowed for install or managed build");
+
     if (operation == "capabilities") {
         arguments.finish();
         const auto model = executablePath().parent_path().parent_path() / "share/pipelang-model";
@@ -223,7 +326,11 @@ int PackageSession::command(int argc, char** argv)
 int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation)
 {
     const fs::path root = arguments.optional("--project-root");
+    local = arguments.flag("--local");
     applicationManifest = arguments.optional("--stage");
+    require(!local || applicationManifest.empty(), "--local cannot be used with --stage");
+    require(!local || (!root.empty() && fs::is_regular_file(root / "pipelang.json")),
+        "--local requires a package-managed --project-root");
     if (!applicationManifest.empty()) {
         require(!root.empty() && fs::is_regular_file(root / "pipelang.lock.json"),
             "--stage requires a locked project");
@@ -237,7 +344,7 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
 
         // The compiler can publish more than one file. Keep them private until
         // the installed PipeLang tool admits the complete asset inventory.
-        linkDirectory = privateBuildDirectory();
+        linkDirectory = privateDirectory(fs::canonical(fs::temp_directory_path()), "pipelang-application.");
         invocation.insert(invocation.end(), {"--output", packagePath(nativeExecutable(linkDirectory / "program"))});
     }
     if (root.empty())
@@ -252,9 +359,20 @@ int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invo
     require(fs::exists(project / "pipelang.json"), "pipelang.lock.json requires pipelang.json");
     require(arguments.optional("--source-libraries").empty(),
         "a package-managed build cannot override --source-libraries");
+    auto references = project / ".pipelang/references.json";
+    if (local) {
+        const auto directory = project / ".pipelang/local/bin";
+        const auto output = fs::absolute(arguments.take("--output")).lexically_normal();
+        require(output.parent_path() == directory && output.has_filename(),
+            "--local requires --output " + directory.string() + "/NAME");
+        require(arguments.optional("--pdb").empty(), "--local does not support a separate --pdb output");
+        invocation.insert(invocation.end(), {"--output", output.string()});
+        references = project / ".pipelang/local/restore/references.json";
+    }
+
     const int status = run("install", project, arguments, true);
     if (status == 0)
-        invocation.insert(invocation.end(), {"--source-libraries", (project / ".pipelang/references.json").string()});
+        invocation.insert(invocation.end(), {"--source-libraries", references.string()});
     return status;
 }
 
@@ -296,15 +414,35 @@ int PackageSession::run(const std::string& operation,
         operation != "add" && operation != "init" && operation != "describe" && operation != "bind-host") {
         const auto input = arguments.optional("--admin");
         std::string admin = "-";
+        auto operatorRoot = project;
+        fs::path adminDirectory;
         if (!input.empty()) {
-            const auto path = fs::weakly_canonical(fs::absolute(input));
-            admin = path.string();
+            const auto selected = fs::absolute(input);
+            if (operation == "init-registry" || operation == "authorize" ||
+                operation == "publish" || operation == "upload") {
+                require(selected.has_filename() && selected.filename() != "." && selected.filename() != "..",
+                    "select a dedicated registry directory");
+                adminDirectory = fs::canonical(selected.parent_path()) / selected.filename();
+                admin = packagePath(adminDirectory);
+                if (operation == "init-registry") {
+                    operatorRoot = adminDirectory.parent_path();
+                } else {
+#ifdef _WIN32
+                    lease(adminDirectory, cacheLease);
+#else
+                    cacheLease = lease(adminDirectory);
+#endif
+                }
+            } else {
+                const auto path = fs::weakly_canonical(selected);
+                adminDirectory = path;
+                admin = packagePath(path);
 #ifdef __linux__
-            if (operation != "init-registry")
                 cacheLease = lease(path);
 #endif
+            }
         }
-        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(project),
+        std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(operatorRoot),
             packagePath(manifest), admin, arguments.optional("--registry", "-")};
         const auto options = arguments.rest();
         for (std::size_t index = 0; index < options.size(); index += 2) {
@@ -317,27 +455,27 @@ int PackageSession::run(const std::string& operation,
                 require(!value.empty(), "missing path for " + flag);
                 const auto path = fs::weakly_canonical(fs::absolute(value));
                 if (flag == "--primary" || flag == "--mirror" || flag == "--origin") {
-                    const auto relative = fs::path(admin).lexically_relative(path);
-                    const auto reverse = path.lexically_relative(admin);
-                    require(!relative.empty() && *relative.begin() == ".." &&
-                        !reverse.empty() && *reverse.begin() == "..",
+                    require(!adminDirectory.empty() && fs::is_directory(adminDirectory) &&
+                        !containsDirectory(adminDirectory, path) && !containsDirectory(path, adminDirectory),
                         "private admin directory must be outside the public registry");
                 } else {
                     regularFile(path);
                 }
-                command.push_back(path.string());
+                command.push_back(packagePath(path));
             } else {
                 command.push_back(value);
             }
         }
-#ifdef __linux__
         if (operation == "sign" || operation == "publish") {
+#ifdef _WIN32
+            lease(project, projectLease);
+#else
             projectLease = lease(project);
+#endif
             const auto state = project / ".pipelang";
             fs::create_directory(state);
-            require(!fs::is_symlink(state), "package state must be a project directory");
+            physicalDirectory(state);
         }
-#endif
         const auto result = runPackageEngine(std::move(command));
         std::cout << result.output;
         std::cerr << result.diagnostic;
@@ -393,7 +531,37 @@ int PackageSession::run(const std::string& operation,
 #else
     projectLease = lease(project);
 #endif
+    const auto state = project / ".pipelang";
+    fs::create_directory(state);
+    require(!fs::is_symlink(state), "package state must be a project directory");
+#ifdef _WIN32
+    physicalDirectory(state);
+#endif
     if (operation == "install") {
+        const auto directory = state / "local";
+        if (local) {
+            for (const auto& path : {directory, directory / "bin"}) {
+                fs::create_directory(path);
+                physicalDirectory(path);
+            }
+#ifdef _WIN32
+            recoverRestore(directory);
+#endif
+        }
+
+        // Compare existing ancestors by file identity so drive letters and
+        // case-insensitive aliases cannot redirect the cache into local state.
+        auto ancestor = fs::weakly_canonical(cache);
+        const auto relative = ancestor.lexically_relative(directory);
+        require(ancestor != state && (relative.empty() || *relative.begin() == ".."),
+            "package cache cannot overlap local development state");
+        if (fs::exists(directory)) {
+            while (ancestor.has_relative_path()) {
+                require(!fs::exists(ancestor) || !fs::equivalent(ancestor, directory),
+                    "package cache cannot overlap local development state");
+                ancestor = ancestor.parent_path();
+            }
+        }
 #ifdef _WIN32
         openCache(cache, cacheDirectory);
 #else
@@ -407,12 +575,6 @@ int PackageSession::run(const std::string& operation,
         cacheLease = lease(cache);
 #endif
     }
-    const auto state = project / ".pipelang";
-    fs::create_directory(state);
-    require(!fs::is_symlink(state), "package state must be a project directory");
-#ifdef _WIN32
-    physicalDirectory(state);
-#endif
     std::vector<std::string> command{packagePath(engine), operation, packagePath(project), packagePath(manifest),
         packagePath(cache), source, registry, identity, publisher};
     command.insert(command.end(), metadata.begin(), metadata.end());
@@ -422,7 +584,15 @@ int PackageSession::run(const std::string& operation,
         // persistent compiler references must still use the user's cache path.
         command.push_back("/proc/" + std::to_string(getpid()) + "/fd/" + std::to_string(cacheLease));
     }
+#else
+    if (local)
+        command.push_back(packagePath(cache));
 #endif
+    if (local) {
+        pendingRestore = privateDirectory(state / "local", "pending.");
+        command.push_back(packagePath(pendingRestore.filename()));
+    }
+
     const auto result = runPackageEngine(std::move(command));
 #ifndef _WIN32
     if (operation == "install") {
@@ -433,6 +603,11 @@ int PackageSession::run(const std::string& operation,
             "package cache directory changed during install");
     }
 #endif
+    if (local && result.exit == 0) {
+        publishRestore(pendingRestore);
+        std::cerr << "Local development packages active for this command. See "
+                  << packagePath(state / "local/restore/install.receipt.json") << '\n';
+    }
     std::cout << result.output;
     std::cerr << result.diagnostic;
     return result.exit;

@@ -5,6 +5,14 @@ import PipeLang.Packages;
 
 /// <summary>Keep public downloads independent of authenticated publication.</summary>
 public Class RegistryNetwork : IRegistryTransport {
+    private string scratchParent;
+
+    /// <summary>Bind authenticated writes to private scratch space.</summary>
+    /// <param name="parent">Selected scratch parent or empty for download-only clients.</param>
+    public RegistryNetwork(string parent) {
+        scratchParent = parent;
+    }
+
     /// <summary>Fetch one bounded HTTPS object without following redirects or using ambient proxies.</summary>
     /// <param name="origin">Registry origin or local directory.</param>
     /// <param name="path">Path of the selected file.</param>
@@ -34,6 +42,9 @@ public Class RegistryNetwork : IRegistryTransport {
     /// <param name="item">Local object and remote write conditions.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public Result<void,string> Commit(RegistryObject item, CancellationToken token) {
-        return Publisher.Commit(item, token);
+        if (scratchParent == "")
+            return Result<void,string>.Failure("registry.upload_disabled");
+
+        return Publisher.CommitWithScratch(item, scratchParent, token);
     }
 }

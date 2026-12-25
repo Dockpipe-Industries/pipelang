@@ -1,5 +1,39 @@
 # PipeLang
 
+## Portability freeze and permanent acceptance rule
+
+Freeze new features until the portability stack tracked by #362 has landed.
+Keep changes focused on closing the recorded gaps, conformance and qualification.
+Do not count a story as complete from a green build or a cross-link alone.
+
+Every portable capability must have the same observable contract and native
+tests on Linux, macOS and Windows, each on x64 and ARM64. Register every new
+selectable model fixture in workflows/test/assets/scripts/portable-fixtures.txt
+and exercise it in both runner families. For other suites include positive,
+failure and cancellation cases where applicable in each native campaign.
+Use OS-specific implementations where needed. Test the common outcome on all
+six hosts and separately verify hardware or OS-specific details where present.
+
+Missing native coverage, silent skips and reduced test selections block
+qualification. Keep optional provider receipts separate from core results.
+Record the revision, native architecture, SDK identity and executed cases.
+Preserve existing resource ceilings and approved runner trust boundaries.
+
+## Cross-platform support
+
+PipeLang is a cross-platform language. Deliver language, compiler, runtime,
+SDK, package and CLI features on Linux, macOS and Windows across the supported
+architectures. Keep the public contract, diagnostics and safeguards consistent.
+Use the existing portable APIs and isolate necessary OS differences in the
+owning platform implementation. A missing host capability belongs in the
+language or SDK backlog and implementation. Do not turn it into a Linux-only
+product requirement or ask consumers to work around it.
+
+Exercise the same behavior on each supported host through the repository's
+DockPipe workflows and CI matrix. For installed tools, test the relocated SDK.
+Report the hosts and architectures actually verified, and identify any gaps
+before claiming parity. A passing run on one host covers only that host.
+
 ## Required direction: PipeLang engine first
 
 The user reaffirmed on 2026-11-05 that ForgePipe itself must be authored in
@@ -120,6 +154,11 @@ Use the curated `dorkpipe-pr-stacks` skill to verify the chain, number its layer
 and show the final landing branch. If the skill is unavailable locally, read the
 [pinned DorkPipe skill source](https://github.com/Dockpipe-Industries/dorkpipe/tree/67efed78ef0daf09a79490d6a5128b757d568257/packages/dorkpipe/resolvers/dorkpipe/assets/skills/dorkpipe-pr-stacks).
 
+## One type per file
+
+Declare each class, struct, record, enum, interface and other named type in
+its own file. This includes small helper types and types used only in tests.
+
 ## Parameter wrapping and method documentation
 
 - When a method or function declaration wraps, keep the first parameter on the
@@ -173,8 +212,20 @@ signature sidecars, dry runs and failure paths. A failed payload receipt or
 a change to any metadata file must block every metadata write. Test the
 installed artifact outside the source checkout before retiring the old path.
 
+## String interpolation
+
 Prefer [checked string interpolation](docs/concepts/pipelang-direct-native.md#checked-string-interpolation)
 for readable PipeLang messages with several values, such as
 `"Loaded ${count} files from ${directory}"`. Keep structured writers for
 serialized data and bounded builders for repeated appends. Escape literal
 `${` as `\${` when emitting PipeLang source.
+
+## Native CI targets
+
+Use the landing branch for native CI, including upper GitHub stack layers and
+merge groups. Keep dev at five targets (Linux and Windows x64 and ARM64,
+macOS ARM64). Require native Intel macOS too for staging, master and full
+manual qualification. Preserve the independent nightly Intel regression.
+Keep producer, provider, archive and aggregate checks aligned with the
+selected targets. Only dev pushes may publish the five-target dev SDK.
+See [native validation](docs/agents/core/validation.md).

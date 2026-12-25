@@ -28,6 +28,23 @@ void invoke(const std::vector<std::string>& command)
     require(result.exit == 0, "native numeric export consumer failed: " + result.output + result.diagnostic);
 }
 
+// These private CMake trees belong to this fresh fixture. The probe
+// executables and acceptance receipts remain available for inspection.
+void releasePrecompiledHeader(const fs::path& fixture, const char* target)
+{
+    const auto directory = fs::canonical(fixture.parent_path()) / fixture.filename() /
+        "initial-normal" / "CMakeFiles" / target;
+    for (const auto* filename : {"cmake_pch.hxx.gch", "cmake_pch.hxx.pch"}) {
+        const auto header = directory / filename;
+        if (!fs::exists(header))
+            continue;
+        require(fs::is_regular_file(fs::symlink_status(header)) &&
+                    fs::canonical(header) == header && fs::hard_link_count(header) == 1,
+                "unexpected numeric fixture precompiled header: " + header.string());
+        require(fs::remove(header), "could not release numeric fixture precompiled header");
+    }
+}
+
 void verifyFixture(const fs::path& prefix, const fs::path& output, const char* name,
                    void (*verify)(const fs::path&, const fs::path&))
 {
@@ -219,7 +236,9 @@ public model Class Constructed {
     verifyFixture(prefix, output, "header-project", nativeNumericHeaderContracts);
     verifyFixture(prefix, output, "structured-values", nativeStructuredValueContracts);
     verifyFixture(prefix, output, "fixed-arrays", nativeFixedArrayContracts);
+    releasePrecompiledHeader(output / "fixed-arrays", "fixed_compiled_implementation.dir");
     verifyFixture(prefix, output, "for-loops", nativeForLoopContracts);
+    releasePrecompiledHeader(output / "for-loops", "for_compiled_implementation.dir");
     atomicWrite(output / "main.cpp", R"cpp(#include "Model.hpp"
 #include "compiled/Model.hpp"
 #include "../header-project/default/Model.hpp"

@@ -16,11 +16,21 @@ public Class LibraryMetadata {
         string inventory,
         CancellationToken token) {
         var sources = List<LibrarySource>.Empty();
+        string seen = "\n";
+        string previousName = "";
 
         foreach (string entry in Format.Fields(inventory, ",")) {
             var fields = Format.Fields(entry, ":");
             if (fields.Count != 3 || !Format.Source(fields.At(0)) || !Format.Hash(fields.At(2)))
                 return Result<string,string>.Failure("package.unsafe_inventory");
+
+            if (!Inventory.Before(previousName, fields.At(0)))
+                return Result<string,string>.Failure("package.unsorted_inventory");
+            previousName = fields.At(0);
+            string folded = Format.Fold(previousName);
+            if (string.Utf8IndexOf(seen, "\n" + folded + "\n", 0) >= 0)
+                return Result<string,string>.Failure("package.duplicate_source");
+            seen = seen + folded + "\n";
 
             sources.Add(LibrarySource(fields.At(0), fields.At(2)));
         }

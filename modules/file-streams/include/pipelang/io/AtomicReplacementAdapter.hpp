@@ -2,8 +2,12 @@
 #pragma once
 
 #ifdef _WIN32
-#error "AtomicReplacementAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
-#else
+#include "WindowsPrivateFile.hpp"
+#include <cstring>
+#ifdef ReplaceFile
+#undef ReplaceFile
+#endif
+#endif
 #include "LinuxFiles.hpp"
 
 #include <memory>
@@ -30,7 +34,7 @@ public:
             owner_ = std::make_unique<Reservation>(Reservation::Kind::Owner);
             descriptors_ = std::make_unique<Reservation>(Reservation::Kind::Descriptors, names.size() + 2);
             root_.directories.reserve(names.size() + 1);
-            root_.append(AT_FDCWD, "/", {}, work);
+            root_.append(detail::volumeParent, detail::volumeName(absoluteRoot), {}, work);
             for (const auto& name : names)
                 root_.append(root_.last(), name, {}, work);
 
@@ -78,19 +82,28 @@ public:
             operation = std::make_unique<Reservation>(Reservation::Kind::Operation);
             descriptor = std::make_unique<Reservation>(Reservation::Kind::Descriptors);
             verifyDirectories(token, work);
-            struct stat named{};
+            detail::Metadata named{};
             detail::namedStat(staging_.last(), source, named, token, work);
             if (!privateRegular(named))
                 throw detail::Error("io.replacement_source_type");
 
+#ifdef _WIN32
+            detail::checkCancelled(token);
+            work.attempt();
+            leaf = detail::Descriptor::open(staging_.last(), source, DELETE | FILE_WRITE_DATA | READ_CONTROL,
+                                            false, FILE_SHARE_READ);
+            if (!leaf || !detail::privateAccess(leaf.get(), work))
+                throw detail::Error("io.replacement_source_type");
+#else
             leaf = detail::openAt(staging_.last(), source, O_RDONLY, token, work);
-            struct stat opened{};
+#endif
+            detail::Metadata opened{};
             detail::openedStat(leaf.get(), opened, token, work);
             if (!detail::sameRevision(named, opened) || !pinMatches(stagedIdentity, stagedBytes, opened))
                 throw detail::Error("io.replacement_source_changed");
 
             verifyDirectories(token, work);
-            struct stat immediatelyBefore{};
+            detail::Metadata immediatelyBefore{};
             detail::namedStat(staging_.last(), source, immediatelyBefore, token, work);
             if (!privateRegular(immediatelyBefore) || !detail::sameRevision(opened, immediatelyBefore))
                 throw detail::Error("io.replacement_source_changed");
@@ -98,12 +111,23 @@ public:
             detail::checkCancelled(token);
             work.attempt();
             effect = Effect::Unknown;
+#ifdef _WIN32
+            replaceByHandle(leaf.get(), root_.last(), destination);
+#else
             if (::renameat(staging_.last(), source.c_str(), root_.last(), destination.c_str()) != 0)
                 throw detail::Error("io.replace_failed");
+#endif
 
             verifyDestination(destination, opened, leaf.get(), token, work);
+#ifdef _WIN32
+            detail::checkCancelled(token);
+            work.attempt();
+            if (!FlushFileBuffers(leaf.get()))
+                throw detail::Error("io.replacement_file_sync");
+#else
             syncDirectory(staging_.last(), token, work);
             syncDirectory(root_.last(), token, work);
+#endif
             verifyDirectories(token, work);
             verifyDestination(destination, opened, leaf.get(), token, work);
 
@@ -156,46 +180,95 @@ private:
         if (components.size() != 1)
             throw detail::Error("io.replacement_leaf");
 
+#ifdef _WIN32
+        const auto& component = components.front();
+        if (component.size() > 1020 || component.back() == '.' || component.back() == ' ' ||
+            component.find_first_of(":*?\"<>|") != std::string::npos)
+            throw detail::Error("io.invalid_path");
+#endif
         return std::move(components.front());
     }
 
     void verifyDirectories(const Token& token, detail::Work& work) const {
-        root_.verify(AT_FDCWD, token, work);
+        root_.verify(detail::volumeParent, token, work);
         staging_.verify(root_.last(), token, work);
-        struct stat opened{};
+        detail::Metadata opened{};
         detail::openedStat(staging_.last(), opened, token, work);
+#ifdef _WIN32
+        Reservation temporary(Reservation::Kind::Descriptors);
+        work.attempt();
+        auto directory = detail::Descriptor::open(root_.last(), staging_.directories.front().name, READ_CONTROL);
+        if (!directory || !detail::privateAccess(directory.get(), work))
+            throw detail::Error("io.replacement_staging_mode");
+        detail::Metadata current{};
+        detail::openedStat(directory.get(), current, token, work);
+        if (!detail::sameObject(opened, current))
+            throw detail::Error("io.directory_changed");
+#else
         if ((opened.st_mode & 07777) != 0700 || opened.st_uid != ::geteuid())
             throw detail::Error("io.replacement_staging_mode");
+#endif
     }
 
-    static bool privateRegular(const struct stat& value) {
+    static bool privateRegular(const detail::Metadata& value) {
+#ifdef _WIN32
+        return detail::isRegular(value) && value.st_nlink == 1;
+#else
         return S_ISREG(value.st_mode) && (value.st_mode & 07777) == 0600 && value.st_nlink == 1;
+#endif
     }
 
-    static bool pinMatches(const Identity& expected, std::int64_t expectedBytes, const struct stat& actual) {
+    static bool pinMatches(const Identity& expected, std::int64_t expectedBytes, const detail::Metadata& actual) {
         if (!privateRegular(actual) || actual.st_size != expectedBytes ||
                 !std::cmp_equal(actual.st_nlink, expected.linkCount))
             return false;
 
         const auto objectId = std::to_string(actual.st_dev) + ":" + std::to_string(actual.st_ino);
-        const auto revision = std::to_string(actual.st_size) + ":" + std::to_string(detail::modified(actual).tv_sec) + ":" +
-            std::to_string(detail::modified(actual).tv_nsec) + ":" + std::to_string(detail::changed(actual).tv_sec) + ":" +
-            std::to_string(detail::changed(actual).tv_nsec);
+        const auto revision = detail::revision(actual);
         return objectId == expected.objectId && revision == expected.revision;
     }
 
-    void verifyDestination(const std::string& target, const struct stat& before, int held,
+    void verifyDestination(const std::string& target, const detail::Metadata& before, detail::NativeHandle held,
                            const Token& token, detail::Work& work) const {
-        struct stat named{};
-        struct stat opened{};
+        detail::Metadata named{};
+        detail::Metadata opened{};
         detail::namedStat(root_.last(), target, named, token, work);
         detail::openedStat(held, opened, token, work);
         // Rename can advance ctime. The held inode, size and mtime must still
         // match, and the name must resolve to the currently observed revision.
         if (!privateRegular(named) || !privateRegular(opened) || !detail::sameObject(before, opened) ||
-                before.st_size != opened.st_size || detail::modified(before).tv_sec != detail::modified(opened).tv_sec ||
-                detail::modified(before).tv_nsec != detail::modified(opened).tv_nsec || !detail::sameRevision(named, opened))
+                before.st_size != opened.st_size || !sameModification(before, opened) || !detail::sameRevision(named, opened))
             throw detail::Error("io.replacement_destination_changed");
+    }
+
+#ifdef _WIN32
+    static bool sameModification(const detail::Metadata& before, const detail::Metadata& after)
+    {
+        return before.modified == after.modified;
+    }
+
+    static void replaceByHandle(HANDLE leaf, HANDLE directory, const std::string& destination)
+    {
+        alignas(FILE_RENAME_INFORMATION) std::array<unsigned char,
+            sizeof(FILE_RENAME_INFORMATION) + 255 * sizeof(wchar_t)> storage{};
+        auto* request = reinterpret_cast<FILE_RENAME_INFORMATION*>(storage.data());
+        const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, destination.data(),
+            static_cast<int>(destination.size()), request->FileName, 255);
+        if (length <= 0)
+            throw detail::Error("io.invalid_path");
+        request->ReplaceIfExists = TRUE;
+        request->RootDirectory = directory;
+        request->FileNameLength = static_cast<ULONG>(length * sizeof(wchar_t));
+        IO_STATUS_BLOCK status{};
+        const auto size = static_cast<ULONG>(sizeof(FILE_RENAME_INFORMATION) + request->FileNameLength);
+        if (NtSetInformationFile(leaf, &status, request, size, FileRenameInformation) < 0)
+            throw detail::Error("io.replace_failed");
+    }
+#else
+    static bool sameModification(const detail::Metadata& before, const detail::Metadata& after)
+    {
+        return detail::modified(before).tv_sec == detail::modified(after).tv_sec &&
+               detail::modified(before).tv_nsec == detail::modified(after).tv_nsec;
     }
 
     static void syncDirectory(int directory, const Token& token, detail::Work& work) {
@@ -211,7 +284,7 @@ private:
                 throw detail::Error("io.replacement_directory_sync");
         }
     }
+#endif
 };
 
 } // namespace pipelang::io
-#endif

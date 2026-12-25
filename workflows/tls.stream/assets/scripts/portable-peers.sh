@@ -37,6 +37,10 @@ qualify_peers() {
     local async_dependency="$proof/provider/async-native.json"
     local objects=() flags=(-O2) options=()
     stage_link_sdk
+    if [[ $provider == openssl ]]; then
+        unit comparison-consumer "$shell" "$scripts/comparison-consumer.sh" \
+            "$sdk" "$proof" "$pin" "$suffix" "${options[@]}"
+    fi
     unit production-consumer "$shell" "$scripts/stage-production.sh" \
         "$sdk" "$proof" "$production" "$pin" "$suffix" "${options[@]}"
 

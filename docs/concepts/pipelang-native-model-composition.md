@@ -557,11 +557,10 @@ before scaling. Extreme exponents retain the platform's overflow/underflow,
 rounding and denormal behavior. Both APIs are also ordinary-model operations.
 
 Active `float32.FromFloat` uses a defined hardware conversion, including values
-outside the finite binary32 range. It observes active SSE rounding/FTZ/DAZ and
-retains conversion flags before canonicalizing signed NaNs; signalling NaNs raise
-invalid. This operation is currently qualified only for Linux x86-64 SSE2 with
-the strict GNU/Clang contract. Unsupported active narrowing fails compilation
-when instantiated; unrelated active operations do not acquire that restriction.
+outside the finite binary32 range. It observes SSE2 controls on x64 and the
+ARM floating-point controls on ARM64. Conversion flags precede NaN
+canonicalization. Each host runs a strict GNU or Clang consumer against a
+separate instruction oracle. Qualification requires the native run to pass.
 The unselected narrowing overflow policy and ordinary nearest/gradual guards
 remain unchanged. Other floating math intrinsics remain conservatively excluded.
 Record defaults may contain fixed scalar literals/constants; computed defaults

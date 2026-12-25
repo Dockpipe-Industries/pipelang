@@ -160,7 +160,8 @@ separate manifests. The application runs from a moved directory and checks
 credential admission and cleanup. The peer runs cover mutual authentication,
 invalid clients, timeouts, cancellation and subsequent reuse.
 
-For the native CI fixture, dispatch **Native PipeLang** with
+Full native pull request and protected push matrices require both providers
+on each desktop target. For manual runs, dispatch **Native PipeLang** with
 `portable_tls=true`. Each job restores its own verified SDK archive, then
 runs `workflows/tls.stream/installed.yml`. The [fixture](assets/scripts/portable-fixture.sh)
 pins OpenSSL 3.5.10 or rustls-ffi 0.15.7 by SHA-256. It builds static OpenSSL

@@ -318,7 +318,7 @@ public:
                     (compare && isFloating(compare->left.type));
             });
         });
-        inlineIntegers_ = !debug_ && !sourceTrace && target_.name == "linux-x64" &&
+        inlineIntegers_ = !debug_ && !sourceTrace &&
             function_.usesRuntime() && !hasFaultTargets_ && hasSimpleLoop(function_);
     }
 
@@ -453,8 +453,18 @@ private:
 
         const auto* intrinsic = slot < function_.parameterCount && function_.mode == FunctionMode::Construction
             ? "addr" : "declare";
-        output_ << "  call void @llvm.dbg." << intrinsic << "(metadata ptr %slot" << slot
-                << ", metadata !" << slotMetadata(slot) << ", metadata !DIExpression())";
+        output_ << "  call void @llvm.dbg." << intrinsic << "(metadata ptr ";
+        if (collectsSynchronousBytes_ && target_.format == ObjectFormat::Coff) {
+            // CodeView needs the stack allocation itself. An intermediate
+            // slot pointer can become a reference or lose its live range
+            // when the async function resumes after a suspension.
+            const auto byteOffset = slotWords().at(slot) * 8;
+            output_ << "%byteSlots, metadata !" << slotMetadata(slot)
+                    << ", metadata !DIExpression(DW_OP_plus_uconst, " << byteOffset << "))";
+        } else {
+            output_ << "%slot" << slot << ", metadata !" << slotMetadata(slot)
+                    << ", metadata !DIExpression())";
+        }
         location(offset);
         output_ << '\n';
     }
@@ -4001,12 +4011,15 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
-    // Each direct poll normally costs one 24-byte ELF64 relocation. Use
-    // a private tail call above 24 KiB of repeated poll references. Small
-    // release receivers keep direct calls on their hot paths.
+    // ELF can resolve the local tail jump without a relocation. COFF and
+    // Mach-O retain a relocation per call and add one for the trampoline.
+    // Keep small ELF applications and receivers direct below 24 KiB of
+    // poll relocations. Standalone runtime functions retain byte roots at
+    // statement boundaries, so those calls cannot use the simple tail jump.
     constexpr std::size_t directPollLimit = 1024;
     const bool shareDebugCalls = shareStepRelocation(target, debug, program.hosted.has_value());
-    const bool countPolls = !debug && program.hosted && target.name == "linux-x64";
+    const bool countPolls = !debug && target.format == ObjectFormat::Elf;
+    const bool retainsRoots = !program.hosted || program.hosted->retainsObjectGraphs;
     std::size_t directPolls = 0;
 
     // Each declaration gets an address-significant, module-private token.
@@ -4018,7 +4031,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                 if (countPolls && directPolls <= directPollLimit && function.usesRuntime()) {
                     const auto* step = std::get_if<BudgetStep>(&instruction.operation);
                     if (step && step->count == 1 &&
-                        (!step->atStatementBoundary || !program.hosted->retainsObjectGraphs || function.construction()))
+                        (!step->atStatementBoundary || !retainsRoots || function.construction()))
                         ++directPolls;
                 }
                 const auto* synchronization = std::get_if<SynchronizationOperation>(&instruction.operation);
@@ -4054,7 +4067,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
         }
     }
     output << "declare void @llvm.memcpy.inline.p0.p0.i64(ptr, ptr, i64 immarg, i1 immarg)\n";
-    if (!debug && !sourceTrace && target.name == "linux-x64") {
+    if (!debug && !sourceTrace) {
         for (const auto* operation : {"sadd", "ssub", "smul"})
             output << "declare {i64, i1} @llvm." << operation << ".with.overflow.i64(i64, i64)\n";
     }

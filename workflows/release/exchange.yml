@@ -1,0 +1,8 @@
+name: release.exchange
+description: Install the signed fixture from every native SDK and restore it offline.
+docker_preflight: false
+steps:
+  - id: exchange
+    kind: host
+    cwd: repo
+    cmd: cmake -P workflows/release/assets/scripts/package-exchange.cmake

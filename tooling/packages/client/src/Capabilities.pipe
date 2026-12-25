@@ -15,7 +15,6 @@ public Class Capabilities {
     public static Result<void,string> Report(string target, string manifest, CancellationToken token) {
         var files = new NativeProjectFiles();
         string sdk = try files.Digest(manifest, token);
-        bool linux = string.StartsWith(target, "linux-");
         string directory = try DesktopTools.WorkingDirectory(token);
         string registryReason = "";
         var verifier = DesktopTools.OpenSsl(token);
@@ -32,7 +31,7 @@ public Class Capabilities {
             httpsReason = "package.curl_unavailable";
 
         var capabilities = PackageCapabilities("pipelang.package-capabilities.v1", target, sdk,
-            registryReason == "", httpsReason == "", true, linux, registryReason, httpsReason);
+            registryReason == "", httpsReason == "", true, registryReason == "" && httpsReason == "", registryReason, httpsReason);
         var bytes = try PackageCapabilitiesJsonCodec.EncodeOwned(capabilities, 4096, false, token);
         bytes.Append(ByteBuffer.FromUtf8("\n"));
         var written = Native.Call("write_stdout", NativePacket(0, bytes), 0, token);

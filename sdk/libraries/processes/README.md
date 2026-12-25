@@ -18,7 +18,7 @@ effect. It can be called from a native entry or a regular effectful method.
 Cancellation may come from the caller's token or the owning invocation. Use
 `CancellationToken.None` when no additional token is needed.
 
-Linux x86-64 with glibc 2.34 or later, macOS and Windows provide native process execution.
+Linux x64 and ARM64 with glibc 2.34 or later, macOS and Windows provide native process execution.
 Other native targets return `Unsupported`. The generated C++ backend rejects
 the operation. Executable selection uses the supplied path directly, including
 normal OS symlink and executable-format handling. The child inherits the

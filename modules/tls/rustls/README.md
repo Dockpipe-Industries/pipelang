@@ -1,7 +1,7 @@
 # Rustls native TLS for PipeLang
 
-PipeLang can link rustls-ffi 0.15.7 with AWS-LC as an optional Linux x64
-or ARM64 provider for the installed `PipeLang.Tls` operations. Select its native
+PipeLang can link rustls-ffi 0.15.7 with AWS-LC as an optional x64
+or ARM64 provider on Linux, macOS and Windows for the installed `PipeLang.Tls` operations. Select its native
 dependency manifest at application build time. TCP handoff, credential
 packets, deadlines, cancellation and session ownership use the same source
 API as OpenSSL.

@@ -133,7 +133,7 @@ for MATRIX in dev full; do
 done
 echo 'Native matrix routes and aggregate checks passed'
 
-# Only the verified intermediate PR may defer. A queue candidate must build.
+# Only the verified intermediate PR may defer. A queue skip needs its own evidence.
 export MATRIX=dev STACKED=true DEFERRED=true SKIP_NATIVE=true ARCHIVES=skipped
 export GITHUB_EVENT_NAME=pull_request
 bash -eo pipefail "$workspace/gate"

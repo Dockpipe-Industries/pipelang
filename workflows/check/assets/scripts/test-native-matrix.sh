@@ -63,6 +63,7 @@ for branch in dev staging master; do
         route "$event" "$branch" "$expected"
     done
     route pull_request feature "$expected" "$branch"
+    IMMEDIATE_BASE=feature route pull_request "$branch" "$expected" "$branch"
 done
 route pull_request dev full staging
 route pull_request dev full master
@@ -71,6 +72,27 @@ route pull_request staging dev dev
 IMMEDIATE_BASE=feature route pull_request dev dev dev
 route workflow_dispatch dev full
 
+# A stale event must match neither an unrelated PR nor a different stack.
+for landing in "" dev; do
+    : > "$GITHUB_OUTPUT"
+    if GITHUB_EVENT_NAME=pull_request BASE_REF=master IMMEDIATE_BASE=feature LANDING="$landing" \
+        bash -eo pipefail "$workspace/route"; then
+        echo 'Unrelated event base permitted native routing' >&2
+        exit 1
+    fi
+    test ! -s "$GITHUB_OUTPUT"
+done
+
+# Unavailable stack metadata must never grant an exemption or select dev.
+: > "$GITHUB_OUTPUT"
+if GITHUB_EVENT_NAME=pull_request BASE_REF=dev PR_NUMBER=43 \
+    bash -eo pipefail "$workspace/route"; then
+    echo 'Missing pull request metadata permitted native routing' >&2
+    exit 1
+fi
+test ! -s "$GITHUB_OUTPUT"
+
+export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false EXCHANGE=success ARCHIVES=success
 # Both snapshots must agree that the PR is standalone before skipping checkout.
 STACKED=true route pull_request sandbox full sandbox
 STACKED=true route pull_request sandbox full
@@ -80,7 +102,6 @@ GITHUB_EVENT_NAME=pull_request BASE_REF=sandbox LANDING='' bash -eo pipefail "$w
 grep -Fxq skip_native=true "$GITHUB_OUTPUT"
 grep -Fxq matrix=full "$GITHUB_OUTPUT"
 
-export SCOPE=success SKIP_NATIVE=false PERFORMANCE=false ARCHIVES=success
 export LINUX_X64=success LINUX_ARM64=success WINDOWS_X64=success WINDOWS_ARM64=success
 export MACOS_ARM64=success MACOS_X64=skipped MATRIX=dev
 
@@ -91,6 +112,9 @@ reject_result() {
     fi
 }
 
+reject_result MATRIX ""
+reject_result MATRIX unknown
+GITHUB_EVENT_NAME=pull_request SKIP_NATIVE=true ARCHIVES=skipped bash -eo pipefail "$workspace/gate"
 for MATRIX in dev full; do
     if [[ "$MATRIX" == full ]]; then
         MACOS_X64=success
@@ -101,7 +125,7 @@ for MATRIX in dev full; do
     bash -eo pipefail "$workspace/gate"
     reject_result MACOS_X64 failure
     reject_result MACOS_X64 cancelled
-    for target in SCOPE LINUX_X64 LINUX_ARM64 WINDOWS_X64 WINDOWS_ARM64 MACOS_ARM64 ARCHIVES; do
+    for target in SCOPE LINUX_X64 LINUX_ARM64 WINDOWS_X64 WINDOWS_ARM64 MACOS_ARM64 EXCHANGE ARCHIVES; do
         for result in skipped failure cancelled; do
             reject_result "$target" "$result"
         done
@@ -109,7 +133,7 @@ for MATRIX in dev full; do
 done
 echo 'Native matrix routes and aggregate checks passed'
 
-# Only the verified intermediate PR may defer. A queue candidate must build.
+# Only the verified intermediate PR may defer. A queue skip needs its own evidence.
 export MATRIX=dev STACKED=true DEFERRED=true SKIP_NATIVE=true ARCHIVES=skipped
 export GITHUB_EVENT_NAME=pull_request
 bash -eo pipefail "$workspace/gate"
@@ -120,3 +144,14 @@ reject_result SCOPE failure
 export GITHUB_EVENT_NAME=merge_group STACKED=false
 reject_result SKIP_NATIVE true
 echo 'Intermediate deferral and mandatory queue qualification passed'
+
+# Replay uses an existing archive and has no ordinary SDK producers.
+# Require the replay guard before any alternative can enable desktop TLS.
+for job in tls-macos-arm64 tls-macos-x64; do
+    condition=$(sed -n "/^  $job:$/,/^    uses:/p" "$workflow")
+    guard="(github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&"
+    [[ "$condition" == *"$guard"* ]]
+    prefix=${condition%%"$guard"*}
+    [[ "$prefix" != *"||"* ]]
+done
+test "$(grep -Fc '    if: *qualify-desktop-tls' "$workflow")" = 2

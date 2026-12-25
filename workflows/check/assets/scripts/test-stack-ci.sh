@@ -115,7 +115,7 @@ SCOPE=skipped reject_gate
 echo 'Stack routing and native qualification gates passed'
 
 # A docs-only upper layer must still qualify changes inherited from below.
-sed -n '/^        id: diff$/,/^  linux-x64:$/p' "$workflow" |
+sed -n '/^        id: diff$/,/^      - name: Qualifying /p' "$workflow" |
     sed '1,/^        run: |$/d;$d;s/^          //' > "$directory/scope"
 test -s "$directory/scope"
 (

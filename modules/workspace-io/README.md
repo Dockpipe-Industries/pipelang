@@ -35,9 +35,11 @@ without delete sharing until the queries finish. Directory cursors use exact UTF
 when the volume folds case. Supply an absolute Git executable on Windows.
 The Git child receives the selected `HOME` or, if unset, `USERPROFILE` as its
 home. Inherited `GIT_*` overrides are excluded.
-Only reads, resolution, paging, Git inspection and change observation are
-supported there. Publication and directory creation report
-`workspace.unsupported` before making changes.
+Windows publication uses a process-shared mutex keyed by root identity.
+New objects receive an explicit owner and protected ACL. Publication flushes
+the staging handle before renaming it relative to the held parent. A failed
+publication removes the staging file by handle. Directory changes have no
+separate POSIX-style directory flush guarantee on Windows.
 
 ## Admission, ownership and failures
 

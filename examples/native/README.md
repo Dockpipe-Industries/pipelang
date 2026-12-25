@@ -7,6 +7,14 @@ PipeLang line and variable information. The Linux x86-64 proof workflow links th
 object with a small Linux entry fixture and checks its result. Application
 compilation and linking require LLVM and the native linker.
 
+## Installed SDK coverage
+
+The [portability register](../../docs/portability.md) tracks qualification by
+target. Each native SDK package run builds and runs Select, CollectionsAsync,
+SuspendingCollections, Standalone and the application project after relocation.
+The checked entry and independent cancellation project run in debug and release.
+The separate Linux debugger proof below also checks source locations.
+
 ## Build the proof
 
 From the repository root, use the repository-pinned DockPipe and an existing

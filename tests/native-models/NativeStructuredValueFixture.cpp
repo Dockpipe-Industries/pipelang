@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NumericAllocationTrap.hpp"
 #include "NativeStructuredValueFixture.hpp"
 #include "../../src/native/sdk-tools/SourceProject.hpp"
 #include <set>
@@ -395,21 +396,7 @@ bool structuredFloatingProfiles(Operation operation)
     return valid;
 }
 )cpp");
-    const std::string allocationTrap = R"cpp(
-void* operator new(std::size_t bytes)
-{
-    if (forbidStructuredAllocations)
-        std::abort();
-    if (void* value = std::malloc(bytes))
-        return value;
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t bytes) { return ::operator new(bytes); }
-void operator delete(void* value) noexcept { std::free(value); }
-void operator delete[](void* value) noexcept { std::free(value); }
-void operator delete(void* value, std::size_t) noexcept { std::free(value); }
-void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
-)cpp";
+    const auto allocationTrap = numericAllocationTrap("forbidStructuredAllocations");
     atomicWrite(output / "main.cpp", R"cpp(#include "header/Model.hpp"
 #include "compiled/Model.hpp"
 #include "active/Model.hpp"
@@ -485,8 +472,14 @@ project(StructuredValues LANGUAGES CXX)
 find_package(Threads REQUIRED)
 option(STRUCTURED_SANITIZERS "Instrument structured value consumers" OFF)
 if(STRUCTURED_SANITIZERS)
-    add_compile_options(-O1 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
+    set(fixture_sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(fixture_sanitizers undefined)
+    endif()
+    add_compile_options(-O1 -g1 -fsanitize=${fixture_sanitizers} -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=${fixture_sanitizers})
+elseif(WIN32)
+    add_link_options(-static)
 endif()
 add_executable(structured_values main.cpp)
 add_executable(structured_headers standalone.cpp)

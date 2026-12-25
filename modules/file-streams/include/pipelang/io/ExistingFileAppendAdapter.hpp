@@ -2,8 +2,8 @@
 #pragma once
 
 #ifdef _WIN32
-#error "ExistingFileAppendAdapter requires POSIX file operations. Use FileAdapter for bounded reads on Windows."
-#else
+#include "WindowsPrivateFile.hpp"
+#endif
 #include "LinuxFiles.hpp"
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/result.hpp>
@@ -30,8 +30,8 @@ class ExistingFileAppendAdapter final : public Contract {
         detail::Chain parents;
         detail::Descriptor leaf;
         std::vector<std::string> names;
-        struct stat revision{};
-        int parent = -1;
+        detail::Metadata revision{};
+        detail::NativeHandle parent = detail::volumeParent;
         Effect effect = Effect::NoDurableOutput;
 
         bool close() noexcept {
@@ -50,11 +50,11 @@ public:
             owner_ = std::make_unique<Reservation>(Reservation::Kind::Owner);
             rootReservation_ = std::make_unique<Reservation>(Reservation::Kind::Descriptors, names.size() + 1);
             root_.directories.reserve(names.size() + 1);
-            root_.append(AT_FDCWD, "/", {}, work);
+            root_.append(detail::volumeParent, detail::volumeName(absoluteRoot), {}, work);
             for (const auto& name : names)
                 root_.append(root_.last(), name, {}, work);
 
-            root_.verify(AT_FDCWD, {}, work);
+            root_.verify(detail::volumeParent, {}, work);
         } catch (const detail::Error& error) {
             startupError_ = error.what();
             retireRoot();
@@ -69,14 +69,14 @@ public:
     ExistingFileAppendAdapter& operator=(const ExistingFileAppendAdapter&) = delete;
 
     Result<State> InspectAppendTarget(std::string relative, std::int64_t maximumBytes, Token token) override {
-        return withFile(relative, maximumBytes, O_RDONLY, token, [](OpenFile& file) {
+        return withFile(relative, maximumBytes, false, token, [](OpenFile& file) {
             return describe(file.revision);
         });
     }
 
     Result<State> AppendExistingFile(std::string relative, State expected, std::int64_t maximumBytes,
                                      Bytes bytes, Token token) override {
-        return withFile(relative, maximumBytes, O_WRONLY | O_APPEND, token, [&](OpenFile& file) {
+        return withFile(relative, maximumBytes, true, token, [&](OpenFile& file) {
             const auto observed = describe(file.revision);
             if (expected.byteCount != observed.byteCount || expected.identity.objectId != observed.identity.objectId ||
                     expected.identity.revision != observed.identity.revision ||
@@ -92,14 +92,27 @@ public:
             detail::checkCancelled(token);
             file.work.attempt();
             file.effect = Effect::Unknown;
+#ifdef _WIN32
+            DWORD written = 0;
+            if (fragment.size() > std::numeric_limits<DWORD>::max())
+                throw detail::Error("io.byte_limit");
+            if (!WriteFile(file.leaf.get(), fragment.data(), static_cast<DWORD>(fragment.size()), &written, nullptr))
+                throw detail::Error("io.append_write");
+            detail::checkCancelled(token);
+            // Windows can publish the final write timestamp only on close.
+            if (!file.leaf.close())
+                throw detail::Error("io.close_failed");
+            file.leaf = detail::openEntry(file.parent, file.names.back(), false, token, file.work);
+#else
             const auto written = ::write(file.leaf.get(), fragment.data(), fragment.size());
             detail::checkCancelled(token);
             if (written < 0)
                 throw detail::Error("io.append_write");
+#endif
             if (static_cast<std::size_t>(written) != fragment.size())
                 throw detail::Error("io.append_short");
 
-            struct stat after{};
+            detail::Metadata after{};
             detail::openedStat(file.leaf.get(), after, token, file.work);
             if (!privateRegular(after) || !detail::sameObject(file.revision, after) ||
                     after.st_size != observed.byteCount + written)
@@ -141,7 +154,7 @@ private:
     }
 
     template<class Function>
-    Result<State> withFile(const std::string& name, std::int64_t maximumBytes, int flags,
+    Result<State> withFile(const std::string& name, std::int64_t maximumBytes, bool append,
                            const Token& token, Function&& use) {
         if (token.is_cancelled())
             return Result<State>::Cancelled(failure("io.cancelled", Effect::NoDurableOutput));
@@ -157,7 +170,7 @@ private:
         std::unique_ptr<OpenFile> file;
         try {
             file = std::make_unique<OpenFile>(profile_.maximumSystemCalls);
-            admit(*file, name, maximumBytes, flags, token);
+            admit(*file, name, maximumBytes, append, token);
             auto result = Result<State>::Success(use(*file));
             if (!file->close())
                 return failed("io.close_failed", file, token);
@@ -171,11 +184,11 @@ private:
         }
     }
 
-    void admit(OpenFile& file, const std::string& name, std::int64_t maximumBytes, int flags,
+    void admit(OpenFile& file, const std::string& name, std::int64_t maximumBytes, bool append,
                const Token& token) {
         file.names = detail::components(name, false, profile_);
         file.descriptors = std::make_unique<Reservation>(Reservation::Kind::Descriptors, file.names.size());
-        root_.verify(AT_FDCWD, token, file.work);
+        root_.verify(detail::volumeParent, token, file.work);
         file.parents.directories.reserve(file.names.size() - 1);
         file.parent = root_.last();
         for (std::size_t index = 0; index + 1 < file.names.size(); ++index) {
@@ -183,12 +196,24 @@ private:
             file.parent = file.parents.last();
         }
 
-        struct stat before{};
+        detail::Metadata before{};
         detail::namedStat(file.parent, file.names.back(), before, token, file.work);
         if (!privateRegular(before))
             throw detail::Error("io.append_type");
 
+#ifdef _WIN32
+        detail::checkCancelled(token);
+        file.work.attempt();
+        const auto access = append ? FILE_APPEND_DATA : FILE_READ_DATA;
+        file.leaf = detail::Descriptor::open(file.parent, file.names.back(), access | READ_CONTROL);
+        if (!file.leaf)
+            throw detail::Error("io.open_failed");
+        if (!detail::privateAccess(file.leaf.get(), file.work))
+            throw detail::Error("io.append_type");
+#else
+        const int flags = append ? O_WRONLY | O_APPEND : O_RDONLY;
         file.leaf = detail::openAt(file.parent, file.names.back(), flags, token, file.work);
+#endif
         detail::openedStat(file.leaf.get(), file.revision, token, file.work);
         if (!privateRegular(file.revision) || !detail::sameRevision(before, file.revision))
             throw detail::Error("io.append_changed");
@@ -198,27 +223,29 @@ private:
         verify(file, file.revision, token);
     }
 
-    void verify(OpenFile& file, const struct stat& expected, const Token& token) {
-        struct stat named{};
+    void verify(OpenFile& file, const detail::Metadata& expected, const Token& token) {
+        detail::Metadata named{};
         detail::namedStat(file.parent, file.names.back(), named, token, file.work);
         if (!privateRegular(named) || !detail::sameRevision(expected, named))
             throw detail::Error("io.append_changed");
 
         file.parents.verify(root_.last(), token, file.work);
-        root_.verify(AT_FDCWD, token, file.work);
+        root_.verify(detail::volumeParent, token, file.work);
     }
 
-    static bool privateRegular(const struct stat& observed) {
+    static bool privateRegular(const detail::Metadata& observed) {
+#ifdef _WIN32
+        return detail::isRegular(observed) && observed.st_nlink == 1;
+#else
         return S_ISREG(observed.st_mode) && (observed.st_mode & 07777) == 0600 &&
             observed.st_uid == ::geteuid() && observed.st_nlink == 1;
+#endif
     }
 
-    static State describe(const struct stat& value) {
+    static State describe(const detail::Metadata& value) {
         Identity identity;
         identity.objectId = std::to_string(value.st_dev) + ":" + std::to_string(value.st_ino);
-        identity.revision = std::to_string(value.st_size) + ":" + std::to_string(detail::modified(value).tv_sec) + ":" +
-            std::to_string(detail::modified(value).tv_nsec) + ":" + std::to_string(detail::changed(value).tv_sec) + ":" +
-            std::to_string(detail::changed(value).tv_nsec);
+        identity.revision = detail::revision(value);
         identity.linkCount = value.st_nlink;
 
         State result;
@@ -235,4 +262,3 @@ private:
 };
 
 } // namespace pipelang::io
-#endif

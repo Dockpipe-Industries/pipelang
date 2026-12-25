@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangWorkflowLinkedRuntime LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "The native workflow linked runtime is qualified only on Linux")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+    message(FATAL_ERROR "Unsupported linked runtime target")
 endif()
 if(NOT RUNTIME_MODE MATCHES "^(normal|sanitizer)$")
     message(FATAL_ERROR "Select normal or sanitizer runtime instrumentation")
@@ -21,10 +21,14 @@ target_compile_options(workflow_runtime_policy INTERFACE -pthread -Wall -Wextra 
 if(RUNTIME_MODE STREQUAL "normal")
     target_compile_options(workflow_runtime_policy INTERFACE -O2)
 else()
+    set(sanitizers address,undefined)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(sanitizers undefined)
+    endif()
     target_compile_options(workflow_runtime_policy INTERFACE
-        -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+        -O1 -g -fsanitize=${sanitizers} -fno-omit-frame-pointer)
     target_link_options(workflow_runtime_policy INTERFACE
-        -fsanitize=address,undefined -fno-omit-frame-pointer)
+        -fsanitize=${sanitizers} -fno-omit-frame-pointer)
 endif()
 
 pipelang_add_linked_runtime(workflow_runtime POLICY_TARGET workflow_runtime_policy)

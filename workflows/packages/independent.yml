@@ -1,5 +1,5 @@
 name: pipelang-independent-sdk
-description: Build a disconnected Linux x64 SDK and qualify its relocated package client on loopback.
+description: Build a disconnected Linux x64 or ARM64 SDK and qualify its relocated package client on loopback.
 docker_preflight: false
 vault: none
 steps:

@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 
 namespace {
 using namespace pipelang::native_app_v19;
@@ -25,7 +26,7 @@ TcpResult checked(NativeTcp& tcp, TcpRequest request, const char* step)
 }
 }
 
-int main()
+int main(int argc, char** argv)
 {
     NativeTcp tcp;
     constexpr std::int64_t localhost = 0x7f000001;
@@ -80,5 +81,17 @@ int main()
     check(rebound.port == listener.port, "same endpoint");
     checked(tcp, {TcpOperation::Close, rebound.handle, 0, 0, 0, {}}, "close restarted listener");
     check(checked(tcp, {TcpOperation::OpenCount, 0, 0, 0, 0, {}}, "count").count == 0, "no leaked sockets");
+    if (argc == 3) {
+        for (int index = 1; index <= 2; ++index) {
+            const int size = index == 1 ? 65536 : 1048576;
+            std::ofstream input(argv[index], std::ios::binary);
+            input.seekp(size - 1);
+            input.put(0);
+            input.close();
+            check(input.good(), "prepare synchronous byte fixture");
+        }
+    } else {
+        check(argc == 1, "expected two byte fixture paths");
+    }
     std::puts("TCP loopback, cancellation, timeout and handoff passed");
 }

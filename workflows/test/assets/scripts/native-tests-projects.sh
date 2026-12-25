@@ -11,30 +11,26 @@ unit native-numeric-generate "$build/sdk-tools/pipelang-sdk-tool-tests" --native
 compile_fixture_with_deadlines "$projects_normal_deadline" "$projects_sanitizer_deadline" native-numeric "$proof/native-numeric/main.cpp" "$proof/native-numeric/generated"
 case " $fixture_selection " in
     *" all "*|*" native-numeric "*)
-        if [ "$PIPELANG_NATIVE_PLATFORM" = linux ] && [ "$(uname -m)" = x86_64 ]; then
-            active_project="$proof/native-numeric/active"
-            for active_mode in normal sanitizer; do
-                active_sanitizers=OFF
-                if [ "$active_mode" = sanitizer ]; then
-                    active_sanitizers=ON
-                fi
-                active_build="$active_project/$active_mode"
-                unit "active-numeric-$active_mode-configure" "$PIPELANG_CMAKE" -S "$active_project" \
-                    -B "$active_build" -DCMAKE_PREFIX_PATH="$sdk" \
-                    -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release \
-                    -DACTIVE_SANITIZERS="$active_sanitizers"
-                unit "active-numeric-$active_mode-build" "$PIPELANG_CMAKE" --build "$active_build" --parallel 1
-                if [ "$active_mode" = sanitizer ]; then
-                    unit_with_deadline "$projects_sanitizer_deadline" active-numeric-sanitizer-run /usr/bin/env \
-                        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-                        UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$active_build/active_numeric"
-                else
-                    unit_with_deadline "$projects_normal_deadline" active-numeric-normal-run "$active_build/active_numeric"
-                fi
-            done
-        else
-            echo 'Active-host narrowing fixture requires Linux x86-64 SSE2'
-        fi
+        active_project="$proof/native-numeric/active"
+        for active_mode in normal sanitizer; do
+            active_sanitizers=OFF
+            if [ "$active_mode" = sanitizer ]; then
+                active_sanitizers=ON
+            fi
+            active_build="$active_project/$active_mode"
+            unit "active-numeric-$active_mode-configure" "$PIPELANG_CMAKE" -S "$active_project" \
+                -B "$active_build" -DCMAKE_PREFIX_PATH="$sdk" \
+                -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release \
+                -DACTIVE_SANITIZERS="$active_sanitizers"
+            unit "active-numeric-$active_mode-build" "$PIPELANG_CMAKE" --build "$active_build" --parallel 1
+            if [ "$active_mode" = sanitizer ]; then
+                unit_with_deadline "$projects_sanitizer_deadline" active-numeric-sanitizer-run /usr/bin/env \
+                    ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+                    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 "$active_build/active_numeric"
+            else
+                unit_with_deadline "$projects_normal_deadline" active-numeric-normal-run "$active_build/active_numeric"
+            fi
+        done
         structured_project="$proof/native-numeric/structured-values"
         for structured_mode in normal sanitizer; do
             structured_sanitizers=OFF
@@ -157,22 +153,20 @@ case " $fixture_selection " in
                 unit_with_deadline "$projects_normal_deadline" compiled-owner-normal-run "$owner_fixture/consumer-build/owner_consumer"
             fi
         done
-        if [ "$PIPELANG_NATIVE_PLATFORM" = linux ]; then
-            for linked_owner_mode in normal sanitizer; do
-                linked_owner_fixture="$proof/linked-runtime-owner-$linked_owner_mode"
-                unit "linked-runtime-owner-$linked_owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
-                    --linked-runtime-prepare "$sdk" "$linked_owner_fixture" "$linked_owner_mode"
-                if [ "$linked_owner_mode" = sanitizer ]; then
-                    unit_with_deadline "$projects_sanitizer_deadline" linked-runtime-owner-sanitizer-run /usr/bin/env \
-                        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-                        UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-                        "$linked_owner_fixture/consumer-build/linked_owner_consumer"
-                else
-                    unit_with_deadline "$projects_normal_deadline" linked-runtime-owner-normal-run \
-                        "$linked_owner_fixture/consumer-build/linked_owner_consumer"
-                fi
-            done
-        fi
+        for linked_owner_mode in normal sanitizer; do
+            linked_owner_fixture="$proof/linked-runtime-owner-$linked_owner_mode"
+            unit "linked-runtime-owner-$linked_owner_mode-prepare" "$build/sdk-tools/pipelang-sdk-tool-tests" \
+                --linked-runtime-prepare "$sdk" "$linked_owner_fixture" "$linked_owner_mode"
+            if [ "$linked_owner_mode" = sanitizer ]; then
+                unit_with_deadline "$projects_sanitizer_deadline" linked-runtime-owner-sanitizer-run /usr/bin/env \
+                    ASAN_OPTIONS=detect_leaks=$([ "$PIPELANG_NATIVE_PLATFORM" = linux ] && echo 1 || echo 0):halt_on_error=1 \
+                    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+                    "$linked_owner_fixture/consumer-build/linked_owner_consumer"
+            else
+                unit_with_deadline "$projects_normal_deadline" linked-runtime-owner-normal-run \
+                    "$linked_owner_fixture/consumer-build/linked_owner_consumer"
+            fi
+        done
         unit compiled-project-sanitizer-configure cmake -S "$proof/compiled-project" \
             -B "$proof/compiled-project/sanitizer" -DCMAKE_PREFIX_PATH="$sdk" \
             -DPipeLangModel_CXX_RESOURCE_PROFILE="$PIPELANG_CXX_RESOURCE_PROFILE" -DCMAKE_CXX_COMPILER="$PIPELANG_CXX" -DCMAKE_BUILD_TYPE=Release \

@@ -1,0 +1,170 @@
+{
+  "components": {
+    "schemas": {
+      "Fixture.Widgets.Widget": {
+        "additionalProperties": false,
+        "description": "A widget with its identity and current details.",
+        "properties": {
+          "details": {
+            "$ref": "#/components/schemas/Fixture.Widgets.WidgetDetails"
+          },
+          "expanded": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "maximum": 9223372036854775807,
+            "minimum": -9223372036854775808,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "details",
+          "expanded",
+          "id"
+        ],
+        "type": "object"
+      },
+      "Fixture.Widgets.WidgetDetails": {
+        "additionalProperties": false,
+        "description": "Editable information about a widget.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An optional note saved with the widget."
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "note",
+          "title"
+        ],
+        "type": "object"
+      },
+      "Fixture.Widgets.WidgetError": {
+        "additionalProperties": false,
+        "description": "Why the selected widget could not be updated.",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "mutualTLS": {
+        "type": "mutualTLS"
+      }
+    }
+  },
+  "info": {
+    "description": "A small widget API for contract verification.",
+    "title": "Widget API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.1",
+  "paths": {
+    "/widgets/{id}": {
+      "put": {
+        "description": "Clients present a trusted certificate whose identity has a service access grant.",
+        "operationId": "UpdateWidget",
+        "parameters": [
+          {
+            "description": "The widget identifier.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": -9223372036854775808,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Whether to request expanded output.",
+            "in": "query",
+            "name": "expand",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "note": null,
+                "title": "Replacement widget"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/Fixture.Widgets.WidgetDetails"
+              }
+            }
+          },
+          "description": "The replacement details.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "details": {
+                    "note": null,
+                    "title": "Replacement widget"
+                  },
+                  "expanded": true,
+                  "id": 7
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Fixture.Widgets.Widget"
+                }
+              }
+            },
+            "description": "The widget after replacement."
+          },
+          "400": {
+            "description": "HTTP 400"
+          },
+          "403": {
+            "description": "HTTP 403"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Widget does not exist."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Fixture.Widgets.WidgetError"
+                }
+              }
+            },
+            "description": "Why the selected widget could not be updated."
+          }
+        },
+        "security": [
+          {
+            "mutualTLS": []
+          }
+        ],
+        "summary": "Replace the editable details of an existing widget."
+      }
+    }
+  }
+}

@@ -148,6 +148,12 @@ void packageSdk(const fs::path& prefix, const fs::path& manifest, const std::str
     atomicWrite(output / "sdk-package.json", canonical(package));
 }
 void extractSdk(const fs::path& manifest, const std::string& expected, const fs::path& output) {
+    package_detail::extractWithPublisher(manifest, expected, output, fs::rename);
+}
+
+void package_detail::extractWithPublisher(const fs::path& manifest, const std::string& expected,
+                                          const fs::path& output, RenameDirectory& renameDirectory)
+{
     exactHash(expected);
     const auto metadataBytes = readFile(manifest, 16U << 20);
     require(sha256(metadataBytes) == expected, "SDK package metadata checksum differs");
@@ -184,7 +190,7 @@ void extractSdk(const fs::path& manifest, const std::string& expected, const fs:
     freshOutput(output);
     fs::create_directories(output.parent_path());
     const auto stage = output.parent_path() / (".pipelang-extract-" + uniqueName());
-    fs::create_directory(stage);
+    require(fs::create_directory(stage), "cannot acquire fresh SDK extraction stage");
     try {
         std::ifstream stream(archive, std::ios::binary);
         require(stream.good(), "cannot open SDK archive");
@@ -228,7 +234,7 @@ void extractSdk(const fs::path& manifest, const std::string& expected, const fs:
                 fileHash(manifest) == expected, "SDK package changed during extraction");
             freshOutput(output);
             std::error_code error;
-            fs::rename(stage, output, error);
+            renameDirectory(stage, output, error);
             return error;
         };
 #ifdef _WIN32

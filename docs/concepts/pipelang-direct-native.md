@@ -1042,13 +1042,17 @@ and parallel workers.
 | `Workspace.CreateDirectory(workspace, name, cancellation)` | `Result<string,string>` with the new absolute child path |
 | `Workspace.Dispose(workspace)` | `Result<void,string>` with the outcome of cleanup |
 
-This implementation uses Linux `openat2` (Linux 5.6 or later). Other hosts
-return `workspace.unsupported`. Select an existing absolute scratch directory
-with no symbolic links or empty, dot or parent components. The scratch path
-can occupy up to 3072 bytes. The directory must belong to the current user
-or root, with a sticky bit if group or other users can write there. Keep the
-scratch path and its ancestors stable while using the returned path. Creation
-is exclusive and requests owner-only permissions, subject to the process umask.
+Select a stable absolute scratch path of at most 3072 bytes without links,
+empty components or traversal. Linux requires `openat2` (5.6 or later). macOS
+walks directories relative to held descriptors. Both require a user-owned or
+root-owned scratch directory with the sticky bit if shared writable. They
+request owner-only permissions subject to the process umask.
+
+Windows accepts local drive paths on a filesystem with persistent ACLs. Use
+a scratch directory owned by the current user, Administrators or SYSTEM. The
+runtime rejects redirected path components, creates a protected user-only ACL
+and holds the root against renames. Cleanup removes junctions as entries.
+Windows device names, trailing spaces or periods and streams are invalid.
 Child names are single filesystem components of at most 255 bytes. Existing
 names return `workspace.child_exists`. Acquisition and child creation check
 the caller token and active task cancellation before filesystem creation.
@@ -1200,7 +1204,7 @@ floating-point controls again. If the check fails, pending tasks and wait
 registrations remain intact. Restore the portable controls and retry the poll.
 Scope shutdown can still drain pending tasks for cleanup.
 
-On Linux x64, `NATIVE_NUMERIC_ENVIRONMENT active-host` selects active-host
+On the six native targets, `NATIVE_NUMERIC_ENVIRONMENT active-host` selects active-host
 floating behavior for native CMake executables and hosted objects. The
 command-line spelling is `--native-numeric-environment active-host`.
 For a direct numeric C ABI object, use `NUMERIC_SYMBOL` with that environment
@@ -1499,10 +1503,10 @@ rounding modes and verifies the call preserves the caller's rounding mode and
 exception flags. Both native profiles also passed under Linux ARM64 QEMU and
 Windows x86-64 Wine.
 
-The explicit Linux x64 active-host option lowers `float32.FromFloat` using
+The explicit active-host option lowers `float32.FromFloat` using
 the active hardware rounding and denormal controls. It preserves the
 hardware exception flags and canonicalizes NaN bits after conversion.
-Hosted arithmetic matched the maintained C++ reference in 2,944 cases per
+Linux x64 hosted arithmetic matched the maintained C++ reference in 2,944 cases per
 profile, including independent x87 and SSE controls.
 
 Direct numeric C ABI objects use the checked SDK numeric profile to admit

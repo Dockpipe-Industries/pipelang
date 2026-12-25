@@ -54,5 +54,5 @@ if ! jq -e '
     require_matrix "The dev queue or required Actions checks are missing."
 fi
 
-echo "PR #$pr is an intermediate dev layer. The merge queue must qualify its exact candidate." >> "$GITHUB_STEP_SUMMARY"
+echo "PR #$pr is an intermediate dev layer. A queue candidate needs its own matching qualification." >> "$GITHUB_STEP_SUMMARY"
 echo 'deferred=true' >> "$GITHUB_OUTPUT"

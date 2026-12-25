@@ -31,9 +31,18 @@ if [ "${PIPELANG_ISOLATE_APPLICATION:-0}" = 1 ]; then
     cmp examples/native/application/data/core-tools.v1.json "$PIPELANG_NATIVE_PACKAGE_PROOF/isolated-output"
 fi
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    "$PIPELANG_CMAKE" "-DPROOF=$PIPELANG_NATIVE_PACKAGE_PROOF" -P "$script_directory/verify-installed-probes.cmake"
+    cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/faults/verified.txt"
     cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256"
+    if [ ! -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
+        test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt"
+        cat "$PIPELANG_NATIVE_PACKAGE_PROOF/libraries/debugger/verified.txt"
+        test -s "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
+        cat "$PIPELANG_NATIVE_PACKAGE_PROOF/application/archives.sha256"
+    fi
     if [ -f "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred" ]; then
         cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.deferred"
+        echo "LLDB verification requires the hosted macOS ARM64 SDK relocation job."
     else
         cat "$PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256"
     fi

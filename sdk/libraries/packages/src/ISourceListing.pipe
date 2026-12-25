@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Enumerates a physical source directory without following links.</summary>
+public source Interface ISourceListing {
+    /// <summary>List only regular files and reject redirected entries.</summary>
+    /// <param name="root">Absolute physical source directory.</param>
+    /// <param name="token">Cancels enumeration.</param>
+    /// <returns>Unsorted file names or the first enumeration error.</returns>
+    Result<List<string>,string> Names(string root, CancellationToken token);
+}

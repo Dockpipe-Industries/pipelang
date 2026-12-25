@@ -79,8 +79,24 @@ $configureArguments = @('-S', (Join-Path $script:SourceRoot 'sdk/pipeview/model'
 Invoke-Unit 'configure' $tools.cmake $configureArguments
 Invoke-Unit 'build' $tools.cmake @('--build', $build, '--parallel', '1') 1800
 Invoke-Unit 'install' $tools.cmake @('--install', $build, '--prefix', $sdk)
+$streamSource = Join-Path $proof 'byte-stream-source'
+$streamBuild = Join-Path $proof 'byte-stream-build'
+Copy-Item -Recurse -LiteralPath (Join-Path $script:SourceRoot 'tests/installed-byte-stream') -Destination $streamSource
+Invoke-Unit 'byte-stream-configure' $tools.cmake @('-S', $streamSource, '-B', $streamBuild,
+    '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', "-DCMAKE_CXX_COMPILER=$($tools.cxx)",
+    "-DPIPELANG_STREAM_TEST_SDK=$sdk")
+Invoke-Unit 'byte-stream-build' $tools.cmake @('--build', $streamBuild, '--parallel', '1')
+$junction = Join-Path $proof 'byte-stream-junction'
+New-Item -ItemType Junction -Path $junction -Value $streamSource | Out-Null
+try {
+    Invoke-Unit 'byte-stream-run' (Join-Path $streamBuild 'installed-byte-stream.exe') @(
+        (Join-Path $proof 'byte-stream-fixture'), $junction) -Timeout 10
+} finally {
+    [IO.Directory]::Delete($junction)
+}
 $tool = Join-Path $sdk 'bin/pipelang-sdk-tool.exe'
 Invoke-Unit 'inventory' $tool @('inventory', '--source-root', $script:SourceRoot, '--output', (Join-Path $proof 'inventory.json'))
+Invoke-Unit 'tool-audit' $tools.cmake @("-DTOOL=$tool", "-DWORK=$proof/tool-audit", '-P', (Join-Path $PSScriptRoot 'tool-audit.cmake'))
 Invoke-Unit 'sdk-tests' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @($script:SourceRoot, $sdk, (Join-Path $proof 'sdk-tests'))
 Invoke-Unit 'resource-budget-tests' (Join-Path $build 'sdk-tools/pipelang-resource-budget-tests.exe') @((Join-Path $proof 'resource-budget-tests'))
 Invoke-Unit 'resource-budget-sdk-tests' (Join-Path $build 'sdk-tools/pipelang-resource-budget-tests.exe') @('--sdk', $sdk, (Join-Path $proof 'resource-budget-sdk-tests'))
@@ -88,6 +104,7 @@ Invoke-Unit 'composition-planner-tests' (Join-Path $build 'sdk-tools/pipelang-co
 Invoke-Unit 'composition-lifecycle-tests' (Join-Path $build 'sdk-tools/pipelang-composition-lifecycle-tests.exe') @()
 Invoke-Unit 'composition-sdk-tests' (Join-Path $build 'sdk-tools/pipelang-composition-sdk-tests.exe') @($sdk, (Join-Path $proof 'composition-sdk-tests'))
 Invoke-Unit 'composition-factory-profile-tests' (Join-Path $build 'sdk-tools/pipelang-composition-factory-profile-tests.exe') @()
+Invoke-Unit 'context-source-profile-tests' (Join-Path $build 'sdk-tools/pipelang-context-source-profile-tests.exe') @()
 Invoke-Unit 'di-scope-tests' (Join-Path $build 'sdk-tools/pipelang-di-scope-tests.exe') @()
 Invoke-Unit 'di-execution-tests' (Join-Path $build 'sdk-tools/pipelang-di-execution-tests.exe') @()
 foreach ($lifecycleTest in @('ResourceJournal', 'AsyncScopeExecution', 'TaskGroupRuntime', 'OrdinaryExecutionAllocation')) {

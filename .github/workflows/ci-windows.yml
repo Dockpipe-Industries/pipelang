@@ -44,12 +44,18 @@ jobs:
           }
           "PIPELANG_NATIVE_TOOLCHAIN_PROOF=$env:RUNNER_TEMP/pipelang-native" >> $env:GITHUB_ENV
           "PIPELANG_CI_SDK_ARCHIVE=$env:RUNNER_TEMP/native-sdk.tar.gz" >> $env:GITHUB_ENV
+      - name: Verify coordinator architecture independently of the SDK
+        run: cmake -P workflows/check/assets/scripts/coordinator-machine.cmake
       - name: Build and check through DockPipe
+        id: build_sdk
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/build/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:DOCKPIPE_BIN --workflow-file workflows/check/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check native build disk receipt
+        if: always() && steps.build_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=native "-DPROOF=${{ env.PIPELANG_NATIVE_TOOLCHAIN_PROOF }}" -P workflows/disk/assets/scripts/native-job.cmake
       - name: Report native build and test timings
         env:
           PIPELANG_NATIVE_TIMINGS_PROOF: ${{ runner.temp }}/pipelang-native
@@ -85,7 +91,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [language, extended, projects, compiler, libraries-runtime]
+        shard: [language, extended, injection, projects, compiler, libraries-runtime]
     steps:
       - *checkout
       - *locked_cli
@@ -114,6 +120,16 @@ jobs:
         run: |
           & $env:DOCKPIPE_BIN --workflow-file workflows/test/config.yml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify editor requests against the installed SDK
+        if: matrix.shard == 'compiler'
+        env:
+          PIPELANG_EDITOR_PROOF: ${{ runner.temp }}/pipelang-editor-tests
+        run: |
+          $env:PIPELANG_EDITOR_NODE = (Get-Command node.exe).Source
+          npm ci --prefix tooling/vscode-extensions/pipelang-language-support --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:DOCKPIPE_BIN --workflow-file workflows/editor/config.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report native test timings
         if: always()
         run: |
@@ -140,6 +156,7 @@ jobs:
       - *download
       - *restore
       - name: Package and test relocation through DockPipe
+        id: package_sdk
         env:
           PIPELANG_NATIVE_PACKAGE_PROOF: ${{ runner.temp }}/pipelang-package
         run: |
@@ -147,3 +164,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/libraries/qualified.sha256" -ErrorAction Stop
           Get-Content -LiteralPath "$env:PIPELANG_NATIVE_PACKAGE_PROOF/sqlite.sha256" -ErrorAction Stop
+      - name: Check native package disk receipt
+        if: always() && steps.package_sdk.outcome != 'skipped'
+        run: cmake -DPROFILE=package "-DPROOF=${{ runner.temp }}/pipelang-package" -P workflows/disk/assets/scripts/native-job.cmake
+      - name: Share the public signed package fixture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exchange-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/pipelang-package/application/exchange/
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true

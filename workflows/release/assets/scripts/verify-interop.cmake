@@ -64,3 +64,73 @@ file(READ "${fixture}/Packet.h" header)
 string(REPLACE "int seed(" "unsigned seed(" incompatible "${header}")
 file(WRITE "${fixture}/Packet.h" "${incompatible}")
 reject(signature "${source}" host "${CXX}" "C signature mismatch")
+
+# The numeric lease fixture uses no Xlib calls. Match its C unsigned long
+# field to the native data model, including LLP64 on both Windows runners.
+set(lease_assets "${repo}/workflows/native.x11/assets")
+file(COPY "${lease_assets}/TemporaryIdentifierLease.h" DESTINATION "${fixture}")
+file(READ "${lease_assets}/BorrowedIdentifier.pipe" borrowed)
+if(CMAKE_HOST_WIN32)
+    string(REPLACE "Record(16, 8)" "Record(8, 4)" borrowed "${borrowed}")
+    string(REPLACE "cint count = 8;" "cint count = 4;" borrowed "${borrowed}")
+endif()
+file(WRITE "${fixture}/BorrowedIdentifier.pipe" "${borrowed}")
+foreach(profile IN ITEMS debug release)
+    set(object "${fixture}/borrowed-${profile}${extension}")
+    run("${objectc}" --source "${fixture}/BorrowedIdentifier.pipe" --entry NativeProof.X11.BorrowedIdentifier.Run
+        --target host --profile "${profile}" --output "${object}" --c-interop-cxx "${CXX}"
+        --c-interop-symbol borrowed_identifier --c-interop-borrow-identifier --c-interop-include "${fixture}")
+    run("${CXX}" ${flags} "-I${fixture}" "${source_directory}/Borrowed.cpp" "${object}"
+        ${thread_library} ${libraries} -o "${fixture}/borrowed-${profile}${suffix}")
+    run("${fixture}/borrowed-${profile}${suffix}")
+endforeach()
+
+foreach(profile IN ITEMS debug release)
+    set(object "${fixture}/operation-${profile}${extension}")
+    run("${objectc}" --source "${lease_assets}/operation/CloseCount.pipe" --entry NativeProof.Operation.CloseCount.Run
+        --target host --profile "${profile}" --output "${object}" --c-interop-cxx "${CXX}"
+        --c-interop-symbol checked_close_count --c-interop-operation close_count
+        --c-interop-include "${SDK}/include" --c-interop-include "${lease_assets}/operation")
+    run("${CXX}" ${flags} "${source_directory}/Operation.cpp" "${object}"
+        ${thread_library} ${libraries} -o "${fixture}/operation-${profile}${suffix}")
+    run("${fixture}/operation-${profile}${suffix}")
+endforeach()
+
+if(CMAKE_HOST_WIN32)
+    set(module_name libPipeLangProbe-1.dll)
+    set(shared_flags -shared)
+elseif(CMAKE_HOST_APPLE)
+    set(module_name libPipeLangProbe.1.dylib)
+    set(shared_flags -dynamiclib)
+else()
+    set(module_name libPipeLangProbe.so.1)
+    set(shared_flags -shared -fPIC)
+    set(loader_flags "-Wl,-rpath,$ORIGIN" -ldl)
+endif()
+set(module_args --source "${lease_assets}/operation/CloseCount.pipe" --entry NativeProof.Operation.CloseCount.Run
+    --target host --c-interop-cxx "${CXX}" --c-interop-symbol checked_close_count --c-interop-operation close_count
+    --c-interop-include "${SDK}/include" --c-interop-include "${lease_assets}/operation")
+foreach(profile IN ITEMS debug release)
+    set(directory "${fixture}/provider-${profile}")
+    file(MAKE_DIRECTORY "${directory}")
+    set(object "${directory}/module${extension}")
+    set(driver "${directory}/consumer${suffix}")
+    set(provider "${directory}/${module_name}")
+    run("${objectc}" ${module_args} --profile "${profile}" --c-interop-module "${module_name}" --output "${object}")
+    run("${CXX}" ${flags} "${source_directory}/Module.cpp" "${object}"
+        ${thread_library} ${libraries} ${loader_flags} -o "${driver}")
+    run("${driver}" absent)
+    run("${CXX}" ${flags} ${shared_flags} -DINCOMPLETE_PROVIDER "${source_directory}/Provider.cpp" -o "${provider}")
+    run("${driver}" incomplete)
+    file(REMOVE "${provider}")
+    run("${CXX}" ${flags} ${shared_flags} "${source_directory}/Provider.cpp" -o "${provider}")
+    run("${driver}" complete)
+endforeach()
+foreach(invalid IN ITEMS "../${module_name}" libUnversioned.so libUnversioned.dll libUnversioned.dylib)
+    set(rejected "${fixture}/rejected${extension}")
+    execute_process(COMMAND "${objectc}" ${module_args} --profile release --c-interop-module "${invalid}"
+        --output "${rejected}" RESULT_VARIABLE result ERROR_VARIABLE reason TIMEOUT 40)
+    if(result EQUAL 0 OR EXISTS "${rejected}" OR NOT reason MATCHES "versioned shared library soname")
+        message(FATAL_ERROR "Unexpected result for rejected module '${invalid}' -- ${reason}")
+    endif()
+endforeach()

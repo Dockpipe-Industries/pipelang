@@ -38,8 +38,20 @@ public Class OfficialTrust {
     /// <param name="owner">Publisher bound to the package.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Publisher(string admin, string owner, CancellationToken token) {
+        return PublisherWithFiles(admin, owner, new SystemProjectFiles(), token);
+    }
+
+    /// <summary>Neither package authors nor a writable owner mapping can grant publication rights.</summary>
+    /// <param name="admin">Directory holding operator keys and registry state.</param>
+    /// <param name="owner">Publisher bound to the package.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="token">Cancellation requested by the caller.</param>
+    public static Result<void,string> PublisherWithFiles(string admin,
+        string owner,
+        IProjectFiles provider,
+        CancellationToken token) {
         if (owner != OfficialTrust.PublisherId ||
-            try Host.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
+            try provider.Digest(admin + "/" + OfficialTrust.PublisherId + ".pem", token) != OfficialKeys.Publisher)
             return Result<void,string>.Failure("registry.untrusted_publisher");
         return Result<void,string>.Success();
     }
@@ -49,14 +61,44 @@ public Class OfficialTrust {
     /// <param name="registry">Registry identifier from the project.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Operator(string admin, string registry, CancellationToken token) {
+        return OperatorWithFiles(admin, registry, new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Verify the operator key pair using the selected host tools.</summary>
+    /// <param name="admin">Leased registry directory.</param>
+    /// <param name="registry">Registry identifier.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the verification.</param>
+    public static Result<void,string> OperatorWithFiles(string admin,
+        string registry,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
         string key = admin + "/" + registry + ".pem";
-        try Channel(registry, key, token);
-        string checked = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
-            "-check", "-noout", "-passin", "pass:"], token);
-        string publicKey = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+        try ChannelWithFiles(registry, key, files, token);
+        string publicKey = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-passin", "pass:"], token);
         if (publicKey != try Host.Read(key, token))
             return Result<void,string>.Failure("registry.untrusted_operator");
+        string provider = try Host.ExecuteAt("openssl", program, directory, ["version"], token);
+        if (string.StartsWith(provider, "LibreSSL ")) {
+            // LibreSSL lacks pkey -check. Prove possession of the matching
+            // private key under the operator lease using the pinned public
+            // key itself as the challenge. Never sign caller-supplied data.
+            string signature = admin + "/operator-check.sig";
+            try Host.Write(signature, "", token);
+            string signedKey = try Host.ExecuteAt("openssl", program, directory,
+                ["dgst", "-sha256", "-sign", admin + "/signing.key", "-passin", "pass:",
+                    "-out", signature, key], token);
+            string verified = try Host.ExecuteAt("openssl", program, directory,
+                ["dgst", "-sha256", "-verify", key, "-signature", signature, key], token);
+        } else {
+            string checked = try Host.ExecuteAt("openssl", program, directory,
+                ["pkey", "-in", admin + "/signing.key", "-check", "-noout", "-passin", "pass:"], token);
+        }
         return Result<void,string>.Success();
     }
 }

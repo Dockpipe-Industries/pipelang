@@ -2,15 +2,8 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangRustlsBinding VERSION 0.1.0 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$")
-    message(FATAL_ERROR "The Rustls native binding requires Linux x64 or ARM64")
-endif()
-
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
-    set(binding_target linux-arm64)
-else()
-    set(binding_target linux-x64)
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../NativeProviderTarget.cmake")
+pipelang_provider_target(binding_target rustls_target)
 
 find_package(PipeLangModel 0.1.0 EXACT CONFIG REQUIRED)
 if(NOT TARGET PipeLang::ByteStreams)

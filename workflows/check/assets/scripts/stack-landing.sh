@@ -71,7 +71,31 @@ if [[ "$mode" == --create ]]; then
         stop 'Stack changed during preflight.'
     [[ "$(gh api "repos/$repo/commits/dev" --jq .sha)" == "$base" ]] ||
         stop 'Dev changed during preflight.'
-    gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$parent" --silent
+
+    # A previous attempt may have created the branch before the PR request failed.
+    refs=$(gh api "repos/$repo/git/matching-refs/heads/$branch")
+    existing=$(jq -er --arg ref "refs/heads/$branch" '
+        [.[] | select(.ref == $ref)] |
+        if length == 0 then "absent"
+        elif length == 1 then .[0].object.sha
+        else error("Ambiguous landing branch") end
+    ' <<< "$refs")
+    if [[ "$existing" == absent ]]; then
+        gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$parent" --silent
+    else
+        [[ "$existing" == "$parent" ]] || stop "Refusing to reuse $branch at a different commit."
+        pulls=$(gh api "repos/$repo/pulls?state=open&base=dev&head=Dockpipe-Industries:$branch")
+        draft=$(jq -er --arg sha "$parent" '
+            if length == 0 then "absent"
+            elif length == 1 and .[0].draft and .[0].head.sha == $sha and .[0].head.repo.id == 1429006269
+            then .[0].html_url
+            else error("Unexpected open landing PR") end
+        ' <<< "$pulls")
+        if [[ "$draft" != absent ]]; then
+            echo "$draft"
+            exit 0
+        fi
+    fi
     gh pr create --draft --repo "$repo" --base dev --head "$branch" \
         --title "Land reviewed stack #$number on dev" --body "$body"
 fi

@@ -47,7 +47,21 @@ gh() {
             jq -n '["test","test-windows","CodeQL (C/C++)","CodeQL (Actions)"] |
                 map({name:.,state:(env.CHECK // "SUCCESS")})'
             ;;
-        'api --method'|'pr create') echo "$*" >> writes ;;
+        'api repos/Dockpipe-Industries/pipelang/git/matching-refs/heads/'*)
+            cat refs
+            ;;
+        'api repos/Dockpipe-Industries/pipelang/pulls?state=open&base=dev&head=Dockpipe-Industries:'*)
+            cat pulls
+            ;;
+        'api --method')
+            echo "$*" >> writes
+            jq -n '[{ref:env.LANDING_REF, object:{sha:env.TIP}}]' > refs
+            ;;
+        'pr create')
+            echo "$*" >> writes
+            [[ -z "${FAIL_DRAFT:-}" ]] || return 1
+            jq -n '[{draft:true, head:{sha:env.TIP, repo:{id:1429006269}}, html_url:"fixture-draft"}]' > pulls
+            ;;
         *) return 1 ;;
     esac
 }
@@ -60,8 +74,25 @@ if CHECK=FAILURE bash "$helper" 12 --create 2>/dev/null; then
     exit 1
 fi
 test ! -e writes
+export LANDING_REF="refs/heads/codex/land-stack-12-${TIP:0:12}"
+jq -n '[{ref:(env.LANDING_REF + "-other"), object:{sha:env.LOWER}}]' > refs
+echo '[]' > pulls
+if FAIL_DRAFT=1 bash "$helper" 12 --create >/dev/null; then
+    exit 1
+fi
+test "$(grep -c '^api --method POST ' writes)" = 1
+test "$(grep -c '^pr create ' writes)" = 1
 bash "$helper" 12 --create >/dev/null
-test "$(wc -l < writes)" = 4
+test "$(grep -c '^api --method POST ' writes)" = 1
+test "$(grep -c '^pr create ' writes)" = 2
+cp writes completed
+bash "$helper" 12 --create | grep -Fxq fixture-draft
+jq -n '[{ref:env.LANDING_REF, object:{sha:env.LOWER}}]' > refs
+if bash "$helper" 12 --create > /dev/null 2>error; then
+    exit 1
+fi
+grep -Fq 'different commit' error
+cmp completed writes
 grep -Fq "ref=refs/heads/codex/land-stack-12-${TIP:0:12} -f sha=$TIP" writes
 grep -Fq "pr create --draft --repo Dockpipe-Industries/pipelang --base dev --head codex/land-stack-12-${TIP:0:12}" writes
-echo 'Single landing preview, refusal and exact draft source passed'
+echo 'Single landing preview, partial recovery, draft reuse and moved branch refusal passed'

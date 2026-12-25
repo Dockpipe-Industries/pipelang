@@ -65,6 +65,29 @@ public Class Use {
 }
 )pipe").at("ok") == true, "closed interface conversion was rejected");
 
+    const std::string reader = R"pipe(
+public source Interface IReader<T> { pure IReader<int> Integers(); }
+)pipe";
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<string> text, IReader<int> numbers) => 1;
+}
+)pipe").at("ok") == true, "string-first interface discovery failed");
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<int> numbers, IReader<string> text) => 1;
+}
+)pipe").at("ok") == true, "integer-first interface discovery failed");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure IReader<List<T>> Next(); }
+public Class Use {
+    public pure int Read(IReader<int> reader) => 1;
+}
+)pipe", "closed type nesting limit exceeded");
+
     require(accept(R"pipe(
 public source Interface IReader<T> { pure T Read(); }
 public source Interface ISource<T> : IReader<T> {}

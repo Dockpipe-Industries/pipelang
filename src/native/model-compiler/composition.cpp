@@ -1574,16 +1574,20 @@ private:
             return;
         }
         const auto bindings = bind(definition.typeParameters, arguments, offset);
-        if (activeTypes_.contains(definition.name))
-            fail(definition.sourceInterface ? "expanding recursive generic interface instantiation" :
-                    "expanding recursive generic record instantiation", offset, currentModule_);
+        // Interface signatures can reference another closed form of the same
+        // interface. The canonical cache breaks cycles between those references.
+        if (!definition.sourceInterface && activeRecords_.contains(definition.name))
+            fail("expanding recursive generic record instantiation", offset, currentModule_);
+
         if (typeInstances_.size() >= resourceBudget().genericInstances ||
             program_.declarations.size() >= resourceBudget().declarations)
             fail("closed generic type limit exceeded", offset, currentModule_);
         const auto prefix = definition.sourceInterface ? "pl_generic_interface_" : "pl_generic_record_";
         const auto nativeName = prefix + std::to_string(typeInstances_.size());
         typeInstances_[canonical] = nativeName;
-        activeTypes_.insert(definition.name);
+        if (!definition.sourceInterface)
+            activeRecords_.insert(definition.name);
+
         budget_.genericType(definition, offset, currentModule_);
         Declaration specialized = definition;
         specialized.name = nativeName;
@@ -1616,7 +1620,9 @@ private:
                 normalizeExpression(field.initializer, {}, bindings);
             }
         }
-        activeTypes_.erase(definition.name);
+        if (!definition.sourceInterface)
+            activeRecords_.erase(definition.name);
+
         program_.declarations.push_back(std::move(specialized));
         type = {nativeName, {}, canonical};
     }
@@ -1809,7 +1815,7 @@ private:
     std::map<std::string, std::string> methodNames_;
     std::map<std::string, std::vector<Method>> generatedMethods_;
     std::set<std::string> directProjectClasses_;
-    std::set<std::string> activeTypes_;
+    std::set<std::string> activeRecords_;
     std::set<std::string> activeMethods_;
     std::map<std::string, std::pair<std::string, std::string>> declarationOrigins_;
     std::string currentModule_;

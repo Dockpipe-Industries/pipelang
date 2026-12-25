@@ -304,6 +304,8 @@ done
 
 
 bash workflows/check/assets/scripts/test-stack-ci.sh
+bash workflows/check/assets/scripts/test-native-reuse.sh
+bash workflows/check/assets/scripts/test-stack-landing.sh
 bash workflows/check/assets/scripts/test-native-matrix.sh "$workspace"
 
 # LLDB must report the exact argument after the step. A caller value or a

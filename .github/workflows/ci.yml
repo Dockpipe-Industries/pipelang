@@ -60,6 +60,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     name: Check native change scope
     if: >-
       ${{ github.event_name != 'push' || github.ref_protected ||
@@ -69,7 +70,9 @@ jobs:
     outputs:
       matrix: ${{ steps.route.outputs.matrix }}
       deferred: ${{ steps.stack.outputs.deferred }}
-      skip_native: ${{ steps.stack.outputs.deferred || steps.route.outputs.skip_native || steps.diff.outputs.skip_native }}
+      identity: ${{ steps.reuse.outputs.identity }}
+      reused_run: ${{ steps.reuse.outputs.run }}
+      skip_native: ${{ steps.reuse.outputs.skip || steps.stack.outputs.deferred || steps.route.outputs.skip_native || steps.diff.outputs.skip_native }}
       identical_tree: ${{ steps.diff.outputs.identical_tree }}
     steps:
       - name: Read native stack position
@@ -142,8 +145,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STACK_ROLE: ${{ steps.position.outputs.role }}
         run: bash workflows/check/assets/scripts/stack-ci.sh
+      - name: Match a completed native matrix to the dev candidate
+        id: reuse
+        if: >-
+          ${{ steps.route.outputs.matrix == 'dev' && steps.stack.outputs.deferred != 'true' &&
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          MATRIX: ${{ steps.route.outputs.matrix }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash workflows/check/assets/scripts/native-reuse.sh
       - name: Classify changed paths
-        if: steps.route.outputs.skip_native != 'true' && steps.stack.outputs.deferred != 'true' && github.event_name != 'workflow_dispatch'
+        if: steps.reuse.outputs.skip != 'true' && steps.route.outputs.skip_native != 'true' && steps.stack.outputs.deferred != 'true' && github.event_name != 'workflow_dispatch'
         id: diff
         shell: bash
         env:
@@ -313,6 +325,7 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           DEFERRED: ${{ needs.change-scope.outputs.deferred }}
+          REUSED_RUN: ${{ needs.change-scope.outputs.reused_run }}
           SKIP_NATIVE: ${{ needs.change-scope.outputs.skip_native }}
           MATRIX: ${{ needs.change-scope.outputs.matrix }}
           LINUX_X64: ${{ needs.linux-x64.result }}
@@ -326,6 +339,17 @@ jobs:
           PERFORMANCE: ${{ github.event_name == 'workflow_dispatch' && (inputs.compiler_performance || inputs.compiler_compare_go) }}
         run: |
           test "$SCOPE" = success
+          if [[ -n "${REUSED_RUN:-}" ]]; then
+            [[ "$REUSED_RUN" =~ ^[1-9][0-9]*$ ]]
+            [[ "$GITHUB_EVENT_NAME" == merge_group || "$GITHUB_EVENT_NAME" == pull_request ]]
+            [[ "$MATRIX" == dev && "$SKIP_NATIVE" == true && "$DEFERRED" != true ]]
+            test "$EXCHANGE" = skipped
+            for target in LINUX_X64 LINUX_ARM64 MACOS_ARM64 MACOS_X64 WINDOWS_X64 WINDOWS_ARM64 ARCHIVES; do
+              test "${!target}" = skipped
+            done
+            echo "Native matrix verified by run $REUSED_RUN."
+            exit 0
+          fi
           if [[ "$SKIP_NATIVE" == true ]]; then
             if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
               exit 1
@@ -534,6 +558,7 @@ jobs:
     needs: [change-scope, windows-x64, windows-arm64, stage-dev-sdk]
     if: >-
       ${{ always() && (github.event_name == 'merge_group' || github.event.pull_request.stack != null ||
+      needs.change-scope.outputs.reused_run != '' ||
       (!cancelled() && (needs.windows-x64.result != 'skipped' ||
       needs.change-scope.outputs.identical_tree == 'true'))) }}
     runs-on: ubuntu-24.04
@@ -543,17 +568,29 @@ jobs:
           SCOPE: ${{ needs.change-scope.result }}
           DEFERRED: ${{ needs.change-scope.outputs.deferred }}
           STACKED: ${{ github.event.pull_request.stack != null }}
+          REUSED_RUN: ${{ needs.change-scope.outputs.reused_run }}
+          MATRIX: ${{ needs.change-scope.outputs.matrix }}
+          WINDOWS_X64: ${{ needs.windows-x64.result }}
+          WINDOWS_ARM64: ${{ needs.windows-arm64.result }}
           NATIVE_RESULT: ${{ needs.windows-arm64.result == 'success' && needs.windows-x64.result || needs.windows-arm64.result }}
           ARCHIVES: ${{ needs.stage-dev-sdk.result }}
           IDENTICAL_TREE: ${{ needs.change-scope.result == 'success' && needs.change-scope.outputs.identical_tree == 'true' }}
         shell: bash
         run: |
+          if [[ -n "${REUSED_RUN:-}" ]]; then
+            [[ "$REUSED_RUN" =~ ^[1-9][0-9]*$ ]]
+            [[ "$GITHUB_EVENT_NAME" == merge_group || "$GITHUB_EVENT_NAME" == pull_request ]]
+            [[ "$SCOPE" == success && "$MATRIX" == dev && "$DEFERRED" != true ]]
+            [[ "$WINDOWS_X64" == skipped && "$WINDOWS_ARM64" == skipped && "$ARCHIVES" == skipped ]]
+            echo "Windows qualification verified by run $REUSED_RUN."
+            exit 0
+          fi
           if [[ "$GITHUB_EVENT_NAME" == merge_group || "$STACKED" == true ]]; then
             test "$SCOPE" = success
             if [[ "$GITHUB_EVENT_NAME" == pull_request && "$DEFERRED" == true ]]; then
               test "$NATIVE_RESULT" = skipped
               test "$ARCHIVES" = skipped
-              echo 'Intermediate PR verified. Native qualification is mandatory in the dev merge queue.' >> "$GITHUB_STEP_SUMMARY"
+              echo 'Intermediate PR verified. The dev queue requires matching native evidence.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             # SDK staging requires every selected platform and all selected desktop TLS jobs.
@@ -580,6 +617,7 @@ jobs:
     needs: [change-scope, macos-arm64, macos-arm64-hosted-performance]
     if: &qualify-desktop-tls >-
       ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.desktop_replay == 'none') &&
+      needs.change-scope.outputs.reused_run == '' &&
       (github.event_name == 'merge_group' || inputs.portable_tls ||
       (needs.change-scope.result == 'success' && needs.change-scope.outputs.skip_native != 'true')) }}
     uses: ./.github/workflows/ci-portable-tls.yml
@@ -776,6 +814,10 @@ jobs:
         with:
           sdk-matrix: ${{ needs.change-scope.outputs.matrix }}
           producers: ${{ toJSON(needs) }}
+      # Only real archive staging can emit this GitHub-hosted receipt.
+      - name: Qualified ${{ needs.change-scope.outputs.identity }}
+        if: github.event_name == 'pull_request' && needs.change-scope.outputs.identity != ''
+        run: echo 'Verified the selected native SDKs for this dev tree.'
       - name: Retain the verified release for publication
         id: release
         if: >-

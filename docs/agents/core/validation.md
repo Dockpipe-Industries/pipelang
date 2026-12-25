@@ -109,12 +109,40 @@ The two native checks explicitly report intermediate eligibility. They do
 not certify a build of that revision. A tip compares against the stack base
 so a prose-only final layer cannot hide a TLS change lower in the stack.
 
-Each `merge_group` runs native CI and CodeQL on the queue candidate, including
-a lower layer selected for landing alone. Both native checks require the
-candidate checkout, all selected platform results and SDK archive verification.
-A queued candidate never publishes the dev SDK. GitHub can request several
-candidates when landing a stack. Budget for those builds separately from
-PR review. Standalone PRs keep their existing path filters.
+### One native run for a complete dev stack
+
+For a single queue candidate, review the individual PRs first. Keep the entire
+stack based on current `dev` and wait for the full tip run to finish. Fetch the
+stack heads and dev, then preview the landing from a local checkout.
+
+    bash workflows/check/assets/scripts/stack-landing.sh STACK_NUMBER
+
+Use `--create` to open a separate draft against dev at the exact tip commit.
+The helper creates one new branch without squashing, rebasing or editing the
+review PRs. It rejects queued layers, outstanding reviews, unresolved threads,
+missing required results and branches without proven ancestry. Review the
+combined diff and satisfy the landing PR's own requirements. Enqueue only
+that PR. Check the original PRs for indirect merges after landing. Approvals
+are not transferred and the landing branch is a snapshot. If the stack
+changes, review the new tip and create a fresh snapshot.
+
+GitHub's **Enqueue stack** can still request one candidate per prefix.
+Use it when each prefix must land independently. A lower prefix cannot
+inherit a different tree's result. Never enqueue both routes.
+
+The archive job records the dev base, PR head and exact checked-out tree
+after native SDK verification. A landing PR or dev merge group can reuse a
+successful same-repository Native PipeLang PR run with all three identities
+and the five native build jobs plus both required checks. The candidate
+must contain the base and match the source tree. Read the scope summary
+for the original run. No artifacts or executable files are restored for reuse.
+A changed base, different tree, incomplete API response or missing receipt
+requires ordinary qualification. Rerun the original tip to refresh evidence
+after external runner changes that Git cannot detect.
+
+CodeQL runs independently. Staging and master keep all six hosts.
+Dev publication still builds fresh release artifacts on protected push.
+Neither a deferred nor a reused run can issue a qualification receipt.
 
 Before removing the queue, first disable deferral, refresh all outstanding
 deferred checks with full runs and verify the results on current heads.

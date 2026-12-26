@@ -1,0 +1,8 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Core;
+
+/// <summary>Compare two values of the same type using the implementing type's equality semantics.</summary>
+public source Interface IEquatable<T> {
+    /// <summary>Return true when this value and other compare equal.</summary>
+    pure bool Equals(T other) intrinsic ==;
+}

@@ -1,0 +1,18 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Equality.Algorithms;
+
+import PipeLang.Core;
+
+public Class Sentinel {
+    /// <summary>Compare the supplied value with a caller-selected sentinel.</summary>
+    public static pure bool IsZero<T>(T value, T zero)
+        where T : IEquatable<T> {
+        return value.Equals(zero);
+    }
+
+    /// <summary>Require explicit presence before testing the sentinel.</summary>
+    public static pure bool Present<T>(bool supplied, T value, T zero)
+        where T : IEquatable<T> {
+        return supplied && IsZero<T>(value, zero);
+    }
+}

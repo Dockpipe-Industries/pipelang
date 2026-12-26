@@ -1,0 +1,12 @@
+{
+  "protocol": "pipelang.source-library.v1",
+  "name": "PipeLang.Core",
+  "version": "0.1.0",
+  "source_root": "src",
+  "sources": [
+    {
+      "path": "IEquatable.pipe",
+      "sha256": "1db1d86b1d72a02a2d55a97f780af113450f6ec4ec6f077a94f8b3cc56707e2f"
+    }
+  ]
+}

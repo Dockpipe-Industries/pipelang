@@ -55,6 +55,37 @@ public Class Assertions {
 )pipe";
 
 void contracts() {
+    refuse(R"pipe(
+public Class Use { public pure T Read<T>(T item) where T : int => item; }
+)pipe", "where requires a source interface");
+
+    refuse(R"pipe(
+public source Interface ITagged {}
+public Class Use { public pure T Read<T>(T item) where T : ITagged, ITagged => item; }
+)pipe", "duplicate method constraint");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ITagged {}
+public Class Number : IReader<int>, ITagged { public pure int Read() => 42; }
+public Class Use {
+    public pure int Read<T>(T item) where T : IReader<int>, ITagged => item.Read();
+    public pure int Check(Number item) => Read<Number>(item);
+}
+)pipe").at("ok") == true, "multiple constraints rejected");
+
+    refuse(R"pipe(
+public source Interface ITagged {}
+public Class Use {
+    public pure int Ignore<T>(T item) where T : ITagged => 1;
+    public pure int Check() => Ignore<int>(2);
+}
+)pipe", "does not satisfy source interface constraint");
+
+    refuse(R"pipe(
+public Class Use { public pure T Read<T>(T item) where U : IReader<T> => item; }
+)pipe", "where requires a method type parameter");
+
     require(accept(R"pipe(
 public source Interface IReader<T> { pure T Read(); }
 public source Interface ISource<T> : IReader<T> {}
@@ -465,6 +496,49 @@ public model Class App {
         "static planning used a type in place of its shadowing instance receiver");
 }
 
+void constraintDiagnostics() {
+    const std::string overloads = R"pipe(
+public source Interface ITagged { pure int Tag(); }
+public Class Readings {
+    public pure T Read<T>(T item) => item;
+    public pure int Read<T>(T item, int ignored) where T : ITagged => item.Tag();
+)pipe";
+    require(accept(overloads + "public pure int Run() => Read<int>(1); }").at("ok") == true,
+        "an unselected overload imposed its constraint");
+    refuse(overloads + "public pure int Run() => Read<int>(1, 2); }", "does not satisfy");
+
+    const std::string contract = R"pipe(module Contracts;
+public source Interface IReader<T> { pure T Read(); }
+)pipe";
+    const std::string library = R"pipe(module Library;
+import Contracts;
+public Class Readings {
+    public static pure int Read<T>(T item) where T : IReader<int> => item.Read();
+}
+)pipe";
+    const std::string lookalike = R"pipe(module Entry;
+public Class Similar { public pure int Read() => 42; }
+)pipe";
+    const std::string entry = R"pipe(module Entry;
+import Library;
+public Class App {
+    public pure int Test(Similar value) => Readings.Read<Similar>(value);
+}
+)pipe";
+    try {
+        compileProjectModules({{"Contracts", contract, "IReader.pipe"},
+            {"Library", library, "Readings.pipe"}, {"Entry", lookalike, "Similar.pipe"},
+            {"Entry", entry, "App.pipe"}}, "Entry", "constraint_diagnostic");
+    } catch (const Diagnostic& diagnostic) {
+        require(std::string(diagnostic.what()).find("Contracts.IReader<int>") != std::string::npos,
+            "missing closed contract in diagnostic");
+        require(diagnostic.module == "Entry" && diagnostic.path == "App.pipe" &&
+            diagnostic.offset == entry.find("Read<Similar>"), "constraint diagnostic lost application site");
+        return;
+    }
+    throw std::runtime_error("structural lookalike satisfied a nominal constraint");
+}
+
 void crossModuleDiagnostics() {
     const std::string library = R"pipe(module Library;
 public Class Assertions {
@@ -529,6 +603,7 @@ int main(int argc, char** argv) {
         contracts();
         staticContracts();
         qualifiedStaticApplicationsOnLargeProject();
+        constraintDiagnostics();
         crossModuleDiagnostics();
         require(std::filesystem::create_directory(argv[2]), "generic member output must be a fresh directory");
         fixtures(argv[1], argv[2]);

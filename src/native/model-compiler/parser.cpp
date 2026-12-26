@@ -4,7 +4,9 @@
 #include "DocumentationTarget.hpp"
 #include "CInteropSyntax.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <set>
 #include <charconv>
 #include <pipelang/model/collection.hpp>
 #include <utility>
@@ -593,6 +595,22 @@ private:
             } while (take(","));
         }
         expect(")");
+        std::set<std::string> constrained;
+        while (take("where")) {
+            const auto parameter = identifier();
+            if (std::find(method.typeParameters.begin(), method.typeParameters.end(), parameter) ==
+                method.typeParameters.end())
+                fail("where requires a method type parameter");
+            if (!constrained.insert(parameter).second)
+                fail("duplicate where clause");
+            expect(":");
+            do {
+                if (method.constraints.size() >= parameterLimit_)
+                    fail("method constraint limit exceeded");
+                const auto offset = current().start;
+                method.constraints.push_back({Type{parameter, {}}, type(), offset});
+            } while (take(","));
+        }
         if (objectSyntax_ && take(":")) {
             if (!method.constructor)
                 fail("only constructors accept a base initializer");

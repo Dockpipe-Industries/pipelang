@@ -2,6 +2,7 @@
 #pragma once
 
 #include "compiler.hpp"
+#include "MethodConstraint.hpp"
 #include "CompiledProject.hpp"
 #include "CompositionSyntax.hpp"
 #include "../lexer/lexer.hpp"
@@ -124,6 +125,7 @@ struct Method {
     std::size_t offset = 0;
     std::set<std::string> calls;
     std::vector<std::string> typeParameters = {};
+    std::vector<MethodConstraint> constraints = {};
     std::string sourceName = {};
     std::string identity = {};
     std::set<std::string> parallelCalls = {};

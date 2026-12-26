@@ -109,8 +109,30 @@ else
 fi
 process=$!
 trap 'kill "$process" 2>/dev/null || true; stop_portal' EXIT
-window=$(timeout 5 xdotool search --onlyvisible --sync --name '^Profile settings$')
-xprop -id "$window" _NET_WM_NAME | grep -Fx '_NET_WM_NAME(UTF8_STRING) = "Profile settings"'
+
+# XStoreName can make the mapped window searchable before the separate
+# UTF-8 property is published. Give both operations one startup deadline.
+await_window() {
+    local id title previous=
+    id=$(xdotool search --onlyvisible --sync --name '^Profile settings$')
+    while true; do
+        title=$(xprop -id "$id" _NET_WM_NAME)
+        if [[ $title == '_NET_WM_NAME(UTF8_STRING) = "Profile settings"' ]]; then
+            echo "$id"
+            return
+        fi
+        if [[ $title != "$previous" ]]; then
+            echo "Waiting for UTF-8 window title, observed $title" >&2
+            previous=$title
+        fi
+        sleep 0.05
+    done
+}
+export -f await_window
+if ! window=$(timeout 5 bash -eu -c await_window); then
+    echo "SettingsInput-$mode failed to find a visible window with UTF-8 title 'Profile settings'" >&2
+    exit 1
+fi
 xdotool getwindowgeometry --shell "$window" > geometry.txt
 grep -qx WIDTH=540 geometry.txt
 grep -qx HEIGHT=504 geometry.txt

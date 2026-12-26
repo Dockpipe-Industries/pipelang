@@ -189,10 +189,9 @@ void resolve(const std::shared_ptr<Lookup>& lookup) noexcept
 #endif
     --activeLookups;
 }
-}
 
-/// Resolve the supplied host under the request deadline and cancellation policy.
-PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
+template<auto Worker>
+void resolveWithDeadline(const Request* request, Reply* reply)
 {
     *reply = {PIPELANG_DEPENDENCY_FAILURE_V1, 1, 0};
     if (!request->size || request->size > 253 || std::memchr(request->bytes, 0, request->size) ||
@@ -212,7 +211,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
 #endif
         // NSS may outlive the call. Workers own only copied data and retain a
         // bounded slot until the platform finishes. No borrowed callback escapes.
-        std::thread worker(resolve, query);
+        std::thread worker(Worker, query);
         worker.detach();
     } catch (...) {
         --activeLookups;
@@ -230,6 +229,14 @@ PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
     const auto address = query->address.load();
     if (address > 0 && !cancelled(*request, *reply))
         *reply = {PIPELANG_DEPENDENCY_SUCCESS_V1, address, 0};
+}
+
+}
+
+/// Resolve the supplied host under the request deadline and cancellation policy.
+PIPELANG_DEFINE_DEPENDENCY_V1(resolve_ipv4)
+{
+    resolveWithDeadline<resolve>(request, reply);
 }
 
 /// Wait for the requested interval while observing cancellation.

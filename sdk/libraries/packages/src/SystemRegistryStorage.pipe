@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Immutable manifest creation and staging cleanup for registry publication.</summary>
+public Class SystemRegistryStorage : IRegistryStorage {
+    /// <summary>Prepare public registry subdirectories on the selected origin.</summary>
+    /// <param name="origin">Public root outside the operator directory.</param>
+    /// <param name="token">Cancels preparation.</param>
+    public Result<void,string> Prepare(string origin, CancellationToken token) {
+        string created = try Host.Execute("mkdir", ["-p", origin + "/indexes", origin + "/blobs",
+            origin + "/manifests"], token);
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Commit a new manifest without replacing an existing version.</summary>
+    /// <param name="candidate">Private candidate on the origin volume.</param>
+    /// <param name="manifest">New immutable manifest path.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public Result<void,string> Commit(string candidate, string manifest, CancellationToken token) {
+        string linked = try Host.Execute("ln", ["-T", candidate, manifest], token);
+        return Discard(candidate, token);
+    }
+
+    /// <summary>Discard rejected data held under the registry writer lease.</summary>
+    /// <param name="staged">Private staging file.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public Result<void,string> Discard(string staged, CancellationToken token) {
+        string discarded = try Host.Execute("unlink", [staged], token);
+        return Result<void,string>.Success();
+    }
+}

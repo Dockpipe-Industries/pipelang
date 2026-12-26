@@ -101,6 +101,22 @@ function(check_entry source entry)
     else()
         record_consumer("${program}")
     endif()
+    if(entry STREQUAL "CryptoProof.Entry.Cancel")
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E echo ready
+            COMMAND "${program}" --cancel-body-on-stdin
+            WORKING_DIRECTORY "${work}" TIMEOUT 15 RESULTS_VARIABLE statuses
+            OUTPUT_VARIABLE output ERROR_VARIABLE errors OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT statuses STREQUAL "0;0" OR NOT output STREQUAL "0")
+            message(FATAL_ERROR "Pipe cancellation failed (${statuses}) ${output}${errors}")
+        endif()
+        foreach(delay IN ITEMS 0 60001 invalid)
+            execute_process(COMMAND "${program}" "--cancel-body-after-ms=${delay}"
+                WORKING_DIRECTORY "${work}" TIMEOUT 5 RESULT_VARIABLE rejected ERROR_VARIABLE diagnostic)
+            if(NOT rejected STREQUAL "64" OR NOT diagnostic MATCHES "expected a body cancellation delay")
+                message(FATAL_ERROR "Invalid cancellation delay accepted or misdiagnosed")
+            endif()
+        endforeach()
+    endif()
     file(REMOVE "${program}")
 endfunction()
 check_entry(Entry.pipe CryptoProof.Entry.Run)
@@ -108,11 +124,7 @@ check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run)
 check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel --cancel-body-after-suspension)
 check_entry(Comparison.pipe ComparisonProof.Entry.Run)
 check_entry(Comparison.pipe ComparisonProof.Entry.Cancel --cancel-body-after-suspension)
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-    # The synchronous stream has no suspension point. Only the Linux launcher
-    # exposes timed body cancellation in addition to the portable checks.
-    check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
-endif()
+check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run "${work}/asset")
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare)
 

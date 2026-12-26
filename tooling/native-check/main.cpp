@@ -53,14 +53,22 @@ void pins(const fs::path& root, const fs::path& dockpipe) {
     require(version.output == expected + '\n' && lock.at("dockpipe").at("version") == expected, "DockPipe executable/config/lock versions disagree");
     require(config.at("schema") == 1 && lock.at("schema") == 1 && !config.contains("min_dockpipe_version"), "unadmitted toolchain configuration");
     const auto& artifacts = lock.at("dockpipe").at("artifacts");
-    const std::set<std::string> targets{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"};
-    require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock must cover all five targets");
+    const std::set<std::string> targets{
+        "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64"
+    };
+    require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock target count differs");
+    for (const auto field : {"executable_sha256", "sha256", "url"}) {
+        require(artifacts.at("windows/arm64").at(field) != artifacts.at("windows/amd64").at(field),
+                "Windows ARM64 cannot reuse the x64 coordinator");
+    }
     const auto release = text(lock.at("dockpipe").at("release"), "locked release");
     for (const auto& target : targets) {
         const auto& artifact = artifacts.at(target);
         const auto url = text(artifact.at("url"), "locked artifact URL");
         require(url.starts_with("https://github.com/Dockpipe-Industries/dockpipe/releases/download/" + release + '/'), "unofficial locked DockPipe download");
         require(std::regex_match(text(artifact.at("sha256"), "artifact hash"), std::regex("[0-9a-f]{64}")), "malformed DockPipe artifact checksum");
+        require(std::regex_match(text(artifact.at("executable_sha256"), "executable hash"), std::regex("[0-9a-f]{64}")),
+                "malformed DockPipe executable checksum");
         require(artifact.at("size_bytes").is_number_unsigned() && artifact.at("size_bytes").get<std::uint64_t>() > 0 &&
             artifact.at("size_bytes").get<std::uint64_t>() <= 128U << 20, "locked archive size is not bounded");
         require(artifact.at("executable_size_bytes").is_number_unsigned() && artifact.at("executable_size_bytes").get<std::uint64_t>() > 0 &&
@@ -129,8 +137,13 @@ int main(int argc, char** argv) {
 #else
         checks.push_back("native-Windows-PowerShell-syntax-checked-by-workflow");
 #endif
-        for (const auto& entry : fs::directory_iterator(root / ".github/workflows")) {
-            if (entry.path().extension() == ".yml") {
+        for (const auto& entry : fs::recursive_directory_iterator(root / ".github")) {
+            const auto& path = entry.path();
+            const bool workflow = path.parent_path() == root / ".github/workflows";
+            const bool action = path.stem() == "action";
+            if (!workflow && !action)
+                continue;
+            if (path.extension() == ".yml" || path.extension() == ".yaml") {
                 std::size_t visited = 0;
                 actions(YAML::Load(readFile(entry.path(), 1U << 20)), 0, visited);
             }

@@ -3,8 +3,7 @@ Set-StrictMode -Version Latest
 $script:SourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../..'))
 $script:PowerShell = Join-Path $PSHOME 'powershell.exe'
 
-# Select the SDK for the operating system even when the pinned DockPipe CLI
-# launches this workflow through Windows x64 emulation.
+# Match the SDK and toolchain to the native Windows host.
 switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
     'Arm64' {
         # LLVM-MinGW only ships UBSan for Windows ARM64.
@@ -379,11 +378,18 @@ function Compile-Fixture(
     $runtime = Join-Path $script:Proof "$Name-runtime"
     [void] [IO.Directory]::CreateDirectory($runtime)
     $base = @('-std=c++20', '-pthread', '-Wall', '-Wextra', '-Werror', "-I$Sdk/include", "-I$Generated", $Source) + $ExtraArguments
+    $normalInputs = $base
+    $sanitizedInputs = $base
+    if ((Get-Variable -Name LinkedArchives -Scope Script -ErrorAction SilentlyContinue) -and $script:LinkedArchives.Count) {
+        $base += "-DPIPELANG_MODEL_LINKED_RUNTIME=1"
+        $normalInputs = $base + $script:LinkedArchives.normal
+        $sanitizedInputs = $base + $script:LinkedArchives.sanitizer
+    }
     $normal = Join-Path $runtime 'test.exe'
-    Invoke-CxxUnit "$Name-build" $Tools ($base + @('-O2', '-static', '-o', $normal))
+    Invoke-CxxUnit "$Name-build" $Tools ($normalInputs + @('-O2', '-static', '-o', $normal))
     Invoke-Unit "$Name-run" $normal @() -Timeout $NormalTestTimeout
     $sanitized = Join-Path $runtime 'test-sanitized.exe'
-    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($base + @('-O1', '-g', "-fsanitize=$script:Sanitizers", '-fno-omit-frame-pointer', '-o', $sanitized))
+    Invoke-CxxUnit "$Name-sanitizer-build" $Tools ($sanitizedInputs + @('-O1', '-g', "-fsanitize=$script:Sanitizers", '-fno-omit-frame-pointer', '-o', $sanitized))
     # Dynamic sanitizer/runtime DLLs stay beside this isolated test executable.
     # They are not copied into the installed SDK or placed on the producer PATH.
     foreach ($library in Get-ChildItem -LiteralPath $Tools.runtime -Filter '*.dll' -File) {

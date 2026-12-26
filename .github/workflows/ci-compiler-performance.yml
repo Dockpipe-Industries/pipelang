@@ -117,6 +117,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $expected = if ($env:PIPELANG_COMPILER_BENCHMARK_RUNNER_CLASS -eq "windows-11-arm") { "Arm64" } else { "X64" }
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $expected) {
+            throw "Expected a Windows $expected benchmark host"
+          }
           (Get-Item -LiteralPath $env:PIPELANG_CI_SDK_ARCHIVE).Length | Set-Content -LiteralPath "$env:RUNNER_TEMP/ci-sdk-bundle-bytes.txt"
           & ./workflows/build/assets/scripts/ci-sdk-bundle.ps1 -Operation Restore
           & $env:DOCKPIPE_BIN --workflow-file workflows/performance/config.yml

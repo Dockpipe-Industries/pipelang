@@ -1,3 +1,23 @@
+$controls = Join-Path $proof 'sanitizer-controls'
+[void] [IO.Directory]::CreateDirectory($controls)
+Invoke-CxxUnit 'heap-lifetime-build' $tools @(
+    '-std=c++20', '-Wall', '-Wextra', '-Werror', '-O0',
+    (Join-Path $PSScriptRoot '../sanitizers/HeapLifetime.cpp'),
+    '-o', (Join-Path $controls 'heap-lifetime.exe'))
+$diagnosticFlags = @('-O0', "-fsanitize=$script:Sanitizers")
+if ($script:Sanitizers -eq 'undefined') {
+    # Object size instrumentation needs optimization to retain allocation sizes.
+    $diagnosticFlags = @('-O1', '-fsanitize=undefined,object-size', '-fno-sanitize-recover=all')
+}
+Invoke-CxxUnit 'diagnostics-build' $tools ($diagnosticFlags + @(
+    '-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-omit-frame-pointer',
+    (Join-Path $PSScriptRoot '../sanitizers/Controls.cpp'),
+    '-o', (Join-Path $controls 'controls.exe')))
+Invoke-Unit 'diagnostics-check' $tools.cmake @(
+    "-DWORK=$controls", "-DRUNTIME=$($tools.runtime)", "-DSANITIZERS=$script:Sanitizers",
+    '-P', (Join-Path $PSScriptRoot 'sanitizer-controls.cmake')) -Timeout 60
+Get-Content -LiteralPath (Join-Path $controls 'coverage.txt')
+
 Invoke-Unit 'cxx-resource-profile-contracts' $tools.cmake @(
     "-DSDK_PREFIX=$sdk", "-DSOURCE_ROOT=$script:SourceRoot",
     "-DOUTPUT_ROOT=$(Join-Path $proof 'compile-resource-profile-contracts')",

@@ -31,20 +31,23 @@ static_assert(std::is_copy_constructible_v<Startup::IUseCaseHandle>);
 static_assert(std::is_move_constructible_v<Startup::IUseCaseHandle>);
 
 
-void Require(bool condition, const std::string& message) {
+void Require(bool condition, std::string_view message) {
     ++assertions;
     if (!condition)
-        throw std::runtime_error(message);
+        throw std::runtime_error(std::string(message));
 }
 
 template<class T>
-T Value(const pipelang::model::Result<T>& result, const std::string& message) {
-    Require(result.is_success(), message + ": " + result.error());
-    return result.value();
+void Success(const pipelang::model::Result<T>& result, std::string_view message) {
+    ++assertions;
+    if (!result.is_success())
+        throw std::runtime_error(std::string(message) + ": " + result.error());
 }
 
-void Success(const pipelang::model::Result<void>& result, const std::string& message) {
-    Require(result.is_success(), message + ": " + result.error());
+template<class T>
+T Value(const pipelang::model::Result<T>& result, std::string_view message) {
+    Success(result, message);
+    return result.value();
 }
 
 Stamp Context(std::int64_t identity, std::string tenant) {

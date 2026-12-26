@@ -178,14 +178,17 @@ int execute(const Request& request, const fs::path& executable) {
     try {
         bytes = allocatedEstate(request.estate, request.estateLimit);
         peakBytes = std::max(peakBytes, bytes);
-        const auto monitor = [&] {
+        const auto checkWorkload = [&] {
             require(!interrupted, "native workload cancelled");
             tree.sample();
             require(tree.memory() < (request.job ? 1800ULL : 800ULL) * mebibyte, "proactive memory stop");
             require(tree.threads() <= (request.job ? 384ULL : 128ULL), "native thread stop");
+        };
+        const auto monitor = [&] {
+            checkWorkload();
             const auto now = std::chrono::steady_clock::now();
             if (now - lastEstate >= std::chrono::milliseconds(200)) {
-                bytes = allocatedEstate(request.estate, request.estateLimit);
+                bytes = allocatedEstate(request.estate, request.estateLimit, checkWorkload);
                 peakBytes = std::max(peakBytes, bytes);
                 lastEstate = now;
             }

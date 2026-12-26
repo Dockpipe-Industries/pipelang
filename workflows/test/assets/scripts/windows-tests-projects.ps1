@@ -2,29 +2,45 @@ $numericProof = Join-Path $proof 'native-numeric'
 Invoke-Unit 'native-numeric-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @('--native-numeric-fixture', $sdk, $numericProof)
 Compile-SelectedFixture 'native-numeric' (Join-Path $numericProof 'main.cpp') (Join-Path $numericProof 'generated') $sdk $tools -NormalTestTimeout 2 -SanitizerTestTimeout 3
 if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'native-numeric') {
-    $observationProject = Join-Path $numericProof 'observation'
-    foreach ($observationMode in @('normal', 'sanitizer')) {
-        $observationSanitizers = 'OFF'
-        if ($observationMode -eq 'sanitizer') {
-            $observationSanitizers = 'ON'
-        }
-        $observationBuild = Join-Path $observationProject $observationMode
-        Invoke-Unit "ordinary-observation-$observationMode-configure" $tools.cmake @('-S', $observationProject,
-            '-B', $observationBuild, '-G', 'Ninja', "-DCMAKE_PREFIX_PATH=$sdk",
-            "-DPipeLangModel_CXX_RESOURCE_PROFILE=$script:CxxResourceProfile", "-DCMAKE_CXX_COMPILER=$($tools.cxx)", '-DCMAKE_BUILD_TYPE=Release',
-            "-DOBSERVATION_SANITIZERS=$observationSanitizers")
-        Invoke-Unit "ordinary-observation-$observationMode-build" $tools.cmake @('--build', $observationBuild, '--parallel', '1')
-        if ($observationMode -eq 'sanitizer') {
-            foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
-                Copy-Item -LiteralPath $library.FullName -Destination $observationBuild -Force
+    function Test-NumericConsumer {
+        param([string] $Project, [string] $Option, [string[]] $Executables)
+
+        $source = Join-Path $numericProof $Project
+        foreach ($mode in @('normal', 'sanitizer')) {
+            $output = Join-Path $source $mode
+            $instrument = 'OFF'
+            $timeout = 2
+            if ($mode -eq 'sanitizer') {
+                $instrument = 'ON'
+                $timeout = 3
             }
-            $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
-            $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
+            $arguments = @('-S', $source, '-B', $output, '-G', 'Ninja',
+                "-DCMAKE_PREFIX_PATH=$sdk", "-DCMAKE_CXX_COMPILER=$($tools.cxx)",
+                "-DPipeLangModel_CXX_RESOURCE_PROFILE=$script:CxxResourceProfile",
+                '-DCMAKE_BUILD_TYPE=Release', "-D${Option}_SANITIZERS=$instrument")
+            if ($Option -in @('STRUCTURED', 'FIXED_ARRAY', 'FOR_LOOP')) {
+                $arguments += "-D${Option}_SDK_PREFIX=$sdk"
+            }
+            Invoke-Unit "$Project-$mode-configure" $tools.cmake $arguments
+            Invoke-Unit "$Project-$mode-build" $tools.cmake @('--build', $output, '--parallel', '1')
+            if ($mode -eq 'sanitizer') {
+                foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+                    Copy-Item -LiteralPath $library.FullName -Destination $output -Force
+                }
+                $env:ASAN_OPTIONS = 'detect_leaks=0:halt_on_error=1'
+                $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
+            }
+            foreach ($executable in $Executables) {
+                Invoke-Unit "$executable-$mode-run" (Join-Path $output "$executable.exe") @() -Timeout $timeout
+            }
         }
-        $timeout = 2
-        if ($observationMode -eq 'sanitizer') { $timeout = 3 }
-        Invoke-Unit "ordinary-observation-$observationMode-run" (Join-Path $observationBuild 'ordinary_observation.exe') @() -Timeout $timeout
     }
+
+    Test-NumericConsumer 'active' 'ACTIVE' @('active_numeric')
+    Test-NumericConsumer 'structured-values' 'STRUCTURED' @('structured_values', 'structured_headers')
+    Test-NumericConsumer 'fixed-arrays' 'FIXED_ARRAY' @('fixed_arrays', 'fixed_array_headers')
+    Test-NumericConsumer 'for-loops' 'FOR_LOOP' @('for_loops', 'for_loop_headers')
+    Test-NumericConsumer 'observation' 'OBSERVATION' @('ordinary_observation')
 }
 $projectProof = Join-Path $proof 'project'
 Invoke-Unit 'project-generate' (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @('--project-fixture', $sdk, $projectProof)
@@ -58,6 +74,15 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
         $timeout = 2
         if ($ownerMode -eq 'sanitizer') { $timeout = 3 }
         Invoke-Unit "compiled-owner-$ownerMode-run" (Join-Path $ownerConsumer 'owner_consumer.exe') @() -Timeout $timeout
+
+        $linkedFixture = Join-Path $proof "linked-runtime-owner-$ownerMode"
+        Invoke-Unit "linked-runtime-owner-$ownerMode-prepare" (Join-Path $build 'sdk-tools/pipelang-sdk-tool-tests.exe') @(
+            '--linked-runtime-prepare', $sdk, $linkedFixture, $ownerMode)
+        $linkedConsumer = Join-Path $linkedFixture 'consumer-build'
+        foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+            Copy-Item -LiteralPath $library.FullName -Destination $linkedConsumer -Force
+        }
+        Invoke-Unit "linked-runtime-owner-$ownerMode-run" (Join-Path $linkedConsumer 'linked_owner_consumer.exe') @() -Timeout $timeout
     }
     $compiledSanitizer = Join-Path $compiledProject 'sanitizer'
     Invoke-Unit 'compiled-project-sanitizer-configure' $tools.cmake @('-S', $compiledProject,
@@ -73,6 +98,21 @@ if ($fixtureSelection -contains 'all' -or $fixtureSelection -contains 'compiled-
     $env:UBSAN_OPTIONS = 'halt_on_error=1:print_stacktrace=1'
     foreach ($executable in @('consumer', 'types_consumer', 'compiled_peer')) {
         Invoke-Unit "compiled-project-$executable-sanitizer-run" (Join-Path $compiledSanitizer "$executable.exe") @() -Timeout 3
+    }
+
+    $pureProject = Join-Path $compiledProject 'pure-host-values'
+    $pureSanitizer = Join-Path $pureProject 'sanitizer'
+    Invoke-Unit 'pure-host-project-sanitizer-configure' $tools.cmake @(
+        '-S', $pureProject, '-B', $pureSanitizer, '-G', 'Ninja',
+        "-DCMAKE_PREFIX_PATH=$sdk", "-DCMAKE_CXX_COMPILER=$($tools.cxx)",
+        "-DPipeLangModel_CXX_RESOURCE_PROFILE=$script:CxxResourceProfile",
+        '-DCMAKE_BUILD_TYPE=Release', '-DPURE_HOST_SANITIZERS=ON')
+    Invoke-Unit 'pure-host-project-sanitizer-build' $tools.cmake @('--build', $pureSanitizer, '--parallel', '1')
+    foreach ($library in Get-ChildItem -LiteralPath $tools.runtime -Filter '*.dll' -File) {
+        Copy-Item -LiteralPath $library.FullName -Destination $pureSanitizer -Force
+    }
+    foreach ($executable in @('pure_header_only_test', 'pure_compiled_test')) {
+        Invoke-Unit "pure-host-project-$executable-sanitizer-run" (Join-Path $pureSanitizer "$executable.exe") @() -Timeout 3
     }
 }
 if ($fixtureSelection -ccontains 'all' -or $fixtureSelection -ccontains 'project') {

@@ -5,12 +5,15 @@ set -euo pipefail
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 scripts=workflows/packages/assets/scripts
+source workflows/packages/assets/scripts/independent-target.sh
+export PIPELANG_INDEPENDENT_ARCH=${PIPELANG_INDEPENDENT_ARCH:-$(uname -m)}
+select_independent_target "$(uname -sm)" "$PIPELANG_INDEPENDENT_ARCH"
 mkdir "$scratch/source" "$scratch/proof"
 git archive HEAD | tar -x -C "$scratch/source"
 docker build --iidfile "$scratch/image" - < "$scripts/Dockerfile"
 image=$(cat "$scratch/image")
 sandbox=(docker run --rm --pull never --network none --cpus 4 --memory 8g
-    --user "$(id -u):$(id -g)" --workdir /repo
+    --env PIPELANG_INDEPENDENT_ARCH --user "$(id -u):$(id -g)" --workdir /repo
     -v "$scratch/source:/repo:ro" -v "$scratch/proof:/proof")
 
 "${sandbox[@]}" "$image" bash "$scripts/test-independent-sdk.sh" /proof

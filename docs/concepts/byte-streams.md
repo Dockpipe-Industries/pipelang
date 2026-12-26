@@ -3,7 +3,7 @@
 The installed C++ SDK exports `PipeLang::ByteStreams` from the
 `PipeLangModel` CMake package. Use
 `<pipelang/model/byte_stream.hpp>` for the transport contract and
-`<pipelang/model/regular_file_byte_source.hpp>` for a Linux regular file.
+`<pipelang/model/regular_file_byte_source.hpp>` for a regular file on Linux, macOS or Windows.
 The SDK manifest covers the headers and linked archive.
 
 ```cpp
@@ -94,7 +94,7 @@ pinned docs artifact and linked assets, and the private mTLS regression.
 [Asset delivery #9](https://github.com/Dockpipe-Industries/pipeserve/issues/9) ·
 [Request scope #11](https://github.com/Dockpipe-Industries/pipeserve/issues/11)
 
-## Linux x64 qualification
+## Native qualification
 
 The repository build workflow verifies the exact installed SDK manifest,
 then copies the consumer to a clean proof directory and uses only that SDK
@@ -104,5 +104,5 @@ partial reads and writes, read and write backpressure, exact EOF and the
 first rejected byte, timed and cancelled writes, typed failures, explicit and
 scope-exit descriptor release, and a regular file larger than 1 MiB. The
 fixture includes one driving transfer and a second thread for issuing
-cancellation. The regular-file provider targets Linux. [Installed fixture](../../tests/installed-byte-stream) ·
+cancellation. Windows rejects a final reparse point and reads in binary mode. [Installed fixture](../../tests/installed-byte-stream) ·
 [Build workflow](../../workflows/build/assets/scripts/native-toolchain.sh)

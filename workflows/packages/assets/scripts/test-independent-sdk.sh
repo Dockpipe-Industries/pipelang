@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
+source workflows/packages/assets/scripts/independent-target.sh
+select_independent_target "$(uname -sm)" "${PIPELANG_INDEPENDENT_ARCH:-$(uname -m)}"
 
 test "$(ls -1 /sys/class/net)" = lo
 if command -v pipelang || command -v dockpipe; then

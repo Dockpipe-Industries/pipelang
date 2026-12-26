@@ -1,0 +1,188 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+import PipeLang.Native;
+
+/// <summary>Snapshot selected packages without touching their source or the registry cache.</summary>
+public Class LocalRestore {
+    /// <summary>Fail closed if CI is present or the host cannot inspect the environment.</summary>
+    /// <param name="token">Cancels environment inspection.</param>
+    /// <returns>Success only when the host confirms every CI marker is absent.</returns>
+    public static Result<void,string> RequireDevelopmentHost(CancellationToken token) {
+        Array<string> markers = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "TF_BUILD", "BUILD_BUILDID", "JENKINS_URL"];
+        foreach (string marker in markers) {
+            var present = Native.Call("environment_value", NativePacket(0, ByteBuffer.FromUtf8(marker)),
+                4096, token);
+            if (present.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!present.IsSuccess || present.Value.scalar != 0)
+                return Result<void,string>.Failure("package.local_forbidden_in_ci " + marker);
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Validate an explicit selection against the already resolved graph and stage its provenance.</summary>
+    /// <param name="project">Leased project containing pipelang.local.json.</param>
+    /// <param name="destination">New private directory which the launcher publishes only on success.</param>
+    /// <param name="graph">Reviewed dependency closure in resolver order.</param>
+    /// <param name="sdk">Consumer SDK digest after host admission.</param>
+    /// <param name="files">Operations for the selected host.</param>
+    /// <param name="token">Cancels file operations and validation before publication.</param>
+    /// <returns>Only the locally replaced releases, or an error without fallback to the registry.</returns>
+    public static Result<LocalReceipt,string> Prepare(string project,
+        string destination,
+        string graph,
+        string sdk,
+        IProjectFiles files,
+        CancellationToken token) {
+        try RequireDevelopmentHost(token);
+        if (!(try files.Exists(project, "pipelang.local.json", token)))
+            return Result<LocalReceipt,string>.Failure("package.missing_local_selection");
+
+        var bytes = try File.ReadBytes(project + "/pipelang.local.json", 65536, token);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var decoded = LocalOverridesJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (decoded.IsCancelled)
+            return Result<LocalReceipt,string>.Cancelled("package.cancelled");
+        if (decoded.IsFailure)
+            return Result<LocalReceipt,string>.Failure("package.invalid_local_json " + decoded.Error);
+
+        var config = decoded.Value;
+        if (config.Protocol != "pipelang.packages.local.v1" || config.Overrides.Count == 0)
+            return Result<LocalReceipt,string>.Failure("package.invalid_local_selection");
+
+        var rows = Format.Fields(graph, "\n");
+        string registry = Format.Fields(rows.At(0), " ").At(1);
+        try files.EnsureDirectory(destination + "/sources", token);
+        var snapshots = List<LocalSnapshot>.Empty();
+        foreach (LocalSelection item in config.Overrides) {
+            if (token.IsCancellationRequested)
+                return Result<LocalReceipt,string>.Cancelled("package.cancelled");
+
+            if (!Format.Identity(item.Identity) || !Format.Safe(item.Publisher))
+                return Result<LocalReceipt,string>.Failure("package.invalid_local_identity");
+            foreach (LocalSnapshot previous in snapshots) {
+                if (previous.Identity == item.Identity)
+                    return Result<LocalReceipt,string>.Failure("package.duplicate_local_selection " + item.Identity);
+            }
+
+            string release = "";
+            for (int index = 1; index < rows.Count - 1; index = index + 1) {
+                if (string.StartsWith(rows.At(index), item.Identity + " "))
+                    release = rows.At(index);
+            }
+
+            if (release == "")
+                return Result<LocalReceipt,string>.Failure("package.local_not_locked " + item.Identity);
+            var row = Format.Fields(release, " ");
+            if (item.Publisher != row.At(1))
+                return Result<LocalReceipt,string>.Failure("package.local_publisher_mismatch " + item.Identity);
+
+            string path = try Directory(project, item.Path, files, token);
+            try CheckManifest(path, registry, row, graph, token);
+            var replacement = try Snapshot(destination, path, row, files, token);
+            snapshots.Add(replacement);
+        }
+
+        string lockDigest = try files.Digest(project + "/pipelang.lock.json", token);
+        var receipt = LocalReceipt("pipelang.packages.local-receipt.v1", lockDigest, sdk, snapshots);
+        var encoded = try LocalReceiptJsonCodec.EncodeOwned(receipt, 65535, false, token);
+        try Host.Write(destination + "/install.receipt.json", encoded.DecodeUtf8() + "\n", token);
+        return Result<LocalReceipt,string>.Success(receipt);
+    }
+
+    /// <summary>The local project can change sources only. Never resolve a second dependency graph.</summary>
+    private static Result<void,string> CheckManifest(string path,
+        string registry,
+        List<string> row,
+        string graph,
+        CancellationToken token) {
+        var manifest = try ProjectManifest.Read(path, row.At(2), token);
+        if (manifest.Registry != registry || !manifest.Package.HasValue ||
+            !ReleaseMetadata.Valid(manifest.Package.Value, row.At(0)))
+            return Result<void,string>.Failure("package.local_identity_mismatch " + row.At(0));
+
+        string edges = try ProjectManifest.Identities(manifest.Dependencies);
+        if (edges == "")
+            edges = "-";
+        if (edges != row.At(4))
+            return Result<void,string>.Failure("package.local_dependencies_changed " + row.At(0));
+
+        foreach (string dependency in manifest.Dependencies) {
+            string name = Format.Fields(dependency, "@").At(0);
+            string owner = "";
+            foreach (PublisherBinding binding in manifest.Publishers) {
+                if (binding.Name == name)
+                    owner = binding.Publisher;
+            }
+
+            if (owner == "" || string.Utf8IndexOf(graph, "\n" + dependency + " " + owner + " ", 0) < 0)
+                return Result<void,string>.Failure("package.local_publisher_mismatch " + dependency);
+        }
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Resolve relative to the configuration file. Reject links, aliases and control characters.</summary>
+    private static Result<string,string> Directory(string project,
+        string path,
+        IProjectFiles files,
+        CancellationToken token) {
+        if (path == "" || string.Utf8Length(path) > 4096)
+            return Result<string,string>.Failure("package.invalid_local_path");
+        for (int index = 0; index < string.Utf8Length(path); index = index + 1) {
+            if (string.ByteAtOr(path, index, -1) < 32)
+                return Result<string,string>.Failure("package.invalid_local_path");
+        }
+
+        if (!PackageClient.Absolute(path))
+            path = project + "/" + path;
+
+        string directory = try files.ResolveDirectory(path, token);
+        string selected = Format.Fold(directory);
+        string consumer = Format.Fold(project);
+        if (selected == consumer || selected == consumer + "/.pipelang" ||
+            string.StartsWith(selected, consumer + "/.pipelang/"))
+            return Result<string,string>.Failure("package.invalid_local_path");
+
+        if (!(try files.Exists(directory, "pipelang.json", token)))
+            return Result<string,string>.Failure("package.missing_local_manifest");
+        string source = try files.ResolveDirectory(directory + "/src", token);
+        if (source != directory + "/src")
+            return Result<string,string>.Failure("package.invalid_source_root");
+        return Result<string,string>.Success(directory);
+    }
+
+    /// <summary>Hash the reviewed descriptor independently. Copy and verify only admitted source files.</summary>
+    private static Result<LocalSnapshot,string> Snapshot(string destination,
+        string path,
+        List<string> row,
+        IProjectFiles files,
+        CancellationToken token) {
+        string identity = row.At(0);
+        string root = destination + "/sources/" + Format.Fields(identity, "@").At(0);
+        try files.EnsureDirectory(root + "/src", token);
+        string descriptor = root + "/library.json";
+        string expected = try LibraryMetadata.Descriptor(identity, row.At(5), token);
+        try Host.Write(descriptor, expected, token);
+        if (try files.Digest(descriptor, token) != row.At(3))
+            return Result<LocalSnapshot,string>.Failure("package.corrupt_descriptor " + identity);
+
+        var inventory = try Inventory.CollectWithFiles(path + "/src", files, token);
+        foreach (LibrarySource file in inventory.Sources) {
+            var data = try File.ReadBytes(path + "/src/" + file.Path, 1048576, token);
+            try Storage.ReserveWithFiles(destination, data.Length + 4096, files, token);
+            string copy = root + "/src/" + file.Path;
+            try File.WriteBytesAtomic(copy, data, 1048576, token);
+            if (try files.Digest(copy, token) != file.Sha256)
+                return Result<LocalSnapshot,string>.Failure("package.local_source_changed " + file.Path);
+        }
+
+        string encoded = try LibraryMetadata.Encode(identity, inventory.Sources, token);
+        try Host.Write(descriptor, encoded, token);
+        string digest = try files.Digest(descriptor, token);
+        return Result<LocalSnapshot,string>.Success(LocalSnapshot(identity, row.At(1), row.At(3), path, digest));
+    }
+}

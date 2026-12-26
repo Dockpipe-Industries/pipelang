@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>One intentional substitution for a reviewed name, version and owner.</summary>
+public Record LocalSelection {
+    public string Identity;
+    public string Publisher;
+    public string Path;
+}

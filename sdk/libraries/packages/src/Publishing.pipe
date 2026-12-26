@@ -16,19 +16,9 @@ public Class Publishing {
         string project = args.At(2);
         string admin = args.At(4);
         string registry = args.At(5);
-        if (operation == "sign" && args.Count == 10 && admin == "-" && registry == "-") {
-            string owner = try Option(args, "--publisher");
-            string key = try Option(args, "--key");
-            string sdk = try Host.Digest(args.At(3), token);
-            var selection = try ProjectManifest.Read(project, sdk, token);
-            string reviewed = "";
-            if (try Storage.Exists(project, "release", token))
-                reviewed = try Host.Read(project + "/release", token);
-            try PackageClient.Pack(project, selection, owner, token);
-            if (reviewed != "" && reviewed != try Host.Read(project + "/release", token))
-                return Result<void,string>.Failure("package.release_changed: review the regenerated release before signing");
-            return Sign(project, key, token);
-        }
+        if (operation == "sign")
+            return SignPackage(args, new SystemSourceListing(), new SystemProjectFiles(),
+                "/usr/bin/openssl", "/", token);
         if (!Format.Safe(registry) || !string.StartsWith(admin, "/"))
             return Result<void,string>.Failure("registry.invalid_request");
         if (operation == "init-registry" && args.Count == 6)
@@ -40,34 +30,77 @@ public Class Publishing {
 
             return Authorize(admin, registry, name, publisher, publicKey, token);
         }
-        if (operation == "publish" && (args.Count == 12 || args.Count == 14)) {
-            string primary = try Option(args, "--primary");
-            string mirror = try Option(args, "--mirror");
-            string identity = try Option(args, "--identity");
-            string mode = "publish";
-            if (args.Count == 14)
-                mode = try Option(args, "--mode");
-            try OfficialTrust.Operator(admin, registry, token);
-
-            Array<string> promote = ["publish", admin, registry, project, primary, mirror, identity, mode];
-            return Registry.Promote(promote, token);
-        }
-        if (operation == "upload" && (args.Count == 14 || args.Count == 16)) {
-            string origin = try Option(args, "--origin");
-            string account = try Option(args, "--account");
-            string previous = try Option(args, "--previous");
-            string profile = try Option(args, "--profile");
-            if (args.Count == 14) {
-                Array<string> official = ["upload", admin, registry, origin, account, previous, profile];
-                return RegistryUpload.Run(official, network, token);
-            }
-
-            string bucket = try Option(args, "--bucket");
-            Array<string> custom = ["upload", admin, registry, origin, account, previous, profile, bucket];
-            return RegistryUpload.Run(custom, network, token);
-        }
+        if (operation == "publish")
+            return PublishPackage(args, new SystemProjectFiles(), new SystemRegistryStorage(),
+                new SystemSourceListing(), "/usr/bin/openssl", "/", token);
+        if (operation == "upload")
+            return UploadPackage(args, network, new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
 
         return Result<void,string>.Failure("package.invalid_request");
+    }
+
+    /// <summary>Validate a leased upload request before any transfer.</summary>
+    /// <param name="args">Installed upload request.</param>
+    /// <param name="network">Registry transport.</param>
+    /// <param name="provider">Physical files under the selected writer lease.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public static Result<void,string> UploadPackage(Array<string> args,
+        IRegistryTransport network,
+        IProjectFiles provider,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (args.Count != 14 && args.Count != 16)
+            return Result<void,string>.Failure("package.invalid_request");
+
+        string admin = args.At(4);
+        string registry = args.At(5);
+        string origin = try Option(args, "--origin");
+        string account = try Option(args, "--account");
+        string previous = try Option(args, "--previous");
+        string profile = try Option(args, "--profile");
+        if (args.Count == 14) {
+            Array<string> official = ["upload", admin, registry, origin, account, previous, profile];
+            return RegistryUpload.RunWithFiles(official, network, provider, program, directory, token);
+        }
+
+        string bucket = try Option(args, "--bucket");
+        Array<string> custom = ["upload", admin, registry, origin, account, previous, profile, bucket];
+        return RegistryUpload.RunWithFiles(custom, network, provider, program, directory, token);
+    }
+
+    /// <summary>Verify the operator before publishing a signed release to both local origins.</summary>
+    /// <param name="args">Installed publish request with the leased project and admin paths.</param>
+    /// <param name="provider">Physical files under the writer leases.</param>
+    /// <param name="storage">Exclusive manifest publication and staging cleanup.</param>
+    /// <param name="listing">Source inventory provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels the operation.</param>
+    public static Result<void,string> PublishPackage(Array<string> args,
+        IProjectFiles provider,
+        IRegistryStorage storage,
+        ISourceListing listing,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if ((args.Count != 12 && args.Count != 14) || args.At(4) == "-" || !Format.Safe(args.At(5)))
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string primary = try Option(args, "--primary");
+        string mirror = try Option(args, "--mirror");
+        string identity = try Option(args, "--identity");
+        string mode = "publish";
+        if (args.Count == 14)
+            mode = try Option(args, "--mode");
+
+        string admin = args.At(4);
+        string registry = args.At(5);
+        try OfficialTrust.OperatorWithFiles(admin, registry, provider, program, directory, token);
+        Array<string> promote = ["publish", admin, registry, args.At(2), primary, mirror, identity, mode];
+        return Registry.PromoteWithFiles(promote, provider, storage, listing, program, directory, token);
     }
 
     /// <summary>Find an operator option without interpreting its value as a command.</summary>
@@ -81,12 +114,54 @@ public Class Publishing {
         return Result<string,string>.Failure("package.missing_option " + name);
     }
 
+    /// <summary>Regenerate the selected release before signing with the host's approved tool.</summary>
+    /// <param name="args">Validated sign request including the project and manifest paths.</param>
+    /// <param name="listing">Physical source inventory provider.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="program">Absolute OpenSSL executable path.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels regeneration and signing.</param>
+    /// <returns>Success only after verification of the detached signature.</returns>
+    public static Result<void,string> SignPackage(Array<string> args,
+        ISourceListing listing,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (args.Count != 10 || args.At(0) != "operator" || args.At(1) != "sign" ||
+            args.At(4) != "-" || args.At(5) != "-")
+            return Result<void,string>.Failure("package.invalid_request");
+
+        string project = args.At(2);
+        string owner = try Option(args, "--publisher");
+        string key = try Option(args, "--key");
+        string sdk = try files.Digest(args.At(3), token);
+        var selection = try ProjectManifest.Read(project, sdk, token);
+        bool existing = try files.Exists(project, "release", token);
+        string reviewed = "";
+        if (existing)
+            reviewed = try Host.Read(project + "/release", token);
+        try PackageClient.PackWithFiles(project, selection, owner, listing, files, token);
+        if (existing && reviewed != try Host.Read(project + "/release", token))
+            return Result<void,string>.Failure("package.release_changed: review the regenerated release before signing");
+
+        return SignWithTool(project, key, program, directory, token);
+    }
+
     /// <summary>Sign the generated release and check the signature before installing it.</summary>
     /// <param name="project">Directory containing the project manifest.</param>
     /// <param name="key">Private signing key path.</param>
     /// <param name="token">Cancellation requested by the caller.</param>
     public static Result<void,string> Sign(string project,
         string key,
+        CancellationToken token) {
+        return SignWithTool(project, key, "/usr/bin/openssl", "/", token);
+    }
+
+    private static Result<void,string> SignWithTool(string project,
+        string key,
+        string program,
+        string directory,
         CancellationToken token) {
         string state = project + "/.pipelang";
         string release = project + "/release";
@@ -95,11 +170,11 @@ public Class Publishing {
         try Host.Write(signature, "", token);
         try Host.Write(publicKey, "", token);
 
-        string exported = try Host.Execute("openssl", ["pkey", "-in", key,
+        string exported = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", key,
             "-passin", "pass:", "-pubout", "-out", publicKey], token);
-        string signatureResult = try Host.Execute("openssl", ["dgst", "-sha256", "-sign", key,
+        string signatureResult = try Host.ExecuteAt("openssl", program, directory, ["dgst", "-sha256", "-sign", key,
             "-passin", "pass:", "-out", signature, release], token);
-        string verified = try Host.Execute("openssl", ["dgst", "-sha256", "-verify", publicKey,
+        string verified = try Host.ExecuteAt("openssl", program, directory, ["dgst", "-sha256", "-verify", publicKey,
             "-signature", signature, release], token);
         var bytes = try File.ReadBytes(signature, 4096, token);
 
@@ -117,9 +192,26 @@ public Class Publishing {
             return Result<void,string>.Failure("registry.reserved");
 
         string created = try Host.Execute("mkdir", ["-m", "700", "--", admin], token);
-        string generated = try Host.Execute("openssl", ["genpkey", "-algorithm", "EC",
+        return InitializeKeys(admin, registry, "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Populate a fresh private registry directory before publication.</summary>
+    /// <param name="admin">Fresh private directory.</param>
+    /// <param name="registry">Self-hosted registry identifier.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels initialization.</param>
+    public static Result<void,string> InitializeKeys(string admin,
+        string registry,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry))
+            return Result<void,string>.Failure("registry.reserved");
+
+        string generated = try Host.ExecuteAt("openssl", program, directory, ["genpkey", "-algorithm", "EC",
             "-pkeyopt", "ec_paramgen_curve:P-256", "-out", admin + "/signing.key"], token);
-        string exported = try Host.Execute("openssl", ["pkey", "-in", admin + "/signing.key",
+        string exported = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-in", admin + "/signing.key",
             "-pubout", "-out", admin + "/" + registry + ".pem"], token);
         try Host.Write(admin + "/" + registry + ".floor", "0", token);
 
@@ -139,16 +231,49 @@ public Class Publishing {
         string owner,
         string key,
         CancellationToken token) {
+        return AuthorizeWithFiles(admin, registry, name, owner, key,
+            new SystemProjectFiles(), "/usr/bin/openssl", "/", token);
+    }
+
+    /// <summary>Validate a leased operator request and bind the publisher once.</summary>
+    /// <param name="args">Installed authorize arguments.</param>
+    /// <param name="files">Host file provider.</param>
+    /// <param name="program">Absolute OpenSSL executable.</param>
+    /// <param name="directory">Trusted process working directory.</param>
+    /// <param name="token">Cancels authorization.</param>
+    public static Result<void,string> AuthorizePackage(Array<string> args,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
+        if (args.Count != 12 || args.At(4) == "-")
+            return Result<void,string>.Failure("registry.invalid_request");
+
+        string name = try Option(args, "--name");
+        string owner = try Option(args, "--publisher");
+        string key = try Option(args, "--public-key");
+        return AuthorizeWithFiles(args.At(4), args.At(5), name, owner, key, files, program, directory, token);
+    }
+
+    private static Result<void,string> AuthorizeWithFiles(string admin,
+        string registry,
+        string name,
+        string owner,
+        string key,
+        IProjectFiles files,
+        string program,
+        string directory,
+        CancellationToken token) {
         if (!Format.Safe(registry) || RegistryOrigins.IsOfficial(registry) || !Format.Safe(name) ||
             !Format.Safe(owner) || Format.Fold(owner) == Format.Fold(registry))
             return Result<void,string>.Failure("registry.invalid_owner");
 
-        try OfficialTrust.Operator(admin, registry, token);
-        string publicKey = try Host.Execute("openssl", ["pkey", "-pubin", "-in", key, "-pubout"], token);
+        try OfficialTrust.OperatorWithFiles(admin, registry, files, program, directory, token);
+        string publicKey = try Host.ExecuteAt("openssl", program, directory, ["pkey", "-pubin", "-in", key, "-pubout"], token);
         string path = admin + "/" + owner + ".pem";
-        if (try Storage.Exists(admin, name + ".owner", token))
+        if (try files.Exists(admin, name + ".owner", token))
             return Result<void,string>.Failure("registry.already_owned");
-        if (try Storage.Exists(admin, owner + ".pem", token)) {
+        if (try files.Exists(admin, owner + ".pem", token)) {
             if (try Host.Read(path, token) != publicKey)
                 return Result<void,string>.Failure("registry.key_changed");
         } else {

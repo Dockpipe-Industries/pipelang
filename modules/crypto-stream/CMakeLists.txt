@@ -1,19 +1,8 @@
 cmake_minimum_required(VERSION 3.21.1)
 project(PipeLangCryptoStream VERSION 0.1.0 LANGUAGES CXX)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "PipeLangCryptoStream requires Linux")
-endif()
-
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    set(crypto_provider_target x86_64-unknown-linux-gnu)
-    set(crypto_native_target linux-x64)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
-    set(crypto_provider_target aarch64-unknown-linux-gnu)
-    set(crypto_native_target linux-arm64)
-else()
-    message(FATAL_ERROR "Unsupported Linux CryptoStream target")
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../NativeProviderTarget.cmake")
+pipelang_provider_target(crypto_native_target crypto_provider_target)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -95,14 +84,20 @@ target_include_directories(pipelang_crypto_stream INTERFACE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<BUILD_INTERFACE:${PIPELANG_CRYPTO_PROVIDER_PREFIX}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+set(provider_system_libraries ${CMAKE_DL_LIBS} m)
+if(WIN32)
+    set(provider_system_libraries ws2_32 userenv advapi32 ntdll bcrypt bcryptprimitives synchronization)
+endif()
 target_link_libraries(pipelang_crypto_stream INTERFACE PipeLang::ModelRuntime
-    PipeLangCryptoStreamProvider Threads::Threads ${CMAKE_DL_LIBS} m)
+    PipeLangCryptoStreamProvider Threads::Threads ${provider_system_libraries})
 
 set(package_share "${CMAKE_INSTALL_DATADIR}/pipelang-crypto-stream")
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/library/library.json" crypto_library_sha256)
 # Recheck the actual install invocation's prefix before the first payload write,
 # including --prefix overrides and an effective DESTDIR destination.
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/CheckInstallPrefix.cmake")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../NativeProviderTarget.cmake"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/PipeLangCryptoStream")
 install(TARGETS pipelang_crypto_stream EXPORT PipeLangCryptoStreamTargets)
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${provider_header}" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
@@ -144,19 +139,24 @@ if(PIPELANG_CRYPTO_WITH_NATIVE_BINDING)
     # static DNS/account lookup warnings. Retain the maintained ABI roots in
     # a relocatable object before admitting it to the standalone link.
     set(standalone_provider "${CMAKE_CURRENT_BINARY_DIR}/libpipelang_crypto_standalone_provider.a")
-    set(standalone_object "${CMAKE_CURRENT_BINARY_DIR}/pipelang_crypto_standalone_provider.o")
-    add_custom_command(OUTPUT "${standalone_provider}"
-        BYPRODUCTS "${standalone_object}"
-        COMMAND "${CMAKE_LINKER}" -r --gc-sections
-            -u pipelang_crypto_abi_version -u pipelang_crypto_v1_sha256
-            -u pipelang_crypto_stream_abi_version -u pipelang_crypto_stream_v2_owner_create
-            -u pipelang_crypto_stream_v2_owner_close -u pipelang_crypto_stream_v2_begin
-            -u pipelang_crypto_stream_v2_update -u pipelang_crypto_stream_v2_finish
-            "${standalone_input}" -o "${standalone_object}"
-        COMMAND "${CMAKE_AR}" rcs "${standalone_provider}" "${standalone_object}"
-        DEPENDS "${standalone_input}"
-        VERBATIM)
-    add_custom_target(pipelang_crypto_standalone_provider ALL DEPENDS "${standalone_provider}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(standalone_object "${CMAKE_CURRENT_BINARY_DIR}/pipelang_crypto_standalone_provider.o")
+        add_custom_command(OUTPUT "${standalone_provider}"
+            BYPRODUCTS "${standalone_object}"
+            COMMAND "${CMAKE_LINKER}" -r --gc-sections
+                -u pipelang_crypto_abi_version -u pipelang_crypto_v1_sha256
+                -u pipelang_crypto_stream_abi_version -u pipelang_crypto_stream_v2_owner_create
+                -u pipelang_crypto_stream_v2_owner_close -u pipelang_crypto_stream_v2_begin
+                -u pipelang_crypto_stream_v2_update -u pipelang_crypto_stream_v2_finish
+                "${standalone_input}" -o "${standalone_object}"
+            COMMAND "${CMAKE_AR}" rcs "${standalone_provider}" "${standalone_object}"
+            DEPENDS "${standalone_input}"
+            VERBATIM)
+        add_custom_target(pipelang_crypto_standalone_provider ALL DEPENDS "${standalone_provider}")
+    else()
+        # The native Mach-O and COFF linkers select archive members themselves.
+        configure_file("${standalone_input}" "${standalone_provider}" COPYONLY)
+    endif()
     install(FILES "${standalone_provider}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(TARGETS pipelang_crypto_native ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     install(DIRECTORY standalone/ DESTINATION "${package_share}/standalone")

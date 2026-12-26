@@ -1,0 +1,8 @@
+name: pipelang-contracts-test
+description: Qualify typed comparison contracts on a pinned installed Linux x64 SDK.
+docker_preflight: false
+steps:
+  - id: contracts
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/test/assets/scripts/contracts-linux.sh

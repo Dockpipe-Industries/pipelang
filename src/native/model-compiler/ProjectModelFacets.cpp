@@ -190,6 +190,10 @@ private:
             rewriteField(constant, sourceObject);
         for (auto& method : declaration.methods) {
             rewriteType(method.result);
+            for (auto& constraint : method.constraints) {
+                rewriteType(constraint.parameter);
+                rewriteType(constraint.contract);
+            }
             for (auto& parameter : method.parameters)
                 rewriteField(parameter, sourceObject);
             for (auto& initializer : method.fieldInitializers)

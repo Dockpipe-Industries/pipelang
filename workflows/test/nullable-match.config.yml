@@ -1,0 +1,8 @@
+name: pipelang-nullable-match
+description: Exercise nullable protocol matching with the installed Linux x64 object compiler.
+docker_preflight: false
+steps:
+  - id: nullable-match
+    kind: host
+    cwd: repo
+    cmd: bash workflows/test/assets/scripts/nullable-match.sh

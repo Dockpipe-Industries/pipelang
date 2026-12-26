@@ -2,6 +2,7 @@
 #pragma once
 
 #include "compiler.hpp"
+#include "MethodConstraint.hpp"
 #include "CompiledProject.hpp"
 #include "CompositionSyntax.hpp"
 #include "../lexer/lexer.hpp"
@@ -82,6 +83,8 @@ struct Field {
     std::size_t endOffset = 0;
 };
 
+enum class PatternLocal { None, Subject, Payload };
+
 struct Statement {
     std::string kind;
     std::string name;
@@ -102,6 +105,7 @@ struct Statement {
     std::vector<Statement> iteration = {};
     // Source provenance only; checked declarations always carry a concrete Type.
     bool inferredType = false;
+    PatternLocal patternLocal = PatternLocal::None;
     // Authored byte ranges retained for compiler-backed editor queries.
     std::size_t nameOffset = 0;
     std::size_t endOffset = 0;
@@ -121,6 +125,7 @@ struct Method {
     std::size_t offset = 0;
     std::set<std::string> calls;
     std::vector<std::string> typeParameters = {};
+    std::vector<MethodConstraint> constraints = {};
     std::string sourceName = {};
     std::string identity = {};
     std::set<std::string> parallelCalls = {};
@@ -137,6 +142,7 @@ struct Method {
     // an authored call expression (for example a composition factory binding).
     std::vector<std::string> dispatchTargets = {};
     bool staticMethod = false;
+    std::string primitiveOperator = {};
     // Flattened interface methods retain the native name of their authored owner.
     std::string sourceInterfaceOwner = {};
     std::size_t bodyOffset = 0;

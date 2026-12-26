@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Patterns.Checks;
+
+import Patterns.Library;
+
+public Class Entry {
+    /// <summary>Return zero only when all comparisons and propagation checks agree.</summary>
+    public static int Run() {
+        var probe = new Probe();
+        if (!probe.Check("") || !probe.Check("β") || !probe.Check("bool") ||
+            !probe.Check("Bool") || !probe.Check("unknown"))
+            return 1;
+        if (!(true is (true or false) && 2 + 1 is not (1 or 2) || false))
+            return 2;
+        var failed = probe.Match(Result<string,string>.Failure("failure"));
+        var cancelled = probe.Match(Result<string,string>.Cancelled("cancelled"));
+        if (!failed.IsFailure || failed.Error != "failure" ||
+            !cancelled.IsCancelled || cancelled.Error != "cancelled")
+            return 3;
+        return 0;
+    }
+}

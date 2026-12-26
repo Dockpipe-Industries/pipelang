@@ -72,6 +72,21 @@ void verify(Model& model) {
         const auto absent = model.NullableChoice(false, mode);
         assert(absent.is_success() && !absent.value().value().has_value());
         assert(model.Trace().value() == 0);
+        const auto outcome = model.MatchOutcome(mode);
+        if (mode == 0)
+            assert(outcome.value().value() == 7);
+        else
+            domainError(outcome, mode == 2, "reader", 7);
+        assert(model.Trace().value() == 7);
+        assert(model.MatchCompletion(mode).value() == mode);
+        const auto matched = model.MatchRead(true, mode);
+        if (mode == 0)
+            assert(matched.value().value() == 1);
+        else
+            domainError(matched, mode == 2, "reader", 1);
+        assert(model.Trace().value() == 1);
+        assert(model.MatchRead(false, mode).value().value() == 0);
+        assert(model.Trace().value() == 0);
         const auto condition = model.Condition(mode);
         if (mode == 0)
             assert(condition.value().value() == 7);

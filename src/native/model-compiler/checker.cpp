@@ -125,6 +125,10 @@ public:
                 continue;
             owner_ = &declaration;
             for (auto& method : declaration.methods) {
+                // Keep ineligible signatures available for overload diagnostics,
+                // but never check or emit bodies outside their declared domain.
+                if (unsatisfiedConstraint(method))
+                    continue;
                 method_ = &method;
                 locals_.clear();
                 for (const auto& parameter : method.parameters)
@@ -214,6 +218,12 @@ public:
                         method.dispatchTargets = found->second;
                 }
             }
+        }
+        // No method pointers are used after this point.
+        for (auto& owner : program_.declarations) {
+            std::erase_if(owner.methods, [&](const Method& candidate) {
+                return unsatisfiedConstraint(candidate) != nullptr;
+            });
         }
     }
 private:
@@ -884,6 +894,52 @@ private:
             return field(*declaration(owner.baseClass), name);
         return nullptr;
     }
+    bool primitiveContract(const Type& receiver, const Declaration& contract) const {
+        if (receiver != booleanType && receiver != integerType && receiver != stringType)
+            return false;
+        if (contract.methods.empty() || !contract.interfaces.empty())
+            return false;
+        return std::all_of(contract.methods.begin(), contract.methods.end(), [&](const Method& signature) {
+            return !signature.primitiveOperator.empty() && signature.parameters.front().type == receiver;
+        });
+    }
+
+    const Method* primitiveComparison(const Expr& receiver,
+        const Type& receiverType,
+        const Expr& target) const {
+        if (!method_ || receiver->kind != "name")
+            return nullptr;
+
+        const Method* selected = nullptr;
+        for (const auto& constraint : method_->constraints) {
+            if (constraint.parameter != receiverType || !constraint.receivers.contains(receiver->text))
+                continue;
+            const auto* contract = declaration(constraint.contract.name);
+            if (!contract || !primitiveContract(receiverType, *contract))
+                continue;
+            for (const auto& signature : contract->methods) {
+                if (signature.name != target->text)
+                    continue;
+                if (selected && selected->primitiveOperator != signature.primitiveOperator)
+                    fail("ambiguous intrinsic comparison constraints", target->offset);
+                selected = &signature;
+            }
+        }
+        return selected;
+    }
+
+    const MethodConstraint* unsatisfiedConstraint(const Method& candidate) const {
+        for (const auto& constraint : candidate.constraints) {
+            const auto* contract = declaration(constraint.contract.name);
+            if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
+                (assignable(constraint.parameter, constraint.contract) ||
+                 primitiveContract(constraint.parameter, *contract)))
+                continue;
+            return &constraint;
+        }
+        return nullptr;
+    }
+
     void checkImplementations() {
         // A source contract has one closed implementation set even when that
         // set is empty. Missing metadata must not silently become EMPTY later.
@@ -1012,6 +1068,9 @@ private:
             else if (actual[index] != selected->parameters[index].type)
                 node->children[index + 1]->convertTo = selected->parameters[index].type;
         }
+        if (const auto* missing = unsatisfiedConstraint(*selected))
+            fail("type " + missing->parameter.displayText() + " does not satisfy source interface constraint " +
+                missing->contract.displayText(), node->children.front()->offset);
         return selected;
     }
     void same(const Type& actual, const Type& expected, std::size_t offset) {
@@ -1276,6 +1335,14 @@ private:
                     fail("negation requires int, float or float32", node->offset);
                 }
             }
+        } else if (node->kind == "constant_pattern") {
+            const auto subject = expression(node->children.front());
+            for (std::size_t index = 1; index < node->children.size(); ++index) {
+                const auto& literal = node->children[index];
+                if (expression(literal) != subject)
+                    fail("constant pattern literal must match the subject type", literal->offset);
+            }
+            result = booleanType;
         } else if (node->kind == "binary") {
             auto left = expression(node->children[0]);
             auto right = expression(node->children[1]);
@@ -2263,6 +2330,18 @@ private:
             return result;
         }
         const auto receiverType = expression(receiver);
+        if (const auto* comparison = primitiveComparison(receiver, receiverType, target)) {
+            if (node->children.size() != 2)
+                fail("intrinsic comparison requires one operand", target->offset);
+            const auto operand = node->children[1];
+            if (expression(operand) != receiverType)
+                fail("intrinsic comparison requires the exact receiver type", operand->offset);
+            // Both expressions are checked. Reuse ordered binary lowering.
+            node->children = {receiver, operand};
+            node->kind = "binary";
+            node->text = comparison->primitiveOperator;
+            return booleanType;
+        }
         if (objectReference(receiverType))
             return objectCall(node, receiverType, allowServiceCall);
         if (receiverType.name == "CancellationCallback") {
@@ -2977,14 +3056,81 @@ private:
         statement.faultRecord = record->sourceName.empty() ? record->name : record->sourceName;
     }
 
+    void lowerSwitch(Statement& cases) {
+        const auto& input = locals_.at(cases.name);
+        const auto* owner = declaration(input.name);
+        const bool enumeration = owner && owner->kind == "Enum";
+        std::vector<std::string> required;
+        if (enumeration)
+            required = owner->values;
+        else if (input.name == "Result")
+            required = {"Success", "Failure", "Cancelled"};
+        else if (input.name == "Optional")
+            required = {"some", "null"};
+        else
+            fail("switch requires a nullable, Result or enum input", cases.offset);
+
+        std::map<std::string, Statement*> arms;
+        for (auto& arm : cases.body) {
+            auto key = arm.kind;
+            if (arm.kind == "enum_case") {
+                const auto& label = arm.expression->children.at(1);
+                if (!enumeration || expression(label) != input || label->resolution != "enum")
+                    fail("expected an enum member of " + input.displayText(), arm.offset);
+                key = label->text;
+            } else if (enumeration || std::find(required.begin(), required.end(), key) == required.end()) {
+                fail("invalid pattern for " + input.displayText(), arm.offset);
+            }
+            if (!arms.emplace(key, &arm).second)
+                fail("unreachable duplicate " + key + " arm", arm.offset);
+            if (arm.kind == "Success" && input.arguments.front() == voidType &&
+                !arm.body.empty() && arm.body.front().patternLocal == PatternLocal::Payload)
+                fail("void Success has no payload to bind", arm.offset);
+        }
+        for (const auto& key : required) {
+            if (!arms.contains(key))
+                fail("non-exhaustive switch: missing " + key + " arm", cases.offset);
+        }
+
+        // The last arm is unconditional only after proving exact coverage.
+        // Test presence and success before extracting their checked payloads.
+        Statement continuation;
+        for (auto key = required.rbegin(); key != required.rend(); ++key) {
+            auto& arm = *arms.at(*key);
+            auto condition = std::move(arm.expression);
+            arm.kind = "block";
+            if (key == required.rbegin()) {
+                continuation = std::move(arm);
+                continue;
+            }
+            Statement branch;
+            branch.kind = "if";
+            branch.offset = arm.offset;
+            branch.endOffset = cases.endOffset;
+            branch.expression = std::move(condition);
+            branch.body.push_back(std::move(arm));
+            branch.alternative.push_back(std::move(continuation));
+            continuation = std::move(branch);
+        }
+        cases = std::move(continuation);
+    }
+
     unsigned statements(std::vector<Statement>& body) {
         unsigned flow = Fallthrough;
         for (auto& statement : body) {
             if ((flow & Fallthrough) == 0)
                 fail("unreachable statement", statement.offset);
+            // Bound the combined depth of generated branches along a path.
+            const auto previousDepth = switchDepth_;
+            if (statement.kind == "switch") {
+                switchDepth_ += statement.body.size();
+                if (switchDepth_ > 96)
+                    fail("switch branch nesting limit exceeded", statement.offset);
+                lowerSwitch(statement);
+            }
             unsigned next = Fallthrough;
             if (statement.kind == "local") {
-                if (statement.type.name.empty()) {
+                if (statement.type.name.empty() && statement.patternLocal == PatternLocal::None) {
                     if (const auto* named = declaration("var"))
                         statement.type = nominal(*named);
                 }
@@ -3211,6 +3357,7 @@ private:
             } else {
                 fail("unsupported statement", statement.offset);
             }
+            switchDepth_ = previousDepth;
             flow = (flow & ~Fallthrough) | next;
         }
         return flow;
@@ -3415,6 +3562,7 @@ private:
     Declaration* owner_ = nullptr;
     Method* method_ = nullptr;
     std::map<std::string, Type> locals_;
+    std::size_t switchDepth_ = 0;
     std::string inferringLocal_;
     unsigned loopDepth_ = 0;
     unsigned finallyDepth_ = 0;

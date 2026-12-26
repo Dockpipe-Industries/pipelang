@@ -1,0 +1,25 @@
+<!-- Copyright PipeKit contributors. SPDX-License-Identifier: Apache-2.0 -->
+<Library profile="pipelang.native-model-view.v1">
+    <Style name="FilamentLight">
+        <Token name="paper" type="color" value="#ffffffff"/>
+        <Property name="background" value="paper"/>
+        <Property name="text" value="#162338ff"/>
+        <Property name="focus" value="#174ea6ff"/>
+        <Property name="control" value="#dbeafeff"/>
+        <Property name="field" value="paper"/>
+        <Property name="border" value="#52647cff"/>
+    </Style>
+    <Style name="FilamentDark" extends="FilamentLight">
+        <Token name="paper" type="color" value="#162338ff" override="true"/>
+        <Property name="text" value="#ffffffff" override="true"/>
+        <Property name="focus" value="#a8ceffff" override="true"/>
+        <Property name="control" value="#263e60ff" override="true"/>
+        <Property name="border" value="#96accaff" override="true"/>
+    </Style>
+    <Component name="Action" kind="Button" label="caption" clicked="invoke" secondary="false"/>
+    <Component name="AlternateAction" kind="Button" label="caption" clicked="invoke" secondary="true"/>
+    <Component name="JumpLink" kind="Link" label="caption" target="destination"/>
+    <Component name="Field" kind="TextField" label="caption" value="text" changed="edit" describedBy="feedback" maxLength="40"/>
+    <Component name="Checkbox" kind="Toggle" label="caption" value="checked" changed="toggle"/>
+    <Component name="Feedback" kind="Label" value="message"/>
+</Library>

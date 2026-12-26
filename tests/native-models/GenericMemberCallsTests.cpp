@@ -55,6 +55,152 @@ public Class Assertions {
 )pipe";
 
 void contracts() {
+    const auto constants = compileObjects(R"pipe(
+public Class App {
+    public const bool Matches = 1 is (1 or 2);
+    public const bool Excluded = "β" is not ("β" or "");
+    public const bool Outside = false is not (true);
+}
+)pipe", {"App"}, "pattern_constants").at("manifest").at("constants");
+    require(constants.size() == 3, "pattern constants missing");
+    for (const auto& field : constants) {
+        const auto expected = field.at("name") == "Excluded" ? "false" : "true";
+        require(field.at("value") == expected, "incorrect constant pattern result");
+    }
+
+    refuse(R"pipe(
+public Class Use { public pure T Read<T>(T item) where T : int => item; }
+)pipe", "where requires a source interface");
+
+    refuse(R"pipe(
+public source Interface ITagged {}
+public Class Use { public pure T Read<T>(T item) where T : ITagged, ITagged => item; }
+)pipe", "duplicate method constraint");
+
+    require(accept(R"pipe(
+public Class Match {
+    public pure bool Test(string value) => value is not ("or" or "not" or "");
+}
+)pipe").at("ok") == true, "text alternatives rejected");
+
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or "2"); }
+)pipe", "must match the subject type");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or x); }
+)pipe", "literal in constant pattern");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is not (); }
+)pipe", "literal in constant pattern");
+    refuse(R"pipe(
+public Class Match { public pure bool Test(int x) => x is (1 or 2; }
+)pipe", "expected ')'");
+
+    require(accept(R"pipe(
+public source Interface IDifferent<T> { pure bool Differs(T other) intrinsic !=; }
+public Class Use {
+    public pure bool Check<T>(T a, T b) where T : IDifferent<T> => a.Differs(b);
+    public pure bool Run() => Check<int>(1, 2);
+}
+)pipe").at("ok") == true, "user-defined comparison contract rejected");
+
+    refuse(R"pipe(
+public source Interface ISame<T> { pure bool Compare(T other) intrinsic ==; }
+public source Interface IDifferent<T> { pure bool Compare(T other) intrinsic !=; }
+public Class Use {
+    public pure bool Check<T>(T a) where T : ISame<T>, IDifferent<T> => a.Compare(a);
+    public pure bool Run() => Check<int>(1);
+}
+)pipe", "ambiguous intrinsic comparison");
+
+    refuse(R"pipe(
+public source Interface IBad<T> { pure int Equal(T other) intrinsic ==; }
+)pipe", "intrinsic comparison requires");
+
+    refuse(R"pipe(
+public source Interface ILookalike<T> { pure bool Equals(T other); }
+public Class Use {
+    public pure bool Check<T>(T a) where T : ILookalike<T> => a.Equals(a);
+    public pure bool Run() => Check<int>(1);
+}
+)pipe", "does not satisfy");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ITagged {}
+public Class Number : IReader<int>, ITagged { public pure int Read() => 42; }
+public Class Use {
+    public pure int Read<T>(T item) where T : IReader<int>, ITagged => item.Read();
+    public pure int Check(Number item) => Read<Number>(item);
+}
+)pipe").at("ok") == true, "multiple constraints rejected");
+
+    refuse(R"pipe(
+public source Interface ITagged {}
+public Class Use {
+    public pure int Ignore<T>(T item) where T : ITagged => 1;
+    public pure int Check() => Ignore<int>(2);
+}
+)pipe", "does not satisfy source interface constraint");
+
+    refuse(R"pipe(
+public Class Use { public pure T Read<T>(T item) where U : IReader<T> => item; }
+)pipe", "where requires a method type parameter");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Number : ISource<int> { public pure int Read() => 42; }
+public Class Use {
+    public pure int Read(IReader<int> reader) => reader.Read();
+    public pure int Convert(Number number) => Read(number);
+}
+)pipe").at("ok") == true, "closed interface conversion was rejected");
+
+    const std::string reader = R"pipe(
+public source Interface IReader<T> { pure IReader<int> Integers(); }
+)pipe";
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<string> text, IReader<int> numbers) => 1;
+}
+)pipe").at("ok") == true, "string-first interface discovery failed");
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<int> numbers, IReader<string> text) => 1;
+}
+)pipe").at("ok") == true, "integer-first interface discovery failed");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure IReader<List<T>> Next(); }
+public Class Use {
+    public pure int Read(IReader<int> reader) => 1;
+}
+)pipe", "closed type nesting limit exceeded");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Factory {
+    public ISource<T> Make<T>() { throw Error("unavailable"); }
+}
+public Class Use {
+    public int Read(Factory factory) => factory.Make<int>().Read();
+}
+)pipe").at("ok") == true, "closed source interface inheritance was rejected");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<string> { public pure int Read() => 42; }
+)pipe", "exact source interface contract");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<int, string> {}
+)pipe", "generic argument count mismatch");
+
     require(accept(equality + R"pipe(
 public Class Use {
     public pure bool Check(Assertions assertions) => assertions.Equal<int>(1, 1, "int");
@@ -411,6 +557,49 @@ public model Class App {
         "static planning used a type in place of its shadowing instance receiver");
 }
 
+void constraintDiagnostics() {
+    const std::string overloads = R"pipe(
+public source Interface ITagged { pure int Tag(); }
+public Class Readings {
+    public pure T Read<T>(T item) => item;
+    public pure int Read<T>(T item, int ignored) where T : ITagged => item.Tag();
+)pipe";
+    require(accept(overloads + "public pure int Run() => Read<int>(1); }").at("ok") == true,
+        "an unselected overload imposed its constraint");
+    refuse(overloads + "public pure int Run() => Read<int>(1, 2); }", "does not satisfy");
+
+    const std::string contract = R"pipe(module Contracts;
+public source Interface IReader<T> { pure T Read(); }
+)pipe";
+    const std::string library = R"pipe(module Library;
+import Contracts;
+public Class Readings {
+    public static pure int Read<T>(T item) where T : IReader<int> => item.Read();
+}
+)pipe";
+    const std::string lookalike = R"pipe(module Entry;
+public Class Similar { public pure int Read() => 42; }
+)pipe";
+    const std::string entry = R"pipe(module Entry;
+import Library;
+public Class App {
+    public pure int Test(Similar value) => Readings.Read<Similar>(value);
+}
+)pipe";
+    try {
+        compileProjectModules({{"Contracts", contract, "IReader.pipe"},
+            {"Library", library, "Readings.pipe"}, {"Entry", lookalike, "Similar.pipe"},
+            {"Entry", entry, "App.pipe"}}, "Entry", "constraint_diagnostic");
+    } catch (const Diagnostic& diagnostic) {
+        require(std::string(diagnostic.what()).find("Contracts.IReader<int>") != std::string::npos,
+            "missing closed contract in diagnostic");
+        require(diagnostic.module == "Entry" && diagnostic.path == "App.pipe" &&
+            diagnostic.offset == entry.find("Read<Similar>"), "constraint diagnostic lost application site");
+        return;
+    }
+    throw std::runtime_error("structural lookalike satisfied a nominal constraint");
+}
+
 void crossModuleDiagnostics() {
     const std::string library = R"pipe(module Library;
 public Class Assertions {
@@ -454,7 +643,15 @@ void fixtures(const std::filesystem::path& root, const std::filesystem::path& ou
             {{"name", modules[1].name}, {"source", entry}, {"path", modules[1].path}}})},
         {"entry", "GenericMemberApp"}, {"models", {"GenericMemberApp.App"}},
         {"namespace", "generic_member_calls"}}.dump());
-    const auto project = compileProjectModules(modules, "GenericMemberApp", "generic_member_project");
+    auto projectModules = modules;
+    projectModules.push_back({"GenericMemberLibrary", R"pipe(module GenericMemberLibrary;
+public source Interface IReader<T> { pure T Read(); }
+)pipe", "IReader.pipe"});
+    projectModules.push_back({"GenericMemberApp", R"pipe(module GenericMemberApp;
+import GenericMemberLibrary;
+public Class Number : IReader<int> { public pure int Read() => 42; }
+)pipe", "Number.pipe"});
+    const auto project = compileProjectModules(projectModules, "GenericMemberApp", "generic_member_project");
     require(project.at("ok") == true, "project member receiver typing failed");
     write(output / "GenericMemberCallsProject.hpp", project.at("header").get<std::string>());
     write(output / "Types.hpp", project.at("types_header").get<std::string>());
@@ -467,6 +664,7 @@ int main(int argc, char** argv) {
         contracts();
         staticContracts();
         qualifiedStaticApplicationsOnLargeProject();
+        constraintDiagnostics();
         crossModuleDiagnostics();
         require(std::filesystem::create_directory(argv[2]), "generic member output must be a fresh directory");
         fixtures(argv[1], argv[2]);

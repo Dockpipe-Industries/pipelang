@@ -177,6 +177,14 @@ Value evaluate(const Expr& expression, unsigned depth) {
             }
         }, operand);
     }
+    if (expression->kind == "constant_pattern") {
+        const auto subject = evaluate(expression->children.front(), depth + 1);
+        for (std::size_t index = 1; index < expression->children.size(); ++index) {
+            if (subject == evaluate(expression->children[index], depth + 1))
+                return expression->text != "not";
+        }
+        return expression->text == "not";
+    }
     if (expression->kind == "binary") {
         const auto left = evaluate(expression->children[0], depth + 1);
         if (expression->text == "&&" && !std::get<bool>(left))

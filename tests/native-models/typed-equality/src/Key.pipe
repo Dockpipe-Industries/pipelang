@@ -1,0 +1,16 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Equality.Values;
+
+import PipeLang.Core;
+
+public Class Key : IEquatable<Key> {
+    private int code;
+
+    /// <summary>Construct a key from its comparison code.</summary>
+    public Key(int value) {
+        code = value;
+    }
+
+    /// <summary>Compare by code independently of reference identity.</summary>
+    public pure bool Equals(Key other) => code == other.code;
+}

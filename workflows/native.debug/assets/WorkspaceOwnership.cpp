@@ -51,6 +51,14 @@ std::size_t descriptorCount()
 #endif
 }
 
+void requireRetired(NativeWorkspace& owner, const fs::path& workspace, const char* context)
+{
+    const auto result = owner.dispose(workspace.string());
+    if (!result.is_success())
+        throw std::runtime_error(std::string(context) + ": " + result.error());
+    require(!fs::exists(workspace), context);
+}
+
 void verifyOwnership(const fs::path& scratch)
 {
     NativeTextPool firstPaths(8192, "test path storage exhausted");
@@ -187,7 +195,23 @@ void verifyPathStorage(const fs::path& scratch)
     }
     const auto child = ownedPath(owner.createDirectory(workspace.string(), "new-child", {}, paths));
     require(fs::is_directory(child), "failed child creations exhausted path storage");
-    require(owner.dispose(workspace.string()).is_success(), "workspace with published paths did not retire");
+    requireRetired(owner, workspace, "workspace with published paths did not retire");
+}
+
+void verifyDirectoryBatches(const fs::path& scratch)
+{
+    NativeTextPool paths(1024, "test path storage exhausted");
+    NativeWorkspace owner;
+    const fs::path workspace = ownedPath(owner.create(scratch.string(), {}, paths));
+    // Cross several Windows enumeration buffers at both levels in one disposal.
+    const auto nested = workspace / "nested";
+    fs::create_directory(nested);
+    for (int index = 0; index < 96; ++index) {
+        const auto name = "directory-" + std::to_string(index);
+        fs::create_directory(workspace / name);
+        fs::create_directory(nested / name);
+    }
+    requireRetired(owner, workspace, "multi-batch workspace did not retire");
 }
 
 void verifyLimits(const fs::path& scratch)
@@ -228,6 +252,7 @@ int main(int argc, char** argv)
         verifyOwnership(argv[2]);
         verifyLimits(argv[2]);
         verifyPathStorage(argv[2]);
+        verifyDirectoryBatches(argv[2]);
 #else
         if (argc != 2)
             return 2;
@@ -238,6 +263,7 @@ int main(int argc, char** argv)
         verifyLimits(argv[1]);
         const auto afterLimits = descriptorCount();
         verifyPathStorage(argv[1]);
+        verifyDirectoryBatches(argv[1]);
         const auto afterStorage = descriptorCount();
         if (before != afterOwnership || before != afterLimits || before != afterStorage) {
             std::cerr << "Descriptor counts before=" << before << " ownership=" << afterOwnership

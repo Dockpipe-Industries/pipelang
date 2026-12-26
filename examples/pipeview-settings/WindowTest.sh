@@ -158,11 +158,32 @@ different() {
     fi
 }
 
-capture empty
-expect_pixel empty 10 10 "$paper"
-expect_pixel empty 470 115 "$paper"
-expect_pixel empty 222 330 "$accent"
-expect_pixel empty 470 330 "$soft"
+# Mapping and publishing the title precede the first paint. Check all four
+# samples on one frame before using it as the baseline for later comparisons.
+expect_empty() {
+    expect_pixel empty 10 10 "$paper" &&
+        expect_pixel empty 470 115 "$paper" &&
+        expect_pixel empty 222 330 "$accent" &&
+        expect_pixel empty 470 330 "$soft"
+}
+
+await_frame() {
+    local frame=$1 attempt
+    shift
+    for attempt in {1..20}; do
+        capture "$frame"
+        if "$@" 2>/dev/null; then
+            return
+        fi
+    done
+    "$@"
+}
+
+await_paper() {
+    await_frame "$1" expect_pixel "$1" 10 10 "$2"
+}
+
+await_frame empty expect_empty
 # The gutter is outside both actions, even though it shares their line.
 click_row 4 270
 capture gutter
@@ -192,15 +213,6 @@ xdotool key BackSpace
 xdotool type --delay 35 'Lee Jones'
 # No input or expose request between the write and the new pixels.
 capture draft
-await_paper() {
-    for attempt in {1..20}; do
-        capture "$1"
-        if expect_pixel "$1" 10 10 "$2" 2>/dev/null; then
-            return
-        fi
-    done
-    expect_pixel "$1" 10 10 "$2"
-}
 
 if [[ $mode == portal ]]; then
     # The initial portal value was dark even though GNOME requested light.

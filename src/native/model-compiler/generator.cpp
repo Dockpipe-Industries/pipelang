@@ -410,6 +410,9 @@ private:
             if (nativeRoot != nativeRootsOnly)
                 continue;
             const auto nativeType = "::" + nameSpace_ + "::" + declaration.name;
+            auto aliasType = nativeType;
+            if (objectClass(declaration) || declaration.sourceInterface)
+                aliasType = "pipelang::model::ObjectRef<::" + nameSpace_ + "::" + objectTag(declaration.name) + ">";
             if (!declaration.genericSourceName.empty()) {
                 const auto [nameSpace, typeName] = sourceAliasLocation(declaration.genericSourceName);
                 std::string arguments;
@@ -420,15 +423,12 @@ private:
                 }
                 line("namespace " + nameSpace + " {");
                 line("template<> struct pl_record_" + typeName + "<" + arguments + "> {");
-                line("using type = " + nativeType + ";");
+                line("using type = " + aliasType + ";");
                 line("};");
                 line("}");
                 continue;
             }
             const auto [nameSpace, typeName] = sourceAliasLocation(declaration.sourceName);
-            auto aliasType = nativeType;
-            if (objectClass(declaration) || declaration.sourceInterface)
-                aliasType = "pipelang::model::ObjectRef<::" + nameSpace_ + "::" + objectTag(declaration.name) + ">";
             line("namespace " + nameSpace + " {");
             line("using " + typeName + " = " + aliasType + ";");
             line("}");

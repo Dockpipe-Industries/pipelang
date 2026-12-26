@@ -55,6 +55,60 @@ public Class Assertions {
 )pipe";
 
 void contracts() {
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Number : ISource<int> { public pure int Read() => 42; }
+public Class Use {
+    public pure int Read(IReader<int> reader) => reader.Read();
+    public pure int Convert(Number number) => Read(number);
+}
+)pipe").at("ok") == true, "closed interface conversion was rejected");
+
+    const std::string reader = R"pipe(
+public source Interface IReader<T> { pure IReader<int> Integers(); }
+)pipe";
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<string> text, IReader<int> numbers) => 1;
+}
+)pipe").at("ok") == true, "string-first interface discovery failed");
+
+    require(accept(reader + R"pipe(
+public Class Use {
+    public pure int Read(IReader<int> numbers, IReader<string> text) => 1;
+}
+)pipe").at("ok") == true, "integer-first interface discovery failed");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure IReader<List<T>> Next(); }
+public Class Use {
+    public pure int Read(IReader<int> reader) => 1;
+}
+)pipe", "closed type nesting limit exceeded");
+
+    require(accept(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public source Interface ISource<T> : IReader<T> {}
+public Class Factory {
+    public ISource<T> Make<T>() { throw Error("unavailable"); }
+}
+public Class Use {
+    public int Read(Factory factory) => factory.Make<int>().Read();
+}
+)pipe").at("ok") == true, "closed source interface inheritance was rejected");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<string> { public pure int Read() => 42; }
+)pipe", "exact source interface contract");
+
+    refuse(R"pipe(
+public source Interface IReader<T> { pure T Read(); }
+public Class Number : IReader<int, string> {}
+)pipe", "generic argument count mismatch");
+
     require(accept(equality + R"pipe(
 public Class Use {
     public pure bool Check(Assertions assertions) => assertions.Equal<int>(1, 1, "int");
@@ -454,7 +508,15 @@ void fixtures(const std::filesystem::path& root, const std::filesystem::path& ou
             {{"name", modules[1].name}, {"source", entry}, {"path", modules[1].path}}})},
         {"entry", "GenericMemberApp"}, {"models", {"GenericMemberApp.App"}},
         {"namespace", "generic_member_calls"}}.dump());
-    const auto project = compileProjectModules(modules, "GenericMemberApp", "generic_member_project");
+    auto projectModules = modules;
+    projectModules.push_back({"GenericMemberLibrary", R"pipe(module GenericMemberLibrary;
+public source Interface IReader<T> { pure T Read(); }
+)pipe", "IReader.pipe"});
+    projectModules.push_back({"GenericMemberApp", R"pipe(module GenericMemberApp;
+import GenericMemberLibrary;
+public Class Number : IReader<int> { public pure int Read() => 42; }
+)pipe", "Number.pipe"});
+    const auto project = compileProjectModules(projectModules, "GenericMemberApp", "generic_member_project");
     require(project.at("ok") == true, "project member receiver typing failed");
     write(output / "GenericMemberCallsProject.hpp", project.at("header").get<std::string>());
     write(output / "Types.hpp", project.at("types_header").get<std::string>());

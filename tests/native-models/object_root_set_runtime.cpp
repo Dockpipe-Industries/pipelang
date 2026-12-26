@@ -51,12 +51,15 @@ using GcRef = ObjectRef<GcTag>;
 class GcState final : public ObjectState {
 public:
     ObjectId edge;
+    std::size_t edgeCount = 1;
     std::optional<GcRef> nativeRoot;
     std::vector<unsigned char> payload;
     std::shared_ptr<int> lifetime;
     std::unique_ptr<ObjectState> clone() const override { return std::make_unique<GcState>(*this); }
     void trace(ObjectTrace& trace) const override {
-        if (!edge.isNull())
+        if (edge.isNull())
+            return;
+        for (std::size_t index = 0; index < edgeCount; ++index)
             trace.edge(edge);
     }
     std::size_t logicalBytes() const override { return sizeof(GcState) + payload.size(); }
@@ -127,6 +130,59 @@ void sparseRootsRetainTheirResourceCost() {
     last = {};
     owner.domain()->collect();
     check(owner.domain()->liveCount() == 0, "sweep stopped before the final occupied slot");
+}
+
+void cellAccountingAndReuse() {
+    ObjectOwner owner;
+    const auto domain = owner.domain();
+    GraphTransaction transaction(domain);
+    auto parent = create(transaction, {}, 12);
+    auto child = create(transaction);
+    transaction.commit();
+    const auto initial = 2 * sizeof(GcState) + 12;
+    check(domain->logicalBytes() == initial, "initial cell accounting");
+
+    transaction.mutate<GcState>(parent, [&](GcState& state) {
+        state.payload.resize(40);
+        state.edge = child.identity();
+        state.edgeCount = ObjectDomain::maximumEdges;
+    });
+    {
+        auto savepoint = transaction.savepoint();
+        check(domain->logicalBytes() == initial + sizeof(GcState) + 40, "shared overlay counted twice");
+        transaction.mutate<GcState>(parent, [](GcState& state) {
+            state.edge = {};
+            state.payload.clear();
+        });
+        fails([&] { (void)create(transaction, child.identity()); });
+    }
+    transaction.commit();
+    check(domain->logicalBytes() == initial + 28, "publication retained old bytes");
+    fails([&] { (void)create(transaction, child.identity()); });
+
+    transaction.mutate<GcState>(parent, [](GcState& state) {
+        state.edge = {};
+        state.payload.clear();
+    });
+    transaction.commit();
+    const auto released = parent.identity();
+    parent = {};
+    domain->collect();
+    check(domain->logicalBytes() == sizeof(GcState), "sweep retained cell bytes");
+
+    ObjectId provisional;
+    {
+        auto savepoint = transaction.savepoint();
+        auto temporary = create(transaction, child.identity(), 17);
+        provisional = temporary.identity();
+        check(provisional.slot == released.slot && provisional != released, "swept slot reuse");
+        check(domain->logicalBytes() == 2 * sizeof(GcState) + 17, "provisional cell missing");
+    }
+    check(domain->logicalBytes() == sizeof(GcState), "rollback retained cell bytes");
+    auto replacement = create(transaction, child.identity());
+    check(replacement.identity().slot == provisional.slot && replacement.identity() != provisional,
+          "rolled back slot reuse");
+    transaction.commit();
 }
 
 void readOnlyAndRootPublication() {
@@ -381,6 +437,7 @@ int main() {
     try {
         readOnlyAndRootPublication();
         sparseRootsRetainTheirResourceCost();
+        cellAccountingAndReuse();
         sameCommitDestructionAndRootStateDrop();
         rootDropDuringSweep();
         publicationDiscardAndOverlayReplacement();

@@ -156,7 +156,8 @@ struct TextLiteral {
 };
 
 enum class TextOperation {
-    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf, Utf8Compare
+    Concatenate, ByteLengthIs, ByteAtOr, StartsWith, FromInt, Utf8Length, Utf8Slice, Utf8IndexOf, Utf8Compare,
+    FromBool, Join
 };
 
 struct TextCall {
@@ -806,6 +807,7 @@ struct RuntimeScratch {
     bool capturesError = false;
     bool ownedCapabilityCalls = false;
     bool textCalls = false;
+    std::size_t textParts = 0;
     bool byteCalls = false;
     std::size_t dependencyResultWords = 0;
     std::size_t fileResultWords = 0;
@@ -883,8 +885,10 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
                 scratch.ownedCapabilityCalls = true;
             } else if (std::holds_alternative<CaptureError>(instruction.operation)) {
                 scratch.capturesError = true;
-            } else if (std::holds_alternative<TextCall>(instruction.operation)) {
+            } else if (const auto* call = std::get_if<TextCall>(&instruction.operation)) {
                 scratch.textCalls = true;
+                if (call->operation == TextOperation::Join)
+                    scratch.textParts = std::max(scratch.textParts, call->arguments.size());
             } else if (const auto* call = std::get_if<NativeDependencyCall>(&instruction.operation)) {
                 scratch.dependencyResultWords = valueWords(call->resultType, layouts);
             } else if (const auto* call = std::get_if<FileReadCall>(&instruction.operation)) {

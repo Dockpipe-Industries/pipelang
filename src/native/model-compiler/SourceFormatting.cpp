@@ -15,7 +15,7 @@ nlohmann::json formatSource(const std::string& source, unsigned tabSize, bool in
     if (tabSize < 1 || tabSize > 16 || rangeStart > rangeEnd || rangeEnd > source.size())
         throw Diagnostic("format requires tab_size 1..16 and a valid source byte range", 0);
 
-    const auto lexical = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens);
+    const auto lexical = native::lexModel(source, resourceBudget().tokens);
     if (lexical.failure)
         throw Diagnostic(lexical.failure->message, lexical.failure->start);
 
@@ -58,7 +58,7 @@ nlohmann::json formatSource(const std::string& source, unsigned tabSize, bool in
 
         while (tokenIndex < lexical.tokens.size() && lexical.tokens[tokenIndex].start < end) {
             const auto& token = lexical.tokens[tokenIndex++];
-            if (token.kind == "text") {
+            if (token.isTextSegment()) {
                 literalEnd = token.end;
                 continue;
             }

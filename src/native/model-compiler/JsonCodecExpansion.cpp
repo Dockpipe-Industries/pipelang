@@ -39,7 +39,11 @@ std::string snakeCase(std::string_view name) {
 
 std::string sourceLiteral(std::string_view value) {
     std::string literal = "\"";
-    for (const char character : value) {
+    for (std::size_t index = 0; index < value.size(); ++index) {
+        const char character = value[index];
+        if (character == '$' && index + 1 < value.size() && value[index + 1] == '{')
+            literal += '\\';
+
         switch (character) {
         case '"': literal += "\\\""; break;
         case '\\': literal += "\\\\"; break;

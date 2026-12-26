@@ -216,8 +216,7 @@ static int runCommand(int argc, char** argv) {
                     if ((!diagnostic.path.empty() && module.path != diagnostic.path) ||
                         (!diagnostic.module.empty() && module.name != diagnostic.module))
                         continue;
-                    const auto lexical = pipelang::native::lex(module.source,
-                        pipelang::native::NumericSyntax::Binary64, budget.tokens);
+                    const auto lexical = pipelang::native::lexModel(module.source, budget.tokens);
                     for (const auto& token : lexical.tokens) {
                         if (token.start == diagnostic.offset) {
                             detail["length"] = token.end - token.start;

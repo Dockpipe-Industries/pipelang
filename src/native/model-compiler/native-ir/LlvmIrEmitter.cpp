@@ -526,6 +526,8 @@ private:
 
     void emitTextScratch(const RuntimeScratch& scratch)
     {
+        if (scratch.textParts)
+            output_ << "  %textParts = alloca %pipe.text, i64 " << scratch.textParts << "\n";
         if (scratch.textCalls)
             output_ << "  %textOperand0 = alloca %pipe.text\n"
                        "  %textOperand1 = alloca %pipe.text\n"
@@ -2906,6 +2908,8 @@ private:
         case TextOperation::ByteAtOr: return Runtime::ByteAtOr;
         case TextOperation::StartsWith: return Runtime::StartsWith;
         case TextOperation::FromInt: return Runtime::FromInt;
+        case TextOperation::FromBool: return Runtime::FromBool;
+        case TextOperation::Join: return Runtime::Join;
         case TextOperation::Utf8Length: return Runtime::Utf8Length;
         case TextOperation::Utf8Slice: return Runtime::Utf8Slice;
         case TextOperation::Utf8Compare: return Runtime::Utf8Compare;
@@ -2921,7 +2925,17 @@ private:
         std::size_t textCount = 0;
         std::size_t integerCount = 0;
         for (const auto& argument : call.arguments) {
-            if (argument.type == ScalarType::Text) {
+            if (call.operation == TextOperation::Join) {
+                const auto destination = registerName(call.result) + ".part" + std::to_string(textCount);
+                output_ << "  " << destination << " = getelementptr %pipe.text, ptr %textParts, i64 "
+                        << textCount++ << '\n'
+                        << "  store %pipe.text " << operandName(argument) << ", ptr " << destination << '\n';
+                texts[0] = "%textParts";
+                integers[0] = std::to_string(textCount);
+            } else if (argument.type == ScalarType::Boolean) {
+                integers[0] = registerName(call.result) + ".boolean";
+                output_ << "  " << integers[0] << " = zext i1 " << operandName(argument) << " to i64\n";
+            } else if (argument.type == ScalarType::Text) {
                 auto& storage = texts.at(textCount++);
                 storage = "%textOperand" + std::to_string(textCount - 1);
                 output_ << "  store %pipe.text " << operandName(argument) << ", ptr " << storage << '\n';

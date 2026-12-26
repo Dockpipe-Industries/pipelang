@@ -383,7 +383,7 @@ private:
     const native::Token& current() const { return tokens_.at(position_); }
     bool atEnd() const { return current().kind == "eof"; }
     bool is(const std::string& value) const {
-        return current().kind != "text" && current().literal == value;
+        return !current().isTextSegment() && current().literal == value;
     }
     void advance() {
         if (atEnd())
@@ -1007,7 +1007,7 @@ private:
             fail("expression nesting limit exceeded");
         auto left = unary();
         for (;;) {
-            if (current().kind == "text")
+            if (current().isTextSegment())
                 break;
             const auto operationText = binaryOperator();
             const auto priority = precedence(operationText);
@@ -1036,6 +1036,28 @@ private:
         --expressionDepth_;
         return left;
     }
+    Expr interpolatedString() {
+        const auto start = current().start;
+        std::vector<Expr> parts;
+        std::size_t fields = 0;
+        for (;;) {
+            const auto segment = current();
+            if (segment.kind != "text_head" && segment.kind != "text_middle" && segment.kind != "text_tail")
+                fail("expected '}' after interpolation expression");
+            advance();
+            if (!segment.literal.empty())
+                parts.push_back(make("text", segment.literal, segment.start));
+            if (segment.kind == "text_tail")
+                break;
+            if (current().kind == "text_middle" || current().kind == "text_tail")
+                fail("expected an expression inside interpolation");
+            if (++fields > 64)
+                fail("string interpolation exceeds 64 fields");
+            parts.push_back(expression());
+        }
+        return make("interpolation", "", start, std::move(parts));
+    }
+
     Expr unary() {
         if (is("try")) {
             const auto operation = current();
@@ -1097,6 +1119,8 @@ private:
         } else if (take("(")) {
             result = expression();
             expect(")");
+        } else if (token.kind == "text_head") {
+            result = interpolatedString();
         } else if (token.kind == "text" || token.kind == "integer" || token.kind == "uint32" || token.kind == "float" || token.kind == "float32" || token.kind == "boolean") {
             advance();
             result = make(token.kind, token.literal, token.start);
@@ -1169,7 +1193,7 @@ Program parseWithLimits(const std::string& source, bool objectSyntax, std::size_
         throw Diagnostic("unrecognized parser parameter bound", 0);
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens);
+    auto lexed = native::lexModel(source, resourceBudget().tokens);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)
@@ -1226,8 +1250,7 @@ Program parseModuleHeader(const std::string& source, native::LexicalExtent exten
     const profiling::Span phase(profiling::Phase::Parsing);
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("indexed source input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens,
-                             false, extent);
+    auto lexed = native::lexModel(source, resourceBudget().tokens, false, extent);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)

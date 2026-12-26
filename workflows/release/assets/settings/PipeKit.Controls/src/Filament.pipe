@@ -1,0 +1,55 @@
+// Copyright PipeKit contributors. SPDX-License-Identifier: Apache-2.0
+module PipeKit.Controls;
+
+/// <summary>Supply the Filament form styles without scripting or external assets.</summary>
+public Class Filament {
+    private static pure string Light() => "color-scheme:light;"
+        + "--paper:var(--light-background, Canvas);"
+        + "--ink:var(--light-text, CanvasText);"
+        + "--accent:var(--light-focus, Highlight);"
+        + "--soft:var(--light-control, ButtonFace);"
+        + "--field:var(--light-field, Field);"
+        + "--edge:var(--light-border, ButtonText);";
+
+    private static pure string Dark() => "color-scheme:dark;"
+        + "--paper:var(--dark-background, Canvas);"
+        + "--ink:var(--dark-text, CanvasText);"
+        + "--accent:var(--dark-focus, Highlight);"
+        + "--soft:var(--dark-control, ButtonFace);"
+        + "--field:var(--dark-field, Field);"
+        + "--edge:var(--dark-border, ButtonText);";
+
+    private static pure string Controls() => "body{color:var(--ink);background:var(--paper);font:1rem system-ui;}"
+        + "form{display:grid;gap:.8rem;overflow-wrap:anywhere;}"
+        + "form>*{min-inline-size:0;}input{font:inherit;padding:.6rem;accent-color:var(--accent);}"
+        + "input[type=text]{color:var(--ink);background:var(--field);border:1px solid var(--edge);}"
+        + "input[type=checkbox]{inline-size:1.25rem;block-size:1.25rem;vertical-align:middle;}"
+        + "label:has(input),button,a{min-block-size:2.75rem;align-content:center;}"
+        + "button{background:var(--accent);color:var(--paper);border:1px solid transparent;"
+        + "padding:.8rem 1rem;font:600 1.125rem system-ui;overflow-wrap:anywhere;}"
+        + "button.secondary{background:var(--soft);color:var(--ink);}a{color:var(--accent);}"
+        + "output{font-weight:600;}:focus-visible{outline:3px solid var(--accent);outline-offset:3px;}"
+        + "@media(forced-colors:active){:focus-visible{outline-color:Highlight;}button{border-color:ButtonText;}}";
+
+    /// <summary>Follow the browser color preference from the first paint.</summary>
+    /// <returns>Inline stylesheet content for the document head.</returns>
+    public static pure string Automatic() {
+        return ":root{" + Light() + "}@media(prefers-color-scheme:dark){:root{" + Dark() + "}}" + Controls();
+    }
+
+    /// <summary>Select the page theme for a user preference.</summary>
+    /// <param name="preference">One of system, light or dark.</param>
+    /// <param name="token">Cancellation requested before rendering.</param>
+    /// <returns>Stylesheet content, cancellation or an unsupported preference error.</returns>
+    public static Result<string,string> Select(string preference, CancellationToken token) {
+        if (token.IsCancellationRequested)
+            return Result<string,string>.Cancelled("theme selection cancelled");
+        if (preference == "system")
+            return Result<string,string>.Success(Automatic());
+        if (preference == "light")
+            return Result<string,string>.Success(":root{" + Light() + "}" + Controls());
+        if (preference == "dark")
+            return Result<string,string>.Success(":root{" + Dark() + "}" + Controls());
+        return Result<string,string>.Failure("unsupported theme preference");
+    }
+}

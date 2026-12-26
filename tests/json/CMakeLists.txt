@@ -24,6 +24,15 @@ set(source_references "${CMAKE_CURRENT_BINARY_DIR}/json-libraries.json")
 file(WRITE "${source_references}"
     "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[${references}]}\n")
 
+# Limit repeated compiler work in the Windows x64 libraries-runtime shard.
+# Pair only generated partitions, leaving native drivers and the reader separate.
+set(json_batch_options)
+if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$"
+        AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+        AND NOT DEFINED CMAKE_UNITY_BUILD AND NOT DEFINED CMAKE_UNITY_BUILD_BATCH_SIZE)
+    list(APPEND json_batch_options BATCH_IMPLEMENTATIONS)
+endif()
+
 pipelang_add_model(json_model
     PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}"
     ENTRY Entry.pipe
@@ -31,6 +40,7 @@ pipelang_add_model(json_model
     SOURCE_LIBRARIES "${source_references}"
     RESOURCE_BUDGET "${CMAKE_CURRENT_SOURCE_DIR}/compiler-budget.json"
     COMPILATION COMPILED
+    ${json_batch_options}
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # Each generated implementation includes the same object declarations. Keep

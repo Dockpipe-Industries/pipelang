@@ -121,6 +121,19 @@ public Class App {
         return first.Read() + alias.Read() + group.At(1).Read();
     }
 
+    /// <summary>Captures a self-link before clearing it through an alias.</summary>
+    /// <returns>True if the captured reference retains its owner and the link is now absent.</returns>
+    public bool MatchOwner() {
+        first.LinkSelf();
+        switch (first.Next) {
+            case some(owner):
+                alias.Next = null;
+                return owner == first && !first.Next.HasValue;
+            case null:
+                return false;
+        }
+    }
+
     public bool Cycles() {
         first.LinkSelf();
         ICounter view = alias;

@@ -1,0 +1,90 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MatchProof.Protocol;
+
+public Record Reply {
+    public string request;
+    public int? status;
+}
+
+public Class Channel {
+    private Reply? queuedReply;
+    public int reads = 0;
+
+    /// <summary>Replaces the queued reply without counting a read.</summary>
+    /// <param name="reply">The reply for the next receive operation.</param>
+    public void Send(Reply reply) {
+        queuedReply = reply;
+    }
+
+    /// <summary>Counts one read and clears the queue, even when empty.</summary>
+    /// <returns>The previously queued reply or null.</returns>
+    private Reply? Receive() {
+        reads = reads + 1;
+        var reply = queuedReply;
+        queuedReply = null;
+        return reply;
+    }
+
+    /// <summary>Consumes one reply and throws if it belongs to another request.</summary>
+    /// <param name="request">The expected request identity.</param>
+    /// <returns>The status, -1 for no reply or -2 for a reply without a status.</returns>
+    public int Status(string request) {
+        switch (Receive()) {
+            case null:
+                return -1;
+            case some(reply):
+                if (reply.request != request)
+                    throw Error("wrong request");
+                switch (reply.status) {
+                    case some(code):
+                        return code;
+                    case null:
+                        return -2;
+                }
+        }
+    }
+}
+
+public Enum Delivery { Delivered, Rejected, Interrupted }
+
+public Class Transport {
+    public int attempts = 0;
+
+    /// <summary>Counts a single delivery attempt.</summary>
+    /// <param name="delivery">Selects the simulated delivery outcome.</param>
+    /// <returns>A reply with status 42, a denied failure or a disconnect cancellation.</returns>
+    private Result<Reply,string> Fetch(Delivery delivery) {
+        attempts = attempts + 1;
+        switch (delivery) {
+            case Delivery.Interrupted:
+                return Result<Reply,string>.Cancelled("disconnect");
+            case Delivery.Delivered:
+                return Result<Reply,string>.Success(Reply("fetch", 42));
+            case Delivery.Rejected:
+                return Result<Reply,string>.Failure("denied");
+        }
+    }
+
+    /// <summary>Fetches once and throws if the status or expected error detail is missing or incorrect.</summary>
+    /// <param name="delivery">Selects delivery, rejection or interruption.</param>
+    /// <returns>The delivered status, -1 for rejection or -2 for cancellation.</returns>
+    public int Check(Delivery delivery) {
+        switch (Fetch(delivery)) {
+            case Failure(reason):
+                if (reason != "denied")
+                    throw Error("lost failure detail");
+                return -1;
+            case Cancelled(reason):
+                if (reason != "disconnect")
+                    throw Error("lost cancellation detail");
+                return -2;
+            case Success(reply):
+                switch (reply.status) {
+                    case some(code):
+                        return code;
+                    case null:
+                        throw Error("missing status");
+                }
+        }
+    }
+}

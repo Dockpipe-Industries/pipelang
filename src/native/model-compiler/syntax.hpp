@@ -82,6 +82,8 @@ struct Field {
     std::size_t endOffset = 0;
 };
 
+enum class PatternLocal { None, Subject, Payload };
+
 struct Statement {
     std::string kind;
     std::string name;
@@ -102,6 +104,7 @@ struct Statement {
     std::vector<Statement> iteration = {};
     // Source provenance only; checked declarations always carry a concrete Type.
     bool inferredType = false;
+    PatternLocal patternLocal = PatternLocal::None;
     // Authored byte ranges retained for compiler-backed editor queries.
     std::size_t nameOffset = 0;
     std::size_t endOffset = 0;

@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Patterns.Library;
+
+public Class Probe {
+    public int calls = 0;
+
+    private string Read(string value) {
+        calls = calls + 1;
+        return value;
+    }
+
+    /// <summary>Compare both forms with explicit comparisons and count evaluations.</summary>
+    public bool Check(string value) {
+        int before = calls;
+        bool expected = value == "" || value == "β" || value == "bool";
+        bool accepted = Read(value) is ("" or "β" or "bool" or "bool");
+        bool rejected = Read(value) is not ("" or "β" or "bool");
+        return expected == accepted && rejected == !expected && calls == before + 2;
+    }
+
+    /// <summary>Propagate a failed or cancelled input before performing comparisons.</summary>
+    public Result<bool,string> Match(Result<string,string> input) {
+        return Result<bool,string>.Success((try input) is ("a" or "b"));
+    }
+}

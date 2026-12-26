@@ -1951,6 +1951,8 @@ private:
             function_.blocks[block].instructions.push_back({expression->offset, Load{result, slot(expression, bindings)}});
             return {type, result};
         }
+        if (expression->kind == "constant_pattern")
+            return constantPattern(expression, bindings, block);
         if (expression->kind == "binary") {
             if (expression->text == "&&" || expression->text == "||")
                 return shortCircuit(expression, bindings, block);
@@ -2366,6 +2368,40 @@ private:
         const auto stored = destination.path.empty() ? updated :
             updateRecordField(original, destination.path, updated, block, target->offset);
         function_.blocks[block].instructions.push_back({call->offset, Store{index, stored, false}});
+    }
+
+    Operand constantPattern(const Expr& expression, const Bindings& bindings, std::size_t& block)
+    {
+        const auto subject = value(expression->children.front(), bindings, block);
+        const bool negated = expression->text == "not";
+        const auto slot = function_.slots.size();
+        function_.slots.push_back({{}, ScalarType::Boolean, expression->offset});
+        const auto finished = newBlock();
+
+        for (std::size_t index = 1; index < expression->children.size(); ++index) {
+            const auto& literal = expression->children[index];
+            const auto alternative = value(literal, bindings, block);
+            const Register result{registers_++};
+            auto& instructions = function_.blocks[block].instructions;
+            if (subject.type == ScalarType::Text) {
+                instructions.push_back({literal->offset, CompareOwned{result, subject, alternative, negated}});
+            } else {
+                const auto predicate = negated ? Predicate::NotEqual : Predicate::Equal;
+                instructions.push_back({literal->offset, Compare{result, predicate, subject, alternative}});
+            }
+            const Operand matches{ScalarType::Boolean, result};
+            instructions.push_back({literal->offset, Store{slot, matches, false}});
+            if (index + 1 == expression->children.size()) {
+                terminate(block, literal->offset, Jump{finished});
+            } else {
+                const auto next = newBlock();
+                terminate(block, literal->offset, Branch{
+                    matches, negated ? next : finished, negated ? finished : next});
+                block = next;
+            }
+        }
+        block = finished;
+        return load(slot, expression->offset, block);
     }
 
     Operand shortCircuit(const Expr& expression, const Bindings& bindings, std::size_t& block)

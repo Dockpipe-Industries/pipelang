@@ -627,6 +627,17 @@ private:
         }
         method.bodyOffset = current().start;
         if (declaration.kind == "Interface") {
+            if (take("intrinsic")) {
+                if (!declaration.sourceInterface || declaration.typeParameters.size() != 1 ||
+                    !method.pure || method.staticMethod || method.asynchronous ||
+                    method.result != Type{"bool", {}} || method.parameters.size() != 1 ||
+                    method.parameters.front().type != Type{declaration.typeParameters.front(), {}})
+                    fail("intrinsic comparison requires a pure bool source method with one type parameter operand");
+                if (!is("==") && !is("!="))
+                    fail("unsupported intrinsic comparison operator");
+                method.primitiveOperator = current().literal;
+                advance();
+            }
             expect(";");
             method.asynchronous = method.result.name == "Task";
         } else if (take("=>")) {

@@ -894,11 +894,46 @@ private:
             return field(*declaration(owner.baseClass), name);
         return nullptr;
     }
+    bool primitiveContract(const Type& receiver, const Declaration& contract) const {
+        if (receiver != booleanType && receiver != integerType && receiver != stringType)
+            return false;
+        if (contract.methods.empty() || !contract.interfaces.empty())
+            return false;
+        return std::all_of(contract.methods.begin(), contract.methods.end(), [&](const Method& signature) {
+            return !signature.primitiveOperator.empty() && signature.parameters.front().type == receiver;
+        });
+    }
+
+    const Method* primitiveComparison(const Expr& receiver,
+        const Type& receiverType,
+        const Expr& target) const {
+        if (!method_ || receiver->kind != "name")
+            return nullptr;
+
+        const Method* selected = nullptr;
+        for (const auto& constraint : method_->constraints) {
+            if (constraint.parameter != receiverType || !constraint.receivers.contains(receiver->text))
+                continue;
+            const auto* contract = declaration(constraint.contract.name);
+            if (!contract || !primitiveContract(receiverType, *contract))
+                continue;
+            for (const auto& signature : contract->methods) {
+                if (signature.name != target->text)
+                    continue;
+                if (selected && selected->primitiveOperator != signature.primitiveOperator)
+                    fail("ambiguous intrinsic comparison constraints", target->offset);
+                selected = &signature;
+            }
+        }
+        return selected;
+    }
+
     const MethodConstraint* unsatisfiedConstraint(const Method& candidate) const {
         for (const auto& constraint : candidate.constraints) {
             const auto* contract = declaration(constraint.contract.name);
             if (contract && contract->sourceInterface && constraint.contract.arguments.empty() &&
-                assignable(constraint.parameter, constraint.contract))
+                (assignable(constraint.parameter, constraint.contract) ||
+                 primitiveContract(constraint.parameter, *contract)))
                 continue;
             return &constraint;
         }
@@ -2279,6 +2314,18 @@ private:
             return result;
         }
         const auto receiverType = expression(receiver);
+        if (const auto* comparison = primitiveComparison(receiver, receiverType, target)) {
+            if (node->children.size() != 2)
+                fail("intrinsic comparison requires one operand", target->offset);
+            const auto operand = node->children[1];
+            if (expression(operand) != receiverType)
+                fail("intrinsic comparison requires the exact receiver type", operand->offset);
+            // Both expressions are checked. Reuse ordered binary lowering.
+            node->children = {receiver, operand};
+            node->kind = "binary";
+            node->text = comparison->primitiveOperator;
+            return booleanType;
+        }
         if (objectReference(receiverType))
             return objectCall(node, receiverType, allowServiceCall);
         if (receiverType.name == "CancellationCallback") {

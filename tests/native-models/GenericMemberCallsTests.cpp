@@ -65,6 +65,35 @@ public Class Use { public pure T Read<T>(T item) where T : ITagged, ITagged => i
 )pipe", "duplicate method constraint");
 
     require(accept(R"pipe(
+public source Interface IDifferent<T> { pure bool Differs(T other) intrinsic !=; }
+public Class Use {
+    public pure bool Check<T>(T a, T b) where T : IDifferent<T> => a.Differs(b);
+    public pure bool Run() => Check<int>(1, 2);
+}
+)pipe").at("ok") == true, "user-defined comparison contract rejected");
+
+    refuse(R"pipe(
+public source Interface ISame<T> { pure bool Compare(T other) intrinsic ==; }
+public source Interface IDifferent<T> { pure bool Compare(T other) intrinsic !=; }
+public Class Use {
+    public pure bool Check<T>(T a) where T : ISame<T>, IDifferent<T> => a.Compare(a);
+    public pure bool Run() => Check<int>(1);
+}
+)pipe", "ambiguous intrinsic comparison");
+
+    refuse(R"pipe(
+public source Interface IBad<T> { pure int Equal(T other) intrinsic ==; }
+)pipe", "intrinsic comparison requires");
+
+    refuse(R"pipe(
+public source Interface ILookalike<T> { pure bool Equals(T other); }
+public Class Use {
+    public pure bool Check<T>(T a) where T : ILookalike<T> => a.Equals(a);
+    public pure bool Run() => Check<int>(1);
+}
+)pipe", "does not satisfy");
+
+    require(accept(R"pipe(
 public source Interface IReader<T> { pure T Read(); }
 public source Interface ITagged {}
 public Class Number : IReader<int>, ITagged { public pure int Read() => 42; }

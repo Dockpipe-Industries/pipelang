@@ -42,3 +42,26 @@ Like existing generic methods, bodies are checked upon specialization.
 A where clause adds obligations to that model. It does not provide
 inference, generic classes, generic virtual slots, variance, default
 construction or independent type checking of an unused method body.
+
+## Primitive comparison bindings
+
+A generic source interface with one type parameter can explicitly opt its
+pure comparison signatures into primitive lowering. For example,
+
+```pipe
+public source Interface IDifferent<T> {
+    pure bool Differs(T other) intrinsic !=;
+}
+```
+
+The supported operators are `==` and `!=`. For a primitive witness every
+method must have an intrinsic binding, a single operand of the same closed
+type and a bool result. The interface cannot inherit other contracts.
+Only bool, int and string participate. The method and interface names carry
+no intrinsic meaning. A class still implements every signature itself.
+
+For a direct constrained formal receiver, the checker resolves its declared
+requirements before replacing the call with the ordinary binary operation.
+Conflicting bindings are ambiguous. Primitive calls through local aliases
+and arbitrary expression receivers are outside this first slice. There is
+no conversion of a primitive into a boxed interface value.

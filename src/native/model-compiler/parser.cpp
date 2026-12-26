@@ -963,6 +963,7 @@ private:
         if (value == "|") return 3;
         if (value == "^") return 4;
         if (value == "&") return 5;
+        if (value == "is") return 6;
         if (value == "==" || value == "!=") return 6;
         if (value == "<" || value == ">" || value == "<=" || value == ">=") return 7;
         if (value == "<<" || value == ">>") return 8;
@@ -987,6 +988,20 @@ private:
         }
         return current().literal;
     }
+    Expr constantPattern(Expr subject, std::size_t offset) {
+        const bool negated = take("not");
+        expect("(");
+        std::vector<Expr> children{std::move(subject)};
+        do {
+            const auto token = current();
+            if (token.kind != "text" && token.kind != "integer" && token.kind != "boolean")
+                fail("expected a string, nonnegative int or bool literal in constant pattern");
+            advance();
+            children.push_back(make(token.kind, token.literal, token.start));
+        } while (take("or"));
+        expect(")");
+        return make("constant_pattern", negated ? "not" : "is", offset, std::move(children));
+    }
     Expr expression(int minimum = 1) {
         if (++expressionDepth_ > 96)
             fail("expression nesting limit exceeded");
@@ -1003,6 +1018,10 @@ private:
             advance();
             if (operationText == "<<" || operationText == ">>")
                 advance();
+            if (operationText == "is") {
+                left = constantPattern(left, operation.start);
+                continue;
+            }
             auto right = expression(priority + 1);
             left = make("binary", operation.literal, operation.start, {left, right});
         }

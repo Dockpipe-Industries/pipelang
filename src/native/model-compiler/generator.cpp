@@ -2018,6 +2018,17 @@ private:
                 return "(" + receiver + ").is_cancelled()";
             return "(" + receiver + ")." + value->text;
         }
+        if (value->kind == "constant_pattern") {
+            const auto subject = expression(value->children.front());
+            std::string matches;
+            for (std::size_t index = 1; index < value->children.size(); ++index) {
+                if (index > 1)
+                    matches += " || ";
+                matches += "pl_subject == " + expression(value->children[index]);
+            }
+            const std::string negate = value->text == "not" ? "!" : "";
+            return "([&](const auto& pl_subject) { return " + negate + "(" + matches + "); }(" + subject + "))";
+        }
         if (value->kind == "binary") {
             const auto left = expression(value->children[0]);
             const auto right = expression(value->children[1]);

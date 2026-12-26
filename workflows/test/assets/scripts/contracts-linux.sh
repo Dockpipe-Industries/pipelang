@@ -76,3 +76,12 @@ for profile in debug release; do
         --link-sdk-sha256 "$(<"$proof/link/link-sdk.sha256")" --output "$proof/consumer-$profile"
     unit "run-$profile" 5 "$proof/consumer-$profile"
 done
+
+for profile in debug release; do
+    unit "patterns-compile-$profile" 30 "$runtime/pipelang-objectc" \
+        --executable --target linux-x64 --profile "$profile" --entry Patterns.Checks.Entry.Run \
+        --project-root "$PWD/tests/native-models/constant-patterns" --project-entry Entry.pipe \
+        --llc "$llc" --linker /usr/bin/ld --link-sdk "$proof/link" \
+        --link-sdk-sha256 "$(<"$proof/link/link-sdk.sha256")" --output "$proof/patterns-$profile"
+    unit "patterns-run-$profile" 5 "$proof/patterns-$profile"
+done

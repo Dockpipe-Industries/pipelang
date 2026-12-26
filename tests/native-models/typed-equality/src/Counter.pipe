@@ -1,0 +1,12 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Equality.Values;
+
+public Class Counter {
+    public int count = 0;
+
+    /// <summary>Increment the evaluation counter and return its new value.</summary>
+    public int Next() {
+        count = count + 1;
+        return count;
+    }
+}

@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Equality.Checks;
+
+import Equality.Algorithms;
+import Equality.Values;
+
+public Class Entry {
+    /// <summary>Return zero when all sentinel, identity and evaluation checks pass.</summary>
+    public static int Run() {
+        if (Sentinel.Present<bool>(false, false, false) ||
+            Sentinel.Present<int>(false, 0, 0) ||
+            Sentinel.Present<string>(false, "", ""))
+            return 1;
+        if (!Sentinel.Present<bool>(true, false, false) ||
+            !Sentinel.Present<int>(true, 0, 0) ||
+            !Sentinel.Present<string>(true, "", "") ||
+            Sentinel.Present<string>(true, "0", ""))
+            return 2;
+
+        var first = new Key(7);
+        var second = new Key(7);
+        if (first == second || !Sentinel.IsZero<Key>(first, second) ||
+            Sentinel.IsZero<Key>(first, new Key(8)))
+            return 3;
+
+        var counter = new Counter();
+        if (Sentinel.IsZero<int>(counter.Next(), counter.Next()) || counter.count != 2)
+            return 4;
+        return 0;
+    }
+}

@@ -42,6 +42,7 @@ void aliasesAndTransactions() {
     assert(model.Identities().value());
     assert(model.Overloads().value() == 1327);
     assert(model.InterfaceMutation().value() == 69);
+    assert(model.MatchOwner().value());
     assert(model.Cycles().value());
     const auto readout = model.OwnedReadout().value();
     assert(readout.count() == 2 && readout.at(0) == 23 && readout.at(1) == 23);

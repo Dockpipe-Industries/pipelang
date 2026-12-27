@@ -40,3 +40,8 @@ public json(snake_case) Record ControlFixture {
     public Setup Setup;
     public List<ControlVector> Vectors;
 }
+
+public json(identity) Record LiteralKeys {
+    public string Name json("\${name}");
+    public int Price json("$price");
+}

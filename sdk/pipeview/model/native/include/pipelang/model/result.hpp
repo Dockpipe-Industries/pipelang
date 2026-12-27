@@ -8,6 +8,7 @@
 #include <exception>
 #include <cstdint>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -301,6 +302,41 @@ inline std::string concatenate(std::string_view left, std::string_view right) {
     joined.append(left);
     joined.append(right);
     return joined;
+}
+
+/// Joins pre-evaluated UTF-8 parts without allocating intermediate prefixes.
+/// @param count Number of parts to read, starting at index zero.
+/// @param partAt Called once per index for validation and again for copying.
+///     Return a view whose storage and contents remain stable until joinText returns.
+/// @return The parts in index order, with no separator.
+/// @throws ExecutionFailure If a part is invalid UTF-8 or the combined length
+///     exceeds maximumStringBytes.
+template<class PartAt>
+std::string joinText(std::size_t count, PartAt partAt) {
+    std::size_t bytes = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+        const std::string_view part = partAt(index);
+        validateText(part);
+        if (part.size() > maximumStringBytes - bytes)
+            throw ExecutionFailure("string byte limit exceeded");
+        bytes += part.size();
+    }
+
+    std::string result;
+    result.reserve(bytes);
+    for (std::size_t index = 0; index < count; ++index)
+        result.append(partAt(index));
+    return result;
+}
+
+/// @param parts Pre-evaluated UTF-8 strings in source order.
+/// @return The parts joined in order with no separator.
+/// @throws ExecutionFailure If a part is invalid UTF-8 or the combined length
+///     exceeds maximumStringBytes.
+inline std::string joinText(std::initializer_list<std::string> parts) {
+    return joinText(parts.size(), [&](std::size_t index) -> std::string_view {
+        return parts.begin()[index];
+    });
 }
 
 inline bool isUtf8Boundary(std::string_view value, std::size_t offset) {

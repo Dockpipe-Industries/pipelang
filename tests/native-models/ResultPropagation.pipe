@@ -61,8 +61,69 @@ public Class ResultPropagation {
 
     public Result<int?,FailureData> NullableChoice(bool choose, int mode) {
         trace = 0;
+        return ReadOptional(choose, mode);
+    }
+
+    /// <summary>Reads request 1 only when chosen, appending 1 to the trace on that path.</summary>
+    /// <param name="choose">False skips the reader and succeeds with null.</param>
+    /// <param name="mode">Reader mode for the selected request.</param>
+    /// <returns>The optional value or the original failure or cancellation detail.</returns>
+    private Result<int?,FailureData> ReadOptional(bool choose, int mode) {
         int? result = choose ? try Read(1, mode) : null;
         return Result<int?,FailureData>.Success(result);
+    }
+
+    /// <summary>Resets the trace and reads request 7 once, leaving a trace of 7 on completion.</summary>
+    /// <param name="mode">1 fails, 2 cancels, 3 throws a reader fault and other modes succeed.</param>
+    /// <returns>Success with 7, or the original failure or cancellation with its code, origin and request.</returns>
+    public Result<int,FailureData> MatchOutcome(int mode) {
+        trace = 0;
+        switch (Read(7, mode)) {
+            case Cancelled(detail):
+                return Result<int,FailureData>.Cancelled(detail);
+            case Success(number):
+                return Result<int,FailureData>.Success(number);
+            case Failure(detail):
+                switch (detail.code) {
+                    case FailureCode.Conflict:
+                        return Result<int,FailureData>.Failure(detail);
+                    case FailureCode.Missing:
+                        return Result<int,FailureData>.Success(0);
+                }
+        }
+    }
+
+    /// <summary>Classifies a void result without reading its payload or changing the trace.</summary>
+    /// <param name="mode">1 selects failure, 2 selects cancellation and other values select success.</param>
+    /// <returns>0 for success, 1 for failure or 2 for cancellation.</returns>
+    public int MatchCompletion(int mode) {
+        Result<void,string> completion = Result<void,string>.Success();
+        if (mode == 1)
+            completion = Result<void,string>.Failure("failed");
+        if (mode == 2)
+            completion = Result<void,string>.Cancelled("stopped");
+        switch (completion) {
+            case Failure:
+                return 1;
+            case Cancelled:
+                return 2;
+            case Success:
+                return 0;
+        }
+    }
+
+    /// <summary>Resets the trace and matches a successful optional reply after propagating errors.</summary>
+    /// <param name="choose">True reads once and records 1. False skips the read and leaves the trace at 0.</param>
+    /// <param name="mode">When chosen, 1 fails, 2 cancels, 3 throws a reader fault and other modes succeed.</param>
+    /// <returns>1 for a reply, 0 for absence, or the original failure or cancellation payload.</returns>
+    public Result<int,FailureData> MatchRead(bool choose, int mode) {
+        trace = 0;
+        switch (try ReadOptional(choose, mode)) {
+            case some(number):
+                return Result<int,FailureData>.Success(number);
+            case null:
+                return Result<int,FailureData>.Success(0);
+        }
     }
 
     public Result<int,FailureData> Condition(int mode) {

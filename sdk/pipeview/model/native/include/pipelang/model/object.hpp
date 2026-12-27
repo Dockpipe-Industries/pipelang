@@ -5,6 +5,7 @@
 #include "task.hpp"
 #include "source_call.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <compare>
@@ -143,6 +144,7 @@ private:
     ObjectId allocate(std::uint64_t typeId, object_detail::VersionPtr state,
                       GraphTransaction* transaction);
     void destroy(ObjectId id) noexcept;
+    void replaceState(Cell& cell, const object_detail::VersionPtr& state) noexcept;
     void collect(const std::vector<ObjectId>& extraRoots);
     void ensureCapacity(const object_detail::VersionPtr& candidate);
     void addTransaction(GraphTransaction* transaction);
@@ -154,6 +156,10 @@ private:
     bool closed_ = false;
     // Provisional cells count as live; allocation and matching-generation destruction own updates.
     std::size_t liveCells_ = 0;
+    // Slots below this cursor are occupied. Destruction reopens earlier holes.
+    std::size_t nextSlot_ = 0;
+    std::size_t cellBytes_ = 0;
+    std::size_t cellEdges_ = 0;
     std::array<Cell, maximumCells> cells_{};
     std::array<GraphTransaction*, maximumTransactions> transactions_{};
 };
@@ -341,7 +347,10 @@ public:
         auto candidate = domain_->version(std::make_unique<State>(std::move(initial)), this);
         domain_->ensureCapacity(candidate);
         // Reserve rollback bookkeeping before publishing a provisional cell.
-        allocated_.reserve(allocated_.size() + 1);
+        if (allocated_.size() == allocated_.capacity() && allocated_.size() < ObjectDomain::maximumCells) {
+            const auto capacity = std::max<std::size_t>(1, allocated_.size() * 2);
+            allocated_.reserve(std::min(capacity, ObjectDomain::maximumCells));
+        }
         const auto id = domain_->allocate(Tag::typeId, std::move(candidate), this);
         allocated_.push_back({id, ++nextSerial_});
         try {
@@ -387,7 +396,7 @@ private:
         for (const auto& [id, value] : changes_) {
             auto& cell = domain_->cells_[id.slot];
             if (cell.state && cell.generation == id.generation)
-                cell.state = value;
+                domain_->replaceState(cell, value);
         }
         for (const auto& allocation : allocated_) {
             const auto id = allocation.id;

@@ -152,6 +152,31 @@ source limits and the combined implementation expression budget still
 apply. The compiler binds both groups with the same nominal identities
 and checks the combined program before lowering.
 
+## Checked string interpolation
+
+In ordinary PipeLang models and runtime applications, use `${expression}`
+inside a double-quoted string to insert a value.
+
+```pipe
+string message = "Read ${files.Length} files from ${directory} (retry ${attempt + 1})";
+```
+
+Each field evaluates once, from left to right. A `try` that propagates
+failure or cancellation skips later fields. A field accepts a `string`,
+an `int` or `uint32` in decimal, or a `bool` as `true` or `false`.
+Format other types explicitly. Interpolation needs no package import.
+
+Write `\${name}` to produce the literal text `${name}`. A lone dollar
+sign and ordinary braces stay literal. Expressions may span lines and
+contain quoted strings. Empty strings contribute zero bytes. An empty field
+(`${}`) is an error. Diagnostics point to the offending expression or
+unclosed delimiter in the original source.
+
+A string accepts up to 64 fields. After evaluation the runtime checks the
+combined UTF-8 length against the usual 1 MiB limit and joins the parts
+without constructing successive prefixes. Interpolation applies no escaping
+for JSON, HTML, shell commands or other destination formats.
+
 ## Bundled runtime experiment
 
 The experimental `--runtime` mode lowers admitted synchronous and async

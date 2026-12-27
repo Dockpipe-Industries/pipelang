@@ -410,6 +410,9 @@ private:
             if (nativeRoot != nativeRootsOnly)
                 continue;
             const auto nativeType = "::" + nameSpace_ + "::" + declaration.name;
+            auto aliasType = nativeType;
+            if (objectClass(declaration) || declaration.sourceInterface)
+                aliasType = "pipelang::model::ObjectRef<::" + nameSpace_ + "::" + objectTag(declaration.name) + ">";
             if (!declaration.genericSourceName.empty()) {
                 const auto [nameSpace, typeName] = sourceAliasLocation(declaration.genericSourceName);
                 std::string arguments;
@@ -420,15 +423,12 @@ private:
                 }
                 line("namespace " + nameSpace + " {");
                 line("template<> struct pl_record_" + typeName + "<" + arguments + "> {");
-                line("using type = " + nativeType + ";");
+                line("using type = " + aliasType + ";");
                 line("};");
                 line("}");
                 continue;
             }
             const auto [nameSpace, typeName] = sourceAliasLocation(declaration.sourceName);
-            auto aliasType = nativeType;
-            if (objectClass(declaration) || declaration.sourceInterface)
-                aliasType = "pipelang::model::ObjectRef<::" + nameSpace_ + "::" + objectTag(declaration.name) + ">";
             line("namespace " + nameSpace + " {");
             line("using " + typeName + " = " + aliasType + ";");
             line("}");
@@ -1958,6 +1958,19 @@ private:
             return "std::int64_t{" + value->text + "}";
         if (value->kind == "text")
             return cppTextValue(value->text);
+        if (value->kind == "interpolation") {
+            // Braced initialization sequences and snapshots the fields left to right.
+            std::string result = "pipelang::model::joinText({";
+            for (const auto& part : value->children) {
+                auto emitted = expression(part);
+                if (part->type.name == "bool")
+                    emitted = "((" + emitted + ") ? \"true\" : \"false\")";
+                else if (part->type.name != "string")
+                    emitted = "pipelang::model::stringFromInt(" + emitted + ")";
+                result += emitted + ", ";
+            }
+            return result + "})";
+        }
         if (value->kind == "boolean")
             return value->text;
         if (value->kind == "name" || value->kind == "model_member") {
@@ -2017,6 +2030,17 @@ private:
             if (value->resolution == "cancellation")
                 return "(" + receiver + ").is_cancelled()";
             return "(" + receiver + ")." + value->text;
+        }
+        if (value->kind == "constant_pattern") {
+            const auto subject = expression(value->children.front());
+            std::string matches;
+            for (std::size_t index = 1; index < value->children.size(); ++index) {
+                if (index > 1)
+                    matches += " || ";
+                matches += "pl_subject == " + expression(value->children[index]);
+            }
+            const std::string negate = value->text == "not" ? "!" : "";
+            return "([&](const auto& pl_subject) { return " + negate + "(" + matches + "); }(" + subject + "))";
         }
         if (value->kind == "binary") {
             const auto left = expression(value->children[0]);

@@ -130,6 +130,9 @@ const char* removeContents(HANDLE directory, unsigned depth, std::size_t& remain
                 }
                 if (!markDeleted(entry.value))
                     return "workspace.cleanup_remove_failed";
+                // Deleting a batch can invalidate its continuation position. Restart
+                // after progress, but advance past a batch containing only dot entries.
+                query = FileIdBothDirectoryRestartInfo;
             }
             if (!record->NextEntryOffset)
                 break;

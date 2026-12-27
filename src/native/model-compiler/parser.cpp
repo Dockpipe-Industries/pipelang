@@ -4,7 +4,9 @@
 #include "DocumentationTarget.hpp"
 #include "CInteropSyntax.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <set>
 #include <charconv>
 #include <pipelang/model/collection.hpp>
 #include <utility>
@@ -381,7 +383,7 @@ private:
     const native::Token& current() const { return tokens_.at(position_); }
     bool atEnd() const { return current().kind == "eof"; }
     bool is(const std::string& value) const {
-        return current().kind != "text" && current().literal == value;
+        return !current().isTextSegment() && current().literal == value;
     }
     void advance() {
         if (atEnd())
@@ -593,6 +595,22 @@ private:
             } while (take(","));
         }
         expect(")");
+        std::set<std::string> constrained;
+        while (take("where")) {
+            const auto parameter = identifier();
+            if (std::find(method.typeParameters.begin(), method.typeParameters.end(), parameter) ==
+                method.typeParameters.end())
+                fail("where requires a method type parameter");
+            if (!constrained.insert(parameter).second)
+                fail("duplicate where clause");
+            expect(":");
+            do {
+                if (method.constraints.size() >= parameterLimit_)
+                    fail("method constraint limit exceeded");
+                const auto offset = current().start;
+                method.constraints.push_back({Type{parameter, {}}, type(), offset});
+            } while (take(","));
+        }
         if (objectSyntax_ && take(":")) {
             if (!method.constructor)
                 fail("only constructors accept a base initializer");
@@ -609,6 +627,17 @@ private:
         }
         method.bodyOffset = current().start;
         if (declaration.kind == "Interface") {
+            if (take("intrinsic")) {
+                if (!declaration.sourceInterface || declaration.typeParameters.size() != 1 ||
+                    !method.pure || method.staticMethod || method.asynchronous ||
+                    method.result != Type{"bool", {}} || method.parameters.size() != 1 ||
+                    method.parameters.front().type != Type{declaration.typeParameters.front(), {}})
+                    fail("intrinsic comparison requires a pure bool source method with one type parameter operand");
+                if (!is("==") && !is("!="))
+                    fail("unsupported intrinsic comparison operator");
+                method.primitiveOperator = current().literal;
+                advance();
+            }
             expect(";");
             method.asynchronous = method.result.name == "Task";
         } else if (take("=>")) {
@@ -639,6 +668,88 @@ private:
         auto result = parsedStatement();
         result.endOffset = tokens_.at(position_ - 1).end;
         return result;
+    }
+
+    Statement switchArm(const std::string& subject) {
+        Statement arm;
+        arm.offset = current().start;
+        const auto property = [&](const std::string& name) {
+            return make("member", name, arm.offset, {make("name", subject, arm.offset)});
+        };
+
+        if (take("null")) {
+            arm.kind = "null";
+        } else {
+            const auto tag = identifier();
+            if (is(".")) {
+                arm.kind = "enum_case";
+                auto label = make("name", tag, arm.offset);
+                unsigned depth = 0;
+                while (take(".")) {
+                    if (++depth > 96)
+                        fail("enum pattern nesting limit exceeded");
+                    const auto offset = current().start;
+                    label = make("member", identifier(), offset, {label});
+                }
+                arm.expression = make("binary", "==", arm.offset, {make("name", subject, arm.offset), label});
+            } else {
+                if (tag != "some" && tag != "Success" && tag != "Failure" && tag != "Cancelled")
+                    fail("expected a nullable pattern, Result case or qualified enum member");
+                arm.kind = tag;
+                arm.expression = property(tag == "some" ? "HasValue" : "Is" + tag);
+                if (tag == "some" || is("(")) {
+                    expect("(");
+                    Statement payload;
+                    payload.kind = "local";
+                    payload.patternLocal = PatternLocal::Payload;
+                    payload.offset = arm.offset;
+                    payload.nameOffset = current().start;
+                    payload.name = identifier();
+                    expect(")");
+                    payload.endOffset = current().start;
+                    payload.expression = property(tag == "some" || tag == "Success" ? "Value" : "Error");
+                    arm.body.push_back(std::move(payload));
+                }
+            }
+        }
+        expect(":");
+        while (!is("case") && !is("}"))
+            arm.body.push_back(statement());
+        arm.endOffset = current().start;
+        return arm;
+    }
+
+    Statement switchStatement(std::size_t offset) {
+        // The reserved name cannot collide with a source identifier. Capture
+        // once before testing any tag, including for effectful expressions.
+        Statement subject;
+        subject.kind = "local";
+        subject.patternLocal = PatternLocal::Subject;
+        subject.name = "pl_match_" + std::to_string(offset);
+        expect("(");
+        subject.offset = current().start;
+        subject.expression = expression();
+        expect(")");
+        subject.endOffset = current().start;
+
+        Statement cases;
+        cases.kind = "switch";
+        cases.name = subject.name;
+        cases.offset = offset;
+        expect("{");
+        while (!is("}")) {
+            expect("case");
+            cases.body.push_back(switchArm(subject.name));
+        }
+        cases.endOffset = current().end;
+        expect("}");
+
+        Statement scope;
+        scope.kind = "block";
+        scope.offset = offset;
+        scope.body.push_back(std::move(subject));
+        scope.body.push_back(std::move(cases));
+        return scope;
     }
 
     Statement parsedStatement() {
@@ -766,6 +877,8 @@ private:
             result.body = block();
             return result;
         }
+        if (take("switch"))
+            return switchStatement(result.offset);
         if (take("if")) {
             result.kind = "if";
             expect("(");
@@ -850,6 +963,7 @@ private:
         if (value == "|") return 3;
         if (value == "^") return 4;
         if (value == "&") return 5;
+        if (value == "is") return 6;
         if (value == "==" || value == "!=") return 6;
         if (value == "<" || value == ">" || value == "<=" || value == ">=") return 7;
         if (value == "<<" || value == ">>") return 8;
@@ -874,12 +988,26 @@ private:
         }
         return current().literal;
     }
+    Expr constantPattern(Expr subject, std::size_t offset) {
+        const bool negated = take("not");
+        expect("(");
+        std::vector<Expr> children{std::move(subject)};
+        do {
+            const auto token = current();
+            if (token.kind != "text" && token.kind != "integer" && token.kind != "boolean")
+                fail("expected a string, nonnegative int or bool literal in constant pattern");
+            advance();
+            children.push_back(make(token.kind, token.literal, token.start));
+        } while (take("or"));
+        expect(")");
+        return make("constant_pattern", negated ? "not" : "is", offset, std::move(children));
+    }
     Expr expression(int minimum = 1) {
         if (++expressionDepth_ > 96)
             fail("expression nesting limit exceeded");
         auto left = unary();
         for (;;) {
-            if (current().kind == "text")
+            if (current().isTextSegment())
                 break;
             const auto operationText = binaryOperator();
             const auto priority = precedence(operationText);
@@ -890,6 +1018,10 @@ private:
             advance();
             if (operationText == "<<" || operationText == ">>")
                 advance();
+            if (operationText == "is") {
+                left = constantPattern(left, operation.start);
+                continue;
+            }
             auto right = expression(priority + 1);
             left = make("binary", operation.literal, operation.start, {left, right});
         }
@@ -904,6 +1036,28 @@ private:
         --expressionDepth_;
         return left;
     }
+    Expr interpolatedString() {
+        const auto start = current().start;
+        std::vector<Expr> parts;
+        std::size_t fields = 0;
+        for (;;) {
+            const auto segment = current();
+            if (segment.kind != "text_head" && segment.kind != "text_middle" && segment.kind != "text_tail")
+                fail("expected '}' after interpolation expression");
+            advance();
+            if (!segment.literal.empty())
+                parts.push_back(make("text", segment.literal, segment.start));
+            if (segment.kind == "text_tail")
+                break;
+            if (current().kind == "text_middle" || current().kind == "text_tail")
+                fail("expected an expression inside interpolation");
+            if (++fields > 64)
+                fail("string interpolation exceeds 64 fields");
+            parts.push_back(expression());
+        }
+        return make("interpolation", "", start, std::move(parts));
+    }
+
     Expr unary() {
         if (is("try")) {
             const auto operation = current();
@@ -965,6 +1119,8 @@ private:
         } else if (take("(")) {
             result = expression();
             expect(")");
+        } else if (token.kind == "text_head") {
+            result = interpolatedString();
         } else if (token.kind == "text" || token.kind == "integer" || token.kind == "uint32" || token.kind == "float" || token.kind == "float32" || token.kind == "boolean") {
             advance();
             result = make(token.kind, token.literal, token.start);
@@ -1037,7 +1193,7 @@ Program parseWithLimits(const std::string& source, bool objectSyntax, std::size_
         throw Diagnostic("unrecognized parser parameter bound", 0);
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens);
+    auto lexed = native::lexModel(source, resourceBudget().tokens);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)
@@ -1094,8 +1250,7 @@ Program parseModuleHeader(const std::string& source, native::LexicalExtent exten
     const profiling::Span phase(profiling::Phase::Parsing);
     if (source.size() > resourceBudget().inputBytes)
         throw Diagnostic("indexed source input_bytes resource budget exceeded; configure input_bytes", 0);
-    auto lexed = native::lex(source, native::NumericSyntax::Binary64, resourceBudget().tokens,
-                             false, extent);
+    auto lexed = native::lexModel(source, resourceBudget().tokens, false, extent);
     if (lexed.failure)
         throw Diagnostic(lexed.failure->message, lexed.failure->start);
     if (lexed.tokens.size() > resourceBudget().tokens)

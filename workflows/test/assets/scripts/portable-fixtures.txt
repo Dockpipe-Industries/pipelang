@@ -9,6 +9,7 @@ language iteration
 language async-composition
 language failure-cleanup
 extended composition
+extended interpolation
 extended parallel_source
 extended collections_source
 extended mixed

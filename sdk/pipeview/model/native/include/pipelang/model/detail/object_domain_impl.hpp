@@ -201,11 +201,24 @@ PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::removeTransaction(GraphTransact
     }
 }
 
+PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::replaceState(Cell& cell, const object_detail::VersionPtr& state) noexcept {
+    if (cell.state) {
+        cellBytes_ -= cell.state->bytes;
+        cellEdges_ -= cell.state->edges.size();
+    }
+    if (state) {
+        cellBytes_ += state->bytes;
+        cellEdges_ += state->edges.size();
+    }
+    cell.state = state;
+}
+
 PIPELANG_MODEL_RUNTIME_INLINE void ObjectDomain::destroy(ObjectId id) noexcept {
     auto& cell = cells_[id.slot];
     if (cell.state && cell.generation == id.generation) {
         --liveCells_;
-        cell.state.reset();
+        nextSlot_ = std::min<std::size_t>(nextSlot_, id.slot);
+        replaceState(cell, {});
         cell.root.reset();
         cell.provisional = nullptr;
         cell.typeId = 0;
@@ -246,27 +259,14 @@ PIPELANG_MODEL_RUNTIME_INLINE std::pair<std::size_t, std::size_t> ObjectDomain::
     requireOwner();
     // Count every distinct immutable version, including rollback savepoints.
     std::map<const object_detail::Version*, const object_detail::Version*> versions;
-    std::size_t bytes = 0;
-    std::size_t edges = 0;
+    // Every published or provisional cell owns a distinct base version.
+    // Overlays and savepoints can share versions and still need deduplication.
+    std::size_t bytes = cellBytes_;
+    std::size_t edges = cellEdges_;
     const auto add = [&](const object_detail::VersionPtr& version) {
         if (version)
             versions.emplace(version.get(), version.get());
     };
-    // Published/provisional base versions are unique to one cell. Only overlay
-    // and savepoint versions need deduplication, avoiding allocation per live
-    // cell during the common creation/read-only path.
-    // Count occupied slots, including provisional ones. A hole can precede
-    // a live object, so the live count is not an upper bound on slot IDs.
-    auto remaining = liveCells_;
-    for (const auto& cell : cells_) {
-        if (remaining == 0)
-            break;
-        if (!cell.state)
-            continue;
-        bytes = boundedOwnedSum(bytes, cell.state->bytes, maximumBytes);
-        edges = boundedOwnedSum(edges, cell.state->edges.size(), maximumEdges);
-        --remaining;
-    }
     for (auto* transaction : transactions_) {
         if (!transaction)
             continue;
@@ -330,11 +330,12 @@ PIPELANG_MODEL_RUNTIME_INLINE ObjectId ObjectDomain::allocate(std::uint64_t type
                                        GraphTransaction* transaction) {
     requireOwner();
     for (int attempt = 0; attempt < 2; ++attempt) {
-        for (std::size_t index = 0; index < maximumCells; ++index) {
+        while (nextSlot_ < maximumCells) {
+            const auto index = nextSlot_++;
             auto& cell = cells_[index];
             if (!cell.state) {
                 cell.typeId = typeId;
-                cell.state = state;
+                replaceState(cell, state);
                 cell.provisional = transaction;
                 ++liveCells_;
                 return {static_cast<std::uint32_t>(index), cell.generation};

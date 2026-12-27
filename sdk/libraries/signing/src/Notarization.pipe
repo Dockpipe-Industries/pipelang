@@ -1,0 +1,22 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Signing;
+
+/// <summary>Decides which ticket operations may follow an Apple submission.</summary>
+public Class Notarization {
+    /// <summary>Reject incomplete or unaccepted submissions before any ticket operation.</summary>
+    /// <param name="submission">Submission identifier from the receipt.</param>
+    /// <param name="status">Unmodified Apple status.</param>
+    /// <param name="staple">Whether the payload supports attaching a ticket.</param>
+    /// <returns>Ordered stapler operations or a failure that blocks publication.</returns>
+    public static Result<List<string>,string> TicketOperations(string submission, string status, bool staple) {
+        if (submission == "" || status != "Accepted")
+            return Result<List<string>,string>.Failure("Apple did not accept the submission");
+
+        var operations = List<string>.Empty();
+        if (staple) {
+            operations.Add("staple");
+            operations.Add("validate");
+        }
+        return Result<List<string>,string>.Success(operations);
+    }
+}

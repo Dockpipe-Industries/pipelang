@@ -1,0 +1,36 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Portable.Signing;
+import PipeLang.Signing;
+
+/// <summary>Exercises installed signing policy without credentials or Apple tools.</summary>
+public Class Entry {
+    /// <summary>Check identity isolation and ticket ordering.</summary>
+    /// <param name="arguments">Unused.</param>
+    /// <param name="token">Caller cancellation.</param>
+    /// <returns>Zero if all contracts hold.</returns>
+    public static Result<int,string> Run(Array<string> arguments, CancellationToken token) {
+        string app = "Developer ID Application: Example (AB12345678)";
+        var names = List<string>.Empty();
+        names.Add("Developer ID Application: Example (AB99999999)");
+        names.Add(app);
+        string selected = try DeveloperId.Select("AB12345678", "Application", names);
+        if (selected != app || !DeveloperId.Select("AB12345678", "Installer", names).IsFailure)
+            return Result<int,string>.Failure("role or team mismatch");
+
+        names.Add(app);
+        if (!DeveloperId.Select("AB12345678", "Application", names).IsFailure)
+            return Result<int,string>.Failure("duplicate identity accepted");
+
+        if (!Notarization.TicketOperations("", "Accepted", true).IsFailure ||
+            !Notarization.TicketOperations("id", "Invalid", true).IsFailure ||
+            !Notarization.TicketOperations("id", "In Progress", false).IsFailure)
+            return Result<int,string>.Failure("invalid receipt accepted");
+
+        var cli = try Notarization.TicketOperations("id", "Accepted", false);
+        var appSteps = try Notarization.TicketOperations("id", "Accepted", true);
+        if (cli.Count != 0 || appSteps.Count != 2 || appSteps.At(0) != "staple" || appSteps.At(1) != "validate")
+            return Result<int,string>.Failure("wrong ticket operations");
+
+        return Result<int,string>.Success(0);
+    }
+}

@@ -192,7 +192,7 @@ mkdir -p "$probe_root/relocated-sdk/share/pipelang-model" "$probe_root/libraries
 manifest="$probe_root/relocated-sdk/share/pipelang-model/sdk-manifest.json"
 echo fixture > "$manifest"
 hash=$(sha256sum < "$manifest" | cut -d' ' -f1)
-for name in sdk-manifest.json files file-probe networking tcp-probe interop/debug interop/release \
+for name in sdk-manifest.json signing files file-probe networking tcp-probe interop/debug interop/release \
         hosted-observation-debug hosted-observation-release evaluation-debug evaluation-release fold-reference fold-debug fold-release \
         peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release \
         interop/borrowed-debug interop/borrowed-release interop/operation-debug interop/operation-release \
@@ -243,7 +243,7 @@ grep -Fq 'shared/networking' "$workspace/unexpected.log"
 printf '%s  shared/networking\n' "$hash" >> "$receipt"
 cmake "-DPROOF=$probe_root" -P "$apple_checker"
 cp "$workspace/complete" "$receipt"
-for mutation in '/evaluation-release/d' '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
+for mutation in '/signing/d' '/signing/p' '/evaluation-release/d' '/hosted-observation-debug/d' '/hosted-observation-release/d' '/resolver-recovery/d' '/docs-renderer/d' '/encoding/d' '/workspace-ownership/p' '/portable-file-streams/d' '1s/^./00/' '2s/^./z/'; do
     sed "$mutation" "$workspace/complete" > "$receipt"
     reject cmake "-DPROOF=$probe_root" -P "$probe_checker"
 done

@@ -1,0 +1,55 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Signing;
+
+/// <summary>Apple Developer ID policy for a list of valid signing identities.</summary>
+public Class DeveloperId {
+    private static bool ValidTeam(string team) {
+        if (string.Utf8Length(team) != 10)
+            return false;
+
+        int index = 0;
+        while (index < 10) {
+            int code = string.ByteAtOr(team, index, -1);
+            if ((code < 48 || code > 57) && (code < 65 || code > 90))
+                return false;
+
+            index = index + 1;
+        }
+        return true;
+    }
+
+    /// <summary>Require one unambiguous signing identity for this role and team.</summary>
+    /// <param name="team">Ten uppercase alphanumeric characters.</param>
+    /// <param name="role">Application or Installer.</param>
+    /// <param name="names">Valid identity common names from the isolated keychain.</param>
+    /// <returns>The complete common name or a non-sensitive failure.</returns>
+    public static Result<string,string> Select(string team, string role, List<string> names) {
+        if (!ValidTeam(team) || (role != "Application" && role != "Installer"))
+            return Result<string,string>.Failure("invalid Developer ID team or role");
+
+        string prefix = "Developer ID " + role + ": ";
+        string suffix = " (" + team + ")";
+        int size = string.Utf8Length(suffix);
+        string selected = "";
+        int index = 0;
+        while (index < names.Count) {
+            string name = names.At(index);
+            index = index + 1;
+            int offset = string.Utf8Length(name) - size;
+            if (offset <= string.Utf8Length(prefix) || !string.StartsWith(name, prefix))
+                continue;
+
+            if (string.ByteAtOr(name, offset, -1) != 32 || string.Utf8Slice(name, offset, size) != suffix)
+                continue;
+
+            if (selected != "")
+                return Result<string,string>.Failure("ambiguous Developer ID identity");
+
+            selected = name;
+        }
+        if (selected == "")
+            return Result<string,string>.Failure("missing Developer ID identity");
+
+        return Result<string,string>.Success(selected);
+    }
+}

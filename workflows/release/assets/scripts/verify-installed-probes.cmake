@@ -1,6 +1,6 @@
 # Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.21)
-set(required files file-probe networking tcp-probe interop/debug interop/release encoding docs-renderer
+set(required signing files file-probe networking tcp-probe interop/debug interop/release encoding docs-renderer
     hosted-observation-debug hosted-observation-release
     evaluation-debug evaluation-release fold-reference fold-debug fold-release
     peers-debug peers-release byte-lifetime-debug byte-lifetime-release root-release-debug root-release-release

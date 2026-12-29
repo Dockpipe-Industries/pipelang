@@ -68,6 +68,9 @@ if(NOT count EQUAL 6)
 endif()
 foreach(index RANGE 0 5)
     string(JSON operation GET "${dependencies}" operation_capabilities ${index} operation)
+    if(operation STREQUAL "sha256_hash")
+        set(hash_index "${index}")
+    endif()
     if(NOT operation IN_LIST remaining)
         message(FATAL_ERROR "Unexpected or duplicate SDK crypto operation ${operation}")
     endif()
@@ -147,13 +150,13 @@ endfunction()
 # Stream tickets use the runtime's synchronized resource registry.
 # One-shot calls must remain usable without the registry service.
 check_entry(Entry.pipe CryptoProof.Entry.Run native,synchronization)
-check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run native,host)
-check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel native,host,synchronization --cancel-body-after-suspension)
-check_entry(Comparison.pipe ComparisonProof.Entry.Run native,host)
-check_entry(Comparison.pipe ComparisonProof.Entry.Cancel native,host,synchronization --cancel-body-after-suspension)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run native)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel native,synchronization --cancel-body-after-suspension)
+check_entry(Comparison.pipe ComparisonProof.Entry.Run native)
+check_entry(Comparison.pipe ComparisonProof.Entry.Cancel native,synchronization --cancel-body-after-suspension)
 check_entry(Entry.pipe CryptoProof.Entry.Cancel native,synchronization --cancel-body-after-ms=100)
 check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run native,filesystem,synchronization "${work}/asset")
-check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare native,host)
+check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare native)
 
 # Exercise synchronous ticket cancellation on all hosts with an actual shutdown
 # notification. The shared driver isolates the Windows console and signals only
@@ -188,7 +191,10 @@ function(refuse source entry capabilities descriptor reason)
     endif()
     file(APPEND "${work}/refusals.log" "${entry} [${capabilities}] ${errors}\n")
 endfunction()
-refuse(AsyncHash.pipe CryptoProof.AsyncHash.Run native "${dependencies}"
+# Awaiting a native call does not itself require a host callback. A provider
+# that explicitly declares host must still be rejected without that service.
+string(JSON hosted SET "${dependencies}" operation_capabilities ${hash_index} requires [=[["host"]]=])
+refuse(AsyncHash.pipe CryptoProof.AsyncHash.Run native "${hosted}"
     "lacks capability host required by CryptoProof.AsyncHash.Run -> PipeLang.Crypto.Sha256.HashAsync")
 refuse(AsyncHash.pipe CryptoProof.AsyncHash.Run host "${dependencies}"
     "lacks capability native required by .*native operation sha256_hash")

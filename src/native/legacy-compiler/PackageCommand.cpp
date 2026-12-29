@@ -397,6 +397,18 @@ std::string replayQualification(const fs::path& project, const fs::path& manifes
         "--require-package-effects-coverage", "--package-target-lock", packagePath(lock),
         "--package-target-lock-sha256", pin, "--output", packagePath(output)
     };
+    if (binding.value("process_entry", false))
+        command.push_back("--process-entry");
+    const auto& environment = target.at("environment");
+    if (environment.at("name") == "macos") {
+        const auto version = text(environment.at("sysroot").at("macos_sdk_version"), "macOS SDK version", 64);
+        const auto floor = text(environment.at("deployment_floor"), "macOS deployment target", 64);
+        command.insert(command.end(), {
+            "--macos-sdk-version", version, "--macos-deployment-target", floor,
+            "--macos-sysroot", packagePath(absolute("--qualification-macos-sysroot")),
+            "--dsymutil", packagePath(absolute("--qualification-dsymutil"))
+        });
+    }
     const auto& provider = binding.at("native_dependencies_sha256");
     if (!provider.is_null()) {
         const auto digest = text(provider, "qualification provider digest", 64);
@@ -448,6 +460,7 @@ int PackageSession::command(int argc, char** argv)
                      "  --qualification-lock-sha256 HASH --qualification-project DIR --qualification-source FILE\n"
                      "  --qualification-target FILE --qualification-link-sdk DIR --qualification-cache DIR\n"
                      "  --qualification-llc FILE --qualification-linker FILE\n"
+                     "  macOS also requires --qualification-macos-sysroot DIR --qualification-dsymutil FILE\n"
                      "pipelang package sign --publisher OWNER --key FILE\n"
                      "pipelang package init-registry --admin NEW_DIR --registry ID\n"
                      "pipelang package authorize --admin DIR --registry ID --name NAME --publisher OWNER --public-key FILE\n"
@@ -635,6 +648,14 @@ int PackageSession::run(const std::string& operation,
                          "--qualification-linker"}) {
                     command.push_back(flag);
                     command.push_back(arguments.take(flag));
+                }
+                const auto sysroot = arguments.optional("--qualification-macos-sysroot");
+                const auto dsymutil = arguments.optional("--qualification-dsymutil");
+                if (!sysroot.empty() || !dsymutil.empty()) {
+                    require(fs::path(sysroot).is_absolute() && fs::path(dsymutil).is_absolute(),
+                            "macOS qualification requires absolute sysroot and dsymutil paths");
+                    command.insert(command.end(), {"--qualification-macos-sysroot", sysroot,
+                                                   "--qualification-dsymutil", dsymutil});
                 }
             }
         }

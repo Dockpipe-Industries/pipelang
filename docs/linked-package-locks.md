@@ -19,4 +19,13 @@ Hosted package companions bind the exported symbol, ordered methods, model expor
 
 ## Numeric package objects
 
-Numeric exports from a restored package graph must provide the selected external symbol. Their emitted objects must have no unresolved external services. Position-independent i686 ELF may refer to the linker-provided _GLOBAL_OFFSET_TABLE_ base. Run the offline regression with the installed SDK, manifest digest, fresh absolute output directory and one or more runtime selectors as arguments to workflows/native.debug/assets/scripts/verify-numeric-package.sh. It exercises two pure model classes across a package boundary. Ordinary static telemetry classes remain outside this numeric projection.
+Numeric exports from a restored package graph must provide the selected external symbol. Their emitted objects must have no unresolved external services. Position-independent i686 ELF may refer to the linker-provided _GLOBAL_OFFSET_TABLE_ base. Ordinary static telemetry classes remain outside this numeric projection.
+
+## Release qualification
+
+Replay restores the process entry mode from the pinned lock. For macOS,
+supply absolute operator paths with `--qualification-macos-sysroot` and
+`--qualification-dsymutil` alongside the other qualification inputs to
+`package verify-release`, `package sign` or `package publish`. The target
+description pins the SDK version and deployment floor. The release cannot
+select a tool path.

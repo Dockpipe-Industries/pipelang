@@ -1680,7 +1680,8 @@ private:
     void emitOperation(const CheckedInteger& operation, std::size_t offset)
     {
         if (operation.knownValue) {
-            output_ << "  " << registerName(operation.result) << " = add i64 0, " << *operation.knownValue;
+            const Operand folded{ScalarType::Integer, *operation.knownValue};
+            output_ << "  " << registerName(operation.result) << " = add i64 0, " << operandName(folded);
             return;
         }
         const auto sequence = runtimeCalls_++;

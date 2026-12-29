@@ -646,6 +646,10 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             if (mac)
                 marker.insert(0, "_");
             command.insert(command.end(), {"-u", marker});
+            // Keep both symbols verified in the COFF map even if LLVM
+            // eliminated the only call to the provider operation.
+            if (windows)
+                command.insert(command.end(), {"-u", nativeOperationSymbol(operation)});
         }
     }
     command.insert(command.end(), {"-o", executableName});

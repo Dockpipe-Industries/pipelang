@@ -72,6 +72,7 @@ private:
     std::map<const ScalarFunction*, Services> services_;
     std::vector<Requirement> requirements_;
     std::set<const ScalarFunction*> boundaries_;
+    std::set<std::string, std::less<>> installedLibraries_;
 };
 
 }

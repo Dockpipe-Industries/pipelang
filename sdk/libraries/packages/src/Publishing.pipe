@@ -86,7 +86,7 @@ public Class Publishing {
         string program,
         string directory,
         CancellationToken token) {
-        bool qualified = args.Count == 30 || args.Count == 32;
+        bool qualified = args.Count == 30 || args.Count == 32 || args.Count == 34 || args.Count == 36;
         if ((!qualified && args.Count != 12 && args.Count != 14) || args.At(4) == "-" || !Format.Safe(args.At(5)))
             return Result<void,string>.Failure("registry.invalid_request");
 
@@ -94,7 +94,7 @@ public Class Publishing {
         string mirror = try Option(args, "--mirror");
         string identity = try Option(args, "--identity");
         string mode = "publish";
-        if (args.Count == 14 || args.Count == 32)
+        if (args.Count == 14 || args.Count == 32 || args.Count == 36)
             mode = try Option(args, "--mode");
 
         string admin = args.At(4);
@@ -129,7 +129,8 @@ public Class Publishing {
         string program,
         string directory,
         CancellationToken token) {
-        if ((args.Count != 10 && args.Count != 28) || args.At(0) != "operator" || args.At(1) != "sign" ||
+        bool qualified = args.Count == 28 || args.Count == 32;
+        if ((args.Count != 10 && !qualified) || args.At(0) != "operator" || args.At(1) != "sign" ||
             args.At(4) != "-" || args.At(5) != "-")
             return Result<void,string>.Failure("package.invalid_request");
 
@@ -139,7 +140,7 @@ public Class Publishing {
         string sdk = try files.Digest(args.At(3), token);
         var selection = try ProjectManifest.Read(project, sdk, token);
         bool required = ProjectManifest.RequiresPublisherImports(selection.Protocol);
-        if (required && args.Count != 28)
+        if (required && !qualified)
             return Result<void,string>.Failure("package.qualification_required");
         if (!required && args.Count != 10)
             return Result<void,string>.Failure("package.invalid_request");

@@ -67,16 +67,20 @@ public Class ReleaseQualification {
         if (try Host.Read(row, token) != reviewed)
             return Result<void,string>.Failure("package.release_changed");
 
-        Array<string> command = ["package", "verify-release", "--print-qualified-release", "--project-root", project,
-            "--qualification-lock", args.At(start + 1),
-            "--qualification-lock-sha256", args.At(start + 3),
-            "--qualification-project", args.At(start + 5),
-            "--qualification-source", args.At(start + 7),
-            "--qualification-cache", args.At(start + 9),
-            "--qualification-target", args.At(start + 11),
-            "--qualification-link-sdk", args.At(start + 13),
-            "--qualification-llc", args.At(start + 15),
-            "--qualification-linker", args.At(start + 17)];
+        int optionCount = 18;
+        if (args.Count >= start + 22 && args.At(start + 18) == "--qualification-macos-sysroot") {
+            if (args.At(start + 20) != "--qualification-dsymutil")
+                return Result<void,string>.Failure("package.invalid_qualification_options");
+            optionCount = 22;
+        }
+        var command = Array<string>.Create(5 + optionCount, "");
+        command.Set(0, "package");
+        command.Set(1, "verify-release");
+        command.Set(2, "--print-qualified-release");
+        command.Set(3, "--project-root");
+        command.Set(4, project);
+        for (int index = 0; index < optionCount; index = index + 1)
+            command.Set(5 + index, args.At(start + index));
         var result = Process.Run(program, command, directory, 110000, 4096, 4096, token);
         if (result.outcome == ProcessOutcome.Cancelled)
             return Result<void,string>.Cancelled("package.cancelled");

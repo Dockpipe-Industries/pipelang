@@ -43,7 +43,7 @@ public Class App {
         string directory = try DesktopTools.WorkingDirectory(token);
         var files = new NativeProjectFiles();
         if (operation == "verify-release") {
-            if (args.Count != 24)
+            if (args.Count != 24 && args.Count != 28)
                 return Result<void,string>.Failure("package.qualification_required");
             string reviewed = try Host.Read(args.At(2) + "/release", token);
             return ReleaseQualification.Replay(args, args.At(2), reviewed, files, directory, token);

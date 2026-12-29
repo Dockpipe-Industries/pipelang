@@ -250,8 +250,12 @@ void PackageEffects::admit(const tools::SourceProject& project, const tools::Jso
         return;
     const auto receipt = project.receipt();
     tools::require(receipt.contains("source_libraries"), "package effects require restored source libraries");
-    for (const auto& library : receipt.at("source_libraries"))
-        descriptors_.emplace(library.at("name").get<std::string>(), library.at("descriptor_sha256").get<std::string>());
+    for (const auto& library : receipt.at("source_libraries")) {
+        const auto name = library.at("name").get<std::string>();
+        descriptors_.emplace(name, library.at("descriptor_sha256").get<std::string>());
+        if (publisherBound_ && library.contains("sdk_manifest_sha256"))
+            installedLibraries_.insert(name);
+    }
     sdkImports_ = packageSdkImports(project, receipt.at("source_libraries"));
     if (publisherBound_)
         declarations_ = readOperations(publisherOperations, project, target);
@@ -318,7 +322,8 @@ PackageEffects::Declarations PackageEffects::readOperations(
 
 void PackageEffects::entry(const ScalarFunction& function)
 {
-    if (!libraryOf(function.sourceFile).empty())
+    const auto library = libraryOf(function.sourceFile);
+    if (!library.empty() && !installedLibraries_.contains(library))
         boundaries_.insert(&function);
 }
 
@@ -326,7 +331,9 @@ void PackageEffects::call(const ScalarFunction& caller, const ScalarFunction& ca
 {
     callers_[&callee].push_back(&caller);
     const auto library = libraryOf(callee.sourceFile);
-    if (!library.empty() && library != libraryOf(caller.sourceFile))
+    // SDK calls propagate services to the publisher without introducing
+    // a publisher declaration for a method owned by the installed SDK.
+    if (!library.empty() && !installedLibraries_.contains(library) && library != libraryOf(caller.sourceFile))
         boundaries_.insert(&callee);
 }
 

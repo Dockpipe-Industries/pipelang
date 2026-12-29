@@ -686,6 +686,9 @@ std::set<std::string> verifyPackageImports(ObjectFormat format, std::string_view
                     "package object defines an imported service: " + std::string(name));
             return;
         }
+        // Darwin LLVM can lower a zero-filled memset to libSystem bzero.
+        if (format == ObjectFormat::MachO && name == "bzero")
+            return;
         if (providers.contains(name) || isCodegenHelper(name))
             return;
         if (!references.contains(name))

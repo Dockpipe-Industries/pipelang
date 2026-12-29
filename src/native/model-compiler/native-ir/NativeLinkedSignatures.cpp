@@ -601,8 +601,19 @@ void visitPackageExternals(ObjectFormat format, std::string_view object, Visitor
     }
 }
 
-bool isCodegenHelper(std::string_view name)
+constexpr bool isCodegenHelper(ObjectFormat format, std::string_view target, std::string_view name)
 {
+    // Large stack frames require the probe selected by the Windows backend.
+    if (format == ObjectFormat::Coff) {
+        if (target == "windows-x64" && name == "___chkstk_ms")
+            return true;
+        if (target == "windows-arm64" && name == "__chkstk")
+            return true;
+    }
+    // LLVM lowers zero fills and repeated 16-byte patterns to libSystem calls on Darwin.
+    if (format == ObjectFormat::MachO && (name == "bzero" || name == "memset_pattern16"))
+        return true;
+
     // LLVM may introduce memory intrinsics and integer division helpers.
     return name == "_GLOBAL_OFFSET_TABLE_" || name == "memcpy" || name == "memmove" ||
            name == "memset" || name == "__divdi3" || name == "__udivdi3" ||
@@ -686,10 +697,7 @@ std::set<std::string> verifyPackageImports(ObjectFormat format, std::string_view
                     "package object defines an imported service: " + std::string(name));
             return;
         }
-        // LLVM lowers zero fills and repeated 16-byte patterns to libSystem calls on Darwin.
-        if (format == ObjectFormat::MachO && (name == "bzero" || name == "memset_pattern16"))
-            return;
-        if (providers.contains(name) || isCodegenHelper(name))
+        if (providers.contains(name) || isCodegenHelper(format, target, name))
             return;
         if (!references.contains(name))
             throw std::runtime_error("target " + std::string(target) +

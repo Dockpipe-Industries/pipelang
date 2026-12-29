@@ -41,6 +41,17 @@ public Class Admission {
             return Result<void,string>.Failure("package.invalid_release");
 
         var collected = try Inventory.CollectWithListing(directory + "/src", files, listing, token);
+        PackageManifest? manifest = null;
+        string? effects = null;
+        if (try files.Exists(directory, "pipelang.json", token)) {
+            var selection = try ProjectManifest.Read(directory, sdk, token);
+            try ImportAdmission.CheckAuthor(directory, identity, edges, collected.Sources, selection, files, token);
+            manifest = selection;
+            if (ProjectManifest.RequiresPublisherImports(selection.Protocol)) {
+                effects = try OperationAdmission.Read(directory, files, token);
+                try OperationAdmission.Check(effects.Value, collected.Row, token);
+            }
+        }
         string inventory = collected.Row;
         string descriptor = directory + "/library.json";
         var encoded = try LibraryMetadata.Encode(identity, collected.Sources, token);
@@ -48,8 +59,8 @@ public Class Admission {
 
         string pin = try files.Digest(descriptor, token);
         string row = identity + " " + publisher + " " + sdk + " " + pin + " " + edges + " " + inventory;
-        if (try files.Exists(directory, "pipelang.json", token)) {
-            string metadata = try ReleaseMetadata.GenerateWithFiles(directory, identity, sdk, edges, files, token);
+        if (manifest.HasValue) {
+            string metadata = try ReleaseMetadata.GenerateReviewed(directory, identity, edges, manifest.Value, effects, files, token);
             row = row + " " + metadata;
         }
 

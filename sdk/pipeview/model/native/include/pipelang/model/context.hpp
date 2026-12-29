@@ -534,11 +534,14 @@ private:
 };
 
 namespace context_detail {
-inline thread_local InvocationPermit invocationPermit;
+inline InvocationPermit& invocationPermit() noexcept {
+    thread_local InvocationPermit value;
+    return value;
+}
 }
 
 inline InvocationPermit currentPermit() noexcept {
-    return context_detail::invocationPermit;
+    return context_detail::invocationPermit();
 }
 
 // Dynamic invocation state is installed per owner turn, never across suspension.
@@ -547,7 +550,7 @@ public:
     explicit InvocationContextScope(InvocationPermit permit)
         : previous_(currentPermit()), publication_(permit.publicationGuard()),
           thread_(std::this_thread::get_id()) {
-        context_detail::invocationPermit = std::move(permit);
+        context_detail::invocationPermit() = std::move(permit);
     }
 
     InvocationContextScope(const InvocationContextScope&) = delete;
@@ -558,7 +561,7 @@ public:
     ~InvocationContextScope() {
         if (thread_ != std::this_thread::get_id())
             std::terminate();
-        context_detail::invocationPermit = std::move(previous_);
+        context_detail::invocationPermit() = std::move(previous_);
     }
 
 private:

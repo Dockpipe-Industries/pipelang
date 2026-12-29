@@ -739,7 +739,8 @@ public:
                    FunctionMode mode, bool exported, bool hostedEntry, const ResolveCall& resolve, const ResolveObject& object,
                    const ResolveDispatch& dispatch, const ResolveParallel& parallel, ValueLayouts& layouts,
                    ReceiverMode receiverMode, bool hostedObjectReferences, bool hostedBindingConstructor,
-                   bool preserveSynchronousResult, bool ordinaryModelCancellation, Binary32Checks binary32Checks)
+                   bool preserveSynchronousResult, bool ordinaryModelCancellation, Binary32Checks binary32Checks,
+                   bool checkedScalar)
     try
         : function_{std::move(name), std::move(symbol), owner.originPath, method.offset,
                     method.parameters.size() + (!method.staticMethod && receiverMode == ReceiverMode::Ordinary ? 1 : 0),
@@ -748,6 +749,7 @@ public:
           hasReceiver_(!method.staticMethod && receiverMode == ReceiverMode::Ordinary), receiverMode_(receiverMode),
           hostedBindingConstructor_(hostedBindingConstructor), binary32Checks_(binary32Checks)
     {
+        checkedScalar_ = checkedScalar;
         function_.checksInvocationCancellation = hostedEntry && !method.asynchronous;
         function_.checksPortableBinary32OnPoll = hostedEntry && method.asynchronous &&
             binary32Checks_ == Binary32Checks::EntryAndHostValue;
@@ -1729,10 +1731,18 @@ private:
                     "Managed process operations require the installed ManagedProcessResult layout", expression->offset);
             }
 
-            auto arguments = evaluateOperands(std::span(expression->children).subspan(1), bindings, block);
+            auto operands = std::span(expression->children).subspan(1);
+            ServiceSelection childCapabilities{};
+            if ((operation == ProcessOperation::Run || operation == ProcessOperation::Start) &&
+                operands.back()->kind == "collection_literal") {
+                for (const auto& service : operands.back()->children)
+                    childCapabilities.at(serviceIndex(service->text)) = true;
+                operands = operands.first(operands.size() - 1);
+            }
+            auto arguments = evaluateOperands(operands, bindings, block);
             const Register result{registers_++};
             function_.blocks[block].instructions.push_back(
-                {expression->offset, ProcessCall{result, operation, type, std::move(arguments)}});
+                {expression->offset, ProcessCall{result, operation, type, std::move(arguments), childCapabilities}});
             return {type, result};
         }
         if (expression->resolution == "constant")
@@ -1943,7 +1953,7 @@ private:
                 {expression->offset, Compare{result, Predicate::Equal, operand, {ScalarType::Boolean, false}}});
             return {ScalarType::Boolean, result};
         }
-        if ((function_.usesRuntime() || function_.construction()) && type == ScalarType::Integer &&
+        if ((checkedScalar_ || function_.usesRuntime() || function_.construction()) && type == ScalarType::Integer &&
             expression->kind == "unary" && expression->text == "-") {
             const auto operand = value(expression->children.at(0), bindings, block);
             return checkedInteger(IntegerOperation::Subtract, {ScalarType::Integer, std::int64_t{0}},
@@ -1974,7 +1984,7 @@ private:
             if ((function_.usesRuntime() || function_.construction()) &&
                 type == ScalarType::Text && expression->text == "+")
                 return emitTextCall(TextOperation::Concatenate, {left, right}, type, expression->offset, block);
-            if ((function_.usesRuntime() || function_.construction()) && type == ScalarType::Integer) {
+            if ((checkedScalar_ || function_.usesRuntime() || function_.construction()) && type == ScalarType::Integer) {
                 if (const auto arithmetic = integerOperation(expression->text))
                     return checkedInteger(*arithmetic, left, right, block, expression->offset);
             }
@@ -3966,6 +3976,7 @@ private:
     }
 
     ScalarFunction function_;
+    bool checkedScalar_ = false;
     const ResolveCall& resolve_;
     const ResolveObject& object_;
     const ResolveDispatch& dispatch_;
@@ -4195,8 +4206,10 @@ public:
     {
     }
 
-    ScalarProgram lower(const Declaration& owner, const Method& method, std::string name, FunctionMode mode)
+    ScalarProgram lower(const Declaration& owner, const Method& method, std::string name, FunctionMode mode,
+                        bool checkedScalar = false)
     {
+        checkedScalar_ = checkedScalar;
         runtimeProgram_ = mode != FunctionMode::Scalar;
         symbols_.insert(name);
         emit(owner, method, name, name, mode, true);
@@ -4928,7 +4941,8 @@ private:
         auto lowering = ScalarLowering(owner, method, name, symbol, mode, exported, hostedEntry,
                                        resolveCall, resolveObject, resolveDispatch, resolveParallel, layouts_, receiverMode,
                                        hostedEntry && hostedObjectReferences_, hostedBindingConstructor,
-                                       preserveSynchronousResult, !definition_.objectEnabled, binary32Checks);
+                                       preserveSynchronousResult, !definition_.objectEnabled, binary32Checks,
+                                       checkedScalar_);
         const auto retainsReceiver = lowering.retainsReceiver();
         if (hostedOwner_ && lowering.assignsReceiverReference())
             hostedGraph_ = true;
@@ -4943,6 +4957,17 @@ private:
             emitted += block.instructions.size();
             bodyWork += block.instructions.size();
             for (const auto& instruction : block.instructions) {
+                if (checkedScalar_) {
+                    const auto* arithmetic = std::get_if<CheckedInteger>(&instruction.operation);
+                    if (arithmetic && !arithmetic->knownValue) {
+                        // Count the maximum number of bit iterations in the
+                        // software operations against the scalar work budget.
+                        if (arithmetic->operation == IntegerOperation::Multiply ||
+                            arithmetic->operation == IntegerOperation::Divide ||
+                            arithmetic->operation == IntegerOperation::Remainder)
+                            bodyWork += 64;
+                    }
+                }
                 if (const auto* fill = std::get_if<FillFixedArray>(&instruction.operation))
                     bodyWork += valueWords(fill->array, layouts_.view());
             }
@@ -4958,12 +4983,15 @@ private:
         loweredOperations_ += emitted;
 
         if (!metered) {
-            if ((!exported || unmeteredWork != 0) && bodyWork > (maximumUnmeteredWork - unmeteredWork) / 4)
+            if ((checkedScalar_ || !exported || unmeteredWork != 0) &&
+                bodyWork > (maximumUnmeteredWork - unmeteredWork) / 4)
                 failAtOwner(owner, "native unmetered calls exceed the bounded evaluation cost", method.offset);
             unmeteredWork += bodyWork * 4;
         }
 
         auto stackWords = slotStorageWords(function, layouts_.view()) + function.receiverStorageWords;
+        if (checkedScalar_)
+            ++stackWords; // Private result scratch preserves the caller's value on failure.
         if (mode == FunctionMode::Contextual && !hostedOwner_)
             stackWords += sizeof(native_app_v19::SynchronousByteFrame) / sizeof(std::uint64_t);
         const auto scratch = runtimeScratch(function, layouts_.view());
@@ -5054,6 +5082,7 @@ private:
     const std::vector<Declaration>& declarations_;
     const Declaration* hostedOwner_ = nullptr;
     bool runtimeProgram_ = false;
+    bool checkedScalar_ = false;
     mutable bool hostedGraph_ = false;
     bool hostedObjectReferences_ = false;
     bool usesPortableBinary32_ = false;
@@ -5075,13 +5104,22 @@ private:
 
 }
 
-ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view entry)
+ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view entry, bool checkedScalar)
 {
     const auto [owner, declaring, selected, name] = selectEntry(checked, entry);
     if (!selected.pure || selected.asynchronous)
         failAtOwner(declaring, "native scalar entry must be a public static pure synchronous method", selected.offset);
 
-    return ClosedCalls(checked).lower(declaring, selected, owner.sourceName + '.' + name, FunctionMode::Scalar);
+    auto program = ClosedCalls(checked).lower(declaring, selected, owner.sourceName + '.' + name,
+                                             FunctionMode::Scalar, checkedScalar);
+    if (checkedScalar) {
+        for (auto& function : program.functions) {
+            function.mode = FunctionMode::CheckedScalar;
+            if (function.exported)
+                function.symbol += ".checked.v1";
+        }
+    }
+    return program;
 }
 
 ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry,

@@ -8,6 +8,11 @@ public Class Cache {
     private IRegistryTransport network;
     private int fetched;
     private int downloads;
+    private bool requirePublisherImports;
+
+    public void RequirePublisherImports() {
+        requirePublisherImports = true;
+    }
 
     /// <summary>Bind a registry-specific cache to its origin and transfer provider.</summary>
     /// <param name="directory">Persistent cache path for one registry.</param>
@@ -103,12 +108,37 @@ public Class Cache {
         string sdk,
         IProjectFiles files,
         CancellationToken token) {
+        return InstallLocalAndReport(leased, graph, project, destination, references, sdk, files,
+            new SilentLocalReporter(), token);
+    }
+
+    /// <summary>Report the admitted snapshots only after writing the private receipt.</summary>
+    public Result<void,string> InstallLocalAndReport(string leased,
+        string graph,
+        string project,
+        string destination,
+        List<LibraryReference> references,
+        string sdk,
+        IProjectFiles files,
+        ILocalReporter reporter,
+        CancellationToken token) {
         var receipt = try LocalRestore.Prepare(project, destination, graph, sdk, files, token);
         scope = leased;
-        var result = Restore(graph, project, destination, references, receipt.Overrides, files, token);
+        // Snapshot local sources with the selected project provider. Linux cache
+        // operations use the same open directory lease as InstallLeased.
+        var storage = files;
+        if (string.StartsWith(leased, "/proc/"))
+            storage = new SystemProjectFiles();
+        var result = Restore(graph, project, destination, references, receipt.Overrides, storage, token);
         scope = referenceRoot;
 
-        return result;
+        // The private snapshot is not admitted until the entire graph
+        // has passed both publisher and consumer checks.
+        if (!result.IsSuccess)
+            return result;
+        var encoded = try LocalReceiptJsonCodec.EncodeOwned(receipt, 65535, false, token);
+        try Host.Write(destination + "/install.receipt.json", encoded.DecodeUtf8() + "\n", token);
+        return reporter.Report(receipt.Overrides, token);
     }
 
     private Result<void,string> Restore(string graph,
@@ -123,6 +153,12 @@ public Class Cache {
         var rows = Format.Fields(graph, "\n");
         string registry = Format.Fields(rows.At(0), " ").At(1);
         string trust = project + "/" + registry;
+        var headers = List<PackageHeader>.Empty();
+        var libraries = List<string>.Empty();
+        foreach (LibraryReference reference in references) {
+            if (reference.SdkLibrary.HasValue)
+                libraries.Add(reference.SdkLibrary.Value);
+        }
 
         for (int index = 1; index < rows.Count - 1; index = index + 1) {
             var row = Format.Fields(rows.At(index), " ");
@@ -135,11 +171,26 @@ public Class Cache {
                 }
             }
 
-            if (root == "")
+            string directory = "";
+            if (root == "") {
                 root = try Materialize(row, registry, trust, files, token);
+                // Only the published reference may use the durable cache
+                // path. Inspect the same leased bytes as Materialize.
+                directory = scope + "/sources-v1/" + digest;
+            } else {
+                directory = destination + "/sources/" + Format.Fields(row.At(0), "@").At(0);
+            }
+            var fragments = try ImportAdmission.Restored(directory, digest, row.At(0), row.At(4), files, token);
+            // A local snapshot also needs the original release's grants.
+            // Its editable author declaration is checked during staging.
+            if (requirePublisherImports)
+                try CheckPublisher(row, registry, trust, destination, fragments, libraries, files, token);
+            foreach (PackageHeader fragment in fragments)
+                headers.Add(fragment);
             references.Add(LibraryReference(root, "library.json", digest, null, null));
         }
 
+        try ImportAdmission.Check(headers, libraries, true, token);
         string receipt = "downloads=" + string.FromInt(downloads) + "\nbytes=" + string.FromInt(fetched) + "\n";
         try Host.Write(destination + "/install.receipt", receipt, token);
         return LibraryMetadata.Publish(destination + "/references.json", references, token);
@@ -155,6 +206,71 @@ public Class Cache {
 
         try Storage.ReserveWithFiles(scope, 4096, storage, token);
         return storage.EnsureDirectory(path, token);
+    }
+
+    private Result<void,string> CheckPublisher(List<string> row,
+        string registry,
+        string trust,
+        string destination,
+        List<PackageHeader> fragments,
+        List<string> libraries,
+        IProjectFiles files,
+        CancellationToken token) {
+        string identity = row.At(0);
+        if (row.Count != 7 || !Format.Hash(row.At(6)))
+            return Result<void,string>.Failure("package.publisher_imports_required " + identity);
+        var bytes = try ReadBlob(identity, row.At(6), "", 65536, registry, trust, files, token);
+        var contract = try ReleaseMetadata.Decode(bytes, identity, true, token);
+        try OperationAdmission.Check(contract.EffectsText.Value, row.At(5), token);
+        var declared = contract.SdkImports.Value.Libraries;
+        try ImportAdmission.Check(fragments, declared, false, token);
+        foreach (string library in declared) {
+            if (!ImportAdmission.Selected(libraries, library))
+                return Result<void,string>.Failure("package.missing_publisher_import " + identity + " -> " + library);
+        }
+        // Keep the exact bytes beside the references, including in private
+        // local staging. The compiler independently verifies the locked hash.
+        string path = destination + "/publisher-" + row.At(6) + ".json";
+        return File.WriteBytesAtomic(path, bytes, 65536, token);
+    }
+
+    // Source inventory entries pin size and digest. Release metadata
+    // pins only the digest and has a separate 64 KiB read limit.
+    private Result<ByteBuffer,string> ReadBlob(string identity,
+        string digest,
+        string size,
+        int limit,
+        string registry,
+        string trust,
+        IProjectFiles storage,
+        CancellationToken token) {
+        string blob = scope + "/blobs/" + digest;
+        if (!(try storage.Exists(scope + "/blobs", digest, token))) {
+            if (origin == "-")
+                return Result<ByteBuffer,string>.Failure("package.offline_miss " + identity + " " + digest);
+
+            string source = origin + "/blobs/" + digest;
+            if (origin == "public-https") {
+                source = scope + "/blobs/.download";
+                try Transport.FetchWithFiles(network, registry, trust, "blobs/" + digest, source, true, storage, token);
+            }
+
+            var bytes = try File.ReadBytes(source, limit, token);
+            try Storage.ReserveWithFiles(scope, bytes.Length + 4096, storage, token);
+            string staged = scope + "/blobs/.incoming";
+            try File.WriteBytesAtomic(staged, bytes, limit, token);
+            if ((size != "" && string.FromInt(bytes.Length) != size) || try storage.Digest(staged, token) != digest)
+                return Result<ByteBuffer,string>.Failure("package.origin_integrity");
+
+            try storage.Promote(staged, blob, token);
+            downloads = downloads + 1;
+            fetched = fetched + bytes.Length;
+        }
+
+        var content = try File.ReadBytes(blob, limit, token);
+        if ((size != "" && string.FromInt(content.Length) != size) || try storage.Digest(blob, token) != digest)
+            return Result<ByteBuffer,string>.Failure("package.corrupt_blob " + digest);
+        return Result<ByteBuffer,string>.Success(content);
     }
 
     /// <summary>Verify each blob and descriptor before returning the persistent source directory.</summary>
@@ -192,32 +308,7 @@ public Class Cache {
 
         for (int index = 0; index < files.Count; index = index + 1) {
             var file = Format.Fields(files.At(index), ":");
-            string blob = scope + "/blobs/" + file.At(2);
-            if (!(try storage.Exists(scope + "/blobs", file.At(2), token))) {
-                if (origin == "-")
-                    return Result<string,string>.Failure("package.offline_miss " + row.At(0) + " " + file.At(2));
-
-                string source = origin + "/blobs/" + file.At(2);
-                if (origin == "public-https") {
-                    source = scope + "/blobs/.download";
-                    try Transport.FetchWithFiles(network, registry, trust, "blobs/" + file.At(2), source, true, storage, token);
-                }
-
-                var bytes = try File.ReadBytes(source, 1048576, token);
-                try Storage.ReserveWithFiles(scope, bytes.Length + 4096, storage, token);
-                string staged = scope + "/blobs/.incoming";
-                try File.WriteBytesAtomic(staged, bytes, 1048576, token);
-                if (string.FromInt(bytes.Length) != file.At(1) || try storage.Digest(staged, token) != file.At(2))
-                    return Result<string,string>.Failure("package.origin_integrity");
-
-                try storage.Promote(staged, blob, token);
-                downloads = downloads + 1;
-                fetched = fetched + bytes.Length;
-            }
-
-            var content = try File.ReadBytes(blob, 1048576, token);
-            if (string.FromInt(content.Length) != file.At(1) || try storage.Digest(blob, token) != file.At(2))
-                return Result<string,string>.Failure("package.corrupt_blob " + file.At(2));
+            var content = try ReadBlob(row.At(0), file.At(2), file.At(1), 1048576, registry, trust, storage, token);
 
             string path = root + "/src/" + file.At(0);
             var components = Format.Fields(file.At(0), "/");

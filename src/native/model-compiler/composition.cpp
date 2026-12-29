@@ -574,6 +574,7 @@ public:
             current_ = &program;
             for (auto& declaration : program.declarations) {
                 DiagnosticOriginScope origin(declaration.originPath);
+                rewritingCodec_ = !declaration.generatedJsonImports.empty();
                 currentImports_ = declaration.generatedJsonImports.empty()
                     ? &lexicalImports_.at({name, declaration.originPath}) : &declaration.generatedJsonImports;
                 const auto canonical = name + '.' + declaration.name;
@@ -613,6 +614,7 @@ public:
                     rewriteStatements(method.body, methodParameters, methodValues);
                 }
                 linked.declarations.push_back(std::move(declaration));
+                rewritingCodec_ = false;
             }
             for (auto& composition : program.compositions) {
                 DiagnosticOriginScope origin(composition.originPath);
@@ -673,22 +675,13 @@ private:
 
         const auto& budget = resourceBudget();
         std::vector<Declaration> added;
-        for (const auto& [canonical, record] : authored) {
-            (void)canonical;
-            if (record->jsonNaming.empty())
-                continue;
-            DiagnosticOriginScope origin(record->originPath);
-            const auto& imports = lexicalImports_.at({record->module, record->originPath});
-            if (record->module != "PipeLang.Json" &&
-                std::find(imports.begin(), imports.end(), "PipeLang.Json") == imports.end())
-                fail("JSON codec requires an import of PipeLang.Json", record->offset, record->module);
+        const auto admit = [&](Program expansion, const Declaration* record) {
             if (budgetExceeded(declarationCount, 1, budget.declarations))
                 fail("declaration resource budget exceeded while generating JSON codec", record->offset, record->module);
-
-            auto expansion = expandJsonCodec(*record, resolveRecord, sourceBytes, standalone);
-            if (budgetExceeded(tokenCount, expansion.tokenCount, budget.tokens) ||
-                budgetExceeded(expressionCount, expansion.expressionCount, budget.expressions))
-                fail("token or expression resource budget exceeded while generating JSON codec", record->offset, record->module);
+            if (budgetExceeded(tokenCount, expansion.tokenCount, budget.tokens))
+                fail("token resource budget exceeded while generating JSON codec", record->offset, record->module);
+            if (budgetExceeded(expressionCount, expansion.expressionCount, budget.expressions))
+                fail("expression resource budget exceeded while generating JSON codec", record->offset, record->module);
             auto& codec = expansion.declarations.front();
             const auto name = codec.module + '.' + codec.name;
             if (names_.contains(name) || compositionNames_.contains(name) || consumerNames.contains(name))
@@ -698,6 +691,46 @@ private:
             ++declarationCount;
             tokenCount += expansion.tokenCount;
             expressionCount += expansion.expressionCount;
+        };
+
+        // Keep room for every public codec before allocating module-local support.
+        std::size_t reserved = declarationCount;
+        std::map<std::string, std::size_t> remaining;
+        for (const auto& [name, declaration] : authored) {
+            if (!declaration->jsonNaming.empty()) {
+                ++remaining[declaration->module];
+                ++reserved;
+            }
+        }
+        std::map<std::string, JsonCodecSupport> helpers;
+        for (const auto& [module, count] : remaining) {
+            if (!standalone || count < 2 || reserved >= budget.declarations)
+                continue;
+            const std::string helper = "JsonCodecOperations";
+            const auto canonical = module + '.' + helper;
+            if (names_.contains(canonical) || compositionNames_.contains(canonical) || consumerNames.contains(canonical))
+                continue;
+            helpers[module].name = helper;
+            codecSupportNames_.insert(canonical);
+            ++reserved;
+        }
+
+        for (const auto& [canonical, record] : authored) {
+            (void)canonical;
+            if (record->jsonNaming.empty())
+                continue;
+            DiagnosticOriginScope origin(record->originPath);
+            const auto& imports = lexicalImports_.at({record->module, record->originPath});
+            if (record->module != "PipeLang.Json" &&
+                std::find(imports.begin(), imports.end(), "PipeLang.Json") == imports.end())
+                fail("JSON codec requires an import of PipeLang.Json", record->offset, record->module);
+            auto helper = helpers.find(record->module);
+            JsonCodecSupport* support = nullptr;
+            if (helper != helpers.end())
+                support = &helper->second;
+            admit(expandJsonCodec(*record, resolveRecord, sourceBytes, standalone, support), record);
+            if (--remaining.at(record->module) == 0 && support)
+                admit(expandJsonSupport(*support, *record, sourceBytes), record);
         }
         for (auto& codec : added)
             programs_.at(codec.module).declarations.push_back(std::move(codec));
@@ -776,21 +809,25 @@ private:
 
     std::string resolveName(const std::string& name, std::size_t offset, bool required, bool composition) const {
         const auto& identities = composition ? compositionNames_ : names_;
+        // Support types are implementation details, never names exported to user code.
+        const auto visible = [&](const std::string& canonical) {
+            return identities.contains(canonical) && (rewritingCodec_ || !codecSupportNames_.contains(canonical));
+        };
         const std::string kind = composition ? "composition" : "type";
         const auto local = current_->module + '.' + name;
-        if (identities.contains(local))
+        if (visible(local))
             return local;
         std::vector<std::string> candidates;
         for (const auto& dependency : *currentImports_) {
             const auto candidate = dependency + '.' + name;
-            if (identities.contains(candidate))
+            if (visible(candidate))
                 candidates.push_back(candidate);
         }
         if (candidates.size() > 1)
             fail("ambiguous imported " + kind + " '" + name + "'", offset, current_->module);
         if (candidates.size() == 1)
             return candidates.front();
-        if (identities.contains(name)) {
+        if (visible(name)) {
             const auto separator = name.rfind('.');
             const auto owner = name.substr(0, separator);
             if (owner == current_->module ||
@@ -942,6 +979,8 @@ private:
     std::map<std::pair<std::string, std::string>, std::pair<std::string, std::size_t>> importOrigins_;
     const std::vector<std::string>* currentImports_ = nullptr;
     std::map<std::string, std::string> names_;
+    std::set<std::string> codecSupportNames_;
+    bool rewritingCodec_ = false;
     std::map<std::string, std::string> compositionNames_;
     Program* current_ = nullptr;
 };

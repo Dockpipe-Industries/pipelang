@@ -26,6 +26,9 @@ target_link_libraries(pipelang-sdk-tool PRIVATE pipelang_sdk_tools PipeLang::Mod
 option(PIPELANG_BUILD_NATIVE_OBJECT_PROOF "Include the PipeLang native object compiler" ON)
 if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
     add_executable(pipelang-objectc
+        PackageTargetLock.cpp
+        ../model-compiler/native-ir/PackageEffects.cpp
+        ../model-compiler/native-ir/TargetCapabilities.cpp
         ../model-compiler/native-ir/ApplicationLink.cpp
         ../model-compiler/native-ir/NativeDependencySet.cpp
         ../model-compiler/native-ir/NativeLinkedSignatures.cpp
@@ -59,8 +62,10 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF)
         # LLVM still applies the selected optimization profile to PipeLang code.
         get_filename_component(lowering_resource_profile
             "${CMAKE_CURRENT_SOURCE_DIR}/../../../sdk/pipeview/model/compiler-profiles/gnu-conservative-gc.rsp" ABSOLUTE)
+        # Collect GCC's temporary trees more often for this translation unit.
+        # Keep the installed consumer profile and the optimizer level unchanged.
         set_property(SOURCE ../model-compiler/native-ir/ScalarLowering.cpp APPEND PROPERTY
-            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2;@${lowering_resource_profile}>")
+            COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2;@${lowering_resource_profile};--param=ggc-min-expand=3>")
         set_property(SOURCE ../model-compiler/native-ir/ScalarLowering.cpp APPEND PROPERTY
             OBJECT_DEPENDS "${lowering_resource_profile}")
     elseif(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang" AND

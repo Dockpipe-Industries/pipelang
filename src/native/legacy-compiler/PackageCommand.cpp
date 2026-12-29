@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 
 #ifdef _WIN32
 #include <sddl.h>
@@ -258,6 +259,160 @@ int lease(const fs::path& directory)
     return descriptor;
 }
 #endif
+
+bool usesPublisherEffects(const fs::path& project)
+{
+    // Signing regenerates the row from the author manifest. Promotion
+    // consumes the existing release metadata. Check both inputs.
+    const auto uses = [&](const char* name, const char* protocol) {
+        const auto input = project / name;
+        if (!fs::exists(input))
+            return false;
+        regularFile(input);
+        const auto document = parseJson(readFile(input, 65536), 65536);
+        return document.at("protocol") == protocol;
+    };
+    return uses("pipelang.json", "pipelang.packages.v2") ||
+           uses("release.json", "pipelang.release-metadata.v2");
+}
+
+// The compiler checks the restored graph. Also verify the physical files
+// beside the reviewed row, which may differ from a previously filled cache.
+void checkReleaseFiles(const fs::path& project, const std::string& row)
+{
+    std::istringstream fields(row);
+    std::string identity, publisher, sdk, descriptor, dependencies, inventory, metadata, extra;
+    require((fields >> identity >> publisher >> sdk >> descriptor >> dependencies >> inventory >> metadata) &&
+            !(fields >> extra), "expected one release row with publisher metadata");
+    const auto document = readFile(project / "release.json", 65536);
+    const auto library = readFile(project / "library.json", 65536);
+    require(sha256(document) == metadata && sha256(library) == descriptor,
+            "published metadata or descriptor differs from reviewed release");
+    const auto sources = parseJson(library, 65536).at("sources");
+    require(sources.is_array() && !sources.empty() && sources.size() <= 128, "invalid release source inventory");
+    const auto root = project / "src";
+    physicalDirectory(root);
+    std::set<std::string> expected;
+    for (const auto& item : sources) {
+        const auto name = text(item.at("path"), "release source", 4096);
+        portablePath(name);
+        require(expected.insert(name).second, "duplicate release source");
+        for (auto parent = fs::path(name).parent_path(); !parent.empty(); parent = parent.parent_path())
+            expected.insert(parent.generic_string());
+    }
+    for (const auto& item : fs::recursive_directory_iterator(root)) {
+        const auto name = item.path().lexically_relative(root).generic_string();
+        require(!symbolicPath(item.path()) && expected.erase(name) == 1,
+                "unexpected release source entry: " + name);
+    }
+    require(expected.empty(), "missing release source entry");
+    for (const auto& item : sources) {
+        const auto name = item.at("path").get<std::string>();
+        const auto path = root / name;
+        physicalDirectory(path.parent_path());
+        const auto& digest = item.at("sha256");
+        require(digest.is_string() && sha256(readFile(path, 1U << 20)) == digest.get_ref<const std::string&>(),
+                "release source changed since packing: " + name);
+    }
+}
+
+// Select only a digest-bound provider. A release cannot supply an absolute
+// path or cause a search through host libraries during an offline replay.
+fs::path qualificationProvider(const fs::path& manifest, const fs::path& cache, const std::string& digest)
+{
+    require(digest.size() == 64 && digest.find_first_not_of("0123456789abcdef") == std::string::npos,
+            "invalid qualification provider digest");
+    const auto installed = manifest.parent_path() / "native-application" / "platform.json";
+    if (fs::exists(installed)) {
+        regularFile(installed);
+        if (sha256(readFile(installed, 65536)) == digest)
+            return installed;
+    }
+
+    const auto directory = cache / "native" / digest;
+    const auto provider = directory / "native.json";
+    require(fs::exists(provider), "qualification provider unavailable offline: " + digest);
+    physicalDirectory(directory);
+    regularFile(provider);
+    require(sha256(readFile(provider, 65536)) == digest, "qualification provider digest mismatch");
+    return provider;
+}
+
+// Tools and paths are explicit operator inputs. Never execute a command
+// supplied by release metadata or by a qualification document.
+std::string replayQualification(const fs::path& project, const fs::path& manifest,
+                                const fs::path& scratch, Arguments& arguments)
+{
+    const auto absolute = [&](const std::string& option) {
+        const fs::path path(arguments.take(option));
+        require(path.is_absolute(), option + " requires an absolute path");
+        return path;
+    };
+    const auto lock = absolute("--qualification-lock");
+    const auto pin = arguments.take("--qualification-lock-sha256");
+    regularFile(lock);
+    const auto bytes = readFile(lock, 1U << 20);
+    require(sha256(bytes) == pin, "release qualification lock digest mismatch");
+    const auto binding = parseJson(bytes);
+    require(binding.at("protocol") == "pipelang.package-release-qualification.v1",
+            "expected a release qualification lock");
+    const auto& qualification = binding.at("qualification");
+    const auto release = project / "release";
+    regularFile(release);
+    const auto row = readFile(release, 65536);
+    const auto releasePin = sha256(row);
+    require(qualification.at("release_sha256") == releasePin, "qualification does not cover this release");
+    checkReleaseFiles(project, row);
+
+    const auto consumer = absolute("--qualification-project");
+    require(!fs::equivalent(consumer, project), "qualification requires a separate consumer");
+    const auto description = absolute("--qualification-target");
+    regularFile(description);
+    const auto targetBytes = readFile(description, 65536);
+    const auto targetPin = sha256(targetBytes);
+    require(binding.at("target_description_sha256") == targetPin, "qualification target digest mismatch");
+    const auto target = parseJson(targetBytes, 65536);
+    const auto link = absolute("--qualification-link-sdk");
+    const auto linkPin = text(target.at("environment").at("sysroot").at("link_sdk_sha256"), "link SDK", 64);
+    const auto sdk = manifest.parent_path().parent_path().parent_path();
+    const auto sdkPin = fileHash(manifest);
+    // Replay can cross-link a different executable format than the host uses.
+    auto output = scratch / "qualified";
+    if (target.at("machine").at("object_format") == "coff")
+        output.replace_extension(".exe");
+
+    const auto cache = absolute("--qualification-cache");
+    std::vector<std::string> command{
+        packagePath(executablePath()), "build", "--offline",
+        "--project-root", packagePath(consumer), "--project-entry", arguments.take("--qualification-source"),
+        "--entry", text(qualification.at("entry"), "qualification entry", 4096),
+        "--cache", packagePath(cache),
+        "--target", text(target.at("id"), "target", 128),
+        "--target-description", packagePath(description), "--target-description-sha256", targetPin,
+        "--sdk-prefix", packagePath(sdk), "--sdk-manifest", packagePath(manifest),
+        "--sdk-manifest-sha256", sdkPin, "--link-sdk", packagePath(link), "--link-sdk-sha256", linkPin,
+        "--llc", packagePath(absolute("--qualification-llc")),
+        "--linker", packagePath(absolute("--qualification-linker")),
+        "--package-release", packagePath(release), "--package-release-sha256", releasePin,
+        "--require-package-effects-coverage", "--package-target-lock", packagePath(lock),
+        "--package-target-lock-sha256", pin, "--output", packagePath(output)
+    };
+    const auto& provider = binding.at("native_dependencies_sha256");
+    if (!provider.is_null()) {
+        const auto digest = text(provider, "qualification provider digest", 64);
+        const auto selected = qualificationProvider(manifest, cache, digest);
+        command.insert(command.end(), {"--native-dependencies", packagePath(selected),
+                                       "--native-dependencies-sha256", digest});
+    }
+    const auto result = process(command, {}, std::chrono::seconds(120));
+    require(result.exit == 0, "release qualification failed: " + result.diagnostic);
+    regularFile(output);
+    require(fs::file_size(output) > 0 && fileHash(release) == releasePin && fileHash(lock) == pin &&
+            fileHash(description) == targetPin && fileHash(manifest) == sdkPin,
+            "release qualification inputs changed during replay");
+    checkReleaseFiles(project, row);
+    return releasePin;
+}
 }
 
 PackageSession::~PackageSession()
@@ -288,6 +443,11 @@ int PackageSession::command(int argc, char** argv)
                      "pipelang package bind-host  Bind the reviewed lock to this installed SDK.\n"
                      "pipelang package add NAME[@VERSION] [--publisher OWNER] [--registry ID] [--bind-host]\n"
                      "pipelang package pack --publisher OWNER  Prepare an unsigned release locally.\n"
+                     "pipelang package verify-release [--print-qualified-release]  Replay a v2 release qualification offline.\n"
+                     "  v2 sign, publish and verify-release require --qualification-lock FILE\n"
+                     "  --qualification-lock-sha256 HASH --qualification-project DIR --qualification-source FILE\n"
+                     "  --qualification-target FILE --qualification-link-sdk DIR --qualification-cache DIR\n"
+                     "  --qualification-llc FILE --qualification-linker FILE\n"
                      "pipelang package sign --publisher OWNER --key FILE\n"
                      "pipelang package init-registry --admin NEW_DIR --registry ID\n"
                      "pipelang package authorize --admin DIR --registry ID --name NAME --publisher OWNER --public-key FILE\n"
@@ -323,11 +483,12 @@ int PackageSession::command(int argc, char** argv)
     return run(operation, project, arguments, false);
 }
 
-int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation)
+int PackageSession::restore(Arguments& arguments, std::vector<std::string>& invocation, bool checkedScalar)
 {
     const fs::path root = arguments.optional("--project-root");
     local = arguments.flag("--local");
     applicationManifest = arguments.optional("--stage");
+    require(!checkedScalar || applicationManifest.empty(), "--stage requires an executable build");
     require(!local || applicationManifest.empty(), "--local cannot be used with --stage");
     require(!local || (!root.empty() && fs::is_regular_file(root / "pipelang.json")),
         "--local requires a package-managed --project-root");
@@ -444,6 +605,39 @@ int PackageSession::run(const std::string& operation,
         }
         std::vector<std::string> command{packagePath(engine), "operator", operation, packagePath(operatorRoot),
             packagePath(manifest), admin, arguments.optional("--registry", "-")};
+        const bool verify = operation == "verify-release";
+        const auto mode = operation == "publish" ? arguments.optional("--mode") : std::string{};
+        if (!mode.empty())
+            command.insert(command.end(), {"--mode", mode});
+        if (verify) {
+            // The operator holds the writer lease while requesting this read-only
+            // replay. The returned digest must match the row it will consume.
+            linkDirectory = privateDirectory(fs::canonical(fs::temp_directory_path()), "pipelang-release.");
+            const bool printDigest = arguments.flag("--print-qualified-release");
+            const auto releasePin = replayQualification(project, manifest, linkDirectory, arguments);
+            arguments.finish();
+            if (printDigest)
+                std::cout << releasePin;
+            else
+                std::cout << "Verified package release qualification.\n";
+            return 0;
+        }
+        if (operation == "sign" || operation == "publish") {
+#ifdef _WIN32
+            lease(project, projectLease);
+#else
+            projectLease = lease(project);
+#endif
+            if (mode != "withdraw" && usesPublisherEffects(project)) {
+                for (const auto* flag : {"--qualification-lock", "--qualification-lock-sha256",
+                         "--qualification-project", "--qualification-source", "--qualification-cache",
+                         "--qualification-target", "--qualification-link-sdk", "--qualification-llc",
+                         "--qualification-linker"}) {
+                    command.push_back(flag);
+                    command.push_back(arguments.take(flag));
+                }
+            }
+        }
         const auto options = arguments.rest();
         for (std::size_t index = 0; index < options.size(); index += 2) {
             require(index + 1 < options.size(), "expected a value for " + options[index]);
@@ -467,11 +661,6 @@ int PackageSession::run(const std::string& operation,
             }
         }
         if (operation == "sign" || operation == "publish") {
-#ifdef _WIN32
-            lease(project, projectLease);
-#else
-            projectLease = lease(project);
-#endif
             const auto state = project / ".pipelang";
             fs::create_directory(state);
             physicalDirectory(state);

@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "NativeSize.hpp"
 
 #include "NativeAtomics.hpp"
 #include "NativeConcurrentDictionaries.hpp"
@@ -276,7 +277,7 @@ void visitReceiverSets(const OwnedShape& shape, const Visitor& visit)
         const auto field = remaining.back();
         remaining.pop_back();
         for (const auto& child : std::span(field.shape->fields, field.shape->fieldCount)) {
-            const auto offset = field.offset + child.offsetWords;
+            const auto offset = nativeOffset(field.offset, child.offsetWords);
             if (child.shape->kind == OwnedKind::Record)
                 remaining.push_back({child.shape, offset});
             else if (child.shape->kind == OwnedKind::HashSet)

@@ -1,0 +1,93 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+import PipeLang.Processes;
+
+/// <summary>Replay the selected release using the operator's installed SDK.</summary>
+public Class ReleaseQualification {
+    private static Result<string,string> Verifier(string manifest,
+        IProjectFiles files,
+        CancellationToken token) {
+        string suffix = "/share/pipelang-model/sdk-manifest.json";
+        int length = string.Utf8Length(suffix);
+        int end = string.Utf8Length(manifest) - length;
+        if (end <= 0 || string.Utf8Slice(manifest, end, length) != suffix)
+            return Result<string,string>.Failure("package.invalid_sdk_manifest");
+
+        var bytes = try File.ReadBytes(manifest, 1048576, token);
+        var limits = new JsonReadLimits { inputBytes = 1048576 };
+        var catalog = try SdkCatalogJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (catalog.Protocol != "pipelang.native-model-sdk.v1")
+            return Result<string,string>.Failure("package.invalid_sdk_manifest");
+
+        string program = "";
+        foreach (SdkFile item in catalog.Files) {
+            if (item.Path != "bin/pipelang" && item.Path != "bin/pipelang.exe")
+                continue;
+            if (program != "")
+                return Result<string,string>.Failure("package.ambiguous_verifier");
+            program = string.Utf8Slice(manifest, 0, end) + "/" + item.Path;
+            if (!Format.Hash(item.Sha256) || try files.Digest(program, token) != item.Sha256)
+                return Result<string,string>.Failure("package.changed_verifier");
+        }
+        if (program == "")
+            return Result<string,string>.Failure("package.missing_verifier");
+        return Result<string,string>.Success(program);
+    }
+
+    /// <summary>Bind a successful compiler replay to the exact row held by the caller.</summary>
+    public static Result<void,string> Replay(Array<string> args,
+        string project,
+        string reviewed,
+        IProjectFiles files,
+        string directory,
+        CancellationToken token) {
+        if (args.Count < 24 || args.Count % 2 != 0 || args.At(0) != "operator" || args.At(2) != project)
+            return Result<void,string>.Failure("package.qualification_required");
+
+        int start = 6;
+        if (args.Count >= 26 && args.At(start) == "--mode")
+            start = 8;
+        if (args.At(start) != "--qualification-lock" ||
+            args.At(start + 2) != "--qualification-lock-sha256" ||
+            args.At(start + 4) != "--qualification-project" ||
+            args.At(start + 6) != "--qualification-source" ||
+            args.At(start + 8) != "--qualification-cache" ||
+            args.At(start + 10) != "--qualification-target" ||
+            args.At(start + 12) != "--qualification-link-sdk" ||
+            args.At(start + 14) != "--qualification-llc" ||
+            args.At(start + 16) != "--qualification-linker")
+            return Result<void,string>.Failure("package.invalid_qualification_options");
+
+        string manifest = args.At(3);
+        string program = try Verifier(manifest, files, token);
+        string row = project + "/release";
+        string digest = try files.Digest(row, token);
+        if (try Host.Read(row, token) != reviewed)
+            return Result<void,string>.Failure("package.release_changed");
+
+        Array<string> command = ["package", "verify-release", "--print-qualified-release", "--project-root", project,
+            "--qualification-lock", args.At(start + 1),
+            "--qualification-lock-sha256", args.At(start + 3),
+            "--qualification-project", args.At(start + 5),
+            "--qualification-source", args.At(start + 7),
+            "--qualification-cache", args.At(start + 9),
+            "--qualification-target", args.At(start + 11),
+            "--qualification-link-sdk", args.At(start + 13),
+            "--qualification-llc", args.At(start + 15),
+            "--qualification-linker", args.At(start + 17)];
+        var result = Process.Run(program, command, directory, 110000, 4096, 4096, token);
+        if (result.outcome == ProcessOutcome.Cancelled)
+            return Result<void,string>.Cancelled("package.cancelled");
+        if (result.outcome != ProcessOutcome.Exited || result.cleanupError != 0 ||
+            result.stdoutTruncated || result.stderrTruncated)
+            return Result<void,string>.Failure("package.qualification_incomplete");
+        if (result.exitCode != 0)
+            return Result<void,string>.Failure("package.qualification_failed " + result.stderr.DecodeUtf8());
+        if (result.stdout.DecodeUtf8() != digest ||
+            try files.Digest(row, token) != digest || try Host.Read(row, token) != reviewed)
+            return Result<void,string>.Failure("package.release_changed");
+        return Result<void,string>.Success();
+    }
+}

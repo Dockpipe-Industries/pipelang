@@ -54,7 +54,7 @@ public:
             throw model::ExecutionFailure("native receiver checkpoint exceeds the segment storage limit");
 
         const auto* fields = storage + receiverHeaderWords;
-        Checkpoint entry{storage, words, overflow_.size(), !first_.receiver && words <= small_.size()};
+        Checkpoint entry{storage, static_cast<std::size_t>(words), overflow_.size(), !first_.receiver && words <= small_.size()};
         if (entry.inlined) {
             std::copy_n(fields, words, small_.begin());
         } else {
@@ -246,7 +246,7 @@ public:
 
     bool constructing() const noexcept { return !constructors_.empty(); }
 
-    std::size_t protectedByteBlocks() const noexcept
+    std::uint64_t protectedByteBlocks() const noexcept
     {
         return constructors_.empty() ? 0 : constructors_.back()->valueAllocation.byteBlocks;
     }

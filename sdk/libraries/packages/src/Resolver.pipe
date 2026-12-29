@@ -9,6 +9,7 @@ public Class Resolver {
     private string names = "\n";
     private string sdk;
     private bool official;
+    private bool requirePublisherImports;
     private string discoveryOwner = "";
 
     /// <summary>Bind a project configuration to the candidate registry rows.</summary>
@@ -28,7 +29,7 @@ public Class Resolver {
         string publisher,
         CancellationToken token) {
         discoveryOwner = publisher;
-        string graph = try Resolve(selection.Registry, selection.SdkSha256, token);
+        string graph = try ResolveProject(selection, token);
         var document = try ProjectLock.FromGraph(graph, token);
         var publishers = selection.Publishers;
         foreach (LockedRelease item in document.Packages) {
@@ -134,6 +135,8 @@ public Class Resolver {
 
             if (official && (fields.Count != 7 || fields.At(1) != OfficialTrust.PublisherId))
                 return Result<void,string>.Failure("package.untrusted_release");
+            if (requirePublisherImports && fields.Count != 7)
+                return Result<void,string>.Failure("package.publisher_imports_required " + identity);
 
             if (fields.At(4) != "-") {
                 string parents = active;
@@ -145,6 +148,13 @@ public Class Resolver {
         }
 
         return Result<void,string>.Success();
+    }
+
+    /// <summary>Check metadata coverage on every reachable release before saving or binding a lock.</summary>
+    public Result<string,string> ResolveProject(PackageManifest selection,
+        CancellationToken token) {
+        requirePublisherImports = ProjectManifest.RequiresPublisherImports(selection.Protocol);
+        return Resolve(selection.Registry, selection.SdkSha256, token);
     }
 
     /// <summary>Check the signed row layout before reading dependency or source fields.</summary>

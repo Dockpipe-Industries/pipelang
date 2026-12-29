@@ -26,25 +26,28 @@ private:
 };
 
 namespace publication_detail {
-inline thread_local PublicationGuard currentGuard;
+inline PublicationGuard& currentGuard() noexcept {
+    thread_local PublicationGuard value;
+    return value;
+}
 }
 
 inline PublicationGuard currentPublicationGuard() noexcept {
-    return publication_detail::currentGuard;
+    return publication_detail::currentGuard();
 }
 
 class PublicationContextScope {
 public:
     explicit PublicationContextScope(PublicationGuard guard) noexcept
         : previous_(currentPublicationGuard()) {
-        publication_detail::currentGuard = std::move(guard);
+        publication_detail::currentGuard() = std::move(guard);
     }
 
     PublicationContextScope(const PublicationContextScope&) = delete;
     PublicationContextScope& operator=(const PublicationContextScope&) = delete;
 
     ~PublicationContextScope() {
-        publication_detail::currentGuard = std::move(previous_);
+        publication_detail::currentGuard() = std::move(previous_);
     }
 
 private:

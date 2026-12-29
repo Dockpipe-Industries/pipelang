@@ -786,7 +786,10 @@ private:
                 result.push_back(std::move(condition));
                 continue;
             }
-            observe(condition.state, condition.value);
+            // A pure short-circuit predicate can be computed and discarded.
+            // Keep its stop obligations on the result until the caller uses it.
+            if (node.kind == "conditional" || !isOutcomePredicate(node.children[1]))
+                observe(condition.state, condition.value);
             if (node.kind == "conditional") {
                 auto taken = condition.state;
                 if (possible(condition.value, true) && refineCondition(taken, node.children[0], true))

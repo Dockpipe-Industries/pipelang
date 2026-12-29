@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+/// <summary>Publisher requirements bound by the release metadata digest.</summary>
+public json(snake_case) Record ReleaseContract {
+    public string Protocol;
+    public PackageMetadata Package;
+    public string ReadmeText;
+    public SdkImports? SdkImports;
+    public string? EffectsText;
+}

@@ -13,6 +13,8 @@ public:
     void requireOperations(const std::set<std::string>& operations) const;
     void requireCleanup(const std::set<std::string>& operations) const;
     void requireNonblocking(const std::set<std::string>& operations) const;
+    using Services = std::set<std::string, std::less<>>;
+    const Services* servicesFor(const std::string& operation) const;
     void verifySources(const tools::fs::path& output) const;
     std::vector<tools::fs::path> stage(const tools::fs::path& directory) const;
 
@@ -30,6 +32,7 @@ private:
     std::set<std::string> operations_;
     std::set<std::string> nonblocking_;
     std::set<std::string> cleanup_;
+    std::map<std::string, Services> services_;
 };
 
 }

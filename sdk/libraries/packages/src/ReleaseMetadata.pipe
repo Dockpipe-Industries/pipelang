@@ -5,6 +5,7 @@ import PipeLang.Json;
 
 public Class ReleaseMetadata {
     private const string Protocol = "pipelang.release-metadata.v1";
+    private const string ContractProtocol = "pipelang.release-metadata.v2";
 
     /// <summary>Check the required package fields before encoding release metadata.</summary>
     /// <param name="metadata">Author-provided package details.</param>
@@ -64,6 +65,22 @@ public Class ReleaseMetadata {
         IProjectFiles files,
         CancellationToken token) {
         var manifest = try ProjectManifest.Read(directory, sdk, token);
+        string? effects = null;
+        if (ProjectManifest.RequiresPublisherImports(manifest.Protocol)) {
+            effects = try OperationAdmission.Read(directory, files, token);
+            string inventory = try Inventory.Scan(directory + "/src", token);
+            try OperationAdmission.Check(effects.Value, inventory, token);
+        }
+        return GenerateReviewed(directory, identity, edges, manifest, effects, files, token);
+    }
+
+    public static Result<string,string> GenerateReviewed(string directory,
+        string identity,
+        string edges,
+        PackageManifest manifest,
+        string? effects,
+        IProjectFiles files,
+        CancellationToken token) {
         if (!manifest.Package.HasValue || !Valid(manifest.Package.Value, identity))
             return Result<string,string>.Failure("package.invalid_metadata");
 
@@ -81,12 +98,51 @@ public Class ReleaseMetadata {
         if (readme == "")
             return Result<string,string>.Failure("package.missing_readme");
 
-        var document = ReleaseDocument(Protocol, metadata, readme);
-        var bytes = try ReleaseDocumentJsonCodec.EncodeOwned(document, 65535, false, token);
+        var bytes = try Encode(manifest, metadata, readme, effects, token);
         string path = directory + "/release.json";
         try Host.Write(path, bytes.DecodeUtf8() + "\n", token);
 
         return files.Digest(path, token);
+    }
+
+    private static Result<ByteBuffer,string> Encode(PackageManifest manifest,
+        PackageMetadata metadata,
+        string readme,
+        string? effects,
+        CancellationToken token) {
+        if (!ProjectManifest.RequiresPublisherImports(manifest.Protocol)) {
+            // The codec omits absent optional members. Keep the v1 bytes
+            // stable without generating a second metadata encoder.
+            var document = ReleaseContract(Protocol, metadata, readme, null, null);
+            return ReleaseContractJsonCodec.EncodeOwned(document, 65535, false, token);
+        }
+
+        var imports = manifest.SdkImports;
+        if (!imports.HasValue)
+            imports = SdkImports(List<string>.Empty());
+        if (!effects.HasValue)
+            return Result<ByteBuffer,string>.Failure("package.publisher_effects_required");
+        var contract = ReleaseContract(ContractProtocol, metadata, readme, imports, effects);
+        return ReleaseContractJsonCodec.EncodeOwned(contract, 65535, false, token);
+    }
+
+    public static Result<ReleaseContract,string> Decode(ByteBuffer bytes,
+        string identity,
+        bool required,
+        CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var document = try ReleaseContractJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (!Valid(document.Package, identity) || document.ReadmeText == "")
+            return Result<ReleaseContract,string>.Failure("registry.invalid_metadata " + identity);
+
+        if (document.Protocol == Protocol && !document.SdkImports.HasValue && !document.EffectsText.HasValue) {
+            if (required)
+                return Result<ReleaseContract,string>.Failure("package.publisher_imports_required " + identity);
+        } else if (document.Protocol != ContractProtocol || !document.SdkImports.HasValue || !document.EffectsText.HasValue ||
+            !ProjectManifest.ValidImports(document.SdkImports.Value.Libraries)) {
+            return Result<ReleaseContract,string>.Failure("registry.invalid_metadata " + identity);
+        }
+        return Result<ReleaseContract,string>.Success(document);
     }
 
     /// <summary>Verify the exact signed bytes before publishing any metadata object.</summary>
@@ -118,10 +174,7 @@ public Class ReleaseMetadata {
             return Result<ByteBuffer,string>.Failure("registry.metadata_digest");
 
         var bytes = try File.ReadBytes(path, 65536, token);
-        var limits = new JsonReadLimits { inputBytes = 65536 };
-        var document = try ReleaseDocumentJsonCodec.DecodeOwned(bytes, limits, true, token);
-        if (document.Protocol != Protocol || !Valid(document.Package, identity) || document.ReadmeText == "")
-            return Result<ByteBuffer,string>.Failure("registry.invalid_metadata");
+        var document = try Decode(bytes, identity, false, token);
         return Result<ByteBuffer,string>.Success(bytes);
     }
 }

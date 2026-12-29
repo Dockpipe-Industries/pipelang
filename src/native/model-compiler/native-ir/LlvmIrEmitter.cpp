@@ -3,6 +3,7 @@
 #include "HostedDebugCalls.hpp"
 #include "IntegerInitializerRuns.hpp"
 #include "ScalarFunction.hpp"
+#include "CheckedScalarIr.hpp"
 #include "../compiler.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "Target.hpp"
@@ -54,18 +55,19 @@ std::string llvmType(NativeType type)
     return "i64";
 }
 
-std::string storageType(NativeType type)
+bool usesReferenceWord(NativeType type, const Target& target)
 {
-    if (type == ScalarType::Boolean)
-        return "i8";
-
-    return llvmType(type);
+    // Owned values and saved slots use 64-bit words even with ILP32 pointers.
+    // Leave SSA operands and the runtime's pointer-valued ABI members native.
+    return target.pointerBits() < 64 &&
+        (type == ScalarType::ClassReference || type == ScalarType::Interface || type == ScalarType::Receiver);
 }
 
-std::string fieldStorageType(NativeType type)
+std::string ownedFieldType(NativeType type, const Target& target)
 {
-    // Every aggregate field starts on a word boundary, including booleans.
-    return type == ScalarType::Boolean ? "i64" : llvmType(type);
+    if (type == ScalarType::Boolean || usesReferenceWord(type, target))
+        return "i64";
+    return llvmType(type);
 }
 
 std::size_t debugType(NativeType type, std::span<const std::size_t> layoutMetadata)
@@ -144,7 +146,7 @@ std::string registerName(Register reg)
     return "%value" + std::to_string(reg.index);
 }
 
-std::string operandName(const Operand& operand)
+std::string directOperandName(const Operand& operand)
 {
     if (const auto* reg = std::get_if<Register>(&operand.value))
         return registerName(*reg);
@@ -328,8 +330,11 @@ public:
         if (!function_.exported)
             output_ << "internal ";
         const auto contextual = function_.mode == FunctionMode::Contextual;
+        const bool checked = function_.mode == FunctionMode::CheckedScalar;
         auto returnType = function_.result == ScalarType::Record ? llvmType(function_.result) : "i64";
-        if (contextual || function_.construction())
+        if (checked)
+            returnType = "i8";
+        else if (contextual || function_.construction())
             returnType = "i32";
         else if (function_.returnsVoid || function_.continuation())
             returnType = "void";
@@ -352,7 +357,15 @@ public:
                 output_ << llvmType(function_.slots[index].type) << " %argument" << index;
             }
         }
+        if (checked) {
+            if (function_.parameterCount != 0)
+                output_ << ", ";
+            output_ << "ptr %resultOutput";
+        }
         output_ << ')';
+        if ((checked || function_.mode == FunctionMode::Scalar) &&
+            (target_.environment == TargetEnvironment::Freestanding || target_.architecture == Architecture::Arm32))
+            output_ << " nounwind";
         if (usesFloating_)
             output_ << " strictfp";
         if (debug_ && contextual)
@@ -413,7 +426,10 @@ public:
 
         emitMetadata();
 
-        return output_.str();
+        auto result = output_.str();
+        if (!xtensaIntegers_.empty())
+            result.insert(entryOffset_, xtensaDefinitions());
+        return result;
     }
 
     std::size_t nextMetadata() const
@@ -422,6 +438,78 @@ public:
     }
 
 private:
+    // Xtensa literal pools are reserved for relocated code addresses. Build
+    // data words in a register using signed MOVI and seven-bit ADDI digits.
+    static void emitXtensaWord(std::ostream& output, const std::string& name, std::int32_t value)
+    {
+        unsigned shift = 0;
+        while ((value >> shift) < -2048 || (value >> shift) > 2047)
+            shift += 7;
+
+        output << "  " << name << " = call i32 asm \"movi $0, " << (value >> shift);
+        while (shift != 0) {
+            shift -= 7;
+            output << "\\0Aslli $0, $0, 7";
+            const auto digit = (static_cast<std::uint32_t>(value) >> shift) & 127;
+            if (digit != 0)
+                output << "\\0Aaddi $0, $0, " << digit;
+        }
+        output << "\", \"=a\"()\n";
+    }
+
+    std::string operandName(const Operand& operand)
+    {
+        const auto* value = std::get_if<std::int64_t>(&operand.value);
+        if (target_.architecture != Architecture::Xtensa || operand.type != ScalarType::Integer ||
+            !value || (*value >= -2048 && *value <= 2047))
+            return directOperandName(operand);
+
+        auto [entry, inserted] = xtensaIntegers_.try_emplace(*value);
+        if (inserted)
+            entry->second = "%xtensa.integer." + std::to_string(xtensaIntegers_.size());
+        return entry->second;
+    }
+
+    std::string xtensaDefinitions() const
+    {
+        std::ostringstream output;
+        for (const auto& [value, name] : xtensaIntegers_) {
+            emitXtensaWord(output, name + ".low", static_cast<std::int32_t>(value));
+            emitXtensaWord(output, name + ".high", static_cast<std::int32_t>(value >> 32));
+            output << "  " << name << ".lower = zext i32 " << name << ".low to i64\n"
+                   << "  " << name << ".upper = zext i32 " << name << ".high to i64\n"
+                   << "  " << name << ".shifted = shl i64 " << name << ".upper, 32\n"
+                   << "  " << name << " = or i64 " << name << ".shifted, " << name << ".lower\n";
+        }
+        return output.str();
+    }
+
+    std::string fieldStorageType(NativeType type) const
+    {
+        return ownedFieldType(type, target_);
+    }
+
+    std::string storageType(NativeType type) const
+    {
+        if (type == ScalarType::Boolean)
+            return "i8";
+        return fieldStorageType(type);
+    }
+
+    void emitWordLoad(const std::string& name, NativeType type, const std::string& address)
+    {
+        if (type == ScalarType::Boolean || usesReferenceWord(type, target_)) {
+            output_ << "  " << name << ".word = load i64, ptr " << address << '\n'
+                    << "  " << name << " = ";
+            if (type == ScalarType::Boolean)
+                output_ << "trunc i64 " << name << ".word to i1";
+            else
+                output_ << "inttoptr i64 " << name << ".word to ptr";
+        } else {
+            output_ << "  " << name << " = load " << llvmType(type) << ", ptr " << address;
+        }
+    }
+
     std::size_t line(std::size_t offset) const
     {
         return 1 + static_cast<std::size_t>(
@@ -454,10 +542,11 @@ private:
         const auto* intrinsic = slot < function_.parameterCount && function_.mode == FunctionMode::Construction
             ? "addr" : "declare";
         output_ << "  call void @llvm.dbg." << intrinsic << "(metadata ptr ";
-        if (collectsSynchronousBytes_ && target_.format == ObjectFormat::Coff) {
-            // CodeView needs the stack allocation itself. An intermediate
-            // slot pointer can become a reference or lose its live range
-            // when the async function resumes after a suspension.
+        if (collectsSynchronousBytes_ &&
+            (target_.format == ObjectFormat::Coff || target_.architecture == Architecture::RiscV64)) {
+            // Describe the allocation directly. CodeView can treat a derived
+            // slot pointer as a reference and RV64 DWARF can drop it entirely,
+            // including parameters and locals used after suspension.
             const auto byteOffset = slotWords().at(slot) * 8;
             output_ << "%byteSlots, metadata !" << slotMetadata(slot)
                     << ", metadata !DIExpression(DW_OP_plus_uconst, " << byteOffset << "))";
@@ -761,6 +850,8 @@ private:
     {
         currentFaultTarget_ = block.faultTarget;
         output_ << "block" << index << ":\n";
+        if (index == 0 && target_.architecture == Architecture::Xtensa)
+            entryOffset_ = output_.tellp();
         if (function_.usesRuntime() && hasFaultTargets_) {
             if (function_.continuation())
                 storeStepField("%faultTarget" + std::to_string(index), 6, "i64", std::to_string(block.faultTarget));
@@ -769,6 +860,8 @@ private:
         }
         if (index == 0) {
             if (!function_.usesRuntime()) {
+                if (function_.mode == FunctionMode::CheckedScalar)
+                    output_ << "  %checkedResult = alloca i64, align 1\n";
                 const auto scratch = runtimeScratch(function_, layouts_);
                 emitFixedArrayScratch(scratch.fixedArrayWords);
                 emitResultInterfaceScratch(scratch);
@@ -807,7 +900,12 @@ private:
             for (std::size_t parameter = 0; parameter < function_.parameterCount; ++parameter) {
                 const auto type = function_.slots[parameter].type;
                 if (function_.continuation() && type == ScalarType::Receiver) {
-                    output_ << "  store ptr %receiver, ptr %slot" << parameter;
+                    if (usesReferenceWord(type, target_)) {
+                        output_ << "  %receiver.word = ptrtoint ptr %receiver to i64\n"
+                                << "  store i64 %receiver.word, ptr %slot" << parameter;
+                    } else {
+                        output_ << "  store ptr %receiver, ptr %slot" << parameter;
+                    }
                 } else if (function_.continuation()) {
                     const auto address = "%incoming" + std::to_string(argument);
                     const auto indirect = indirectArgument(type);
@@ -835,6 +933,9 @@ private:
                     if (type == ScalarType::Boolean) {
                         stored += ".byte";
                         output_ << "  " << stored << " = zext i1 " << incoming << " to i8\n";
+                    } else if (usesReferenceWord(type, target_)) {
+                        stored += ".word";
+                        output_ << "  " << stored << " = ptrtoint ptr " << incoming << " to i64\n";
                     }
                     output_ << "  store " << storageType(type) << ' ' << stored << ", ptr %slot" << parameter;
                 }
@@ -1103,12 +1204,7 @@ private:
                 << "  %status" << sequence << " = call i32 @pipelang_native_v19_" << operation << ", ptr %ownedList, ptr "
                 << ownedShapeName(type) << ", i64 " << operandName(*call.index) << ", ptr %ownedElement)";
         checkConstructionOperation(sequence, offset);
-        if (type == ScalarType::Boolean) {
-            output_ << "  " << name << ".word = load i64, ptr %ownedElement\n"
-                    << "  " << name << " = trunc i64 " << name << ".word to i1";
-        } else {
-            output_ << "  " << name << " = load " << llvmType(type) << ", ptr %ownedElement";
-        }
+        emitWordLoad(name, type, "%ownedElement");
         location(offset);
         output_ << '\n';
     }
@@ -1138,12 +1234,7 @@ private:
         if (call.result) {
             const auto name = operandName(*call.result);
             const auto type = call.result->type;
-            if (type == ScalarType::Boolean) {
-                output_ << "  " << name << ".word = load i64, ptr %sequenceValue\n"
-                        << "  " << name << " = trunc i64 " << name << ".word to i1";
-            } else {
-                output_ << "  " << name << " = load " << llvmType(type) << ", ptr %sequenceValue";
-            }
+            emitWordLoad(name, type, "%sequenceValue");
             location(offset);
             output_ << '\n';
         }
@@ -1181,12 +1272,7 @@ private:
         if (call.result) {
             const auto name = operandName(*call.result);
             const auto type = call.result->type;
-            if (type == ScalarType::Boolean) {
-                output_ << "  " << name << ".word = load i64, ptr %dictionaryValue\n"
-                        << "  " << name << " = trunc i64 " << name << ".word to i1";
-            } else {
-                output_ << "  " << name << " = load " << llvmType(type) << ", ptr %dictionaryValue";
-            }
+            emitWordLoad(name, type, "%dictionaryValue");
             location(offset);
             output_ << '\n';
         }
@@ -1236,13 +1322,7 @@ private:
                 << ", ptr " << (reads ? "%arrayElement" : "null") << ')';
         checkConstructionOperation(sequence, offset);
         const auto type = reads ? layouts_[call.array.layout].fields.front().type : call.array;
-        if (type == ScalarType::Boolean) {
-            output_ << "  " << name << ".word = load i64, ptr %arrayElement\n"
-                    << "  " << name << " = trunc i64 " << name << ".word to i1";
-        } else {
-            output_ << "  " << name << " = load " << llvmType(type)
-                    << ", ptr " << (reads ? "%arrayElement" : "%arrayView");
-        }
+        emitWordLoad(name, type, reads ? "%arrayElement" : "%arrayView");
         location(offset);
         output_ << '\n';
     }
@@ -1322,11 +1402,8 @@ private:
             if (access.validateOwnership)
                 validateFixedArray(access.array.type, offset);
             output_ << "  " << name << " = load " << array << ", ptr %fixedArrayScratch";
-        } else if (access.element == ScalarType::Boolean) {
-            output_ << "  " << name << ".word = load i64, ptr " << name << ".element\n"
-                    << "  " << name << " = trunc i64 " << name << ".word to i1";
         } else {
-            output_ << "  " << name << " = load " << element << ", ptr " << name << ".element";
+            emitWordLoad(name, access.element, name + ".element");
         }
         location(offset);
         output_ << '\n';
@@ -1353,6 +1430,9 @@ private:
             return;
         output_ << "  call void @pipelang_native_v19_note_" << event << "(ptr %runtime, ptr " << traceFunction_
                 << ", ptr " << traceFile_ << ", i64 " << line(offset) << ')';
+        // Preserve the authored call site when optimized failure paths converge.
+        if (!debug_)
+            output_ << " nomerge";
         location(offset);
         output_ << '\n';
     }
@@ -1439,7 +1519,8 @@ private:
             output_ << "(ptr %arena, i64 " << step.count << ')';
         } else if (collectsSynchronousBytes_ && step.atStatementBoundary) {
             const auto slotWords = !function_.continuation() || debug_ ? slotStorageWords(function_, layouts_) : 0;
-            const auto charge = localStep_ ? ".pipe.step.bytes" : "pipelang_native_v19_step_with_byte_roots";
+            const bool shareRoots = localStep_ || (sharedPoll_ && target_.name == "linux-rv64gc-hosted");
+            const auto charge = shareRoots ? ".pipe.step.bytes" : "pipelang_native_v19_step_with_byte_roots";
             output_ << charge << "(ptr %runtime, ptr " << (slotWords ? "%byteSlots" : "null")
                     << ", i64 " << slotWords << ", i64 " << step.count << ')';
         } else if (step.count == 1) {
@@ -1569,7 +1650,7 @@ private:
         const auto* operation = function_.usesRuntime()
             ? "pipelang_native_v19_raise_error(ptr %runtime" : "pipelang_native_v19_hosted_raise_error(ptr %arena";
         output_ << "  " << name << ".bytes = extractvalue %pipe.text " << error << ", 0\n"
-                << "  " << name << ".size = extractvalue %pipe.text " << error << ", 1\n"
+                << "  " << name << ".size = extractvalue %pipe.text " << error << ", " << textSizeIndex() << "\n"
                 << "  %status" << sequence << " = call i32 @" << operation << ", ptr "
                 << name << ".bytes, i64 " << name << ".size)";
         checkConstructionOperation(sequence, offset);
@@ -1585,6 +1666,17 @@ private:
         output_ << '\n';
     }
 
+    void finishCheckedCall(std::size_t sequence, std::optional<Register> result, std::size_t offset)
+    {
+        location(offset);
+        output_ << "\n  %failed" << sequence << " = icmp ne i8 %status" << sequence << ", 0\n"
+                << "  br i1 %failed" << sequence << ", label %fail" << sequence << ", label %ok" << sequence
+                << "\nfail" << sequence << ":\n  ret i8 %status" << sequence
+                << "\nok" << sequence << ":";
+        if (result)
+            output_ << "\n  " << registerName(*result) << " = load i64, ptr %checkedResult, align 1";
+    }
+
     void emitOperation(const CheckedInteger& operation, std::size_t offset)
     {
         if (operation.knownValue) {
@@ -1592,6 +1684,13 @@ private:
             return;
         }
         const auto sequence = runtimeCalls_++;
+        if (function_.mode == FunctionMode::CheckedScalar) {
+            output_ << "  %status" << sequence << " = call i8 @" << checkedHelper(operation.operation)
+                    << "(i64 " << operandName(operation.left) << ", i64 " << operandName(operation.right)
+                    << ", ptr %checkedResult)";
+            finishCheckedCall(sequence, operation.result, offset);
+            return;
+        }
         if (inlineIntegers_) {
             emitInlineInteger(operation, sequence, offset);
             return;
@@ -1962,7 +2061,7 @@ private:
         for (const auto& input : call.inputs) {
             const auto address = base + ".input" + std::to_string(addresses.size());
             const auto value = integerField(input, address + ".word", offset);
-            const auto type = input.type == ScalarType::Boolean ? "i64" : llvmType(input.type);
+            const auto type = fieldStorageType(input.type);
             output_ << "  " << address << " = getelementptr i64, ptr %concurrentDictionaryValue, i64 " << cursor
                     << "\n  store " << type << ' ' << value << ", ptr " << address << '\n';
             addresses.push_back(address);
@@ -1987,12 +2086,8 @@ private:
             return;
 
         const auto name = operandName(*call.output);
-        if (call.output->type == ScalarType::Boolean) {
-            output_ << "  " << name << ".word = load i64, ptr " << result << '\n'
-                    << "  " << name << " = trunc i64 " << name << ".word to i1\n";
-        } else {
-            output_ << "  " << name << " = load " << llvmType(call.output->type) << ", ptr " << result << '\n';
-        }
+        emitWordLoad(name, call.output->type, result);
+        output_ << '\n';
     }
 
     void emitInstruction(const CreateConcurrentSequence& create, std::size_t offset)
@@ -2017,7 +2112,7 @@ private:
         const auto element = layouts_[call.receiver.type.layout].fields.front().type;
         if (call.input) {
             const auto input = integerField(*call.input, "%concurrentInput" + std::to_string(sequence), offset);
-            const auto type = call.input->type == ScalarType::Boolean ? "i64" : llvmType(call.input->type);
+            const auto type = fieldStorageType(call.input->type);
             output_ << "  store " << type << ' ' << input << ", ptr %concurrentSequenceValue\n";
         }
         output_ << "  %status" << sequence << " = call i32 @pipelang_native_v19_" << operation << ", i64 "
@@ -2026,9 +2121,13 @@ private:
                 << ", ptr " << (call.output ? ownedShapeName(call.output->type) : "null")
                 << ", ptr " << (call.output ? "%concurrentSequenceValue" : "null") << ')';
         checkConstructionOperation(sequence, offset);
-        if (call.output)
+        if (call.output && usesReferenceWord(call.output->type, target_)) {
+            emitWordLoad(operandName(*call.output), call.output->type, "%concurrentSequenceValue");
+            output_ << '\n';
+        } else if (call.output) {
             output_ << "  " << operandName(*call.output) << " = load " << llvmType(call.output->type)
                     << ", ptr %concurrentSequenceValue\n";
+        }
     }
 
     void emitInstruction(const ParallelInvocation& loop, std::size_t offset)
@@ -2039,7 +2138,7 @@ private:
         const auto captureShapes = llvmString(loop.worker + ".captures");
         const auto words = [&](NativeType type) { return valueWords(type, layouts_); };
         const auto pack = [&](const Operand& value, std::string_view address) {
-            if (value.type == ScalarType::Boolean) {
+            if (value.type == ScalarType::Boolean || usesReferenceWord(value.type, target_)) {
                 const auto raw = integerField(value, std::string(address) + ".word", offset);
                 output_ << "  store i64 " << raw << ", ptr " << address << '\n';
             } else {
@@ -2087,7 +2186,10 @@ private:
         cursor = 0;
         const auto unpack = [&](NativeType type, std::string_view name) {
             textGlobals_ << "  " << name << ".address = getelementptr i64, ptr %arguments, i64 " << cursor << '\n';
-            if (type == ScalarType::Boolean) {
+            if (usesReferenceWord(type, target_)) {
+                textGlobals_ << "  " << name << ".word = load i64, ptr " << name << ".address\n"
+                             << "  " << name << " = inttoptr i64 " << name << ".word to ptr\n";
+            } else if (type == ScalarType::Boolean) {
                 textGlobals_ << "  " << name << ".word = load i64, ptr " << name << ".address\n"
                              << "  " << name << " = trunc i64 " << name << ".word to i1\n";
             } else {
@@ -2251,8 +2353,7 @@ private:
             return;
         }
 
-        output_ << "  " << registerName(load.result) << " = load "
-                << llvmType(function_.slots.at(load.slot).type) << ", ptr " << address;
+        emitWordLoad(registerName(load.result), function_.slots.at(load.slot).type, address);
     }
 
     void emitOperation(const Store& store, std::size_t offset)
@@ -2261,6 +2362,12 @@ private:
             declare(store.slot, offset);
 
         const auto address = slotAddress(store.slot);
+        if (usesReferenceWord(store.value.type, target_)) {
+            const auto name = "%storedReference" + std::to_string(referenceStores_++);
+            const auto word = integerField(store.value, name, offset);
+            output_ << "  store i64 " << word << ", ptr " << address;
+            return;
+        }
         if (store.value.type == ScalarType::Boolean) {
             const auto temporary = booleanStores_++;
             output_ << "  %boolean" << temporary << " = zext i1 " << operandName(store.value) << " to i8";
@@ -2337,6 +2444,18 @@ private:
 
     void emitInstruction(const DirectCall& call, std::size_t offset)
     {
+        if (function_.mode == FunctionMode::CheckedScalar) {
+            const auto sequence = runtimeCalls_++;
+            output_ << "  %status" << sequence << " = call i8 @\"" << llvmString(call.destination) << "\"(";
+            for (const auto& argument : call.arguments)
+                output_ << llvmType(argument.type) << ' ' << operandName(argument) << ", ";
+            output_ << "ptr %checkedResult)";
+            finishCheckedCall(sequence, call.result, offset);
+            if (call.result)
+                location(offset);
+            output_ << '\n';
+            return;
+        }
         emitDirectCall(call, offset, false);
     }
 
@@ -2789,7 +2908,7 @@ private:
             const auto name = "%receiverText" + std::to_string(status);
             const auto value = operandName(write.value);
             output_ << "  " << name << ".bytes = extractvalue %pipe.text " << value << ", 0\n"
-                    << "  " << name << ".size = extractvalue %pipe.text " << value << ", 1\n"
+                    << "  " << name << ".size = extractvalue %pipe.text " << value << ", " << textSizeIndex() << "\n"
                     << "  %status" << status << " = call i32 @pipelang_native_v19_write_receiver_text(ptr %runtime, ptr "
                     << operandName(write.receiver) << ", i64 " << write.field << ", ptr " << name << ".bytes, i64 "
                     << name << ".size)";
@@ -2887,7 +3006,7 @@ private:
     {
         const auto name = registerName(literal.result);
         if (literal.bytes.empty()) {
-            output_ << "  " << name << " = insertvalue %pipe.text zeroinitializer, i64 0, 1";
+            output_ << "  " << name << " = insertvalue %pipe.text zeroinitializer, i64 0, " << textSizeIndex();
             return;
         }
 
@@ -2896,7 +3015,13 @@ private:
                      << " x i8] c\"" << llvmString(literal.bytes) << "\"\n";
         output_ << "  " << name << ".ptr = insertvalue %pipe.text zeroinitializer, ptr " << global << ", 0";
         location(offset);
-        output_ << "\n  " << name << " = insertvalue %pipe.text " << name << ".ptr, i64 " << literal.bytes.size() << ", 1";
+        output_ << "\n  " << name << " = insertvalue %pipe.text " << name << ".ptr, i64 "
+                << literal.bytes.size() << ", " << textSizeIndex();
+    }
+
+    unsigned textSizeIndex() const
+    {
+        return target_.name == "linux-i686-sse2-hosted" ? 2 : 1;
     }
 
     static native_app_v19::TextOperation runtimeTextOperation(TextOperation operation)
@@ -3343,9 +3468,12 @@ private:
 
     std::string integerField(const Operand& field, const std::string& name, std::size_t offset)
     {
-        if (field.type != ScalarType::Boolean)
+        if (usesReferenceWord(field.type, target_))
+            output_ << "  " << name << " = ptrtoint ptr " << operandName(field) << " to i64";
+        else if (field.type == ScalarType::Boolean)
+            output_ << "  " << name << " = zext i1 " << operandName(field) << " to i64";
+        else
             return operandName(field);
-        output_ << "  " << name << " = zext i1 " << operandName(field) << " to i64";
         location(offset);
         output_ << '\n';
         return name;
@@ -3355,10 +3483,14 @@ private:
                       NativeType type, std::size_t offset)
     {
         output_ << "  " << name;
-        if (type == ScalarType::Boolean)
+        const bool reference = usesReferenceWord(type, target_);
+        if (type == ScalarType::Boolean || reference)
             output_ << ".word";
         output_ << " = extractvalue " << llvmType(record.type) << ' ' << operandName(record) << ", " << index;
-        if (type == ScalarType::Boolean) {
+        if (reference) {
+            location(offset);
+            output_ << "\n  " << name << " = inttoptr i64 " << name << ".word to ptr";
+        } else if (type == ScalarType::Boolean) {
             location(offset);
             output_ << "\n  " << name << " = trunc i64 " << name << ".word to i1";
         }
@@ -3420,7 +3552,11 @@ private:
 
     void emitExit(const Return& returned, std::size_t offset)
     {
-        if (function_.usesRuntime() || function_.construction()) {
+        if (function_.mode == FunctionMode::CheckedScalar) {
+            if (returned.value)
+                output_ << "  store i64 " << operandName(*returned.value) << ", ptr %resultOutput, align 1\n";
+            output_ << "  ret i8 0";
+        } else if (function_.usesRuntime() || function_.construction()) {
             if (returned.value) {
                 const auto& value = *returned.value;
                 output_ << "  store " << llvmType(value.type) << ' ' << operandName(value) << ", ptr %resultOutput";
@@ -3546,6 +3682,8 @@ private:
                 if (argument.type == ScalarType::Boolean) {
                     output_ << "  " << address << ".byte = zext i1 " << value << " to i8\n";
                     value = address + ".byte";
+                } else if (usesReferenceWord(argument.type, target_)) {
+                    value = integerField(argument, address + ".word", offset);
                 }
                 output_ << "  store " << storageType(argument.type) << ' ' << value << ", ptr " << address << '\n';
             }
@@ -3628,6 +3766,8 @@ private:
     IntegerInitializerRuns& integerInitializers_;
     HostedDebugCalls& debugCalls_;
     std::vector<std::size_t> slotWords_;
+    std::map<std::int64_t, std::string> xtensaIntegers_;
+    std::size_t entryOffset_ = 0;
     bool hasFaultTargets_ = false;
     bool hasHostedResultGuard_ = false;
     bool usesFloating_ = false;
@@ -3645,6 +3785,7 @@ private:
     std::map<std::size_t, std::size_t> locations_;
     std::size_t slotAddresses_ = 0;
     std::size_t booleanStores_ = 0;
+    std::size_t referenceStores_ = 0;
     std::size_t runtimeCalls_ = 0;
     std::size_t runtimeBooleans_ = 0;
     std::size_t fields_ = 0;
@@ -4011,6 +4152,29 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
     std::ostringstream output;
     output << "source_filename = \"" << llvmString(functions.back().sourceFile) << "\"\n"
            << "target triple = \"" << triple << "\"\n\n";
+    if (functions.back().mode == FunctionMode::CheckedScalar)
+        emitCheckedHelpers(output, functions);
+    const bool hostedI686 = target.name == "linux-i686-sse2-hosted";
+    if (hostedI686 || !target.abi.soc.empty() || target.environment == TargetEnvironment::FreeBSD ||
+        (target.environment == TargetEnvironment::Freestanding && target.architecture == Architecture::X86)) {
+        // Keep the identity in non-allocated metadata so firmware pays no
+        // flash or RAM cost. RV32 chips can share the same LLVM triple.
+        const auto platform = target.abi.soc.empty() ? target.triple : target.abi.soc;
+        const auto identity = hostedI686 ? target.name : platform;
+        const auto marker = ".pushsection .pipelang.platform,\"\",@progbits\n.ascii \"" +
+            std::string(identity) + "\"\n.popsection";
+        output << "module asm \"" << llvmString(marker) << "\"\n";
+    }
+    if (target.environment == TargetEnvironment::Android) {
+        output << "@.pipelang.android = private constant [" << target.triple.size() << " x i8] c\""
+               << target.triple << "\", section \".pipelang.android\", align 1\n"
+               << "@llvm.compiler.used = appending global [1 x ptr] [ptr @.pipelang.android], section \"llvm.metadata\"\n";
+    }
+    // Browser and restricted environments share a triple. Preserve the
+    // selected environment across LLVM code generation and final linking.
+    if (target.format == ObjectFormat::Wasm)
+        output << "!wasm.custom_sections = !{!4}\n"
+               << "!4 = !{!\"pipelang.target\", !\"" << target.name << "\"}\n\n";
     // ELF can resolve the local tail jump without a relocation. COFF and
     // Mach-O retain a relocation per call and add one for the trampoline.
     // Keep small ELF applications and receivers direct below 24 KiB of
@@ -4095,7 +4259,12 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                    << floatingSuffix(type) << '(' << floating << ", " << floating << ", metadata, metadata)\n";
     }
     if (functions.back().usesRuntime() || program.numericExport) {
-        output << "%pipe.text = type {ptr, i64}\n%pipe.bytes = type {i64, i64, i64}\n";
+        // The text byte count starts in the second 64-bit storage word.
+        if (target.name == "linux-i686-sse2-hosted")
+            output << "%pipe.text = type {ptr, i32, i64}\n";
+        else
+            output << "%pipe.text = type {ptr, i64}\n";
+        output << "%pipe.bytes = type {i64, i64, i64}\n";
         for (std::size_t index = 0; index < program.layouts.size(); ++index) {
             const auto& layout = program.layouts[index];
             if (layout.kind == ScalarType::Enum)
@@ -4106,7 +4275,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
                 if (layout.fixedExtent == 0)
                     output << "{i64}\n";
                 else
-                    output << '[' << layout.fixedExtent << " x " << fieldStorageType(fields.front().type) << "]\n";
+                    output << '[' << layout.fixedExtent << " x " << ownedFieldType(fields.front().type, target) << "]\n";
                 continue;
             }
             output << "%pipe.value." << index << " = type {";
@@ -4119,7 +4288,7 @@ std::string emitLlvmIr(const ScalarProgram& program, const std::vector<ModuleSou
             for (std::size_t field = 0; field < fields.size(); ++field) {
                 if (field != 0)
                     output << ", ";
-                output << fieldStorageType(fields[field].type);
+                output << ownedFieldType(fields[field].type, target);
             }
             output << "}\n";
         }
@@ -4426,12 +4595,18 @@ define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %wor
   ret void
 }
 )IR";
+            }
+            // Large RV64 applications otherwise carry an external relocation for every
+            // statement poll. Forward the original roots, charge and return status intact.
+            if ((shareDebugCalls && program.hosted->retainsObjectGraphs) || target.name == "linux-rv64gc-hosted") {
                 output << "define private i32 @.pipe.step.bytes(ptr %runtime, ptr %slots, i64 %words, i64 %count) {\n"
                           "  %status = musttail call i32 @pipelang_native_v19_step_with_byte_roots("
                           "ptr %runtime, ptr %slots, i64 %words, i64 %count)\n"
                           "  ret i32 %status\n"
-                          "}\n"
-                          "define private void @.pipe.leave.bytes(ptr %runtime, ptr %frame) {\n"
+                          "}\n";
+            }
+            if (shareDebugCalls && program.hosted->retainsObjectGraphs) {
+                output << "define private void @.pipe.leave.bytes(ptr %runtime, ptr %frame) {\n"
                           "  musttail call void @pipelang_native_v19_leave_byte_frame(ptr %runtime, ptr %frame)\n"
                           "  ret void\n"
                           "}\n";
@@ -4772,18 +4947,18 @@ define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %wor
            << "!23 = !DIBasicType(name: \"uint32\", size: 32, encoding: DW_ATE_unsigned)\n"
            << "!24 = !DIBasicType(name: \"float\", size: 64, encoding: DW_ATE_float)\n"
            << "!25 = !DIBasicType(name: \"float32\", size: 32, encoding: DW_ATE_float)\n"
-           << "!7 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: 64)\n";
+           << "!7 = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: " << target.pointerBits() << ")\n";
     if (functions.back().usesRuntime())
         output << "!8 = !DICompositeType(tag: DW_TAG_structure_type, name: \"string\", size: 128, elements: !10)\n"
                << "!10 = !{!12, !13}\n"
-               << "!12 = !DIDerivedType(tag: DW_TAG_member, name: \"bytes\", scope: !8, baseType: !7, size: 64)\n"
+               << "!12 = !DIDerivedType(tag: DW_TAG_member, name: \"bytes\", scope: !8, baseType: !7, size: " << target.pointerBits() << ")\n"
                << "!13 = !DIDerivedType(tag: DW_TAG_member, name: \"size\", scope: !8, baseType: !17, size: 64, offset: 64)\n"
                << "!17 = !DIBasicType(name: \"uint64\", size: 64, encoding: DW_ATE_unsigned)\n"
                << "!18 = !DICompositeType(tag: DW_TAG_structure_type, name: \"Error\", size: 128, elements: !19)\n"
                << "!19 = !{!20, !21}\n"
-               << "!20 = !DIDerivedType(tag: DW_TAG_member, name: \"bytes\", scope: !18, baseType: !7, size: 64)\n"
+               << "!20 = !DIDerivedType(tag: DW_TAG_member, name: \"bytes\", scope: !18, baseType: !7, size: " << target.pointerBits() << ")\n"
                << "!21 = !DIDerivedType(tag: DW_TAG_member, name: \"size\", scope: !18, baseType: !17, size: 64, offset: 64)\n"
-               << "!22 = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"CancellationToken\", baseType: null, size: 64)\n"
+               << "!22 = !DIDerivedType(tag: DW_TAG_pointer_type, name: \"CancellationToken\", baseType: null, size: " << target.pointerBits() << ")\n"
                << "!26 = !DICompositeType(tag: DW_TAG_structure_type, name: \"ByteBuffer\", size: 192, elements: !27)\n"
                << "!27 = !{!28, !29, !30}\n"
                << "!28 = !DIDerivedType(tag: DW_TAG_member, name: \"block\", scope: !26, baseType: !17, size: 64)\n"
@@ -4805,7 +4980,7 @@ define private void @.pipe.invalidate.bytes(ptr %runtime, ptr %address, i64 %wor
         }
         if (layout.kind == ScalarType::ClassReference) {
             output << '!' << id << " = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: !" << id + 1
-                   << ", size: 64)\n"
+                   << ", size: " << target.pointerBits() << ")\n"
                    << '!' << id + 1 << " = !DICompositeType(tag: DW_TAG_class_type, name: \""
                    << llvmString(layout.name) << "\", flags: DIFlagFwdDecl)\n";
             continue;

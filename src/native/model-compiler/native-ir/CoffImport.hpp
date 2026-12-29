@@ -40,7 +40,9 @@ constexpr bool matchesNamedCoffImport(std::string_view member, const Target& tar
     const auto library = payload.substr(separator + 1, payload.size() - separator - 2);
     constexpr std::string_view filenameCharacters =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
+    const auto imported = symbol.starts_with("__imp_") ? symbol.substr(6) : symbol;
     return !symbol.starts_with(nativeOperationPrefix) &&
+        !imported.starts_with("pipelang_native_") &&
         !symbol.starts_with(nativeOperationSignaturePrefix) &&
         library.front() != '.' && library.find_first_not_of(filenameCharacters) == std::string_view::npos;
 }

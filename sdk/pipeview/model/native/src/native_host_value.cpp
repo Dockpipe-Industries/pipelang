@@ -1033,7 +1033,7 @@ HostedValue HostedProjection::copy(const OwnedShape& shape, const std::byte* pay
         if (text.size > model::maximumStringBytes || (text.size && !text.bytes))
             throw model::ExecutionFailure("native hosted result contains invalid text");
         if (text.size)
-            copyText(node->text, {text.bytes, text.size});
+            copyText(node->text, {text.bytes, static_cast<std::size_t>(text.size)});
         model::validate(node->text);
         break;
     }

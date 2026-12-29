@@ -1,0 +1,17 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Record SdkFile {
+    public string Path;
+    public int Bytes;
+    public string Sha256;
+}
+
+public json(snake_case) Record SdkCatalog {
+    public string Protocol;
+    public string Version;
+    public List<string> Roots;
+    public List<SdkFile> Files;
+}

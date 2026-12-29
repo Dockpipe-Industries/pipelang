@@ -1,0 +1,60 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class SdkAdmission {
+    // Only direct children of the installed libraries directory are
+    // importable. Native application support files have a separate ABI.
+    public static Result<void,string> Verify(string path,
+        string digest,
+        PackageManifest selection,
+        IProjectFiles files,
+        CancellationToken token) {
+        if (!selection.SdkImports.HasValue || selection.SdkImports.Value.Libraries.Count == 0)
+            return Result<void,string>.Success();
+
+        var bytes = try File.ReadBytes(path, 1048576, token);
+        var limits = new JsonReadLimits { inputBytes = 1048576 };
+        var catalog = try SdkCatalogJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (catalog.Protocol != "pipelang.native-model-sdk.v1" || try files.Digest(path, token) != digest)
+            return Result<void,string>.Failure("package.invalid_sdk_manifest");
+
+        int end = string.Utf8Length(path);
+        while (end > 0 && string.ByteAtOr(path, end - 1, -1) != 47)
+            end = end - 1;
+        string directory = string.Utf8Slice(path, 0, end);
+        string names = "\n";
+        string folded = "\n";
+        foreach (SdkFile item in catalog.Files) {
+            if (!string.StartsWith(item.Path, "share/pipelang-model/libraries/"))
+                continue;
+            var parts = Format.Fields(item.Path, "/");
+            if (parts.Count != 5 || parts.At(4) != "library.json")
+                continue;
+            if (!Format.Safe(parts.At(3)) || !Format.Hash(item.Sha256))
+                return Result<void,string>.Failure("package.invalid_sdk_descriptor");
+
+            string descriptor = directory + "libraries/" + parts.At(3) + "/library.json";
+            var data = try File.ReadBytes(descriptor, 65536, token);
+            if (data.Length != item.Bytes || try files.Digest(descriptor, token) != item.Sha256)
+                return Result<void,string>.Failure("package.changed_sdk_descriptor " + item.Path);
+
+            var library = try LibraryDescriptorJsonCodec.DecodeOwned(data, limits, true, token);
+            if (library.Protocol != "pipelang.source-library.v1" || !Format.Safe(library.Name))
+                return Result<void,string>.Failure("package.invalid_sdk_descriptor");
+
+            string key = Format.Fold(library.Name);
+            if (string.Utf8IndexOf(folded, "\n" + key + "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.ambiguous_sdk_import " + library.Name);
+            folded = folded + key + "\n";
+            names = names + library.Name + "\n";
+        }
+
+        foreach (string name in selection.SdkImports.Value.Libraries) {
+            if (string.Utf8IndexOf(names, "\n" + name + "\n", 0) < 0)
+                return Result<void,string>.Failure("package.unavailable_sdk_import " + name);
+        }
+        return Result<void,string>.Success();
+    }
+}

@@ -327,13 +327,18 @@ byId("clear").onclick = reset;
 byId("close").onclick = () => byId("drawer").close();
 byId("grid").onscroll = () => byId("hint").hidden = true;
 byId("load").onclick = () => byId("file").click();
+let latestSelection = 0;
 async function openFile(file) {
+    const selection = ++latestSelection;
     try {
         if (file.size > 20000000)
             throw Error("Select a matrix JSON under 20 MB.");
-        drawSnapshot(JSON.parse(await file.text()),file.name);
+        const contents = await file.text();
+        if (selection === latestSelection)
+            drawSnapshot(JSON.parse(contents), file.name);
     } catch (error) {
-        byId("message").textContent = words.invalid;
+        if (selection === latestSelection)
+            byId("message").textContent = words.invalid;
     }
 }
 byId("file").onchange = event => {

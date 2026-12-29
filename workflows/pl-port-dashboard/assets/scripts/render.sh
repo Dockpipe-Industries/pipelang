@@ -5,10 +5,26 @@ umask 077
 assets=$(realpath "$(dirname "$0")/..")
 destination="$PWD/bin/pl-port"
 mkdir -p "$destination/snapshots"
+exec 9>"$destination/.publish.lock"
+flock -x 9
+
+pending_snapshot=
+work=
+cleanup() {
+    if [[ -n $work ]]; then
+        rm -rf -- "$work"
+    fi
+    if [[ -n $pending_snapshot ]]; then
+        rm -rf -- "$pending_snapshot"
+    fi
+}
+trap cleanup EXIT
+
 if [[ -n ${PL_PORT_BUNDLE:-} ]]; then
     bundle=$(realpath -e "$PL_PORT_BUNDLE")
     bash "$assets/scripts/verify.sh" "$bundle"
     snapshot=$(mktemp -d "$destination/snapshots/report.XXXXXXXX")
+    pending_snapshot=$snapshot
     cp --preserve=timestamps "$bundle"/{archive.sha256,expected.json,impact.json,indices,rejected.txt} "$snapshot/"
     while read -r digest file; do
         cp "$bundle/$file" "$snapshot/"
@@ -76,7 +92,8 @@ jq -n --slurpfile workers "$snapshot/workers.json" --arg digest "$digest" \
 } >"$work/index.html"
 echo "${snapshot##*/}" >"$work/current"
 cp "$snapshot/impact.json" "$work/impact.json"
-for file in current impact.json index.html; do
+for file in impact.json index.html current; do
     mv "$work/$file" "$destination/$file"
 done
+pending_snapshot=
 echo "$digest  $destination/index.html"

@@ -7,7 +7,7 @@ and never starts tests or contacts machines.
 ## Import a completed gate
 
 On Linux, set `DOCKPIPE_BIN` to the absolute path of the repository-pinned CLI.
-The renderer uses Bash, jq and GNU core utilities. From the repository root run
+The renderer uses Bash, jq, flock and GNU core utilities. From the repository root run
 
 ```sh
 PL_PORT_BUNDLE=/absolute/path/to/completed-bundle \
@@ -25,6 +25,8 @@ Optional inputs
 
 - `PL_PORT_EVIDENCE_ROOT` copies available linked receipts into the snapshot.
   Paths containing `private`, parent traversals and symbolic links are skipped.
+  Each import allows up to 2,048 receipts, 16 MiB per file and 128 MiB total.
+  Exceeding a limit rejects the import and removes its incomplete snapshot.
   Omit this variable to keep only the matrix and its gate bundle.
 - `PL_PORT_WORKERS` points to a local JSON observation with a `time` string and
   a `jobs` array of objects containing `node`, `phase` and `status` strings.

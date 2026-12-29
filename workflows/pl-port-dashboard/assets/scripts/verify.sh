@@ -20,7 +20,10 @@ checks=$(wc -l <rejected.txt)
 test "$checks" -gt 0
 seq 1 "$checks" | cmp - indices
 
-jq -e '
+jq -se '
+    if length != 1 then error("Expected one matrix document") else .[0] end |
+    if (.targets | type) != "array" or (.operations | type) != "array"
+    then error("Expected target and operation arrays") else . end |
     [.targets[].target.id] as $ids |
     all(.targets[].target; (.id|type=="string") and (.profile|type=="string") and (.owner|type=="string")) and
     ($ids | length)==35 and ($ids | unique | length)==35 and

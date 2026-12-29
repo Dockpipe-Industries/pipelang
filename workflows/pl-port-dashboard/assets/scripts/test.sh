@@ -4,6 +4,8 @@ umask 077
 
 scripts=$(realpath "$(dirname "$0")")
 base="$PWD/bin/pl-port"
+exec 9>>"$base/.publish.lock"
+flock -s 9
 name=$(cat "$base/current")
 [[ $name =~ ^report\.[A-Za-z0-9]+$ ]]
 snapshot="$base/snapshots/$name"
@@ -11,6 +13,7 @@ test -d "$snapshot"
 bash "$scripts/verify.sh" "$snapshot"
 cmp "$snapshot/impact.json" "$base/impact.json"
 work=$(mktemp -d "$base/test.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
 extract() {
     awk -v id="$1" 'index($0,"id=\"" id "\"") {getline; sub(/<.*/, ""); print; exit}' "$base/index.html" |
         base64 -d
@@ -43,13 +46,36 @@ reject invalid-sequence
 cp "$snapshot/indices" "$work/input/"
 echo ' ' >>"$work/input/impact.json"
 reject checksum-mismatch
-jq '.operations[0]=.operations[1]' "$snapshot/impact.json" >"$work/input/impact.json"
-cp "$work/input/impact.json" "$work/input/expected.json"
-(
+stage_matrix() (
     cd "$work/input"
+    jq "$1" "$snapshot/impact.json" >impact.json
+    cp impact.json expected.json
     grep -v '  impact.json$' archive.sha256 >changed
     sha256sum impact.json >>changed
     mv changed archive.sha256
 )
+stage_matrix '.operations[0]=.operations[1]'
 reject duplicate-operation
-echo 'Verified embedded matrix, metadata, rejection sequence, checksum and duplicate controls.'
+stage_matrix '., .'
+reject multiple-documents
+for field in targets operations; do
+    stage_matrix ".$field |= (to_entries | map(.key |= tostring) | from_entries)"
+    reject "object-$field"
+done
+
+# A rejected receipt must leave no snapshot or published report behind.
+mkdir -p "$work/evidence/pl-test" "$work/checkout"
+truncate -s 16777217 "$work/evidence/pl-test/oversize"
+stage_matrix '.operations[0].candidate = [{record:"pl-test/oversize"}]'
+(
+    cd "$work/checkout"
+    export PL_PORT_BUNDLE="$work/input" PL_PORT_EVIDENCE_ROOT="$work/evidence"
+    if bash "$scripts/render.sh" >"$work/oversize.log" 2>&1; then
+        echo "Unexpectedly accepted oversized receipt" >&2
+        exit 1
+    fi
+    grep -Fq 'Receipt import limit exceeded' "$work/oversize.log"
+    test -z "$(find bin/pl-port/snapshots -mindepth 1 -print -quit)"
+    test ! -e bin/pl-port/current
+)
+echo 'Verified embedded report, matrix structure, rejection sequence, checksums and receipt limits.'

@@ -38,7 +38,8 @@ function(describe_package_client object_compiler policy output)
     if(NOT network_allowed)
         message(FATAL_ERROR "target ${target} lacks capability network required by PackageTool.Https.Fetch via curl")
     endif()
-    file(WRITE "${output}" "${description}")
+    # Keep canonical LF bytes even when the Windows host writes text as CRLF.
+    file(CONFIGURE OUTPUT "${output}" CONTENT "${description}" @ONLY NEWLINE_STYLE LF)
 endfunction()
 
 function(stage_application_tools sdk compiler link)

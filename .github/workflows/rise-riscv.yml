@@ -1,0 +1,23 @@
+name: RISE RISC-V runner check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  architecture:
+    name: Verify native Linux riscv64
+    runs-on: ubuntu-24.04-riscv
+    timeout-minutes: 5
+    steps:
+      - name: Check the runner without fetching repository contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -sm
+          cat /etc/os-release
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = riscv64

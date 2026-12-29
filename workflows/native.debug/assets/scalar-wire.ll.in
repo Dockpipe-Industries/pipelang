@@ -1,0 +1,70 @@
+; Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+; A network-order field sits one byte into an aligned packet.
+@packet = private constant [6 x i8] c"\AA\89\AB\CD\EF\55", align 8
+declare i32 @llvm.bswap.i32(i32)
+declare i64 @Legacy.Legacy.Echo(i64)
+
+define i32 @run_checks() {
+entry:
+    %output = alloca [6 x i8], align 8
+    %field = getelementptr i8, ptr %output, i32 1
+    %tail = getelementptr i8, ptr %output, i32 5
+    store volatile i8 42, ptr %output
+    store volatile i8 43, ptr %tail
+
+    ; Pass a zero-extended guest address through the opaque scalar ABI.
+    %address = ptrtoint ptr %field to i64
+    %returned = call i64 @Legacy.Legacy.Echo(i64 %address)
+    %restored = inttoptr i64 %returned to ptr
+    %equal = icmp eq ptr %restored, %field
+    %bits = icmp eq i64 %returned, %address
+    %intact = and i1 %bits, %equal
+    br i1 %intact, label %decode, label %bad_pointer
+
+decode:
+    %input = getelementptr i8, ptr @packet, i32 1
+    %raw = load volatile i32, ptr %input, align 1
+    %swapped = call i32 @llvm.bswap.i32(i32 %raw)
+    %value = select i1 LITTLE_ENDIAN, i32 %swapped, i32 %raw
+    %unsigned = zext i32 %value to i64
+    %echo = call i64 @Legacy.Legacy.Echo(i64 %unsigned)
+    %matches = icmp eq i64 %echo, 2309737967
+    br i1 %matches, label %encode, label %bad_input
+
+encode:
+    %word = trunc i64 %echo to i32
+    %reverse = call i32 @llvm.bswap.i32(i32 %word)
+    %encoded = select i1 LITTLE_ENDIAN, i32 %reverse, i32 %word
+    store volatile i32 %encoded, ptr %restored, align 1
+    br label %compare
+
+compare:
+    %index = phi i32 [0, %encode], [%next, %advance]
+    %source = getelementptr i8, ptr %input, i32 %index
+    %destination = getelementptr i8, ptr %field, i32 %index
+    %expected = load i8, ptr %source
+    %actual = load volatile i8, ptr %destination
+    %same = icmp eq i8 %actual, %expected
+    br i1 %same, label %advance, label %bad_output
+
+advance:
+    %next = add i32 %index, 1
+    %done = icmp eq i32 %next, 4
+    br i1 %done, label %guards, label %compare
+
+guards:
+    %first = load volatile i8, ptr %output
+    %last = load volatile i8, ptr %tail
+    %left = icmp eq i8 %first, 42
+    %right = icmp eq i8 %last, 43
+    %safe = and i1 %left, %right
+    %status = select i1 %safe, i32 0, i32 14
+    ret i32 %status
+
+bad_pointer:
+    ret i32 11
+bad_input:
+    ret i32 12
+bad_output:
+    ret i32 13
+}

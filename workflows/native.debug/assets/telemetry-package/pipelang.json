@@ -1,0 +1,9 @@
+{
+  "protocol": "pipelang.packages.v1",
+  "registry": "local",
+  "sdk_sha256": "4dad75892411d0d6b9c12e76a69e7b4a08ef4e6a70d565050216dfa22d98186e",
+  "dependencies": ["NativeProof.TelemetryAlarm@0.1.0"],
+  "publishers": [
+    {"name": "NativeProof.TelemetryAlarm", "publisher": "fixture"}
+  ]
+}

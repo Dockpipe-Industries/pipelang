@@ -1,0 +1,58 @@
+{
+  "protocol": "pipelang.packages.lock.v1",
+  "registry": "local",
+  "sdk_sha256": "4dad75892411d0d6b9c12e76a69e7b4a08ef4e6a70d565050216dfa22d98186e",
+  "dependencies": [
+    "NativeProof.TelemetryMonitor@0.1.0"
+  ],
+  "packages": [
+    {
+      "name": "NativeProof.TelemetryAlarm",
+      "version": "0.1.0",
+      "publisher": "fixture",
+      "descriptor_sha256": "1614c8e296418918c15017b6ee21481dd58203ff03848b307f7461b33d1d8136",
+      "metadata_sha256": "88f223d56db49e3aecd0ead01ce05208fe4565237f214711da9bb7927b94aeff",
+      "dependencies": [],
+      "sources": [
+        {
+          "path": "TelemetryAlarm.pipe",
+          "bytes": 573,
+          "sha256": "1b45c8471fa46d7045d09d319a6043cf70397af9347b2bbd3fafe4eb074659e8"
+        }
+      ]
+    },
+    {
+      "name": "NativeProof.TelemetryRecorder",
+      "version": "0.1.0",
+      "publisher": "fixture",
+      "descriptor_sha256": "fa89f89ee69d01e1da47604577f342e8192eb0fe9cb14b867220d1e33b056e87",
+      "metadata_sha256": "dd2de266869b5c713c109f43479eb4b118022a219559a35e326cd42fb2c7e002",
+      "dependencies": [],
+      "sources": [
+        {
+          "path": "TelemetryRecorder.pipe",
+          "bytes": 409,
+          "sha256": "f307373028821a71382df1a45d1d00e416c0889a768a973140666ebf7bfdc66b"
+        }
+      ]
+    },
+    {
+      "name": "NativeProof.TelemetryMonitor",
+      "version": "0.1.0",
+      "publisher": "fixture",
+      "descriptor_sha256": "d3eee6f8ab518f231eec58b6a7191d4444d8310edeb2bae27621e0f9b1bd1176",
+      "metadata_sha256": "b3d2cacc6c7a81dfea6843999c2e520b294e8206bdb33986353524e8b92600ea",
+      "dependencies": [
+        "NativeProof.TelemetryAlarm@0.1.0",
+        "NativeProof.TelemetryRecorder@0.1.0"
+      ],
+      "sources": [
+        {
+          "path": "TelemetryMonitor.pipe",
+          "bytes": 525,
+          "sha256": "5ddbcbc0f1e2d50eeee68ba0ead005ba71de5c744b36f306216f1371b887695c"
+        }
+      ]
+    }
+  ]
+}

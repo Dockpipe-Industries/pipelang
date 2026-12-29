@@ -1,0 +1,32 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Checked;
+
+public Class Math {
+    public static pure int Add(int left, int right) {
+        return left + right;
+    }
+
+    public static pure int Subtract(int left, int right) {
+        return left - right;
+    }
+
+    public static pure int Multiply(int left, int right) {
+        return left * right;
+    }
+
+    public static pure int Divide(int left, int right) {
+        return left / right;
+    }
+
+    public static pure int Remainder(int left, int right) {
+        return left % right;
+    }
+
+    public static pure int Negate(int left, int right) {
+        return -left;
+    }
+
+    public static pure int Nested(int left, int right) {
+        return Add(Divide(left, right), 1);
+    }
+}

@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TelemetryRecorder;
+
+public Class Recorder {
+    public static Result<int,string> Save(int state, CancellationToken token) {
+        var bytes = ByteBuffer.FromUtf8(string.FromInt(state));
+        try File.WriteBytesAtomic("alarm-state.txt", bytes, 16, token);
+        return Result<int,string>.Success(state);
+    }
+}

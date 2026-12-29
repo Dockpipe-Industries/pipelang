@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 // Test adapter for ST's startup and the shared PipeLang alarm.
+extern "C" {
 #include "AlarmProbe.h"
 #include "stm32f4xx.h"
 #ifdef USE_RTOS
@@ -9,6 +10,7 @@
 
 extern int64_t nextAlarm(int64_t state, int64_t sample) asm("NativeProof.TelemetryAlarm.Alarm.Next");
 extern const unsigned char telemetry_samples[12];
+}
 
 static unsigned outputLevel;
 
@@ -71,7 +73,7 @@ int64_t advance(int64_t state, unsigned index)
     return next;
 }
 
-static _Noreturn void finish(void)
+[[noreturn]] static void finish(void)
 {
     sendByte('\n');
     __disable_irq();
@@ -88,7 +90,7 @@ static StaticTask_t supervisorStorage;
 static volatile unsigned cleanups;
 static volatile unsigned processed;
 
-void vApplicationGetIdleTaskMemory(StaticTask_t **storage, StackType_t **stack, configSTACK_DEPTH_TYPE *words)
+extern "C" void vApplicationGetIdleTaskMemory(StaticTask_t **storage, StackType_t **stack, configSTACK_DEPTH_TYPE *words)
 {
     static StaticTask_t idleStorage;
     static StackType_t idleStack[configMINIMAL_STACK_SIZE];
@@ -97,7 +99,7 @@ void vApplicationGetIdleTaskMemory(StaticTask_t **storage, StackType_t **stack, 
     *words = configMINIMAL_STACK_SIZE;
 }
 
-void vApplicationStackOverflowHook(TaskHandle_t task, char *name)
+extern "C" void vApplicationStackOverflowHook(TaskHandle_t task, char *name)
 {
     (void)task;
     (void)name;
@@ -176,13 +178,13 @@ static void supervisor(void *argument)
 }
 #elif !defined(USE_FRAME_POOL)
 static volatile unsigned ticks;
-void SysTick_Handler(void)
+extern "C" void SysTick_Handler(void)
 {
     ++ticks;
 }
 #endif
 
-int main(void)
+extern "C" int main(void)
 {
     startBoard();
     setOutput(0);

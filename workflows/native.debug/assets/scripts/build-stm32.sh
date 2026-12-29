@@ -39,13 +39,15 @@ verify_tree FreeRTOS-Kernel ef4f1a2db75bb4cd2beddf50d96c5cb784abfcd871aad44f871c
 verify_tree cmsis-device-f4 9aeb5e146a9208fcd4e39a6e1bf7b480b1511ec5b7d0032a5b0e8f551086e6d7
 verify_tree CMSIS_5 efe984860c2027708b4b1e851724fe4b03b782ac68236ac93340c58b3297bcf6
 machine=(-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16)
-compile=("$prefix-gcc" "${machine[@]}" -c -Os -g -ffreestanding -fno-common -ffunction-sections
-    -fdata-sections -std=gnu11 -DSTM32F401xE -DUSER_VECT_TAB_ADDRESS
+common=("${machine[@]}" -c -Os -g -ffreestanding -fno-common -ffunction-sections
+    -fdata-sections -DSTM32F401xE -DUSER_VECT_TAB_ADDRESS
     -I"$dependencies/CMSIS_5/CMSIS/Core/Include" -I"$device/Include"
     -I"$board" -I"$kernel/include" -I"$port")
-sha256sum "$board/"{f401.ld,FreeRTOSConfig.h,AlarmProbe.c,AlarmProbe.h,FramePool.h,FrameProbe.c} "$assets/telemetry-samples.s" \
+compile=("$prefix-gcc" "${common[@]}" -std=gnu11)
+adapter=("$prefix-g++" "${common[@]}" -std=gnu++17 -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
+sha256sum "$board/"{f401.ld,FreeRTOSConfig.h,AlarmProbe.cpp,AlarmProbe.h,FramePool.h,FrameProbe.cpp} "$assets/telemetry-samples.s" \
     "$templates/gcc/startup_stm32f401xe.s" "$templates/system_stm32f4xx.c" \
-    "$kernel/"{tasks,list,queue}.c "$port/port.c" "$prefix-"{gcc,ld,nm,objcopy} \
+    "$kernel/"{tasks,list,queue}.c "$port/port.c" "$prefix-"{gcc,g++,ld,nm,objcopy} \
     "$input/"{debug,release}.o > inputs.sha256
 "$prefix-gcc" "${machine[@]}" -c "$templates/gcc/startup_stm32f401xe.s" -o startup.o
 "$prefix-gcc" "${machine[@]}" -c "$assets/telemetry-samples.s" -o samples.o
@@ -78,13 +80,13 @@ for variant in bare rtos broken pool leak guard; do
         elif [[ $variant == guard ]]; then
             flags+=(-DDAMAGE_GUARD)
         fi
-        "${compile[@]}" -Wall -Wextra -Werror -fstack-usage "${flags[@]}" \
-            "$board/FrameProbe.c" -o "$variant-frames.o"
+        "${adapter[@]}" -fstack-usage "${flags[@]}" \
+            "$board/FrameProbe.cpp" -o "$variant-frames.o"
         # These are per-function limits, excluding callees and exception entry.
         awk -F '\t' '
             $3 != "static" || $2 !~ /^[0-9]+$/ || $2 > 32 { exit 1 }
-            $1 ~ /:processBatch(\.|$)/ { recursive = 1 }
-            $1 ~ /:SysTick_Handler$/ { interrupt = 1 }
+            $1 ~ /processBatch\(/ { recursive = 1 }
+            $1 ~ /SysTick_Handler\(\)$/ { interrupt = 1 }
             END { if (!recursive || !interrupt) exit 1 }
         ' "$variant-frames.su"
         objects+=("$variant-frames.o")
@@ -92,7 +94,7 @@ for variant in bare rtos broken pool leak guard; do
     if [[ $variant == broken ]]; then
         flags+=(-DOMIT_CLEANUP)
     fi
-    "${compile[@]}" -Wall -Wextra -Werror "${flags[@]}" "$board/AlarmProbe.c" -o "$variant.o"
+    "${adapter[@]}" "${flags[@]}" "$board/AlarmProbe.cpp" -o "$variant.o"
     for profile in debug release; do
         name="$variant-$profile"
         link=("$prefix-gcc" "${machine[@]}" -nostartfiles --specs=nano.specs "-Wl,--gc-sections,-z,noexecstack"
@@ -105,7 +107,7 @@ for variant in bare rtos broken pool leak guard; do
         grep -Fq 'static RAM and handler stack overlap' "$name.limit"
         "$prefix-size" "$name.elf"
         "$prefix-objcopy" -O binary "$name.elf" "$name.bin"
-        "$prefix-nm" -n "$name.elf" > "$name.symbols"
+        "$prefix-nm" -C -n "$name.elf" > "$name.symbols"
         readelf -hlA "$name.elf" > "$name.headers"
         verify_vector 0 _estack
         verify_vector 1 Reset_Handler

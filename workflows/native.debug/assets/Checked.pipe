@@ -2,6 +2,11 @@
 module NativeProof.Checked;
 
 public Class Math {
+    // Each operand fits Xtensa MOVI, but the folded result needs two instructions.
+    public static pure int FoldedConstant() {
+        return 2047 + 17;
+    }
+
     public static pure int Add(int left, int right) {
         return left + right;
     }

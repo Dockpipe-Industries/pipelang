@@ -1,20 +1,27 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+extern "C" {
 #include "AlarmProbe.h"
 #include "FramePool.h"
+}
 
 enum { depthLimit = 3 };
 enum Outcome { completed, depthExceeded, poolExhausted };
 static FramePool pool;
-static volatile unsigned ticks;
-static volatile unsigned refusedInterrupts;
+struct InterruptCounters {
+    volatile unsigned ticks;
+    volatile unsigned refusedInterrupts;
+};
 
-_Static_assert(sizeof(FramePool) == 72, "unexpected frame storage");
-_Static_assert(_Alignof(AlarmFrame) == 8, "unexpected frame alignment");
+static InterruptCounters counters;
+static_assert(sizeof(InterruptCounters) == 8);
+
+static_assert(sizeof(FramePool) == 72, "unexpected frame storage");
+static_assert(alignof(AlarmFrame) == 8, "unexpected frame alignment");
 
 // The bare main loop and SysTick share MSP. Paint only unoccupied words
 // after startup and before enabling the timer. Count the active caller too.
-extern unsigned char _stack_limit;
-extern unsigned char _estack;
+extern "C" unsigned char _stack_limit;
+extern "C" unsigned char _estack;
 static const uint32_t marker = 0xa55ac33c;
 
 static void markStack(void)
@@ -48,12 +55,12 @@ static __attribute__((noinline)) void reportStack(void)
     sendByte('0' + used % 10);
 }
 
-void SysTick_Handler(void)
+extern "C" void SysTick_Handler(void)
 {
     if (borrowFrame(&pool))
         failProbe(9100);
-    ++refusedInterrupts;
-    ++ticks;
+    ++counters.refusedInterrupts;
+    ++counters.ticks;
 }
 
 // Reserve the complete batch before performing any I/O. Failures unwind
@@ -73,8 +80,8 @@ static enum Outcome processBatch(unsigned first, unsigned count, unsigned depth,
         outcome = processBatch(first, count - 1, depth + 1, state);
 
     if (outcome == completed) {
-        unsigned before = ticks;
-        while (ticks == before)
+        unsigned before = counters.ticks;
+        while (counters.ticks == before)
             __WFI();
         frame->state = advance(*state, frame->index);
         *state = frame->state;
@@ -95,7 +102,7 @@ void runFrameProbe(void)
     markStack();
     if (SysTick_Config(16000))
         failProbe(9113);
-    while (!ticks)
+    while (!counters.ticks)
         __WFI();
     sendByte('P');
     if (processBatch(0, depthLimit + 1, 0, &state) != depthExceeded)
@@ -123,7 +130,7 @@ void runFrameProbe(void)
         if (processBatch(index, depthLimit, 0, &state) != completed || pool.used)
             failProbe(9108);
     }
-    if (refusedInterrupts < 12 || borrowFrame(&pool) != first || first->state || first->index)
+    if (counters.refusedInterrupts < 12 || borrowFrame(&pool) != first || first->state || first->index)
         failProbe(9109);
     if (!releaseFrame(&pool, first) || pool.used)
         failProbe(9110);

@@ -19,6 +19,9 @@ mkdir "$proof"
 cd "$proof"
 sha256sum "$compiler" "$llc" "$llvm/llvm-objcopy" "$select_source" "$assets/Legacy.pipe" \
     "$assets/TelemetryAlarm.pipe" > inputs.sha256
+if [[ $family == xtensa ]]; then
+    sha256sum "$assets/Checked.pipe" >> inputs.sha256
+fi
 
 reject() {
     local name=$1 reason=$2
@@ -84,6 +87,13 @@ for target in "${targets[@]}"; do
     pin=$(sha256sum < target.json | cut -d' ' -f1)
     arguments=(--target "$target" --target-description "$PWD/target.json" --target-description-sha256 "$pin")
     for profile in debug release; do
+        if [[ $family == xtensa ]]; then
+            # The object validator refuses nonzero constants in the literal pool.
+            "$compiler" "${arguments[@]}" --checked-scalar-v1 --source "$assets/Checked.pipe" \
+                --entry NativeProof.Checked.Math.FoldedConstant --llc "$llc" \
+                --profile "$profile" --output "$PWD/$profile-folded.o"
+            sha256sum "$profile-folded.o" >> objects.sha256
+        fi
         for name in Select Legacy TelemetryAlarm; do
             source="$assets/$name.pipe"
             case "$name" in

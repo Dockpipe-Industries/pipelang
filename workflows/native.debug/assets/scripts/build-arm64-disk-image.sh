@@ -5,6 +5,7 @@ export LC_ALL=C
 umask 077
 scripts=$(cd "$(dirname "$0")" && pwd -P)
 image=${1:?Supply the verified ARM64 service initramfs}
+image=$(realpath -e -- "$image")
 proof=${2:?Supply a fresh absolute output directory}
 printf '%s  %s\n' c8df8956efebda6343be3c8a1f189f02d3cb48c203079cd42cded8dd2f45c9d3 "$image" | sha256sum --check --status
 mkdir "$proof"

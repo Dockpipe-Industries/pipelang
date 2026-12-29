@@ -4,7 +4,10 @@ set -euo pipefail
 export LC_ALL=C
 emulator=${1:?Supply qemu-system-aarch64}
 kernel=${2:?Supply the ARM64 kernel Image}
+emulator=$(realpath -e -- "$emulator")
+kernel=$(realpath -e -- "$kernel")
 image=${3:?Supply the fresh scratch image directory}
+image=$(realpath -e -- "$image")
 proof=${4:?Supply a fresh absolute output directory}
 printf '%s  %s\n' ee556360297b33ae5b6f5bcd730a5e6ddebdf7090d9543ad89ae2b85cb716ab2 "$kernel" | sha256sum --check --status
 mkdir "$proof"

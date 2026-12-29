@@ -36,6 +36,11 @@ fi
     --entry Packages.App.Run --source-libraries "$root/libraries.json" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest" \
     "${native[@]}" "${operator_options[@]}" --output "$root/operator"
+# RV64 starts with no implicit services. The application and local restore
+# probes additionally reach provider, network and synchronization operations.
+if [[ $target == linux-rv64gc-hosted ]]; then
+    native+=(--target-capabilities filesystem,host,native,network,process,synchronization)
+fi
 "$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
 "$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
     "$llc" "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"

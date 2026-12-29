@@ -6,6 +6,9 @@ scripts=$(cd "$(dirname "$0")" && pwd -P)
 busybox=${1:?Supply the ARM64 static BusyBox}
 services=${2:?Supply the verified service campaign directory}
 guest=${3:?Supply the ARM64 runtime sysroot}
+busybox=$(realpath -e -- "$busybox")
+services=$(realpath -e -- "$services")
+guest=$(realpath -e -- "$guest")
 proof=${4:?Supply a fresh absolute output path}
 runtime=libpipelang_native_app_runtime.so.19
 umask 022

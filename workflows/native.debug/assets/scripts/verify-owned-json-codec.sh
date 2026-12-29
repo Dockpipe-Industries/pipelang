@@ -36,10 +36,12 @@ build() {
 # A second record in this module exercises shared scalar and field handling.
 cp "$assets/standalone-json/SharedCodec.pipe" "$proof/src/"
 build SharedCodec
-test "$(timeout --kill-after=1s 10s "$proof/SharedCodec")" = 42
+output=$(timeout --kill-after=1s 10s "$proof/SharedCodec")
+test "$output" = 42
 
 build OwnedCodec
-test "$(timeout --kill-after=1s 10s "$proof/OwnedCodec" 0)" = 42
+output=$(timeout --kill-after=1s 10s "$proof/OwnedCodec" 0)
+test "$output" = 42
 
 # Stop at parse entry after the codec has opened the document and appended its
 # bytes. Non-stop mode lets the launcher's cancellation watcher run at the stop.
@@ -90,7 +92,8 @@ public Class NamedVarCodec {
 }
 PIPE
 build NamedVarCodec NamedVarExample
-test "$(timeout --kill-after=1s 10s "$proof/NamedVarCodec")" = 42
+output=$(timeout --kill-after=1s 10s "$proof/NamedVarCodec")
+test "$output" = 42
 
 cat > "$proof/src/BorrowedCodec.pipe" <<'PIPE'
 module BrowserCodecExample;

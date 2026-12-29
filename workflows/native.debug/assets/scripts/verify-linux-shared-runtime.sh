@@ -36,7 +36,8 @@ done
 
 cmp "$link_sdk/$runtime" "$proof/bundle/$runtime"
 cp "$proof/bundle/app-release" "$proof/last-good"
-cp "$proof/bundle/app-release" "$proof/bundle/$runtime" "$proof/relocated/"
+cp "$proof/bundle/app-debug" "$proof/bundle/app-release" "$proof/bundle/$runtime" "$proof/relocated/"
+bash "$assets/scripts/verify-linux-runtime-load.sh" "$proof/relocated" "$link_sdk" "$proof"
 test "$(env -i "$proof/relocated/app-release" '' 'two words' --source-trace '你好')" = 42
 readelf -Wd "$proof/relocated/app-release" > "$proof/app.dynamic"
 grep -F "Shared library: [$runtime]" "$proof/app.dynamic"

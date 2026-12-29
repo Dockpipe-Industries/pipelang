@@ -25,6 +25,16 @@ integer division by zero
 EOF
 
 for profile in debug release; do
+    # A filename without an explicit parent must publish in the working directory.
+    (
+        cd "$proof"
+        object_options=(--source "$assets/Trace.pipe" --entry NativeProof.Trace.App.Run
+            --runtime --target linux-x64 --profile "$profile" --llc "$llc")
+        "$sdk/pipelang-objectc" "${object_options[@]}" --output "$PWD/$profile-reference.o"
+        "$sdk/pipelang-objectc" "${object_options[@]}" --output "$profile-local.o"
+        cmp "$profile-reference.o" "$profile-local.o"
+    )
+
     app="$proof/$profile"
     "$sdk/pipelang-objectc" "${args[@]}" --profile "$profile" --source-trace --output "$app"
     status=0

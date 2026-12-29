@@ -1,0 +1,45 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Portable.Child;
+
+import PipeLang.Processes;
+
+public Class Consumer {
+    public static Result<int,string> Run(int scenario, CancellationToken token) {
+        string workspace = "/tmp/child directory";
+        Array<string> empty = [];
+        if (scenario == 0) {
+            Array<string> arguments = ["<%s><%s><%s>", "", "two words", "mañana"];
+            var captured = Process.Run("/usr/bin/printf", arguments, workspace, 5000, 64, 64, token);
+            if (captured.outcome != ProcessOutcome.Exited || captured.exitCode != 0 ||
+                captured.cleanupError != 0 || captured.stdoutTruncated || captured.stderr.Length != 0 ||
+                captured.stdout.DecodeUtf8() != "<><two words><mañana>")
+                return Result<int,string>.Failure("argument capture mismatch");
+        }
+        if (scenario == 1) {
+            var failed = Process.Run("/bin/false", empty, workspace, 5000, 64, 64, token);
+            if (failed.outcome != ProcessOutcome.Exited || failed.exitCode != 1 || failed.cleanupError != 0)
+                return Result<int,string>.Failure("nonzero exit status changed");
+        }
+        if (scenario == 2) {
+            var missing = Process.Run("/tmp/no-such-child", empty, workspace, 5000, 64, 64, token);
+            if (missing.outcome != ProcessOutcome.LaunchFailed || missing.systemError == 0 ||
+                missing.cleanupError != 0 || missing.stdout.Length != 0 || missing.stderr.Length != 0)
+                return Result<int,string>.Failure("missing executable classification changed");
+        }
+        if (scenario == 3) {
+            var limited = Process.Run("/usr/bin/printf", ["abcdefgh"], workspace, 5000, 3, 64, token);
+            if (limited.outcome != ProcessOutcome.Exited || limited.exitCode != 0 ||
+                !limited.stdoutTruncated || limited.stdout.DecodeUtf8() != "abc" || limited.cleanupError != 0)
+                return Result<int,string>.Failure("capture limit mismatch");
+        }
+        if (scenario == 4) {
+            var timed = Process.Run("/bin/sleep", ["2"], workspace, 150, 64, 64, token);
+            if (timed.outcome != ProcessOutcome.TimedOut || timed.cleanupError != 0)
+                return Result<int,string>.Failure("child timeout cleanup mismatch");
+        }
+        if (scenario < 0 || scenario > 4)
+            return Result<int,string>.Failure("unknown scenario");
+
+        return Result<int,string>.Success(42 + scenario);
+    }
+}

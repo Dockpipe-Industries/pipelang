@@ -33,6 +33,11 @@ build() {
         --llc "$llc" --linker /usr/bin/ld --output "$proof/$1"
 }
 
+# A second record in this module exercises shared scalar and field handling.
+cp "$assets/standalone-json/SharedCodec.pipe" "$proof/src/"
+build SharedCodec
+test "$(timeout --kill-after=1s 10s "$proof/SharedCodec")" = 42
+
 build OwnedCodec
 test "$(timeout --kill-after=1s 10s "$proof/OwnedCodec" 0)" = 42
 
@@ -65,6 +70,10 @@ module NamedVarExample;
 import PipeLang.Json;
 
 public Record var {}
+
+public json(identity) Record SecondMarker {
+    public string Label;
+}
 
 public json(identity) Record Marker {
     public int Value;
@@ -107,5 +116,5 @@ fi
 grep -F "no exact matching method overload for 'DecodeOwned'" "$proof/borrowed.log"
 test ! -e "$proof/BorrowedCodec"
 
-sha256sum "$manifest" "$link_sdk/link-sdk.json" "$proof/OwnedCodec" "$proof/NamedVarCodec" > "$proof/inputs.sha256"
+sha256sum "$manifest" "$link_sdk/link-sdk.json" "$proof/OwnedCodec" "$proof/SharedCodec" "$proof/NamedVarCodec" > "$proof/inputs.sha256"
 printf 'Installed one-shot JSON codec contracts passed\n'

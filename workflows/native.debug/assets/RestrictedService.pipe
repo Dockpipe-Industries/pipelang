@@ -1,0 +1,38 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.RestrictedService;
+
+public Class App {
+    public static async Task<Result<int,string>> Run(Array<string> arguments, CancellationToken token) {
+        if (arguments.Length != 1)
+            return Result<int,string>.Failure("expected a generation");
+
+        string generation = arguments.At(0);
+        if (generation == "second") {
+            var previous = try File.ReadBytes("data/state", 32, token);
+            if (previous.DecodeUtf8() != "stopped first")
+                return Result<int,string>.Failure("unclean restart");
+        } else if (generation != "first") {
+            return Result<int,string>.Failure("invalid generation");
+        }
+
+        var sample = try File.ReadBytes("sensor", 4, token);
+        if (sample.DecodeUtf8() != "high")
+            return Result<int,string>.Failure("invalid sample");
+
+        try File.WriteBytesAtomic("data/state", ByteBuffer.FromUtf8("ready " + generation), 32, token);
+        var gate = SemaphoreSlim.Create(0, 1);
+        for (int attempt = 0; attempt < 100; attempt = attempt + 1) {
+            var command = try File.ReadBytes("command", 8, token);
+            if (command.DecodeUtf8() == "stop") {
+                try File.WriteBytesAtomic("data/state", ByteBuffer.FromUtf8("stopped " + generation), 32, token);
+                return Result<int,string>.Success(1);
+            }
+            if (command.DecodeUtf8() != "run")
+                return Result<int,string>.Failure("invalid command");
+            bool signalled = await gate.WaitAsync(20, token);
+            if (signalled)
+                return Result<int,string>.Failure("unexpected signal");
+        }
+        return Result<int,string>.Failure("stop deadline exceeded");
+    }
+}

@@ -1,0 +1,21 @@
+module Scaling;
+public model Class App {
+    private async Task<Result<int,string>> Pause() {
+        return Result<int,string>.Success(0);
+    }
+    public async Task<Result<int,string>> Run(bool choose) {
+        App child = new App();
+        Result<int,string> outcome = await child.Work(choose);
+        return outcome;
+    }
+    public async Task<Result<int,string>> Work(bool choose) {
+        while (true) {
+            try {
+                break;
+            } finally {
+                Result<int,string> cleanup = await Pause();
+            }
+        }
+        return Result<int,string>.Success(2);
+    }
+}

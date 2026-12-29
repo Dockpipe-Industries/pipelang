@@ -30,7 +30,12 @@ jq -n --arg sdk "$pin" --arg root "$root" --arg descriptor "$(digest "$library/l
     ]
 }' > "$consumer/references.json"
 for entry in Run Cancel; do
+    services=native,host
+    if [[ $entry == Cancel ]]; then
+        services+=,synchronization
+    fi
     "$sdk/bin/pipelang$suffix" build --project-root "$consumer" --project-entry Entry.pipe \
+        --target-capabilities "$services" \
         --source-libraries "$consumer/references.json" --entry "ComparisonProof.Entry.$entry" \
         --sdk-prefix "$sdk" --sdk-manifest "$sdk/share/pipelang-model/sdk-manifest.json" \
         --sdk-manifest-sha256 "$pin" --native-dependencies "$descriptor" \

@@ -59,6 +59,30 @@ if(NOT target STREQUAL application_target OR NOT pin STREQUAL recorded OR NOT so
     message(FATAL_ERROR "Unexpected installed crypto provider")
 endif()
 
+# A call graph reports only its first missing service. Check each operation
+# independently so an omission elsewhere in the table cannot go unnoticed.
+set(remaining sha256_hash sha256_begin sha256_update sha256_finish sha256_abort digest_equal_256)
+string(JSON count LENGTH "${dependencies}" operation_capabilities)
+if(NOT count EQUAL 6)
+    message(FATAL_ERROR "Expected six SDK crypto capability declarations")
+endif()
+foreach(index RANGE 0 5)
+    string(JSON operation GET "${dependencies}" operation_capabilities ${index} operation)
+    if(NOT operation IN_LIST remaining)
+        message(FATAL_ERROR "Unexpected or duplicate SDK crypto operation ${operation}")
+    endif()
+    list(REMOVE_ITEM remaining "${operation}")
+    string(JSON services GET "${dependencies}" operation_capabilities ${index} requires)
+    if(operation STREQUAL "sha256_hash" OR operation STREQUAL "digest_equal_256")
+        string(JSON matches EQUAL "${services}" "[]")
+    else()
+        string(JSON matches EQUAL "${services}" "[\"synchronization\"]")
+    endif()
+    if(NOT matches)
+        message(FATAL_ERROR "Unexpected services for ${operation}: ${services}")
+    endif()
+endforeach()
+
 set(references [[{"protocol":"pipelang.source-library-references.v1","libraries":[]}]])
 set(native [[{"sdk_library":"PipeLang.Native"}]])
 string(JSON native SET "${native}" sdk_manifest_sha256 "\"${expected}\"")
@@ -90,9 +114,10 @@ function(record_consumer program)
     file(APPEND "${work}/qualified.sha256" "${digest}  ${name}\n")
 endfunction()
 
-function(check_entry source entry)
+function(check_entry source entry capabilities)
     set(program "${work}/${entry}${suffix}")
     run_checked(${build} --project-entry "${source}" --entry "${entry}" --output "${program}"
+        --target-capabilities "${capabilities}"
         --native-dependencies "${runtime}/crypto.json" --native-dependencies-sha256 "${pin}")
     execute_process(COMMAND "${program}" ${ARGN} WORKING_DIRECTORY "${work}" TIMEOUT 15
         RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -119,20 +144,23 @@ function(check_entry source entry)
     endif()
     file(REMOVE "${program}")
 endfunction()
-check_entry(Entry.pipe CryptoProof.Entry.Run)
-check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run)
-check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel --cancel-body-after-suspension)
-check_entry(Comparison.pipe ComparisonProof.Entry.Run)
-check_entry(Comparison.pipe ComparisonProof.Entry.Cancel --cancel-body-after-suspension)
-check_entry(Entry.pipe CryptoProof.Entry.Cancel --cancel-body-after-ms=100)
-check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run "${work}/asset")
-check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare)
+# Stream tickets use the runtime's synchronized resource registry.
+# One-shot calls must remain usable without the registry service.
+check_entry(Entry.pipe CryptoProof.Entry.Run native,synchronization)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Run native,host)
+check_entry(AsyncHash.pipe CryptoProof.AsyncHash.Cancel native,host,synchronization --cancel-body-after-suspension)
+check_entry(Comparison.pipe ComparisonProof.Entry.Run native,host)
+check_entry(Comparison.pipe ComparisonProof.Entry.Cancel native,host,synchronization --cancel-body-after-suspension)
+check_entry(Entry.pipe CryptoProof.Entry.Cancel native,synchronization --cancel-body-after-ms=100)
+check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Run native,filesystem,synchronization "${work}/asset")
+check_entry(AssetCheck.pipe CryptoProof.AssetCheck.Compare native,host)
 
 # Exercise synchronous ticket cancellation on all hosts with an actual shutdown
 # notification. The shared driver isolates the Windows console and signals only
 # its own child on POSIX. This branch never creates a listener.
 set(streams "${work}/streams${suffix}")
 run_checked(${build} --project-entry AssetCheck.pipe --entry CryptoProof.AssetCheck.CancelStreams
+    --target-capabilities native,synchronization,filesystem
     --process-entry --native-dependencies "${runtime}/crypto.json"
     --native-dependencies-sha256 "${pin}" --output "${streams}")
 if(CMAKE_HOST_WIN32)
@@ -147,21 +175,33 @@ file(REMOVE "${streams}")
 
 # Repin each deliberately malformed input so failures reach the intended check.
 file(COPY "${runtime}/libpipelang_sdk_crypto.a" DESTINATION "${work}")
-function(refuse descriptor reason)
+function(refuse source entry capabilities descriptor reason)
     file(WRITE "${work}/invalid.json" "${descriptor}")
     file(SHA256 "${work}/invalid.json" digest)
-    execute_process(COMMAND ${build} --project-entry Entry.pipe --entry CryptoProof.Entry.Run
+    execute_process(COMMAND ${build} --project-entry "${source}" --entry "${entry}"
+        --target-capabilities "${capabilities}"
         --native-dependencies "${work}/invalid.json" --native-dependencies-sha256 "${digest}"
         --output "${work}/invalid${suffix}" WORKING_DIRECTORY "${work}" TIMEOUT 120
         RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
-    if(status STREQUAL "0" OR EXISTS "${work}/invalid${suffix}" OR NOT "${errors}" MATCHES "${reason}")
+    if(NOT status STREQUAL "1" OR EXISTS "${work}/invalid${suffix}" OR NOT "${errors}" MATCHES "${reason}")
         message(FATAL_ERROR "Expected ${reason}, got ${status} ${output}${errors}")
     endif()
+    file(APPEND "${work}/refusals.log" "${entry} [${capabilities}] ${errors}\n")
 endfunction()
+refuse(AsyncHash.pipe CryptoProof.AsyncHash.Run native "${dependencies}"
+    "lacks capability host required by CryptoProof.AsyncHash.Run -> PipeLang.Crypto.Sha256.HashAsync")
+refuse(AsyncHash.pipe CryptoProof.AsyncHash.Run host "${dependencies}"
+    "lacks capability native required by .*native operation sha256_hash")
+refuse(Entry.pipe CryptoProof.Entry.Run native "${dependencies}"
+    "lacks capability synchronization required by .*native operation sha256_update")
+refuse(AssetCheck.pipe CryptoProof.AssetCheck.Run native,synchronization "${dependencies}"
+    "lacks capability filesystem required by CryptoProof.AssetCheck.Run")
+string(JSON invalid REMOVE "${dependencies}" operation_capabilities)
+refuse(Entry.pipe CryptoProof.Entry.Run native,synchronization "${invalid}" "lacks a native capability declaration")
 string(JSON invalid SET "${dependencies}" target [["other-host"]])
-refuse("${invalid}" "manifest target mismatch")
+refuse(Entry.pipe CryptoProof.Entry.Run native,synchronization "${invalid}" "manifest target mismatch")
 string(JSON invalid SET "${dependencies}" abi [["pipelang.native-dependency.v0"]])
-refuse("${invalid}" "ABI signature mismatch")
+refuse(Entry.pipe CryptoProof.Entry.Run native,synchronization "${invalid}" "ABI signature mismatch")
 file(APPEND "${work}/libpipelang_sdk_crypto.a" "changed")
-refuse("${dependencies}" "archive checksum mismatch")
+refuse(Entry.pipe CryptoProof.Entry.Run native,synchronization "${dependencies}" "archive checksum mismatch")
 message(STATUS "Installed crypto passed ${target} SDK ${expected} provider ${pin}")

@@ -27,21 +27,48 @@ jq -n '{protocol:"pipelang.application.v1", executable:"provider-test", assets:[
 
 dependency="$proof/provider/production.json"
 cp "$manifest" "$dependency"
+services=workflows/tls.stream/assets/scripts/provider-services.sh
+bash "$services" "$dependency" < "$dependency" > "$proof/checked-services.json"
+jq -es '.[0] == .[1]' "$dependency" "$proof/checked-services.json" > /dev/null
+
+reject_composition() {
+    local name=$1 filter=$2 diagnostic=$3
+    local input="$proof/$name-input.json"
+    jq "$filter" "$dependency" > "$input"
+    if bash "$services" "$input" < "$input" > "$proof/$name-output.json" 2> "$proof/$name-error"; then
+        echo "Accepted invalid provider composition: $name" >&2
+        exit 1
+    fi
+    grep -F "$diagnostic" "$proof/$name-error"
+    test ! -s "$proof/$name-output.json"
+}
+
+reject_composition partial 'del(.operation_capabilities[0])' 'incomplete original native service declarations'
+reject_composition conflict '(.operation_capabilities[] | select(.operation == "tls_connect").requires) = []' \
+    'conflicting native service declaration'
+reject_composition duplicate '.archives[0].operations += ["tls_connect"] |
+    .operation_capabilities += [.operation_capabilities[] | select(.operation == "tls_connect")]' \
+    'duplicate native operation'
+reject_composition unknown '.archives[0].operations += ["unclassified"] |
+    .operation_capabilities += [{operation:"unclassified", requires:[]}]' 'unclassified native operation'
+
 build=("$client" build --project-root "$project" --cache "$proof/application-cache" --offline
-    --project-entry InstalledProvider.pipe --entry NativeProof.InstalledProvider.Run
+    --project-entry InstalledProvider.pipe
     --stage application.json --process-entry --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json"
     --sdk-manifest-sha256 "$pin" "$@")
 stage() {
     local selected=$1 destination=$2 digest
+    local capabilities=${3:-native,host,filesystem,network,synchronization}
+    local entry=${4:-Run}
     digest=$(sha256sum - < "$selected" | cut -d' ' -f1)
     "${build[@]}" --native-dependencies "$selected" --native-dependencies-sha256 "$digest" \
-        --output "$destination"
+        --entry "NativeProof.InstalledProvider.$entry" --target-capabilities "$capabilities" --output "$destination"
 }
 
 refuse() {
     local name=$1 selected=$2 expected=$3
     local output="$proof/$name-rejection"
-    if stage "$selected" "$proof/rejected" > "$output" 2>&1; then
+    if stage "$selected" "$proof/rejected" "${4:-}" "${5:-Run}" > "$output" 2>&1; then
         echo "Unexpectedly staged the $name provider" >&2
         exit 1
     fi
@@ -64,8 +91,19 @@ jq '.abi = "pipelang.native-dependency.v2"' "$dependency" > "$abi"
 refuse abi "$abi" 'native dependency ABI signature mismatch'
 
 exports="$proof/provider/missing-export.json"
-jq '.archives[0].operations += ["tls_missing_export"]' "$dependency" > "$exports"
+jq '.archives[0].operations += ["tls_missing_export"] |
+    .operation_capabilities += [{operation:"tls_missing_export", requires:[]}]' "$dependency" > "$exports"
 refuse export "$exports" 'missing native dependency export in'
+
+undeclared="$proof/provider/undeclared.json"
+jq 'del(.operation_capabilities)' "$dependency" > "$undeclared"
+refuse undeclared "$undeclared" 'lacks a native capability declaration'
+refuse synchronization "$dependency" 'lacks capability synchronization' native,host,filesystem,network
+grep -F 'native operation tls_prepare_server' "$proof/synchronization-rejection"
+refuse network "$dependency" 'lacks capability network' native,host,synchronization UpgradeOnly
+grep -F 'native operation tls_connect' "$proof/network-rejection"
+stage "$dependency" "$proof/preparation" native,host,synchronization PrepareOnly
+"$proof/preparation/provider-test$suffix"
 
 # Rebuild only the first archive from a private copy of the binding object.
 # Keep its symbol table and all signatures. Change the machine field of the

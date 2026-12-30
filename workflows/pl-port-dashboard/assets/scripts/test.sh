@@ -78,4 +78,46 @@ stage_matrix '.operations[0].candidate = [{record:"pl-test/oversize"}]'
     test -z "$(find bin/pl-port/snapshots -mindepth 1 -print -quit)"
     test ! -e bin/pl-port/current
 )
-echo 'Verified embedded report, matrix structure, rejection sequence, checksums and receipt limits.'
+
+# Stop on either side of the single publication rename, including migration
+# from the original flat layout. Keep the real dashboard read-only.
+stage_matrix '.sourceRevision = "publication-test"'
+(
+    mkdir "$work/checkout/docs"
+    cp docs/portability.md "$work/checkout/docs/"
+    cd "$work/checkout"
+    export PL_PORT_BUNDLE="$work/input"
+    unset PL_PORT_WORKERS PL_PORT_EVIDENCE_ROOT
+    cp "$base"/{current,index.html,impact.json} bin/pl-port/
+    original=$base
+    base="$PWD/bin/pl-port"
+    mv() {
+        if [[ ${!#} == "$base/.published" ]]; then
+            if [[ $interrupt == after ]]; then
+                command mv "$@" || exit 1
+            fi
+            exit 77
+        fi
+        command mv "$@"
+    }
+    export -f mv
+    export base interrupt
+    for interrupt in before after; do
+        status=0
+        bash "$scripts/render.sh" || status=$?
+        test "$status" = 77
+        extract snapshot | cmp - "$base/impact.json"
+        extract metadata | jq -e --arg name "$(cat "$base/current")" \
+            '.base == ("snapshots/" + $name + "/")' >/dev/null
+        if [[ $interrupt == before ]]; then
+            for file in current index.html impact.json; do
+                cmp "$original/$file" "$base/$file"
+            done
+            test -z "$(find "$base/snapshots" -mindepth 1 -print -quit)"
+        else
+            cmp "$work/input/impact.json" "$base/impact.json"
+            cmp "$base/snapshots/$(cat "$base/current")/impact.json" "$base/impact.json"
+        fi
+    done
+)
+echo 'Verified embedded report, matrix structure, rejection sequence, checksums, receipt limits and atomic publication.'

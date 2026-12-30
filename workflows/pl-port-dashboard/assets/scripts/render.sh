@@ -10,7 +10,14 @@ flock -x 9
 
 pending_snapshot=
 work=
+generation=
 cleanup() {
+    # A signal can arrive immediately after the atomic rename.
+    if [[ -n $generation && "$destination/.published" -ef "$generation" ]]; then
+        pending_snapshot=
+    elif [[ -n $generation ]]; then
+        rm -rf -- "$generation"
+    fi
     if [[ -n $work ]]; then
         rm -rf -- "$work"
     fi
@@ -92,8 +99,36 @@ jq -n --slurpfile workers "$snapshot/workers.json" --arg digest "$digest" \
 } >"$work/index.html"
 echo "${snapshot##*/}" >"$work/current"
 cp "$snapshot/impact.json" "$work/impact.json"
-for file in impact.json index.html current; do
-    mv "$work/$file" "$destination/$file"
+
+# Migrate a flat report without changing the bytes behind any public path.
+pointer="$destination/.published"
+files=(impact.json index.html current)
+if [[ ! -L $pointer && -f $destination/current ]]; then
+    legacy=$(mktemp -d "$destination/view.XXXXXXXX")
+    for file in "${files[@]}"; do
+        ln "$destination/$file" "$legacy/$file"
+    done
+    ln -s "${legacy##*/}" "$pointer"
+fi
+
+previous=$(readlink "$pointer" || true)
+for file in "${files[@]}"; do
+    if [[ $(readlink "$destination/$file" || true) != ".published/$file" ]]; then
+        ln -s ".published/$file" "$work/link"
+        mv -Tf "$work/link" "$destination/$file"
+    fi
 done
+
+generation=$(mktemp -d "$destination/view.XXXXXXXX")
+for file in "${files[@]}"; do
+    mv "$work/$file" "$generation/$file"
+done
+ln -s ../snapshots "$generation/snapshots"
+ln -s "${generation##*/}" "$work/next"
+mv -Tf "$work/next" "$pointer"
 pending_snapshot=
+if [[ $previous =~ ^view\.[A-Za-z0-9]{8}$ && ! -L $destination/$previous ]]; then
+    rm -f -- "$destination/$previous"/{impact.json,index.html,current,snapshots}
+    rmdir -- "$destination/$previous"
+fi
 echo "$digest  $destination/index.html"

@@ -51,6 +51,10 @@ last rendered page. The viewer follows the system theme and supports 17 language
 ## Storage
 
 Each import retains a separate directory in ignored `bin/pl-port/snapshots/`.
+The renderer serializes writers with `flock` and switches `current`, `impact.json`
+and `index.html` together by atomically replacing the `.published` symlink.
+Readers comparing multiple files should hold a shared lock on `.publish.lock`
+throughout the read, as the test workflow does. Preserve symlinks when copying.
 The `current` file selects the snapshot for offline rebuilds. Keep the entire
 `bin/pl-port/` directory together for working receipt links. Treat it as private.
 A snapshot preserves the selected gate archive and linked files, not every

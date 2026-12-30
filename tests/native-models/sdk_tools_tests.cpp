@@ -42,6 +42,38 @@ void refuse(Operation operation, const std::string& contract = "invalid input",
     throw std::runtime_error("operation unexpectedly accepted " + contract);
 }
 
+void nativeValueContracts()
+{
+    const auto compile = [](const std::string& body) {
+        const auto source = R"pipe(module Test.Values;
+extern C {
+    include "string";
+}
+public Class Probe {
+    public static cint Run(Ref<string> field, string input, List<cint> list, JsonDocument doc) {
+)pipe" + body + "\nreturn 0;\n}\n}\n";
+        return pipelang::models::generateCInterop(pipelang::models::parseCInterop(source),
+            "Test.Values.Probe.Run", "probe_values", {}, {}, {}, false, {});
+    };
+    const auto generated = compile(R"pipe(
+        cint index = list.At(0);
+        cint value = input.ByteAt(index);
+        field.Truncate(index);
+        field.Append(input);
+        cint root = doc.Object();
+        doc.SetInteger(root, "value", value);
+    )pipe");
+    require(generated.find("pl_local_field->swap(") != std::string::npos &&
+            generated.find("pl_local_doc->SetInteger(") != std::string::npos,
+            "native text must be staged and document operations must be typed");
+    refuse([&] { compile("input.Truncate(0);"); }, "editing borrowed text", "read-only");
+    refuse([&] { compile("cint i = list.At(true);"); }, "boolean list position", "requires cint");
+    refuse([&] { compile("field.Append(list);"); }, "non-string append", "borrowed string");
+    refuse([&] { compile("cint i = doc.Field(0, 2);"); }, "non-text field", "text literal");
+    refuse([&] { compile("cint i = doc.Field(0);"); }, "missing document key", "argument count");
+    refuse([&] { compile("cint i = doc.Unknown(0);"); }, "unregistered method", "unknown JsonDocument");
+}
+
 void borrowedAcquisitionContracts()
 {
     const std::string source = R"pipe(module Test.Lifetime;
@@ -1005,6 +1037,11 @@ int main(int argc, char** argv) {
             return 0;
         }
 #endif
+        if (argc == 2 && std::string(argv[1]) == "--native-value-contracts") {
+            nativeValueContracts();
+            std::cout << refusals << " native value refusals passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--static-method-contracts") {
             staticMethodManifestContracts();
             return 0;
@@ -1074,6 +1111,8 @@ int main(int argc, char** argv) {
         const auto self = fs::canonical(argv[0]);
         sdkCheck = "static method manifests";
         staticMethodManifestContracts();
+        sdkCheck = "direct native values";
+        nativeValueContracts();
         sdkCheck = "borrowed acquisition arguments";
         borrowedAcquisitionContracts();
         sdkCheck = "process and filesystem primitives";

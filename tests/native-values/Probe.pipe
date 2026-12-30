@@ -1,0 +1,30 @@
+module Test.NativeValues;
+
+extern C {
+    include "string";
+}
+
+/// <summary>Exercise borrowed values and staged edits independently of any application.</summary>
+public Class Probe {
+    public static cint Run(Ref<string> field, string input, List<cint> positions, JsonDocument doc, cint outcome) {
+        cint size = positions.Count();
+        if (size == 0)
+            return 1;
+        cint index = positions.At(0);
+        field.Truncate(index);
+        field.Append(input);
+        cint byteIndex = positions.At(1);
+        cint first = input.ByteAt(byteIndex);
+        cint root = doc.Object();
+        doc.SetInteger(root, "first", first);
+        cint rows = doc.Array();
+        doc.Append(rows, root);
+        cint row = doc.Item(rows, 0);
+        cint actual = doc.IntegerField(row, "first");
+        if (first != actual)
+            return 2;
+        if (outcome == 3)
+            doc.RemoveAt(rows, 1);
+        return outcome;
+    }
+}

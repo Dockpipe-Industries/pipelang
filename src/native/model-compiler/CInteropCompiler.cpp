@@ -60,7 +60,7 @@ bool within(std::string_view path, std::string_view owner)
 }
 
 enum class ValueKind {
-    ByteView, CStringTable, Buffer, RecordTable, HandleTable, HandleElement, HandleReference,
+    NativeValue, ByteView, CStringTable, Buffer, RecordTable, HandleTable, HandleElement, HandleReference,
     BorrowedOwner, BorrowedOutput, BorrowedHandle, RetainedSlots, Table, EnumTable, CallTable, Scalar,
     Dictionary, Handle, Storage, OwnedOutput, BorrowedRecord, Pointer, View, Address,
     LeaseStart, LeaseFrame, LeaseView, BorrowedPair, Void
@@ -1507,6 +1507,18 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
 }
 )CPP";
         }
+        std::vector<std::string> pendingText;
+        const bool nativeValues = std::ranges::any_of(method.parameters, [](const Field& field) {
+            return !nativeStorage(field.type).empty();
+        });
+        if (nativeValues) {
+            if (operation_ || borrowIdentifier)
+                refuse(method.offset, "native values require direct entries");
+            output_ << "#include <vector>\n#include <string>\n#include <stdexcept>\n";
+            for (const auto& parameter : method.parameters)
+                if (is(parameter.type, "JsonDocument"))
+                    output_ << "#include <pipelang/native_document.hpp>\n";
+        }
         std::vector<std::string> pendingMaps;
         std::vector<std::string> pendingOutputs;
         Locals locals;
@@ -1609,6 +1621,16 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 pendingOutputs.push_back(name);
                 continue;
             }
+            if (const auto storage = nativeStorage(parameter.type); !storage.empty()) {
+                const auto name = localName(parameter.name);
+                output_ << ", " << storage << "* " << name;
+                const bool staged = wraps(parameter.type, "Ref");
+                if (staged)
+                    pendingText.push_back(name);
+                bind(locals, parameter.name, Value{parameter.type, staged ? "(&pl_pending_" + name + ")" : name,
+                    ValueKind::NativeValue, parameter.name}, parameter.offset);
+                continue;
+            }
             if (dictionaryParameter(parameter.type)) {
                 const auto name = localName(parameter.name);
                 const auto& payload = dictionaryPayload(parameter.type);
@@ -1701,6 +1723,16 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
                 output_ << "    if (!pl_parent || !pl_identifier) return -2;\n";
                 continue;
             }
+            if (!nativeStorage(parameter.type).empty()) {
+                const auto name = localName(parameter.name);
+                output_ << "    if (!" << name << " || reinterpret_cast<std::uintptr_t>(" << name
+                        << ") % alignof(std::remove_pointer_t<decltype(" << name << ")>)) return -2;\n";
+                if (!is(parameter.type, "JsonDocument")) {
+                    const auto limit = wraps(parameter.type, "List") ? 4096 : 1048576;
+                    output_ << "    if (" << name << "->size() > " << limit << ") return -2;\n";
+                }
+                continue;
+            }
             if (dictionaryParameter(parameter.type)) {
                 const auto name = localName(parameter.name);
                 output_ << "    if (!" << name << " || reinterpret_cast<std::uintptr_t>(" << name
@@ -1719,11 +1751,11 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
         }
         for (std::size_t index = 0; index < method.parameters.size(); ++index) {
             const auto& first = method.parameters[index];
-            if (!wraps(first.type, "Ref") && !dictionaryParameter(first.type) && !directOutput(first.type))
+            if (nativeStorage(first.type).empty() && !wraps(first.type, "Ref") && !dictionaryParameter(first.type) && !directOutput(first.type))
                 continue;
             for (std::size_t other = index + 1; other < method.parameters.size(); ++other) {
                 const auto& second = method.parameters[other];
-                if (!wraps(second.type, "Ref") && !dictionaryParameter(second.type) && !directOutput(second.type))
+                if (nativeStorage(second.type).empty() && !wraps(second.type, "Ref") && !dictionaryParameter(second.type) && !directOutput(second.type))
                     continue;
                 const auto firstName = localName(first.name);
                 const auto secondName = localName(second.name);
@@ -1753,7 +1785,7 @@ template<class T, std::size_t Size> pl_view<T> pl_array_view(const std::array<T,
     try {
 )CPP";
         // Publish only after all lexical releases and the entry itself have completed.
-        const bool staged = outputWords_ || outputBytes_ || !pendingMaps.empty() || !pendingOutputs.empty();
+        const bool staged = !pendingText.empty() || outputWords_ || outputBytes_ || !pendingMaps.empty() || !pendingOutputs.empty();
         if (outputWords_) {
             output_ << "int pl_words[" << outputWords_ << "]{};\n"
                     << R"CPP(std::size_t pl_written = 0;
@@ -1776,6 +1808,8 @@ auto pl_write_scalar = [&](auto value) {
 )CPP";
         }
         if (staged) {
+            for (const auto& name : pendingText)
+                output_ << "std::string pl_pending_" << name << " = *" << name << ";\n";
             for (const auto& name : pendingMaps)
                 output_ << "std::remove_pointer_t<decltype(" << name << ")> pl_pending_" << name << ";\n";
             for (const auto& name : pendingOutputs)
@@ -1804,14 +1838,19 @@ auto pl_write_scalar = [&](auto value) {
                 output_ << "std::memcpy(pl_reply, pl_bytes, pl_written);\n"
                         << "*pl_length = pl_written;\n";
             }
+            for (const auto& name : pendingText)
+                output_ << name << "->swap(pl_pending_" << name << ");\n";
             for (const auto& name : pendingMaps)
                 output_ << name << "->swap(pl_pending_" << name << ");\n";
             for (const auto& name : pendingOutputs)
                 output_ << "std::memcpy(" << name << ", &pl_pending_" << name << ", sizeof(*" << name << "));\n";
             output_ << "}\nreturn pl_outcome;\n";
         }
-        output_ << R"CPP(    } catch (const std::bad_alloc&) {
-        return -2;
+        if (nativeValues)
+            output_ << "    } catch (const std::exception&) {\n";
+        else
+            output_ << "    } catch (const std::bad_alloc&) {\n";
+        output_ << R"CPP(        return -2;
     } catch (const pl_invalid_access&) {
         return -2;
     } catch (const pl_step_limit&) {
@@ -3425,8 +3464,18 @@ auto pl_write_scalar = [&](auto value) {
         return Value{cInt, operation};
     }
 
+#include "NativeValueCalls.inc"
+
     Value statementValue(const Expr& node, Locals& locals)
     {
+        if (node->kind == "call" && node->children.front()->kind == "member") {
+            const auto& receiver = node->children.front()->children.front();
+            if (receiver->kind == "name") {
+                const auto value = locals.find(receiver->text);
+                if (value != locals.end() && value->second.kind == ValueKind::NativeValue)
+                    return nativeCall(node, value->second, locals);
+            }
+        }
         if (node->kind == "call" && node->children.front()->kind == "name") {
             const auto& action = node->children.front()->text;
             if (action == "mapBytes" || action == "copyMappedBytes" || action == "unmapBytes")

@@ -34,6 +34,14 @@ fs::path decodePath(std::string_view text)
     return path;
 }
 
+fs::path decodeRequestPath(const Request& request)
+{
+    // The wire length is 64 bits even when the local string view uses ILP32.
+    requirePath(request.bytes && request.size > 0 && request.size < 4096);
+    const auto length = static_cast<std::size_t>(request.size);
+    return decodePath({reinterpret_cast<const char*>(request.bytes), length});
+}
+
 fs::file_type physicalKind(const fs::path& path)
 {
     const auto type = fs::symlink_status(path).type();
@@ -159,6 +167,12 @@ std::string_view hostTarget()
     return "linux-arm64";
 #elif defined(__linux__) && defined(__x86_64__)
     return "linux-x64";
+#elif defined(__linux__) && defined(__i686__) && __SIZEOF_POINTER__ == 4
+    return "linux-i686";
+#elif defined(__linux__) && defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double) && \
+      defined(__riscv_mul) && defined(__riscv_atomic) && defined(__riscv_compressed) && __riscv_flen >= 64 && \
+      __SIZEOF_POINTER__ == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return "linux-rv64gc-hosted";
 #else
     return {};
 #endif
@@ -188,9 +202,26 @@ bool matchesHost(const fs::path& path)
 #endif
     return !std::memcmp(header.data(), signature, 8) && header[12] == 2 && ::access(path.c_str(), X_OK) == 0;
 #else
-    const auto machine = hostTarget() == "linux-arm64" ? 183 : 62;
+    unsigned machine = 62;
+    unsigned elfClass = 2;
+    if (hostTarget() == "linux-i686") {
+        machine = 3;
+        elfClass = 1;
+        if (header[36] || header[37] || header[38] || header[39])
+            return false;
+    } else if (hostTarget() == "linux-arm64") {
+        machine = 183;
+    } else if (hostTarget() == "linux-rv64gc-hosted") {
+        machine = 243;
+        // LP64D with optional compressed instructions. Reject other ABI and extension flags.
+        if ((header[48] & ~1U) != 4 || header[49] || header[50] || header[51])
+            return false;
+    } else if (hostTarget() != "linux-x64") {
+        return false;
+    }
     // Accept ET_EXEC and ET_DYN (PIE), never ET_REL.
-    return !std::memcmp(header.data(), "\x7f" "ELF\x02\x01\x01", 7) &&
+    return !std::memcmp(header.data(), "\x7f" "ELF", 4) &&
+           header[4] == elfClass && header[5] == 1 && header[6] == 1 &&
            (header[16] == 2 || header[16] == 3) && header[17] == 0 &&
            header[18] == machine && header[19] == 0 && ::access(path.c_str(), X_OK) == 0;
 #endif
@@ -303,7 +334,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_sha256)
             request->output_capacity < 64)
             return;
 
-        const auto path = decodePath({reinterpret_cast<const char*>(request->bytes), request->size});
+        const auto path = decodeRequestPath(*request);
         directories(path.parent_path());
         requirePath(physicalKind(path) == fs::file_type::regular && fs::file_size(path) <= (256U << 20));
         std::ifstream input(path, std::ios::binary);
@@ -382,7 +413,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(scratch_tree)
     try {
         if (!request->size || request->size >= 4096)
             return;
-        auto parent = decodePath({reinterpret_cast<const char*>(request->bytes), request->size});
+        auto parent = decodeRequestPath(*request);
         directories(parent);
         auto tree = std::make_unique<ScratchTree>();
         if (!tree->create(parent) || !outputPath(*request, *reply, tree->path))
@@ -417,7 +448,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(unique_directory)
     try {
         if (cancelled(*request, *reply) || !request->size || request->size >= 4096)
             return;
-        auto parent = decodePath({reinterpret_cast<const char*>(request->bytes), request->size});
+        auto parent = decodeRequestPath(*request);
         directories(parent);
         TemporaryDirectory directory;
         if (directory.create(parent) && outputPath(*request, *reply, directory.path))
@@ -438,7 +469,7 @@ PIPELANG_DEFINE_DEPENDENCY_V1(physical_files)
     try {
         if (!request->size || request->size > 4096 || cancelled(*request, *reply))
             return;
-        const auto root = decodePath({reinterpret_cast<const char*>(request->bytes), request->size});
+        const auto root = decodeRequestPath(*request);
         directories(root);
         std::set<std::u8string> names;
         size_t length = 0;

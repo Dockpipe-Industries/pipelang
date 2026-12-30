@@ -24,13 +24,17 @@ set(source_references "${CMAKE_CURRENT_BINARY_DIR}/json-libraries.json")
 file(WRITE "${source_references}"
     "{\"protocol\":\"pipelang.source-library-references.v1\",\"libraries\":[${references}]}\n")
 
-# Limit repeated compiler work in the Windows x64 libraries-runtime shard.
-# Pair only generated partitions, leaving native drivers and the reader separate.
+# Pair generated partitions only. Preserve explicit unity policies and
+# compile the reader and native test drivers independently.
 set(json_batch_options)
-if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$"
-        AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
-        AND NOT DEFINED CMAKE_UNITY_BUILD AND NOT DEFINED CMAKE_UNITY_BUILD_BATCH_SIZE)
-    list(APPEND json_batch_options BATCH_IMPLEMENTATIONS)
+if(NOT DEFINED CMAKE_UNITY_BUILD AND NOT DEFINED CMAKE_UNITY_BUILD_BATCH_SIZE)
+    if(WIN32 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$"
+            AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        list(APPEND json_batch_options BATCH_IMPLEMENTATIONS)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"
+            AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        list(APPEND json_batch_options BATCH_IMPLEMENTATIONS)
+    endif()
 endif()
 
 pipelang_add_model(json_model

@@ -64,6 +64,19 @@ for cpu in x64 arm64; do
 done
 reject check_machine linux-x64
 reject check_machine unknown-x64
+# ELF64 RISC-V LP64D with and without compressed instructions.
+for flags in 04 05 00 02 06 0c; do
+    printf '\x7fELF\x02\x01%012d\xf3\x00%028d%b\x00\x00\x00%012d' 0 0 "\\x$flags" 0 > "$workspace/program"
+    if [[ $flags == 04 || $flags == 05 ]]; then
+        check_machine linux-riscv64
+        reject check_machine linux-x64
+        reject check_machine linux-arm64
+    else
+        reject check_machine linux-riscv64
+    fi
+done
+printf '\x7fELF\x02\x01%012d\xf3\x00' 0 > "$workspace/program"
+reject check_machine linux-riscv64
 
 # Exercise the real bootstrap admission without downloading or executing a CLI.
 # A pre-existing output directory stops an admitted fixture before extraction.
@@ -82,6 +95,17 @@ check_lock() {
 }
 cp dockpipe.lock.json "$lock_root/"
 check_lock 'Use a fresh output directory'
+# Synthetic metadata only. The output guard prevents downloads and execution.
+jq '.dockpipe.artifacts["linux/riscv64"] = .dockpipe.artifacts["linux/amd64"]' \
+    dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
+check_lock 'Linux RISC-V cannot reuse'
+jq '.dockpipe.artifacts["linux/riscv64"] = (.dockpipe.artifacts["linux/amd64"] |
+    .url += ".fixture" | .executable_sha256 = ("b" * 64) | .sha256 = ("c" * 64))' \
+    dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
+check_lock 'Use a fresh output directory'
+jq 'del(.dockpipe.artifacts["linux/arm64"])' "$lock_root/dockpipe.lock.json" > "$lock_root/missing.json"
+cp "$lock_root/missing.json" "$lock_root/dockpipe.lock.json"
+check_lock 'require all six native targets'
 jq 'del(.dockpipe.artifacts["windows/arm64"])' dockpipe.lock.json > "$lock_root/dockpipe.lock.json"
 echo >> "$lock_root/dockpipe.lock.json"
 check_lock 'require all six native targets'
@@ -102,7 +126,12 @@ check_lock 'cannot reuse the x64 coordinator'
     test "$configuration" = linux-aarch64
     reject select_independent_target "Linux x86_64" aarch64
     reject select_independent_target "Linux aarch64" x86_64
-    reject select_independent_target "Linux riscv64" riscv64
+    select_independent_target "Linux riscv64" riscv64
+    test "$target" = linux-rv64gc-hosted
+    test "$configuration" = linux64-riscv64
+    reject select_independent_target "Linux riscv64" aarch64
+    reject select_independent_target "Linux aarch64" riscv64
+    reject select_independent_target "Linux riscv32" riscv64
     reject select_independent_target "Darwin x86_64" x86_64
 )
 GITHUB_STEP_SUMMARY="$workspace/synthetic-summary" bash workflows/check/assets/scripts/portable-fixture-contracts.sh

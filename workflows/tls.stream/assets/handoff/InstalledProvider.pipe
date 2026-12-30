@@ -6,6 +6,34 @@ import PipeLang.Networking;
 
 /// <summary>Consume a production provider descriptor after staging without a test provider.</summary>
 public Class InstalledProvider {
+    /// <summary>Check provider admission with in-memory inputs and no network grant.</summary>
+    /// <param name="args">No arguments are required.</param>
+    /// <param name="token">Cancels credential validation.</param>
+    /// <returns>Zero when the provider rejects malformed credentials.</returns>
+    public static async Task<Result<int,string>> PrepareOnly(Array<string> args, CancellationToken token) {
+        var malformed = ByteBuffer.FromUtf8("malformed");
+        var credentials = TlsCredentials(malformed, malformed, malformed);
+        var result = await Tls.PrepareServerAsync(credentials, TlsKeyExchange.Compatible, token);
+        if (result.IsFailure && result.Error.code == "tls.invalid_credentials")
+            return Result<int,string>.Success(0);
+
+        return Result<int,string>.Failure("expected malformed credential rejection");
+    }
+
+    /// <summary>Require network access solely through the native upgrade operation.</summary>
+    /// <param name="args">No arguments are required.</param>
+    /// <param name="token">Cancels the upgrade.</param>
+    /// <returns>This entry is used only for compile-time rejection.</returns>
+    public static Result<int,string> UpgradeOnly(Array<string> args, CancellationToken token) {
+        var malformed = ByteBuffer.FromUtf8("malformed");
+        var credentials = TlsCredentials(malformed, malformed, malformed);
+        var result = Tls.Connect(0, "127.0.0.1", credentials, TlsKeyExchange.Compatible, token);
+        if (result.IsCancelled)
+            return Result<int,string>.Cancelled("cancelled");
+
+        return Result<int,string>.Failure("unexpected upgrade execution");
+    }
+
     /// <summary>Prepare mutual TLS before listening. Reject unparseable trust and private key material.</summary>
     /// <param name="args">The selected admission scenario.</param>
     /// <param name="token">Cancels file access and provider initialization.</param>

@@ -11,6 +11,7 @@ llc=${6:-/usr/bin/llc}
 case "$(uname -m)" in
     x86_64) target=linux-x64 ;;
     aarch64) target=linux-arm64 ;;
+    riscv64) target=linux-rv64gc-hosted ;;
     *) echo 'Unsupported Linux package client architecture' >&2; exit 1 ;;
 esac
 model="$sdk/share/pipelang-model"
@@ -27,10 +28,19 @@ jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}] | 
     "$repo/tooling/packages/libraries.json" > "$root/libraries.json"
 native=(--llc "$llc" --linker /usr/bin/ld --link-sdk "$root/link"
     --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target "$target" --profile release)
+operator_options=()
+if [[ $target == linux-rv64gc-hosted ]]; then
+    operator_options=(--target-capabilities filesystem,host,process)
+fi
 "$sdk/bin/pipelang" build --project-root "$repo/tooling/packages" --project-entry Entry.pipe --resource-budget "$repo/tooling/packages/compiler-budget.json" \
     --entry Packages.App.Run --source-libraries "$root/libraries.json" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest" \
-    "${native[@]}" --output "$root/operator"
+    "${native[@]}" "${operator_options[@]}" --output "$root/operator"
+# RV64 starts with no implicit services. The application and local restore
+# probes additionally reach provider, network and synchronization operations.
+if [[ $target == linux-rv64gc-hosted ]]; then
+    native+=(--target-capabilities filesystem,host,native,network,process,synchronization)
+fi
 "$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
 "$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
     "$llc" "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"

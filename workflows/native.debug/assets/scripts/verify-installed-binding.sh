@@ -100,6 +100,7 @@ app="$proof/app"
 output=$("$app")
 test "$output" = 0
 cp "$app" "$proof/last-good"
+source "$(dirname "$0")/verify-provider-services.sh"
 "${base[@]}" "${dependency[@]}" --entry BindingProof.Entry.CancelRun --output "$proof/cancel"
 mkfifo "$proof/cancel-ready"
 output=$("$proof/cancel" --cancel-body-on-readable-fd=9 9<> "$proof/cancel-ready")

@@ -86,8 +86,8 @@ the tallest branch of a Row. Tab order follows the authored leaves in
 depth-first order. IDs are unique across the form, so links and status
 references can cross group boundaries.
 
-The shared form profile allows 16 leaf declarations and follows the
-parser's eight-level depth limit. A primitive TextField takes its label
+The shared form profile uses the parser's 128-node budget for containers
+and leaves combined, with at most eight levels. A primitive TextField takes its label
 from the previous sibling in the same Column. A packaged Field carries
 its caption and can go directly inside a Row. Form controls use automatic
 sizes. Explicit dimensions, empty groups and row splits leaving less than

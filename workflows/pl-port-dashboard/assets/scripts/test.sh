@@ -41,18 +41,34 @@ reject() {
         exit 1
     fi
 }
+refresh_manifest() (
+    cd "$work/input"
+    while read -r digest file; do
+        sha256sum -- "$file"
+    done <archive.sha256 >changed
+    mv changed archive.sha256
+    sha256sum --check --strict --quiet archive.sha256
+)
+
+# Exercise bundles that pin the expected matrix as well as the actual one.
+(
+    cd "$work/input"
+    if ! grep -Eq '[[:space:]]expected\.json$' archive.sha256; then
+        sha256sum expected.json >>archive.sha256
+    fi
+)
 echo 0 >>"$work/input/indices"
+refresh_manifest
 reject invalid-sequence
 cp "$snapshot/indices" "$work/input/"
+refresh_manifest
 echo ' ' >>"$work/input/impact.json"
 reject checksum-mismatch
 stage_matrix() (
     cd "$work/input"
     jq "$1" "$snapshot/impact.json" >impact.json
     cp impact.json expected.json
-    grep -v '  impact.json$' archive.sha256 >changed
-    sha256sum impact.json >>changed
-    mv changed archive.sha256
+    refresh_manifest
 )
 stage_matrix '.operations[0]=.operations[1]'
 reject duplicate-operation

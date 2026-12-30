@@ -66,6 +66,9 @@ public Class Probe {
     require(generated.find("pl_local_field->swap(") != std::string::npos &&
             generated.find("pl_local_doc->SetInteger(") != std::string::npos,
             "native text must be staged and document operations must be typed");
+    refuse([&] { compile("doc.AppendText(0, input);"); }, "dynamic append literal", "text literal");
+    refuse([&] { compile("cint i = doc.Slice(0, true, 1);"); }, "boolean slice", "requires cint");
+    refuse([&] { compile("doc.AppendRange(0, 1, 2);"); }, "missing range end", "argument count");
     refuse([&] { compile("input.Truncate(0);"); }, "editing borrowed text", "read-only");
     refuse([&] { compile("cint i = list.At(true);"); }, "boolean list position", "requires cint");
     refuse([&] { compile("field.Append(list);"); }, "non-string append", "borrowed string");

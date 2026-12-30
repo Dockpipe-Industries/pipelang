@@ -1,0 +1,54 @@
+module PipeView.Collections;
+
+extern C {
+    include "Frame.h";
+    opaque Frame;
+    cint PVScale(cint value, cint length, cint range);
+    cint PVDifference(cint first, cint second);
+    cint PVHit(Ptr<Frame> frame, cint index, cint x, cint y);
+    void PVPreview(Ptr<Frame> frame, cint index, cint click);
+    void PVHorizontal(Ptr<Frame> frame, cint value);
+}
+
+public Class Pointer {
+    /// <summary>Resolve a bounded page of hits, respecting sticky headers, frozen labels and the scroll track.</summary>
+    public static cint Resolve(Ptr<Frame> frame, cint x, cint y, cint click, cint left, cint top,
+        cint width, cint height, cint columns, cint list, cint menu, cint first, cint end) {
+        cint inside = 0;
+        if (x >= left && x < left + width && y >= top && y < top + height)
+            inside = 1;
+        if (inside == 1 && click == 1 && menu == 0 && y >= top + height + -8) {
+            cint viewport = width + -127;
+            cint total = PVScale(columns, 30, 1);
+            if (list == 0 && total > viewport) {
+                cint relative = PVDifference(x, left);
+                cint maximum = PVDifference(total, viewport);
+                cint position = PVScale(relative, total, width);
+                cint half = PVScale(viewport, 1, 2);
+                cint next = PVDifference(position, half);
+                if (next < 0)
+                    next = 0;
+                if (next > maximum)
+                    next = maximum;
+                PVHorizontal(frame, next);
+            }
+            return 1;
+        }
+        cint index = first;
+        while (index < end) {
+            cint control = PVHit(frame, index, x, y);
+            if (control == 13) {
+                if (inside == 0 || y < top + 38 || y >= top + height + -8)
+                    control = -1;
+                if (list == 0 && x < left + 127)
+                    control = -1;
+                if (control == 13)
+                    PVPreview(frame, index, click);
+            }
+            if (control >= 0)
+                return control + 2;
+            index = index + 1;
+        }
+        return 0;
+    }
+}

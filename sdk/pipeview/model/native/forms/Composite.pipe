@@ -1,0 +1,25 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeView.NativeForms;
+
+extern C {
+    include "Pixels.h";
+    opaque Pixels;
+    cint PVRead(Ptr<Pixels> pixels, cint x, cint y);
+    void PVWrite(Ptr<Pixels> pixels, cint x, cint y, cint color);
+    cint PVMix(Ptr<Pixels> pixels, cint a, cint b, cint alpha);
+    cint PVTruncate(float value);
+}
+
+public Class Composite {
+    /// <summary>Clip a device pixel and blend its coverage over the current frame.</summary>
+    public static cint Draw(Ptr<Pixels> pixels, cint x, cint y, cint color, float alpha,
+        cint left, cint top, cint right, cint bottom) {
+        if (x < left || y < top || x >= right || y >= bottom || alpha <= 0.0)
+            return 0;
+        cint prior = PVRead(pixels, x, y);
+        cint opacity = PVTruncate(alpha * 256.0);
+        cint result = PVMix(pixels, prior, color, opacity);
+        PVWrite(pixels, x, y, result);
+        return 0;
+    }
+}

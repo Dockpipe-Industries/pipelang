@@ -1,0 +1,31 @@
+module PipeView.Collections;
+
+extern C {
+    include "Frame.h";
+    opaque Frame;
+    void PVCard(Ptr<Frame> frame, cint part, cint index, cint x, cint y, cint width, cint height, cint alternate);
+}
+
+public Class Activity {
+    /// <summary>Arrange a read-only summary using only complete rows at the available height.</summary>
+    public static cint Draw(Ptr<Frame> frame, cint width, cint height, cint count) {
+        if (width < 160 || height < 72 || count < 0)
+            return 2;
+        PVCard(frame, 0, 0, 0, 0, width, height, 0);
+        if (count == 0 && height >= 100)
+            PVCard(frame, 2, 0, 8, 59, width + -16, 32, 0);
+        cint y = 60;
+        cint row = 0;
+        cint alternate = 1;
+        while (row < count && y + 40 <= height) {
+            PVCard(frame, 1, row, 8, y, width + -16, 32, alternate);
+            row = row + 1;
+            if (alternate == 1)
+                alternate = 0;
+            else
+                alternate = 1;
+            y = y + 34;
+        }
+        return 0;
+    }
+}

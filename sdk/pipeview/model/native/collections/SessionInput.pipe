@@ -1,0 +1,62 @@
+module PipeView.Collections;
+
+extern C {
+    include "Scene.h";
+    opaque Scene;
+    cint UiTarget(Ptr<Scene> ui, cint index, cint hit);
+    void UiFocus(Ptr<Scene> ui, cint id);
+    void UiShift(Ptr<Scene> ui, cint distance);
+}
+
+/// <summary>Resolve keyboard traversal and pointer gestures against the current visible form.</summary>
+public Class SessionInput {
+    public static cint Resolve(Ptr<Scene> ui, cint code, cint focus, cint count, cint overLog) {
+        if (code == 27)
+            return -4;
+        if (code == 13)
+            return focus;
+        if (code == 8)
+            return -5;
+        if (code == -2 || code == 2) {
+            cint distance = 1;
+            if (overLog == 1)
+                distance = 3;
+            if (code == -2) {
+                distance = -1;
+                if (overLog == 1)
+                    distance = -3;
+            }
+            UiShift(ui, distance);
+            return 0;
+        }
+        if (count == 0 || code != 9 && code != -9 && code != 1)
+            return 0;
+        cint index = 0;
+        cint found = 0;
+        while (index < count && found == 0) {
+            cint target = UiTarget(ui, index, code);
+            if (code == 1 && target > 0) {
+                UiFocus(ui, target);
+                return target;
+            }
+            if (code != 1 && target == focus)
+                found = 1;
+            else
+                index = index + 1;
+        }
+        if (code == 1)
+            return 0;
+        if (code == 9) {
+            index = index + 1;
+            if (index >= count)
+                index = 0;
+        } else {
+            index = index + -1;
+            if (index < 0)
+                index = count + -1;
+        }
+        cint next = UiTarget(ui, index, 0);
+        UiFocus(ui, next);
+        return 0;
+    }
+}

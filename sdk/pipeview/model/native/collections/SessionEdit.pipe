@@ -1,0 +1,34 @@
+module PipeView.Collections;
+
+extern C {
+    include "FieldEdit.h";
+}
+
+/// <summary>Apply one field event atomically. Status 1 leaves the original text unchanged.</summary>
+public Class SessionEdit {
+    public static cint Apply(Ref<string> text, string input, cint limit) {
+        cint size = text.ByteLength();
+        cint length = input.ByteLength();
+        if (limit < 0)
+            return 2;
+        if (length == 0)
+            return 1;
+        cint key = input.ByteAt(0);
+        if (length == 1 && key == 8) {
+            if (size == 0)
+                return 1;
+            cint end = size + -1;
+            cint next = text.ByteAt(end);
+            while (end > 0 && next >= 128 && next < 192) {
+                end = end + -1;
+                next = text.ByteAt(end);
+            }
+            text.Truncate(end);
+        } else {
+            if (size + length > limit)
+                return 1;
+            text.Append(input);
+        }
+        return 0;
+    }
+}

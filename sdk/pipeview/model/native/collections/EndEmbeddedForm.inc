@@ -1,0 +1,17 @@
+#undef FormWatchDisplay
+#undef FormPortalScheme
+#undef FormPreference
+#undef FormPollTheme
+#undef FormOwner
+#undef FormSetDark
+#undef FormColors
+#undef FormCount
+#undef FormLines
+#undef FormLine
+#undef FormLeft
+#undef FormRight
+#undef FormKind
+#undef FormTarget
+#undef FormText
+#undef FormChange
+#undef pipelang_wayland_run

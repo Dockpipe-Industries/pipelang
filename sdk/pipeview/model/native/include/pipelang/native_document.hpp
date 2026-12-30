@@ -5,6 +5,7 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <nlohmann/json.hpp>
 
 namespace pipelang::native {
@@ -23,6 +24,25 @@ public:
 
 private:
     const NullPolicy policy_;
+    static constexpr std::size_t textLimit = 1024 * 1024;
+
+    std::string_view range(int index, int begin, int end) const
+    {
+        const std::string_view input = text(index);
+        if (begin < 0 || end < begin || static_cast<std::size_t>(end) > input.size())
+            throw std::out_of_range("invalid text range");
+        if (static_cast<std::size_t>(end - begin) > textLimit)
+            throw std::length_error("native slice exceeds text limit");
+        return input.substr(begin, end - begin);
+    }
+
+    void append(int index, std::string_view part)
+    {
+        auto& output = target(index, Json::value_t::string).get_ref<std::string&>();
+        if (output.size() > textLimit || part.size() > textLimit - output.size())
+            throw std::length_error("native append exceeds text limit");
+        output.append(part);
+    }
 
     static int length(std::size_t size)
     {
@@ -178,6 +198,50 @@ public:
         if (!read(index).is_string() || text(index).find('\0') != std::string::npos)
             return -1;
         return length(text(index).size());
+    }
+
+    int Parse(int index)
+    {
+        if (ByteLength(index) < 0)
+            return 0;
+        const auto& input = text(index);
+        if (input.size() > textLimit)
+            throw std::length_error("JSON input exceeds native text limit");
+        auto parsed = Json::parse(input, nullptr, false);
+        if (parsed.is_discarded())
+            return 0;
+        return put(std::move(parsed));
+    }
+
+    int ByteAt(int index, int offset) const
+    {
+        return static_cast<unsigned char>(text(index).at(static_cast<std::size_t>(offset)));
+    }
+
+    int FindAny(int index, int offset, const char* bytes) const
+    {
+        const auto& input = text(index);
+        if (offset < 0 || static_cast<std::size_t>(offset) > input.size())
+            throw std::out_of_range("invalid text offset");
+        const auto found = input.find_first_of(bytes, static_cast<std::size_t>(offset));
+        return found == std::string::npos ? -1 : length(found);
+    }
+
+    int Slice(int index, int begin, int end)
+    {
+        return put(std::string(range(index, begin, end)));
+    }
+
+    void AppendRange(int destination, int source, int begin, int end)
+    {
+        if (destination == source)
+            throw std::invalid_argument("aliased text append");
+        append(destination, range(source, begin, end));
+    }
+
+    void AppendText(int destination, const char* literal)
+    {
+        append(destination, literal);
     }
 
     int Contains(int index, const char* part) const

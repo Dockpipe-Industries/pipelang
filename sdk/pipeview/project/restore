@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+project=$(realpath "$1")
+controls=$(realpath "$2")
+sdk=$(realpath "$3")
+mkdir "$4"
+cd "$4"
+work=$PWD
+cli="$sdk/bin/pipelang"
+umask 077
+sha=$(sha256sum "$sdk/share/pipelang-model/sdk-manifest.json" | cut -d' ' -f1)
+mkdir controls desktop desktop/src
+cp -R "$controls/src" "$controls/README.md" controls/
+jq --arg sdk "$sha" '.sdk_sha256 = $sdk' "$controls/pipelang.json" > controls/pipelang.json
+jq --arg sdk "$sha" '.sdk_sha256 = $sdk' "$project/pipelang.json" >desktop/pipelang.json
+"$cli" package pack --project-root "$work/controls" --publisher pipekit
+trap 'rm -f "$work/controls.key" "$work/admin/signing.key"' EXIT
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out controls.key
+openssl pkey -in controls.key -pubout -out controls.pem
+"$cli" package init-registry --registry local --admin "$work/admin"
+"$cli" package sign --project-root "$work/controls" --publisher pipekit --key "$work/controls.key"
+"$cli" package authorize --registry local --admin "$work/admin" --name PipeKit.Controls \
+    --publisher pipekit --public-key "$work/controls.pem"
+"$cli" package publish --registry local --admin "$work/admin" --project-root "$work/controls" \
+    --identity "$(jq -er .dependencies[0] desktop/pipelang.json)" --primary "$work/registry" --mirror "$work/mirror"
+cp admin/local.pem admin/local.floor desktop/
+"$cli" package update --project-root "$work/desktop" --origin "$work/registry"
+# The local compiler binaries change the manifest identity, never package content.
+cmp <(jq -S --arg sdk "$sha" '.sdk_sha256 = $sdk' "$project/pipelang.lock.json") \
+    <(jq -S . desktop/pipelang.lock.json)
+"$cli" package install --project-root "$work/desktop" --cache "$work/cache" --origin "$work/registry"

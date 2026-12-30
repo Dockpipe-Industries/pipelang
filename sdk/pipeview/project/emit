@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Resolve the locked form project and translate its graph to portable sources.
+set -euo pipefail
+kit=$(dirname "$(dirname "$(realpath "$0")")")
+source=$(realpath "$1")
+out=$(realpath "$2")
+plan="$out/plan.json"
+sdk="$kit/sdk"
+model="$sdk/share/pipelang-model"
+cli="$sdk/bin/pipelang"
+compiler="$model/native-application/pipelang-objectc"
+digest=$(jq -er .sdk_sha256 "$source/pipelang.json")
+"$sdk/bin/pipelang-sdk-tool" verify --prefix "$sdk" --manifest "$model/sdk-manifest.json" --sha256 "$digest"
+mkdir "$out/project" "$out/project/src" "$out/export"
+cp "$source"/pipelang{,.lock}.json "$kit/trust"/local.{pem,floor} "$out/project/"
+cp -R "$kit/cache" "$out/cache"
+"$cli" package install --project-root "$out/project" --cache "$out/cache" --offline
+cmp "$source/pipelang.lock.json" "$out/project/pipelang.lock.json"
+grep -qx 'downloads=0' "$out/project/.pipelang/install.receipt"
+identifier() {
+    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]] || { echo "Expected identifier" >&2; exit 1; }
+}
+unit_name() {
+    local qualified=${1%.*}
+    identifier "${qualified##*.}"
+    printf '%s' "${qualified##*.}"
+}
+compile_entry() {
+    local file=$1 entry=$2 symbol=$3 name=$4
+    identifier "$name"
+    identifier "$symbol"
+    "$compiler" --source "$file" --entry "$entry" --target linux-x64 \
+        --c-interop-emit-cxx --c-interop-symbol "$symbol" --profile release --output "$out/export/$name.cpp"
+}
+mapfile -t forms < <(jq -er '.forms[]' "$plan")
+for form in "${forms[@]}"; do
+    read -r entry ns folder <<<"$form"
+    identifier "$entry"
+    identifier "$ns"
+    if [[ -n "$folder" ]]; then identifier "$folder"; fi
+    cp "$source/src/$entry.pipe" "$out/project/src/"
+    "$cli" bindings --project-root "$out/project" --entry "$entry.pipe" --offline \
+        --cache "$out/cache" --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" \
+        --sdk-manifest-sha256 "$digest" --model-compiler "$sdk/bin/pipelang-modelc" \
+        --view-compiler "$sdk/bin/pipelang-model-viewc" --view "$source/src/$entry.pview" \
+        --view-backend native --namespace "$ns" --output-directory "$out/production${folder:+/$folder}"
+done
+descriptor=$(jq -er '.packages[] | select(.name=="PipeKit.Controls") | .descriptor_sha256' "$source/pipelang.lock.json")
+[[ "$descriptor" =~ ^[0-9a-f]{64}$ ]]
+mapfile -t controls < <(jq -er '.controls[]' "$plan")
+for control in "${controls[@]}"; do
+    identifier "$control"
+    file="$out/cache/local/sources-v1/$descriptor/src/Desktop/$control.pipe"
+    sha=$(jq -er --arg path "Desktop/$control.pipe" '.packages[].sources[] | select(.path==$path) | .sha256' "$source/pipelang.lock.json")
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+    echo "$sha  $file" | sha256sum -c -
+    compile_entry "$file" "PipeKit.Desktop.$control.Render" "kit_$control" "$control"
+done
+native="$kit/model/native"
+cp -R "$native/application" "$native/collections" "$out/"
+cp "$native/forms"/{Pixels.h,PixelStorage.h,PixelStorage.cpp} "$out/export/"
+for unit in Band Blend Composite Fill Glyph Line Span Stroke Text; do
+    compile_entry "$native/forms/$unit.pipe" "PipeView.NativeForms.$unit.Draw" "pv_$unit" "$unit"
+done
+for entry in Selection.Reduce Pointer.Resolve SessionInput.Resolve SessionEdit.Apply LogViewport.Draw Activity.Draw; do
+    unit=${entry%.*}
+    compile_entry "$native/collections/$unit.pipe" "PipeView.Collections.$entry" "pv_$unit" "$unit"
+done
+mapfile -t entries < <(jq -er '.presentation[], .commands[], .session, .handlers[], .provider, .workspace' "$plan")
+for spec in "${entries[@]}"; do
+    read -r entry symbol <<<"$spec"
+    unit=$(unit_name "$entry")
+    compile_entry "$source/src/$unit.pipe" "$entry" "${symbol:-app_$unit}" "$unit"
+done
+mapfile -t handlers < <(jq -er '.handlers[] | split(".")[-2]' "$plan")
+mapfile -t pages < <(jq -er '.pages[]' "$plan")
+assets=()
+for page in "${pages[@]}"; do
+    [[ "$page" =~ ^[A-Za-z0-9_]+\.html$ ]]
+    assets+=("$source/pages/$page")
+done
+session=$(unit_name "$(jq -er .session "$plan")")
+bash "$native/export_application.sh" "$out/application" "$session" "$(jq -er .header "$plan")" \
+    "$(jq -er .marker "$plan")" "${handlers[@]}" -- "${assets[@]}"
+mkdir "$out/tools"
+transform=$(jq -er .transform "$plan")
+unit=$(unit_name "$transform")
+"$compiler" --source "$source/src/$unit.pipe" --entry "$transform" --target linux-x64 \
+    --c-interop-emit-cxx --c-interop-symbol project_Transform --profile release --output "$out/tools/TransformEntry.cpp"
+input=$(jq -er .defaultInput "$plan")
+[[ "$input" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$ ]]
+printf 'constexpr auto defaultInputName = "%s";\n' "$input" > "$out/tools/InputName.h"
+cp "$kit/project"/{Transform.cpp,Transform.h,Project.cpp} "$out/tools/"
+cp "$out"/{Build.cpp,Package.cpp} "$out/tools/"
+cp -R "$kit/hash" "$kit/provider" "$out/tools/"
+cp -R "$kit/include" "$out/"
+mkdir "$out/include/pipelang"
+cp -R "$sdk/include/pipelang/." "$out/include/pipelang/"
+cp "$kit/Fonts.cpp" "$out/"
+cp "$source/display.json.in" "$out/"

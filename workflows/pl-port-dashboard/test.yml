@@ -1,0 +1,10 @@
+name: pipelang-pl-port-dashboard-test
+description: Check the current private dashboard and reject invalid matrix bundles.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: check
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/pl-port-dashboard/assets/scripts/test.sh

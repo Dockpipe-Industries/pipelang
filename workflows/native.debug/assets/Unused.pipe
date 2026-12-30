@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.Unused;
+
+public Class Probe {
+    private static pure int Divide(int left, int right) {
+        return left / right;
+    }
+
+    public static pure int Run(int left, int right) {
+        var unused = Divide(left, right);
+        return 42;
+    }
+}

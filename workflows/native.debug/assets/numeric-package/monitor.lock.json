@@ -1,0 +1,42 @@
+{
+  "protocol": "pipelang.packages.lock.v1",
+  "registry": "local",
+  "sdk_sha256": "4dad75892411d0d6b9c12e76a69e7b4a08ef4e6a70d565050216dfa22d98186e",
+  "dependencies": [
+    "NativeProof.TelemetryMonitor@0.1.0"
+  ],
+  "packages": [
+    {
+      "name": "NativeProof.TelemetryAlarm",
+      "version": "0.1.0",
+      "publisher": "fixture",
+      "descriptor_sha256": "555953ce3b6cec496ca936c71b0d0f5da967b63f72430be59b7b1473618183b8",
+      "metadata_sha256": "88f223d56db49e3aecd0ead01ce05208fe4565237f214711da9bb7927b94aeff",
+      "dependencies": [],
+      "sources": [
+        {
+          "path": "TelemetryAlarm.pipe",
+          "bytes": 572,
+          "sha256": "e8b232ec746ee9bc2ba100d16bd38e8de2387af0fcc0923e58303d7513e09333"
+        }
+      ]
+    },
+    {
+      "name": "NativeProof.TelemetryMonitor",
+      "version": "0.1.0",
+      "publisher": "fixture",
+      "descriptor_sha256": "a18c32c7816c6a4ef7ecbfb3ac75c78f293b286c1fd66211c957b73540e84833",
+      "metadata_sha256": "b3d2cacc6c7a81dfea6843999c2e520b294e8206bdb33986353524e8b92600ea",
+      "dependencies": [
+        "NativeProof.TelemetryAlarm@0.1.0"
+      ],
+      "sources": [
+        {
+          "path": "TelemetryMonitor.pipe",
+          "bytes": 284,
+          "sha256": "ffa78ce4835a80393e863833e309c3278558094095890760248d0fc000e5d4a0"
+        }
+      ]
+    }
+  ]
+}

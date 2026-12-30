@@ -1,0 +1,33 @@
+{
+  "protocol": "pipelang.package-effects.v1",
+  "operations": [
+    {
+      "source": "libraries/NativeProof.TelemetryAlarm/TelemetryAlarm.pipe",
+      "descriptor_sha256": "1614c8e296418918c15017b6ee21481dd58203ff03848b307f7461b33d1d8136",
+      "offset": 279,
+      "method": "NativeProof.TelemetryAlarm.Alarm.Next",
+      "requires": []
+    },
+    {
+      "source": "libraries/NativeProof.TelemetryMonitor/TelemetryMonitor.pipe",
+      "descriptor_sha256": "d3eee6f8ab518f231eec58b6a7191d4444d8310edeb2bae27621e0f9b1bd1176",
+      "offset": 210,
+      "method": "NativeProof.TelemetryMonitor.Monitor.Observe",
+      "requires": []
+    },
+    {
+      "source": "libraries/NativeProof.TelemetryMonitor/TelemetryMonitor.pipe",
+      "descriptor_sha256": "d3eee6f8ab518f231eec58b6a7191d4444d8310edeb2bae27621e0f9b1bd1176",
+      "offset": 325,
+      "method": "NativeProof.TelemetryMonitor.Monitor.Record",
+      "requires": ["filesystem"]
+    },
+    {
+      "source": "libraries/NativeProof.TelemetryRecorder/TelemetryRecorder.pipe",
+      "descriptor_sha256": "fa89f89ee69d01e1da47604577f342e8192eb0fe9cb14b867220d1e33b056e87",
+      "offset": 139,
+      "method": "NativeProof.TelemetryRecorder.Recorder.Save",
+      "requires": ["filesystem"]
+    }
+  ]
+}

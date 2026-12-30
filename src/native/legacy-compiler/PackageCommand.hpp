@@ -20,7 +20,7 @@ public:
     int command(int argc, char** argv);
 
     /// Add resolved references to a project build without changing the lock.
-    int restore(tools::Arguments& arguments, std::vector<std::string>& invocation);
+    int restore(tools::Arguments& arguments, std::vector<std::string>& invocation, bool checkedScalar);
 
     /// Stage the private link output after a successful build while both leases are held.
     int publishApplication() const;

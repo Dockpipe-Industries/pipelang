@@ -27,6 +27,18 @@ public Class Registry {
         string program,
         string directory,
         CancellationToken token) {
+        return PromoteWithRequest(args, args, provider, storage, listing, program, directory, token);
+    }
+
+    /// <summary>Bind the signed row to the operator's independent offline qualification.</summary>
+    public static Result<void,string> PromoteWithRequest(Array<string> args,
+        Array<string> request,
+        IProjectFiles provider,
+        IRegistryStorage storage,
+        ISourceListing listing,
+        string program,
+        string directory,
+        CancellationToken token) {
         string admin = args.At(1);
         string registry = args.At(2);
         string source = args.At(3);
@@ -59,6 +71,9 @@ public Class Registry {
             return Result<void,string>.Failure("registry.metadata_required");
         if (row.Count == 7) {
             var metadata = try ReleaseMetadata.VerifyWithFiles(source + "/release.json", identity, row.At(6), provider, token);
+            var contract = try ReleaseMetadata.Decode(metadata, identity, false, token);
+            if (mode != "withdraw" && contract.EffectsText.HasValue)
+                try ReleaseQualification.Replay(request, source, release, provider, directory, token);
         }
 
         var collected = try Inventory.CollectWithListing(source + "/src", provider, listing, token);

@@ -10,6 +10,38 @@ function(application_tool_output variable)
     set(${variable} "${value}" PARENT_SCOPE)
 endfunction()
 
+# The compiler compares canonical JSON bytes. Normalize Windows console
+# line endings before hashing and staging the package client's description.
+function(describe_package_client object_compiler policy output)
+    file(READ "${policy}" capabilities)
+    string(STRIP "${capabilities}" capabilities)
+    execute_process(
+        COMMAND "${object_compiler}" --describe-target ${ARGN} --target-capabilities "${capabilities}"
+        OUTPUT_VARIABLE description
+        COMMAND_ERROR_IS_FATAL ANY)
+    string(REPLACE "\r\n" "\n" description "${description}")
+    # Https.Fetch delegates to curl. Process.Run exposes only the process
+    # requirement to the compiler, so check the transfer before linking.
+    string(JSON target GET "${description}" id)
+    string(JSON count LENGTH "${description}" runtime allowed_capabilities)
+    set(network_allowed FALSE)
+    if(count GREATER 0)
+        math(EXPR last "${count} - 1")
+        foreach(index RANGE 0 ${last})
+            string(JSON capability GET "${description}" runtime allowed_capabilities ${index})
+            if(capability STREQUAL "network")
+                set(network_allowed TRUE)
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(NOT network_allowed)
+        message(FATAL_ERROR "target ${target} lacks capability network required by PackageTool.Https.Fetch via curl")
+    endif()
+    # Keep canonical LF bytes even when the Windows host writes text as CRLF.
+    file(CONFIGURE OUTPUT "${output}" CONTENT "${description}" @ONLY NEWLINE_STYLE LF)
+endfunction()
+
 function(stage_application_tools sdk compiler link)
     if(EXISTS "${link}" OR NOT IS_ABSOLUTE "${compiler}")
         message(FATAL_ERROR "Select a new link SDK and an absolute native compiler")
@@ -17,6 +49,7 @@ function(stage_application_tools sdk compiler link)
     set(runtime "${sdk}/share/pipelang-model/native-application/libpipelang_native_app_runtime.a")
     file(MAKE_DIRECTORY "${link}")
     set(platform "")
+    set(description_options "")
     application_tool_output(machine "${compiler}" -dumpmachine)
     if(machine MATCHES "^(aarch64|arm64)-")
         set(architecture arm64)
@@ -57,6 +90,7 @@ function(stage_application_tools sdk compiler link)
         application_tool_output(dsymutil /usr/bin/xcrun --sdk macosx --find dsymutil)
         application_tool_output(sysroot /usr/bin/xcrun --sdk macosx --show-sdk-path)
         application_tool_output(version /usr/bin/xcrun --sdk macosx --show-sdk-version)
+        set(description_options --macos-sdk-version "${version}")
         set(platform --macos-sysroot "${sysroot}" --macos-sdk-version "${version}" --dsymutil "${dsymutil}")
     else()
         message(FATAL_ERROR "Native compiler does not match the selected application host: ${machine}")
@@ -66,6 +100,8 @@ function(stage_application_tools sdk compiler link)
         --roots ${roots} COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${manifest}" digest)
     set(application_target "${target}" PARENT_SCOPE)
+    set(application_description_options --target "${target}" --link-sdk-sha256 "${digest}"
+        ${description_options} PARENT_SCOPE)
     set(application_tools --target "${target}" --profile release --llvm-clang "${compiler}"
         --linker "${linker}" --link-sdk "${link}" --link-sdk-sha256 "${digest}" ${platform} PARENT_SCOPE)
 endfunction()

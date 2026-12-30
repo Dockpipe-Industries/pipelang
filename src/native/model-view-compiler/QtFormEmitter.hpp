@@ -49,6 +49,7 @@ inline std::string qtHeader(const View &view, Literal quote)
 #include <QBoxLayout>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QWidget>
 
 )cpp";
@@ -129,8 +130,11 @@ inline std::string qtHeader(const View &view, Literal quote)
                 construct << "        " << field << "->setText(" << label << ".replace('&', \"&&\"));\n"
                           << "        " << field << "->setFocusPolicy(Qt::StrongFocus);\n";
                 if (node.kind == "Toggle") {
-                    refresh << "        " << field << "->setChecked(" << node.value.expression << ");\n";
-                    connect << "        connect(" << field << ", &QCheckBox::clicked, this, [this](bool checked) {\n"
+                    refresh << "        {\n"
+                            << "            const QSignalBlocker blocker(" << field << ");\n"
+                            << "            " << field << "->setChecked(" << node.value.expression << ");\n"
+                            << "        }\n";
+                    connect << "        connect(" << field << ", &QCheckBox::toggled, this, [this](bool checked) {\n"
                             << "            apply(model_." << node.action.method << "(checked).is_success());\n        });\n";
                 } else {
                     connect << "        connect(" << field << ", &QPushButton::clicked, this, [this] {\n";

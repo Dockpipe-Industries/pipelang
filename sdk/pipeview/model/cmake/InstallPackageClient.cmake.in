@@ -36,6 +36,10 @@ else()
     file(SHA256 "${stage}/platform.json" provider_digest)
 
     set(client "${repo}/tooling/packages/client")
+    set(description "${stage}/package-client-target.json")
+    describe_package_client("${model}/native-application/pipelang-objectc@CMAKE_EXECUTABLE_SUFFIX@"
+        "${repo}/tooling/packages/client-capabilities.txt" "${description}" ${application_description_options})
+    file(SHA256 "${description}" description_digest)
     set(program "${stage}/pipelang-packages@CMAKE_EXECUTABLE_SUFFIX@")
     execute_process(COMMAND "${sdk}/bin/pipelang@CMAKE_EXECUTABLE_SUFFIX@" build
         --project-root "${client}" --project-entry Entry.pipe
@@ -43,9 +47,10 @@ else()
         --entry PackageTool.App.Run --source-libraries "${stage}/libraries.json"
         --native-dependencies "${stage}/platform.json" --native-dependencies-sha256 "${provider_digest}"
         --sdk-prefix "${sdk}" --sdk-manifest "${manifest}" --sdk-manifest-sha256 "${digest}"
+        --target-description "${description}" --target-description-sha256 "${description_digest}"
         ${application_tools} --output "${program}"
         COMMAND_ERROR_IS_FATAL ANY)
-    file(COPY "${program}" "${stage}/libpipelang_platform.a" "${stage}/platform.json"
+    file(COPY "${program}" "${stage}/libpipelang_platform.a" "${stage}/platform.json" "${description}"
         DESTINATION "${model}/native-application")
     file(REMOVE_RECURSE "${stage}")
 endif()

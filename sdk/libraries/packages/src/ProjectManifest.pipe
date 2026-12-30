@@ -6,6 +6,21 @@ import PipeLang.Json;
 public Class ProjectManifest {
     private const string Protocol = "pipelang.packages.v1";
 
+    public static bool RequiresPublisherImports(string protocol) {
+        return protocol == "pipelang.packages.v2";
+    }
+
+    public static bool ValidImports(List<string> libraries) {
+        string known = "\n";
+        foreach (string library in libraries) {
+            if (!Format.Safe(library) || !string.StartsWith(library, "PipeLang.") ||
+                string.Utf8IndexOf(known, "\n" + library + "\n", 0) >= 0)
+                return false;
+            known = known + library + "\n";
+        }
+        return true;
+    }
+
     /// <summary>Load the project-owned registry and publisher bindings before any network access.</summary>
     /// <param name="project">Directory containing the project manifest.</param>
     /// <param name="sdk">SHA-256 of the selected SDK manifest.</param>
@@ -17,18 +32,12 @@ public Class ProjectManifest {
         var bytes = try File.ReadBytes(project + "/pipelang.json", 65536, token);
         var limits = new JsonReadLimits { inputBytes = 65536 };
         var manifest = try PackageManifestJsonCodec.DecodeOwned(bytes, limits, true, token);
-        if (manifest.Protocol != Protocol || !Format.Safe(manifest.Registry) || manifest.SdkSha256 != sdk)
+        if ((manifest.Protocol != Protocol && !RequiresPublisherImports(manifest.Protocol)) ||
+            !Format.Safe(manifest.Registry) || manifest.SdkSha256 != sdk)
             return Result<PackageManifest,string>.Failure("package.registry_or_sdk_mismatch");
 
-        if (manifest.SdkImports.HasValue) {
-            string known = "\n";
-            foreach (string library in manifest.SdkImports.Value.Libraries) {
-                if (!Format.Safe(library) || !string.StartsWith(library, "PipeLang.") ||
-                    string.Utf8IndexOf(known, "\n" + library + "\n", 0) >= 0)
-                    return Result<PackageManifest,string>.Failure("package.invalid_sdk_import");
-                known = known + library + "\n";
-            }
-        }
+        if (manifest.SdkImports.HasValue && !ValidImports(manifest.SdkImports.Value.Libraries))
+            return Result<PackageManifest,string>.Failure("package.invalid_sdk_import");
 
         string names = "\n";
         foreach (PublisherBinding binding in manifest.Publishers) {
@@ -85,6 +94,7 @@ public Class ProjectManifest {
         var publishers = List<PublisherBinding>.Empty();
         bool bound = false;
         SdkImports? imports = null;
+        string protocol = Protocol;
         PackageMetadata? metadata = null;
         if (try files.Exists(project, "pipelang.json", token)) {
             var previous = try Read(project, sdk, token);
@@ -93,6 +103,7 @@ public Class ProjectManifest {
             registry = previous.Registry;
             metadata = previous.Package;
             imports = previous.SdkImports;
+            protocol = previous.Protocol;
 
             foreach (string dependency in previous.Dependencies) {
                 if (!string.StartsWith(dependency, name + "@"))
@@ -116,7 +127,7 @@ public Class ProjectManifest {
             publishers.Add(PublisherBinding(name, publisher));
         dependencies.Add(identity);
 
-        return Result<PackageManifest,string>.Success(PackageManifest(Protocol, metadata, registry, sdk,
+        return Result<PackageManifest,string>.Success(PackageManifest(protocol, metadata, registry, sdk,
             dependencies, publishers, imports));
     }
 

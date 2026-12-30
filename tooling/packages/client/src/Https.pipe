@@ -35,7 +35,7 @@ public Class Https {
         for (int index = 0; index < options.Count; index = index + 1)
             args.Set(prefix.Count + index, options.At(index));
 
-        var response = Process.Run(program, args, directory, 16000, 1048576, 64, token);
+        var response = Process.Run(program, args, directory, 16000, 1048576, 64, token, ["network", "filesystem"]);
         if (response.outcome == ProcessOutcome.Cancelled)
             return Result<ByteBuffer,string>.Cancelled("package.cancelled");
         if (response.outcome != ProcessOutcome.Exited || response.cleanupError != 0 ||

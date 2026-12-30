@@ -45,9 +45,33 @@ struct ParallelCapture {
     ParallelCaptureKind kind;
 };
 
+// Descriptor pointers follow the target C ABI. Owned values, including text,
+// retain the compiler's 64-bit word indexing on both layouts.
+#if defined(PIPELANG_I686_RUNTIME)
+#if !defined(__linux__) || !defined(__i686__)
+#error "The ILP32 runtime layout requires Linux i686"
+#endif
+static_assert(sizeof(void*) == 4 && alignof(void*) == 4 && alignof(std::uint64_t) == 4);
+#else
+static_assert(sizeof(void*) == 8 && alignof(void*) == 8);
+#endif
+
+constexpr std::size_t abiBytes(std::size_t wide, std::size_t i686)
+{
+    return sizeof(void*) == 4 ? i686 : wide;
+}
+
 struct TextView {
     const char* bytes;
+#if defined(PIPELANG_I686_RUNTIME)
+    std::uint32_t reserved;
+#endif
     std::uint64_t size;
+#if defined(PIPELANG_I686_RUNTIME)
+    constexpr TextView() = default;
+    constexpr TextView(const char* data, std::uint64_t length)
+        : bytes(data), reserved(0), size(length) {}
+#endif
 };
 
 // An arena block uses a byte offset. Block zero borrows bytes from an owner
@@ -57,7 +81,10 @@ struct ByteView {
     std::uint64_t offset;
     std::uint64_t size;
 };
-static_assert(sizeof(void*) == 8 && sizeof(ByteView) == 24);
+static_assert(sizeof(ByteView) == 24 &&
+              alignof(ByteView) == abiBytes(8, 4) &&
+              offsetof(ByteView, offset) == 8 &&
+              offsetof(ByteView, size) == 16);
 
 enum class JsonServiceOperation : std::int32_t { CreateReader, CreateValueOutput, ReleaseReader, ReleaseValueOutput };
 
@@ -70,7 +97,9 @@ struct HostArgument {
     const OwnedShape* shape;
     const std::uint64_t* value;
 };
-static_assert(sizeof(HostArgument) == 16 && offsetof(HostArgument, value) == 8);
+static_assert(sizeof(HostArgument) == abiBytes(16, 8) &&
+              alignof(HostArgument) == abiBytes(8, 4) &&
+              offsetof(HostArgument, value) == abiBytes(8, 4));
 
 struct ListView {
     std::uint64_t block;
@@ -140,7 +169,10 @@ struct OwnedShape {
     std::uint64_t valueCount;
     const char* const* enumNames;
 };
-static_assert(sizeof(OwnedField) == 24 && offsetof(OwnedField, shape) == 8 && offsetof(OwnedField, name) == 16);
+static_assert(sizeof(OwnedField) == abiBytes(24, 16) &&
+              alignof(OwnedField) == abiBytes(8, 4) &&
+              offsetof(OwnedField, shape) == 8 &&
+              offsetof(OwnedField, name) == abiBytes(16, 12));
 inline bool hostedSemaphoreShape(const OwnedShape& shape)
 {
     return shape.kind == OwnedKind::Reference && shape.words == 1 && shape.fieldCount == 0 &&
@@ -186,18 +218,26 @@ inline bool hostedAtomicShape(const OwnedShape& shape)
     return name == "Atomic<int>" || name == "Atomic<bool>" || name == "Atomic<float>" || name == "Atomic<float32>";
 }
 
-static_assert(sizeof(OwnedShape) == 56 && offsetof(OwnedShape, words) == 8 &&
-              offsetof(OwnedShape, fieldCount) == 16 && offsetof(OwnedShape, fields) == 24 &&
-              offsetof(OwnedShape, name) == 32 && offsetof(OwnedShape, valueCount) == 40 &&
-              offsetof(OwnedShape, enumNames) == 48);
+static_assert(sizeof(OwnedShape) == abiBytes(56, 44) &&
+              alignof(OwnedShape) == abiBytes(8, 4) &&
+              offsetof(OwnedShape, words) == 8 &&
+              offsetof(OwnedShape, fieldCount) == 16 &&
+              offsetof(OwnedShape, fields) == 24 &&
+              offsetof(OwnedShape, name) == abiBytes(32, 28) &&
+              offsetof(OwnedShape, valueCount) == abiBytes(40, 32) &&
+              offsetof(OwnedShape, enumNames) == abiBytes(48, 40));
 
 struct ResultHeader {
     ResultTag tag;
     TextView error;
 };
 
-static_assert(sizeof(TextView) == 16 && offsetof(TextView, size) == 8);
-static_assert(sizeof(ResultHeader) == 24 && offsetof(ResultHeader, error) == 8);
+static_assert(sizeof(TextView) == 16 &&
+              alignof(TextView) == abiBytes(8, 4) &&
+              offsetof(TextView, size) == 8);
+static_assert(sizeof(ResultHeader) == 24 &&
+              alignof(ResultHeader) == abiBytes(8, 4) &&
+              offsetof(ResultHeader, error) == 8);
 inline constexpr std::size_t resultHeaderWords = sizeof(ResultHeader) / sizeof(std::uint64_t);
 
 inline constexpr std::size_t maximumSnapshotSites = 32;
@@ -216,7 +256,9 @@ struct Argument {
     // A token or an indirect argument lives in the caller's storage.
     const void* cancellation;
 };
-static_assert(sizeof(Argument) == 16 && offsetof(Argument, cancellation) == 8);
+static_assert(sizeof(Argument) == abiBytes(16, 12) &&
+              alignof(Argument) == abiBytes(8, 4) &&
+              offsetof(Argument, cancellation) == 8);
 
 struct StepState;
 using Resume = void (*)(void*, void*, const Argument*, std::int64_t, void*, std::uint64_t,
@@ -229,9 +271,13 @@ struct AsyncFunction {
     std::uint64_t resultWords;
     std::uint64_t childResultWords;
 };
-static_assert(sizeof(AsyncFunction) == 48 && offsetof(AsyncFunction, frameWords) == 8 &&
-              offsetof(AsyncFunction, argumentCount) == 16 && offsetof(AsyncFunction, cancellationArguments) == 24 &&
-              offsetof(AsyncFunction, resultWords) == 32 && offsetof(AsyncFunction, childResultWords) == 40);
+static_assert(sizeof(AsyncFunction) == abiBytes(48, 44) &&
+              alignof(AsyncFunction) == abiBytes(8, 4) &&
+              offsetof(AsyncFunction, frameWords) == abiBytes(8, 4) &&
+              offsetof(AsyncFunction, argumentCount) == abiBytes(16, 12) &&
+              offsetof(AsyncFunction, cancellationArguments) == abiBytes(24, 20) &&
+              offsetof(AsyncFunction, resultWords) == abiBytes(32, 28) &&
+              offsetof(AsyncFunction, childResultWords) == abiBytes(40, 36));
 
 // Entry descriptors use reserved bits for runtime capabilities.
 inline constexpr std::uint64_t sourceTraceCapability = std::uint64_t{1} << 63;
@@ -283,6 +329,17 @@ inline constexpr std::uint64_t hostedModelServiceRootsCapability = std::uint64_t
 inline constexpr std::int32_t hostedServiceFieldKind = -2;
 inline constexpr std::uint64_t hostedModelGraphCapabilities =
     hostedModelGraphCapability | hostedModelPreciseRootsCapability;
+
+constexpr std::uint64_t hostedModelBaseVersion(std::uint64_t version) noexcept
+{
+    // Leave unknown flags in the version so unsupported descriptors fail admission.
+    constexpr auto knownCapabilities = hostedModelGraphCapabilities | hostedModelMultipleTasksCapability |
+        hostedModelObjectReferencesCapability | hostedModelSharedArgumentsCapability |
+        hostedModelCollectionArgumentsCapability | hostedModelSharedConstructorCapability |
+        hostedModelServiceRootsCapability;
+    return version & ~knownCapabilities;
+}
+
 // Match the source compiler's per-class member limit for a complete export table.
 inline constexpr std::size_t maximumHostedMethods = 256;
 using ReceiverAllocation = void* (*)(void*, std::uint64_t, std::uint64_t) noexcept;
@@ -290,7 +347,8 @@ struct HostedParameter {
     const OwnedShape* value;
     const char* service;
 };
-static_assert(sizeof(HostedParameter) == 16 && offsetof(HostedParameter, service) == 8);
+static_assert(sizeof(HostedParameter) == abiBytes(16, 8) &&
+              offsetof(HostedParameter, service) == abiBytes(8, 4));
 
 struct HostedModel {
     std::uint64_t version;
@@ -301,18 +359,22 @@ struct HostedModel {
     const HostedParameter* parameters;
     std::uint64_t receiverWords;
 };
-static_assert(sizeof(HostedModel) == 56 && offsetof(HostedModel, construct) == 8 &&
-              offsetof(HostedModel, entry) == 16 && offsetof(HostedModel, constructorArguments) == 24 &&
-              offsetof(HostedModel, successShape) == 32 && offsetof(HostedModel, parameters) == 40 &&
-              offsetof(HostedModel, receiverWords) == 48);
+static_assert(sizeof(HostedModel) == abiBytes(56, 40) &&
+              offsetof(HostedModel, construct) == 8 &&
+              offsetof(HostedModel, entry) == abiBytes(16, 12) &&
+              offsetof(HostedModel, constructorArguments) == abiBytes(24, 16) &&
+              offsetof(HostedModel, successShape) == abiBytes(32, 24) &&
+              offsetof(HostedModel, parameters) == abiBytes(40, 28) &&
+              offsetof(HostedModel, receiverWords) == abiBytes(48, 32));
 
 struct HostedModelWithArguments {
     HostedModel model;
     const OwnedShape* const* argumentShapes;
     std::uint64_t indirectArguments;
 };
-static_assert(sizeof(HostedModelWithArguments) == 72 && offsetof(HostedModelWithArguments, argumentShapes) == 56 &&
-              offsetof(HostedModelWithArguments, indirectArguments) == 64);
+static_assert(sizeof(HostedModelWithArguments) == abiBytes(72, 52) &&
+              offsetof(HostedModelWithArguments, argumentShapes) == abiBytes(56, 40) &&
+              offsetof(HostedModelWithArguments, indirectArguments) == abiBytes(64, 44));
 
 struct HostedMethod {
     const char* name;
@@ -321,23 +383,27 @@ struct HostedMethod {
     const OwnedShape* const* argumentShapes;
     std::uint64_t indirectArguments;
 };
-static_assert(sizeof(HostedMethod) == 40 && offsetof(HostedMethod, entry) == 8 &&
-              offsetof(HostedMethod, successShape) == 16 && offsetof(HostedMethod, argumentShapes) == 24 &&
-              offsetof(HostedMethod, indirectArguments) == 32);
+static_assert(sizeof(HostedMethod) == abiBytes(40, 24) &&
+              offsetof(HostedMethod, entry) == abiBytes(8, 4) &&
+              offsetof(HostedMethod, successShape) == abiBytes(16, 8) &&
+              offsetof(HostedMethod, argumentShapes) == abiBytes(24, 12) &&
+              offsetof(HostedMethod, indirectArguments) == abiBytes(32, 16));
 
 struct HostedModelWithMethods {
     HostedModelWithArguments model;
     const HostedMethod* methods;
     std::uint64_t methodCount;
 };
-static_assert(sizeof(HostedModelWithMethods) == 88 && offsetof(HostedModelWithMethods, methods) == 72 &&
-              offsetof(HostedModelWithMethods, methodCount) == 80);
+static_assert(sizeof(HostedModelWithMethods) == abiBytes(88, 64) &&
+              offsetof(HostedModelWithMethods, methods) == abiBytes(72, 52) &&
+              offsetof(HostedModelWithMethods, methodCount) == abiBytes(80, 56));
 
 struct HostedModelWithSnapshot {
     HostedModelWithMethods model;
     const OwnedShape* snapshot;
 };
-static_assert(sizeof(HostedModelWithSnapshot) == 96 && offsetof(HostedModelWithSnapshot, snapshot) == 88);
+static_assert(sizeof(HostedModelWithSnapshot) == abiBytes(96, 68) &&
+              offsetof(HostedModelWithSnapshot, snapshot) == abiBytes(88, 64));
 
 struct HostedConstructorRecipe {
     const char* name;
@@ -348,15 +414,16 @@ struct HostedConstructorRecipe {
     const HostedParameter* parameters;
     std::uint64_t parameterCount;
 };
-static_assert(sizeof(HostedConstructorRecipe) == 56);
+static_assert(sizeof(HostedConstructorRecipe) == abiBytes(56, 40));
 
 struct HostedModelWithComposition {
     HostedModelWithSnapshot model;
     const HostedConstructorRecipe* recipes;
     std::uint64_t recipeCount;
 };
-static_assert(sizeof(HostedModelWithComposition) == 112 && offsetof(HostedModelWithComposition, recipes) == 96 &&
-              offsetof(HostedModelWithComposition, recipeCount) == 104);
+static_assert(sizeof(HostedModelWithComposition) == abiBytes(112, 80) &&
+              offsetof(HostedModelWithComposition, recipes) == abiBytes(96, 68) &&
+              offsetof(HostedModelWithComposition, recipeCount) == abiBytes(104, 72));
 
 enum class HostedLifetime : std::uint64_t { Singleton, Scoped, Transient };
 enum class HostedCompositionInput : std::uint64_t { None, Snapshot, Borrowed };
@@ -374,28 +441,30 @@ struct HostedCompositionNode {
     std::uint64_t dependencyCount;
     const OwnedShape* snapshot;
 };
-static_assert(sizeof(HostedCompositionNode) == 64 && offsetof(HostedCompositionNode, snapshot) == 56);
+static_assert(sizeof(HostedCompositionNode) == abiBytes(64, 52) &&
+              offsetof(HostedCompositionNode, snapshot) == abiBytes(56, 48));
 
 struct HostedModelWithCompositionPlan {
     HostedModelWithComposition model;
     const HostedCompositionNode* nodes;
     std::uint64_t nodeCount;
 };
-static_assert(sizeof(HostedModelWithCompositionPlan) == 128 &&
-    offsetof(HostedModelWithCompositionPlan, nodes) == 112 && offsetof(HostedModelWithCompositionPlan, nodeCount) == 120);
+static_assert(sizeof(HostedModelWithCompositionPlan) == abiBytes(128, 92) &&
+    offsetof(HostedModelWithCompositionPlan, nodes) == abiBytes(112, 80) &&
+              offsetof(HostedModelWithCompositionPlan, nodeCount) == abiBytes(120, 84));
 
 struct HostedCompositionMethods {
     const HostedMethod* methods;
     std::uint64_t methodCount;
 };
-static_assert(sizeof(HostedCompositionMethods) == 16);
+static_assert(sizeof(HostedCompositionMethods) == abiBytes(16, 12));
 
 struct HostedModelWithCompositionMethods {
     HostedModelWithCompositionPlan plan;
     const HostedCompositionMethods* tables;
 };
-static_assert(sizeof(HostedModelWithCompositionMethods) == 136 &&
-    offsetof(HostedModelWithCompositionMethods, tables) == 128);
+static_assert(sizeof(HostedModelWithCompositionMethods) == abiBytes(136, 96) &&
+    offsetof(HostedModelWithCompositionMethods, tables) == abiBytes(128, 92));
 
 struct HostedFactoryResult {
     ResultHeader outcome;
@@ -412,9 +481,9 @@ struct HostedModelWithCompositionOperations {
     const HostedFactory* factories;
     const HostedCleanup* cleanups;
 };
-static_assert(sizeof(HostedModelWithCompositionOperations) == 152 &&
-    offsetof(HostedModelWithCompositionOperations, factories) == 136 &&
-    offsetof(HostedModelWithCompositionOperations, cleanups) == 144);
+static_assert(sizeof(HostedModelWithCompositionOperations) == abiBytes(152, 104) &&
+    offsetof(HostedModelWithCompositionOperations, factories) == abiBytes(136, 96) &&
+    offsetof(HostedModelWithCompositionOperations, cleanups) == abiBytes(144, 100));
 
 struct HostedFactoryVariant {
     std::uint64_t receiverTag;
@@ -422,20 +491,21 @@ struct HostedFactoryVariant {
     HostedCompositionMethods methods;
     HostedCleanup cleanup;
 };
-static_assert(sizeof(HostedFactoryVariant) == 40 && offsetof(HostedFactoryVariant, cleanup) == 32);
+static_assert(sizeof(HostedFactoryVariant) == abiBytes(40, 32) &&
+              offsetof(HostedFactoryVariant, cleanup) == abiBytes(32, 28));
 
 struct HostedFactoryVariants {
     const HostedFactoryVariant* entries;
     std::uint64_t count;
 };
-static_assert(sizeof(HostedFactoryVariants) == 16);
+static_assert(sizeof(HostedFactoryVariants) == abiBytes(16, 12));
 
 struct HostedModelWithFactoryVariants {
     HostedModelWithCompositionOperations model;
     const HostedFactoryVariants* variants;
 };
-static_assert(sizeof(HostedModelWithFactoryVariants) == 160 &&
-    offsetof(HostedModelWithFactoryVariants, variants) == 152);
+static_assert(sizeof(HostedModelWithFactoryVariants) == abiBytes(160, 108) &&
+    offsetof(HostedModelWithFactoryVariants, variants) == abiBytes(152, 104));
 
 struct StepState {
     std::uint64_t resumeBlock;
@@ -447,11 +517,16 @@ struct StepState {
     std::uint64_t faultBlock;
     const void* cancellation;
 };
-static_assert(sizeof(StepState) == 56 + maximumArguments * sizeof(Argument) && offsetof(StepState, semaphore) == 8 &&
-              offsetof(StepState, timeout) == 16 && offsetof(StepState, callee) == 24 &&
-              offsetof(StepState, receiver) == 32 && offsetof(StepState, arguments) == 40 &&
-              offsetof(StepState, faultBlock) == 40 + maximumArguments * sizeof(Argument) &&
-              offsetof(StepState, cancellation) == 48 + maximumArguments * sizeof(Argument));
+static_assert(sizeof(StepState) == abiBytes(568, 428) &&
+              alignof(StepState) == abiBytes(8, 4) &&
+              maximumArguments == 32 &&
+              offsetof(StepState, semaphore) == 8 &&
+              offsetof(StepState, timeout) == 16 &&
+              offsetof(StepState, callee) == 24 &&
+              offsetof(StepState, receiver) == abiBytes(32, 28) &&
+              offsetof(StepState, arguments) == abiBytes(40, 32) &&
+              offsetof(StepState, faultBlock) == abiBytes(40, 32) + maximumArguments * sizeof(Argument) &&
+              offsetof(StepState, cancellation) == abiBytes(48, 40) + maximumArguments * sizeof(Argument));
 
 struct SynchronousByteFrame {
     SynchronousByteFrame* parent;

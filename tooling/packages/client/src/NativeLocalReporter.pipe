@@ -1,0 +1,21 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+public Class NativeLocalReporter : ILocalReporter {
+    /// <summary>Report the actual snapshot before the launcher publishes it. Never reread editable inputs.</summary>
+    public Result<void,string> Report(List<LocalSnapshot> admitted, CancellationToken token) {
+        foreach (LocalSnapshot item in admitted) {
+            string message = "Local package " + item.Identity + " from " + item.Path + "\n";
+            var written = Native.Call("write_stderr", NativePacket(0, ByteBuffer.FromUtf8(message)), 0, token);
+            if (written.IsCancelled)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!written.IsSuccess)
+                return Result<void,string>.Failure("package.local_report_failed");
+        }
+
+        return Result<void,string>.Success();
+    }
+}

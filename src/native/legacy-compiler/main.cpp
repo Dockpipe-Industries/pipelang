@@ -24,9 +24,14 @@ int runInstalledTool(int argc, char** argv, bool bindings)
     const auto compiler = (executablePath().parent_path() /
         (bindings ? nativeExecutable("pipelang-sdk-tool") : installPath)).lexically_normal();
     regularFile(compiler);
-    std::vector<std::string> invocation{compiler.string(), bindings ? "bindings" : "--executable"};
+    const bool checkedScalar = !bindings && arguments.flag("--checked-scalar-v1");
+    std::vector<std::string> invocation{compiler.string()};
+    if (bindings)
+        invocation.emplace_back("bindings");
+    else
+        invocation.emplace_back(checkedScalar ? "--checked-scalar-v1" : "--executable");
     pipelang::cli::PackageSession packages;
-    const int restored = packages.restore(arguments, invocation);
+    const int restored = packages.restore(arguments, invocation, checkedScalar);
     if (restored != 0)
         return restored;
 
@@ -65,6 +70,8 @@ static int runCommand(int argc, char** argv) {
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help"))
             std::cout << "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
+                         "  --checked-scalar-v1 emits a checked scalar object with a status byte and result pointer.\n"
+                         "  Restored checked packages need pinned effects or publisher declarations.\n"
                          "  --resource-budget FILE selects an explicit compiler resource budget profile.\n"
                          "  --linux-shared-runtime publishes a host-ABI runtime beside the app.\n"
                          "  --llvm-clang FILE selects Clang for LLVM IR emission in place of --llc.\n"

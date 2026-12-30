@@ -1,0 +1,62 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class OperationAdmission {
+    public static Result<string,string> Read(string directory,
+        IProjectFiles files,
+        CancellationToken token) {
+        if (!(try files.Exists(directory, "pipelang.effects.json", token)))
+            return Result<string,string>.Failure("package.publisher_effects_required");
+        return Host.Read(directory + "/pipelang.effects.json", token);
+    }
+
+    // The release row already binds its descriptor and exact file sizes.
+    // Only the compiler can match a concrete specialization to its body.
+    public static Result<void,string> Check(string document,
+        string inventory,
+        CancellationToken token) {
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var effects = try PublisherEffectsJsonCodec.DecodeOwned(ByteBuffer.FromUtf8(document), limits, true, token);
+        var sources = Format.Fields(inventory, ",");
+        string seen = "\n";
+        foreach (PublisherOperation operation in effects.Operations) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("package.cancelled");
+            if (!Format.Source(operation.Source) || operation.Offset < 0 ||
+                operation.Method == "" || string.Utf8Length(operation.Method) > 4096 ||
+                string.Utf8IndexOf(operation.Method, "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.invalid_operation_declaration");
+            string key = operation.Source + ":" + string.FromInt(operation.Offset) + ":" + operation.Method;
+            if (string.Utf8IndexOf(seen, "\n" + key + "\n", 0) >= 0)
+                return Result<void,string>.Failure("package.duplicate_operation " + key);
+            seen = seen + key + "\n";
+
+            bool found = false;
+            foreach (string source in sources) {
+                if (string.StartsWith(source, operation.Source + ":")) {
+                    var fields = Format.Fields(source, ":");
+                    if (fields.Count != 3)
+                        return Result<void,string>.Failure("package.unsafe_inventory");
+                    var size = Storage.Number(fields.At(1));
+                    found = size.IsSuccess && operation.Offset < size.Value;
+                    break;
+                }
+            }
+            if (!found)
+                return Result<void,string>.Failure("package.operation_source_mismatch " + key);
+
+            string capabilities = "\n";
+            foreach (string capability in operation.Requires) {
+                if (capability != "filesystem" && capability != "process" && capability != "network" &&
+                    capability != "host" && capability != "native" && capability != "synchronization")
+                    return Result<void,string>.Failure("package.unknown_capability " + capability);
+                if (string.Utf8IndexOf(capabilities, "\n" + capability + "\n", 0) >= 0)
+                    return Result<void,string>.Failure("package.duplicate_capability " + capability);
+                capabilities = capabilities + capability + "\n";
+            }
+        }
+        return Result<void,string>.Success();
+    }
+}

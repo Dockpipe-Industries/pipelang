@@ -5,9 +5,18 @@ namespace {
 using namespace pipelang::models::native_ir;
 using namespace std::string_view_literals;
 
-constexpr Target windowsArm{"windows-arm64", "", ObjectFormat::Coff, Architecture::Arm64, ".obj"};
-constexpr Target windowsX64{"windows-x64", "", ObjectFormat::Coff, Architecture::X64, ".obj"};
-constexpr Target linuxX64{"linux-x64", "", ObjectFormat::Elf, Architecture::X64, ".o"};
+constexpr Target windowsArm{
+    "windows-arm64", "aarch64-pc-windows-msvc", ObjectFormat::Coff, Architecture::Arm64,
+    TargetEnvironment::Windows, ".obj", {"aarch64", "winarm64-llp64", "hard", 64},
+    "aarch64-w64-windows-gnu"};
+constexpr Target windowsX64{
+    "windows-x64", "x86_64-pc-windows-msvc", ObjectFormat::Coff, Architecture::X64,
+    TargetEnvironment::Windows, ".obj", {"x86-64", "win64-llp64", "sse2", 64},
+    "x86_64-w64-windows-gnu"};
+constexpr Target linuxX64{
+    "linux-x64", "x86_64-unknown-linux-gnu", ObjectFormat::Elf, Architecture::X64,
+    TargetEnvironment::Linux, ".o", {"x86-64", "sysv-lp64", "sse2", 64},
+    "x86_64-unknown-linux-gnu"};
 
 // A version-zero header is followed by the symbol and module names.
 // "Sleep" and "kernel32.dll" occupy 19 bytes including terminators.

@@ -335,11 +335,7 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
         parallel.maximumDegreeOfParallelism > model::ParallelOptions::maximumDegree)
         return InstanceResult::Failure("parallel degree must be between 1 and 32");
     const auto features = descriptor.version & hostedModelGraphCapabilities;
-    const auto version = descriptor.version & ~(hostedModelGraphCapabilities | hostedModelMultipleTasksCapability |
-                                                 hostedModelObjectReferencesCapability |
-                                                 hostedModelSharedArgumentsCapability |
-                                                 hostedModelCollectionArgumentsCapability |
-                                                 hostedModelSharedConstructorCapability | hostedModelServiceRootsCapability);
+    const auto version = hostedModelBaseVersion(descriptor.version);
     const bool typedServiceRoots = (descriptor.version & hostedModelServiceRootsCapability) != 0;
     const bool multipleTasks = (descriptor.version & hostedModelMultipleTasksCapability) != 0;
     const bool objectReferences = (descriptor.version & hostedModelObjectReferencesCapability) != 0;
@@ -403,7 +399,7 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
         } else if (!extended.methods || extended.methodCount < 2 || extended.methodCount > maximumHostedMethods) {
             return InstanceResult::Failure("invalid native hosted method table");
         }
-        state->methods = {extended.methods, extended.methodCount};
+        state->methods = {extended.methods, static_cast<std::size_t>(extended.methodCount)};
         for (const auto& method : state->methods) {
             if (!method.name || !*method.name || !validMethod(method, sharedArguments, collectionArguments))
                 return InstanceResult::Failure("invalid native hosted method descriptor");
@@ -494,13 +490,13 @@ model::Result<HostedInstance> HostedInstance::bind(const HostedModel& descriptor
             const auto& embedded = reinterpret_cast<const HostedModelWithCompositionPlan&>(descriptor);
             if (!validCompositionPlan(embedded, recipes))
                 return InstanceResult::Failure("invalid native hosted composition plan");
-            state->composition = {embedded.nodes, embedded.nodeCount};
+            state->composition = {embedded.nodes, static_cast<std::size_t>(embedded.nodeCount)};
             if (hasCompositionMethods) {
                 const auto& withMethods = reinterpret_cast<const HostedModelWithCompositionMethods&>(descriptor);
                 if (!withMethods.tables && !hasOperations)
                     return InstanceResult::Failure("invalid native hosted service method tables");
                 if (withMethods.tables)
-                    state->compositionMethods = {withMethods.tables, embedded.nodeCount};
+                    state->compositionMethods = {withMethods.tables, static_cast<std::size_t>(embedded.nodeCount)};
                 for (std::size_t index = 0; index < state->compositionMethods.size(); ++index) {
                     const auto& node = embedded.nodes[index];
                     const auto& table = withMethods.tables[index];

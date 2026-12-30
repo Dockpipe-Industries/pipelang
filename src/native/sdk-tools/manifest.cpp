@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <future>
+#include <stdexcept>
 
 namespace pipelang::tools {
 void exactHash(const std::string& value) {
@@ -139,6 +140,38 @@ void collectInventory(const fs::path& prefix, const Json& roots, const fs::path&
     }
 }
 
+
+std::string inventoryDifference(const Json& expected, const Json& actual) {
+    const auto difference = std::mismatch(expected.begin(), expected.end(), actual.begin(), actual.end());
+    const auto expectedFile = difference.first;
+    const auto actualFile = difference.second;
+    const auto displayPath = [](const Json& file) {
+        return file.at("path").dump(-1, ' ', true);
+    };
+
+    if (expectedFile == expected.end())
+        return "unexpected file " + displayPath(*actualFile);
+    if (actualFile == actual.end())
+        return "missing file " + displayPath(*expectedFile);
+
+    if (expectedFile->at("path") != actualFile->at("path")) {
+        const auto hasPath = [](const Json& files, const Json& entry) {
+            return std::any_of(files.begin(), files.end(), [&](const Json& file) {
+                return file.at("path") == entry.at("path");
+            });
+        };
+        if (!hasPath(actual, *expectedFile))
+            return "missing file " + displayPath(*expectedFile);
+        if (!hasPath(expected, *actualFile))
+            return "unexpected file " + displayPath(*actualFile);
+        return "file order differs at " + displayPath(*expectedFile);
+    }
+
+    if (expectedFile->at("bytes") != actualFile->at("bytes"))
+        return "file size differs for " + displayPath(*expectedFile);
+    return "file checksum differs for " + displayPath(*expectedFile);
+}
+
 Json collectRecords(const fs::path& prefix, const Json& roots, const fs::path& excluded,
                     ManifestHashing hashing) {
     InventoryRecords records(hashing);
@@ -187,7 +220,9 @@ Json verifyManifest(const fs::path& prefix, const fs::path& manifest, const std:
         require(file.at("bytes").is_number_unsigned() || (file.at("bytes").is_number_integer() && file.at("bytes").get<std::int64_t>() >= 0), "invalid SDK file size");
         require(names.insert(name).second, "duplicate SDK file identity");
     }
-    require(collectRecords(prefix, value.at("roots"), manifest, hashing) == files, "installed SDK content differs from its pinned manifest");
+    const auto actual = collectRecords(prefix, value.at("roots"), manifest, hashing);
+    if (actual != files)
+        throw std::runtime_error("installed SDK content differs from its pinned manifest: " + inventoryDifference(files, actual));
     return value;
 }
 }

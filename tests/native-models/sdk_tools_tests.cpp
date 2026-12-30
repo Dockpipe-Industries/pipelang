@@ -232,6 +232,51 @@ void primitiveContracts(const fs::path& root, const fs::path& self) {
 #endif
 }
 
+void manifestDifferenceContracts(const fs::path& root) {
+    const auto prefix = root / "member-diagnostics";
+    const auto manifest = prefix / "sdk.json";
+    atomicWrite(prefix / "lib/a", "abc");
+    atomicWrite(prefix / "lib/b", "def");
+    atomicWrite(prefix / "lib/c", "ghi");
+    const auto declared = recordManifest(prefix, manifest, Json::array({"lib"}));
+    const auto check = [&](const Json& value, const std::string& detail) {
+        atomicWrite(manifest, canonical(value, true));
+        const auto pin = fileHash(manifest);
+        const auto expected = "installed SDK content differs from its pinned manifest: " + detail;
+        for (const auto mode : {ManifestHashing::Serial, ManifestHashing::Parallel})
+            refuse([&] { verifyManifest(prefix, manifest, pin, mode); }, detail, expected);
+    };
+
+    auto changed = declared;
+    changed["files"][1]["sha256"] = std::string(64, '0');
+    changed["files"][2]["bytes"] = 100;
+    check(changed, "file checksum differs for \"lib/b\"");
+    changed["files"][1]["bytes"] = 4;
+    check(changed, "file size differs for \"lib/b\"");
+
+    auto reordered = declared;
+    std::swap(reordered["files"][0], reordered["files"][1]);
+    check(reordered, "file order differs at \"lib/b\"");
+
+    auto shorter = declared;
+    shorter["files"].erase(2);
+    check(shorter, "unexpected file \"lib/c\"");
+    shorter["files"].erase(0);
+    check(shorter, "unexpected file \"lib/a\"");
+
+    auto longer = declared;
+    auto extra = declared.at("files").at(0);
+    extra["path"] = "lib/z";
+    longer["files"].push_back(extra);
+    check(longer, "missing file \"lib/z\"");
+    longer["files"][1]["path"] = "lib/aa";
+    check(longer, "missing file \"lib/aa\"");
+
+    atomicWrite(manifest, canonical(declared, true));
+    require(verifyManifest(prefix, manifest, fileHash(manifest)) == declared,
+            "original SDK inventory failed after diagnostic controls");
+}
+
 void parallelManifestContracts(const fs::path& root) {
     const auto prefix = root / "parallel-inventory";
     const auto manifest = prefix / "sdk.json";
@@ -273,6 +318,7 @@ void parallelManifestContracts(const fs::path& root) {
 }
 
 void admissionAndPublication(const fs::path& root, const fs::path& self) {
+    manifestDifferenceContracts(root);
     parallelManifestContracts(root);
     const auto prefix = root / "fake-sdk";
     fs::create_directories(prefix / "bin");

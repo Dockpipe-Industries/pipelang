@@ -81,25 +81,23 @@ public Class LocalRestore {
                 return Result<LocalReceipt,string>.Failure("package.local_publisher_mismatch " + item.Identity);
 
             string path = try Directory(project, item.Path, files, token);
-            try CheckManifest(path, registry, row, graph, token);
-            var replacement = try Snapshot(destination, path, row, files, token);
+            var manifest = try ProjectManifest.Read(path, row.At(2), token);
+            try CheckManifest(manifest, registry, row, graph, token);
+            var replacement = try Snapshot(destination, path, row, manifest, files, token);
             snapshots.Add(replacement);
         }
 
         string lockDigest = try files.Digest(project + "/pipelang.lock.json", token);
         var receipt = LocalReceipt("pipelang.packages.local-receipt.v1", lockDigest, sdk, snapshots);
-        var encoded = try LocalReceiptJsonCodec.EncodeOwned(receipt, 65535, false, token);
-        try Host.Write(destination + "/install.receipt.json", encoded.DecodeUtf8() + "\n", token);
         return Result<LocalReceipt,string>.Success(receipt);
     }
 
     /// <summary>The local project can change sources only. Never resolve a second dependency graph.</summary>
-    private static Result<void,string> CheckManifest(string path,
+    private static Result<void,string> CheckManifest(PackageManifest manifest,
         string registry,
         List<string> row,
         string graph,
         CancellationToken token) {
-        var manifest = try ProjectManifest.Read(path, row.At(2), token);
         if (manifest.Registry != registry || !manifest.Package.HasValue ||
             !ReleaseMetadata.Valid(manifest.Package.Value, row.At(0)))
             return Result<void,string>.Failure("package.local_identity_mismatch " + row.At(0));
@@ -159,6 +157,7 @@ public Class LocalRestore {
     private static Result<LocalSnapshot,string> Snapshot(string destination,
         string path,
         List<string> row,
+        PackageManifest manifest,
         IProjectFiles files,
         CancellationToken token) {
         string identity = row.At(0);
@@ -180,6 +179,7 @@ public Class LocalRestore {
                 return Result<LocalSnapshot,string>.Failure("package.local_source_changed " + file.Path);
         }
 
+        try ImportAdmission.CheckAuthor(root, identity, row.At(4), inventory.Sources, manifest, files, token);
         string encoded = try LibraryMetadata.Encode(identity, inventory.Sources, token);
         try Host.Write(descriptor, encoded, token);
         string digest = try files.Digest(descriptor, token);

@@ -1,0 +1,9 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Library callers have no CLI output channel.</summary>
+public Class SilentLocalReporter : ILocalReporter {
+    public Result<void,string> Report(List<LocalSnapshot> admitted, CancellationToken token) {
+        return Result<void,string>.Success();
+    }
+}

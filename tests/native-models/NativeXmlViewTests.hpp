@@ -167,6 +167,40 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
         "encoding must precede standalone");
     refusal("source-size", std::string(65537, ' '), "invalid string member");
 
+    // Every backend shares the same tree budget. A root Column leaves 127 slots.
+    const auto formModel = oracle.admitted("WideFormModel", {
+        {"protocol", "pipelang.native-model.v1"}, {"namespace", "pipelang_models"},
+        {"source", "public Class WideForm { public int Hits = 0; public void Hit() { Hits = Hits + 1; } }"}});
+    for (const std::string backend : {"native", "html", "qt"}) {
+        auto form = declarativeRequest;
+        form["model_manifest"] = formModel.at("manifest");
+        form["backend"] = backend;
+        std::string buttons;
+        std::string tags;
+        for (int count = 1; count <= 128; ++count) {
+            const auto id = "item" + std::to_string(count);
+            buttons += "Button(id: \"" + id + "\", label: \"Hit\", clicked: model.Hit);";
+            tags += "<Button id=\"" + id + "\" label=\"Hit\" clicked=\"{model.Hit}\"/>";
+            if (count != 16 && count != 17 && count != 25 && count != 127 && count != 128)
+                continue;
+            const auto name = "WideForm-" + backend + "-" + std::to_string(count);
+            form["source_format"] = "pview";
+            form["source"] = "view Large(model: WideForm) { Column(id: \"root\") {" + buttons + "} }";
+            auto markup = form;
+            markup["source_format"] = "pxml";
+            markup["source"] = "<View name=\"Large\" model=\"WideForm\" profile=\"pipelang.native-model-view.v1\">"
+                "<Column id=\"root\">" + tags + "</Column></View>";
+            if (count == 128) {
+                oracle.refused(name, form, true, "node or depth capacity");
+                oracle.refused(name + "-xml", markup, true, "node or depth capacity");
+            } else {
+                const auto compiled = oracle.admitted(name, form, true);
+                require(compiled == oracle.admitted(name + "-xml", markup, true),
+                    "wide form output differs between PView and XML");
+            }
+        }
+    }
+
     const std::string prefix = "<View name=\"FixtureView\" model=\"FixtureModel\" profile=\"pipelang.native-model-view.v1\">";
     std::string wide = prefix + "<Column id=\"root\">";
     for (int index = 0; index < 128; ++index)

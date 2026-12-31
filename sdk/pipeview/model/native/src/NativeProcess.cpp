@@ -4,13 +4,24 @@
 #include <pipelang/model/byte_buffer.hpp>
 #include <pipelang/model/detail/managed_process_limits.hpp>
 
-#if defined(__APPLE__) || (defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && \
-                           defined(__GLIBC__) && \
-                           (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34))
+// Linux needs the GNU spawn actions for chdir and closefrom. Their
+// availability follows the target libc headers, independently of the CPU.
+// Keep the desktop target registry and ABI qualification separate.
+#if defined(__linux__) && defined(__GLIBC_PREREQ) && defined(_GNU_SOURCE)
+#if __GLIBC_PREREQ(2, 34)
+#define PIPELANG_GNU_SPAWN_ACTIONS
+#endif
+#endif
+
+#if defined(PIPELANG_REQUIRE_LINUX_PROCESS) && !defined(PIPELANG_GNU_SPAWN_ACTIONS)
+#error "Linux process capability requires glibc 2.34 or newer and GNU spawn actions in the target sysroot"
+#endif
+
+#if defined(__APPLE__) || defined(PIPELANG_GNU_SPAWN_ACTIONS)
+#define PIPELANG_POSIX_PROCESS_API
 #ifdef __APPLE__
 #include <crt_externs.h>
 #endif
-#define PIPELANG_POSIX_PROCESS_API
 #include "NativeProcessReaper.hpp"
 #include <algorithm>
 #include <array>

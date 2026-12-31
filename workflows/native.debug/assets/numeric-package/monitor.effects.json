@@ -1,0 +1,19 @@
+{
+  "operations": [
+    {
+      "descriptor_sha256": "555953ce3b6cec496ca936c71b0d0f5da967b63f72430be59b7b1473618183b8",
+      "method": "NativeProof.TelemetryAlarm.Alarm.Next",
+      "offset": 285,
+      "requires": [],
+      "source": "libraries/NativeProof.TelemetryAlarm/TelemetryAlarm.pipe"
+    },
+    {
+      "descriptor_sha256": "a18c32c7816c6a4ef7ecbfb3ac75c78f293b286c1fd66211c957b73540e84833",
+      "method": "NativeProof.TelemetryMonitor.Monitor.Observe",
+      "offset": 178,
+      "requires": [],
+      "source": "libraries/NativeProof.TelemetryMonitor/TelemetryMonitor.pipe"
+    }
+  ],
+  "protocol": "pipelang.package-effects.v1"
+}

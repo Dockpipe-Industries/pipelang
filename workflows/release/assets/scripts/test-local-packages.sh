@@ -72,7 +72,7 @@ jq '.package = {name:"Other",version:"1.0.0",authors:["Team"],description:"Direc
     "$first/pipelang.json" > direct/pipelang.json
 jq '.package.name = "Example" | .package.version = "1.0.1" | .dependencies = [] | .publishers = []' \
     direct/pipelang.json > transitive/pipelang.json
-sed 's/return 10;/return 20;/' "$assets/Other.pipe" > direct/src/Api.pipe
+sed 's/return 10;/return 20;/' "$assets/TransitiveOther.pipe" > direct/src/Api.pipe
 example=$(jq -r '.packages[0].descriptor_sha256' "$first/pipelang.lock.json")
 sed 's/return 1;/return 2;/' "$cache/local/sources-v1/$example/src/Api.pipe" > transitive/src/Api.pipe
 

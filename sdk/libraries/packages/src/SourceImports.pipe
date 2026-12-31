@@ -1,0 +1,82 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+// Read just the module and leading imports. Keep this grammar aligned
+// with the compiler's moduleHeader. Never scan literals or the method body.
+public Class SourceImports {
+    private static int Skip(string text, int start) {
+        int cursor = start;
+        int length = string.Utf8Length(text);
+        while (cursor < length) {
+            int code = string.ByteAtOr(text, cursor, -1);
+            if (code == 47 && string.ByteAtOr(text, cursor + 1, -1) == 47) {
+                int newline = string.Utf8IndexOf(text, "\n", cursor + 2);
+                if (newline < 0)
+                    return length;
+                cursor = newline + 1;
+            } else {
+                if (code != 32 && (code < 9 || code > 13))
+                    return cursor;
+                cursor = cursor + 1;
+            }
+        }
+        return length;
+    }
+
+    private static int IdentifierEnd(string text, int start) {
+        int cursor = start;
+        while (cursor < string.Utf8Length(text)) {
+            int code = string.ByteAtOr(text, cursor, -1);
+            bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            bool digit = code >= 48 && code <= 57;
+            if (!letter && code != 95 && !(digit && cursor > start))
+                return cursor;
+            cursor = cursor + 1;
+        }
+        return cursor;
+    }
+
+    public static Result<PackageHeader,string> Read(string text,
+        string path,
+        string owner,
+        string dependencies,
+        CancellationToken token) {
+        var parts = Format.Fields(path, "/");
+        string leaf = parts.At(parts.Count - 1);
+        string name = string.Utf8Slice(leaf, 0, string.Utf8Length(leaf) - 5);
+        var imports = List<string>.Empty();
+        bool first = true;
+        int cursor = Skip(text, 0);
+        while (cursor < string.Utf8Length(text)) {
+            if (token.IsCancellationRequested)
+                return Result<PackageHeader,string>.Cancelled("package.cancelled");
+            int end = IdentifierEnd(text, cursor);
+            string keyword = string.Utf8Slice(text, cursor, end - cursor);
+            if (keyword != "import" && !(first && keyword == "module"))
+                break;
+            first = false;
+            cursor = Skip(text, end);
+            string qualified = "";
+            bool more = true;
+            while (more) {
+                end = IdentifierEnd(text, cursor);
+                if (cursor == end || string.Utf8Length(qualified) + end - cursor > 192)
+                    return Result<PackageHeader,string>.Failure("package.invalid_header " + owner + " " + path);
+                qualified = qualified + string.Utf8Slice(text, cursor, end - cursor);
+                cursor = Skip(text, end);
+                int separator = string.ByteAtOr(text, cursor, -1);
+                if (separator != 46 && separator != 59)
+                    return Result<PackageHeader,string>.Failure("package.invalid_header " + owner + " " + path);
+                more = separator == 46;
+                if (more)
+                    qualified = qualified + ".";
+                cursor = Skip(text, cursor + 1);
+            }
+            if (keyword == "module")
+                name = qualified;
+            else
+                imports.Add(qualified);
+        }
+        return Result<PackageHeader,string>.Success(PackageHeader(owner, path, name, dependencies, imports));
+    }
+}

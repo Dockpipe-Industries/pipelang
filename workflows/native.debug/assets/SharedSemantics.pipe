@@ -1,0 +1,105 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.SharedSemantics;
+
+public Record Reading {
+    public uint32 tag;
+    public int ticks;
+    public bool active;
+    public string label;
+}
+
+public Class Journal {
+    public int order = 0;
+
+    public Result<int,string> Finish(int scenario) {
+        try {
+            try {
+                if (scenario == 5)
+                    return Result<int,string>.Failure("reading.rejected");
+                if (scenario == 6)
+                    return Result<int,string>.Cancelled("reading.cancelled");
+                return Result<int,string>.Success(17);
+            } finally {
+                order = order * 10 + 1;
+            }
+        } finally {
+            order = order * 10 + 2;
+        }
+    }
+}
+
+public Class App {
+    private static T Copy<T>(T value) {
+        return value;
+    }
+
+    private static int Status(Reading? sample) {
+        switch (sample) {
+            case null:
+                return -1;
+            case some(reading):
+                if (reading.active)
+                    return reading.ticks;
+                return 0;
+        }
+    }
+
+    public static Result<int,string> Run(int scenario) {
+        if (scenario == 0) {
+            var sample = Reading(4294967295u, 4294967297, true, "sensor");
+            var duplicate = Copy<Reading>(sample);
+            var other = Reading(4294967295u, 1, true, "sensor");
+            if (duplicate != sample || duplicate == other || duplicate.tag != 4294967295u)
+                return Result<int,string>.Failure("reading.equality");
+            return Result<int,string>.Success(Status(duplicate));
+        }
+        if (scenario == 1) {
+            var inactive = Reading(0u, -4294967257, false, "idle");
+            if (Status(inactive) != 0)
+                return Result<int,string>.Failure("reading.inactive");
+            return Result<int,string>.Success(Status(null));
+        }
+        if (scenario == 2) {
+            var bytes = ByteBuffer.FromUtf8("é水🚲");
+            var saved = Copy<ByteBuffer>(bytes);
+            bytes.Add(255u);
+            if (saved.DecodeUtf8() != "é水🚲" || saved.At(8) != 178u || bytes.Length != 10)
+                return Result<int,string>.Failure("reading.utf8");
+            return Result<int,string>.Success(saved.Length);
+        }
+        if (scenario == 3) {
+            var readings = List<Reading>.Empty();
+            readings.Add(Reading(255u, -4294967257, true, "original"));
+            var savedReadings = Copy<List<Reading> >(readings);
+            readings.Add(Reading(256u, 1, false, "next"));
+            if (savedReadings.Count != 1 || readings.Count != 2)
+                return Result<int,string>.Failure("reading.snapshot");
+            return Result<int,string>.Success(savedReadings.At(0).ticks);
+        }
+        if (scenario >= 4 && scenario <= 6) {
+            var journal = new Journal();
+            var result = journal.Finish(scenario);
+            if (journal.order != 12)
+                return Result<int,string>.Failure("reading.cleanup");
+            if (scenario == 6 && !result.IsCancelled)
+                return Result<int,string>.Failure("reading.cancellation");
+            if (scenario == 5 && !result.IsFailure)
+                return Result<int,string>.Failure("reading.failure");
+            return result;
+        }
+        if (scenario == 7)
+            return Result<int,string>.Success(9223372036854775807 + (scenario - 6));
+        if (scenario == 8)
+            return Result<int,string>.Success(1 / (scenario - 8));
+        if (scenario == 9)
+            return Result<int,string>.Success(int.FromUInt32(4294967295u + uint32.FromInt(scenario - 8)));
+        if (scenario == 10) {
+            var invalid = ByteBuffer.Empty();
+            invalid.Add(255u);
+            return Result<int,string>.Success(string.Utf8Length(invalid.DecodeUtf8()));
+        }
+        if (scenario == 11)
+            return Result<int,string>.Success(Copy<int>(-9223372036854775808));
+        return Result<int,string>.Failure("reading.unknown");
+    }
+}

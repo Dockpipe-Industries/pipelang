@@ -107,7 +107,8 @@ inline std::uint32_t aarch64Binary32Facts(std::uint64_t control) noexcept
 // A synchronous observation of this thread on every invocation. No arithmetic,
 // probes, flag clearing, environment restoration, or control writes occur here.
 // SSE and ordinary (non-alternate-handling) AArch64 control modes are decoded.
-// Other architectures report binary32 control facts as unknown; the existing
+// RV64 with hardware floating point reports the dynamic rounding mode only.
+// Other architectures leave binary32 control facts unknown. The existing
 // ordinary binary32 runtime guard retains its separate probe policy.
 inline std::uint32_t observeFloatingEnvironment() noexcept
 {
@@ -152,6 +153,25 @@ inline std::uint32_t observeFloatingEnvironment() noexcept
 #elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
     result |= floating_environment_detail::aarch64Binary32Facts(
         floating_environment_detail::aarch64ControlWord());
+#elif defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_flen) && __riscv_flen >= 32
+    // Only the four modes representable by the portable facts have a mapping.
+    // RMM and reserved encodings must not be reported as nearest-even.
+    unsigned long rounding;
+    __asm__ volatile("frrm %0" : "=r"(rounding) : : "memory");
+    switch (rounding) {
+    case 0:
+        result |= facts::binary32RoundingKnown | facts::binary32Nearest;
+        break;
+    case 1:
+        result |= facts::binary32RoundingKnown | facts::binary32TowardZero;
+        break;
+    case 2:
+        result |= facts::binary32RoundingKnown | facts::binary32Down;
+        break;
+    case 3:
+        result |= facts::binary32RoundingKnown | facts::binary32Up;
+        break;
+    }
 #endif
     return result;
 }

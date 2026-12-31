@@ -1,0 +1,31 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module MonitorConsumer;
+import NativeProof.TelemetryMonitor;
+
+public Class Entry {
+    // Force both public package boundaries into one qualification graph.
+    // Record's internal call to Observe stays inside the monitor package.
+    public static Result<int,string> Qualify(int input, CancellationToken token) {
+        if (input < 0)
+            return Entry.Portable(input, token);
+        return Entry.Recording(input, token);
+    }
+
+    // The numeric launcher carries the previous state and one unsigned
+    // sample in a single integer. The monitor itself keeps separate inputs.
+    public static Result<int,string> Portable(int input, CancellationToken token) {
+        int previous = input / 256;
+        int sample = input % 256;
+        return Result<int,string>.Success(Monitor.Observe(previous, sample));
+    }
+
+    public static Result<int,string> Recording(int input, CancellationToken token) {
+        int previous = input / 256;
+        int sample = input % 256;
+        return Entry.Forward<int>(sample, previous, token);
+    }
+
+    private static Result<int,string> Forward<T>(T sample, int previous, CancellationToken token) {
+        return Monitor.Record(previous, sample, token);
+    }
+}

@@ -27,6 +27,7 @@ compile_peer() {
         --entry "NativeProof.TlsHandoff.$entry.Run" --source-libraries "$proof/references.json" \
         --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$pin" \
         --native-dependencies "$dependency" --native-dependencies-sha256 "$(digest "$dependency")" \
+        --target-capabilities native,host,network,synchronization,filesystem \
         "${options[@]}" --output "$proof/$name$suffix"
 }
 
@@ -56,7 +57,8 @@ qualify_peers() {
     jq --arg digest "$(digest "$library")" '.archives |=
         [{path:"libwitness.a",sha256:$digest,operations:["tls_witness_listening","tls_witness_cancelled_reply",
           "tls_witness_publish_reader","tls_witness_completed_read","tls_witness_wait_until",
-          "tls_witness_digest_owners"]}] + .' "$production" > "$dependency"
+          "tls_witness_digest_owners"]}] + .' "$production" |
+        bash "$scripts/provider-services.sh" "$production" > "$dependency"
     jq '.nonblocking_operations += ["tls_witness_listening"]' "$dependency" > "$async_dependency"
     jq -n --arg digest "$pin" '{
         protocol:"pipelang.source-library-references.v1",

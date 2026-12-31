@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NativeSize.hpp"
 #include "native_app_execution.hpp"
 #include "NativeSourceTrace.hpp"
 #include "NativeLists.hpp"
@@ -27,6 +28,7 @@
 #include "NativeFileInput.hpp"
 #include "NativeFileOutput.hpp"
 #include "ManagedProcesses.hpp"
+#include "InvocationService.hpp"
 #include "NativeTcp.hpp"
 #include "NativeTcpDependency.hpp"
 #include "NativeDependencyResources.hpp"
@@ -114,7 +116,7 @@ public:
     {
     }
 
-    NativeWorkspace& workspaces() { return workspaces_; }
+    NativeWorkspace& workspaces() { return workspaces_.get(); }
 
     ~CleanupStack()
     {
@@ -188,7 +190,7 @@ private:
     CancellationToken cancellation_;
     std::optional<std::deque<Region>> regions_;
     NativeContextOwners contexts_;
-    NativeWorkspace workspaces_;
+    InvocationService<NativeWorkspace> workspaces_;
 };
 
 class InvocationText;
@@ -249,7 +251,7 @@ struct RuntimeFrame {
     std::optional<PendingHostCall> pendingHost;
     std::optional<PendingNativeIo> pendingNativeIo;
     const CancellationToken* parallelWaitCancellation = nullptr;
-    ManagedProcesses processes;
+    InvocationService<ManagedProcesses> processes;
 
     const SemaphoreSlim& semaphore(std::int64_t handle) const;
 
@@ -288,7 +290,8 @@ struct RuntimeFrame {
 class InvocationText {
 public:
     explicit InvocationText(NativeReceiverStorage* receiverStorage, SourceTrace* trace = nullptr,
-                            NativeTcp* sharedTcp = nullptr, NativeHostedDependencyResources* dependencyOwner = nullptr,
+                            InvocationService<NativeTcp>* sharedTcp = nullptr,
+                            NativeHostedDependencyResources* dependencyOwner = nullptr,
                             ByteGraphBudget byteGraphBudget = {})
         : hostValues_(receiverStorage ? receiverStorage->referenceDomain() : nullptr,
               receiverStorage ? receiverStorage->byteGraphBudget() : byteGraphBudget),
@@ -297,7 +300,8 @@ public:
           receiverBorrows_(hostValues_.byteGraphBudget()) {}
 
     const ByteGraphBudget& byteGraphBudget() const noexcept { return hostValues_.byteGraphBudget(); }
-    NativeTcp& tcp() { return *tcp_; }
+    NativeTcp& tcp() { return tcp_->get(); }
+    InvocationService<NativeTcp>& tcpService() { return *tcp_; }
     NativeHostedDependencyResources* dependencyOwner() const noexcept { return dependencyOwner_; }
     NativeDependencyResources& dependencyResources()
     {
@@ -469,8 +473,8 @@ private:
     HostedInput hostValues_;
     NativeReceiverStorage* receiverStorage_;
     SourceTrace* trace_;
-    NativeTcp ownedTcp_;
-    NativeTcp* tcp_;
+    InvocationService<NativeTcp> ownedTcp_;
+    InvocationService<NativeTcp>* tcp_;
     NativeDependencyResources dependencyResources_;
     NativeHostedDependencyResources* dependencyOwner_;
     std::vector<RuntimeFrame*> dependencyConstructors_;
@@ -763,7 +767,7 @@ std::string_view borrowText(const TextView* text)
         throw ExecutionFailure("native text operation received an invalid operand");
     if (text->size == 0)
         return {};
-    return {text->bytes, text->size};
+    return {text->bytes, static_cast<std::size_t>(text->size)};
 }
 
 PendingHostCall decodeHostCall(BoundServices services, const NativeLists& lists, std::uint64_t service, const char* interfaceName,
@@ -897,7 +901,7 @@ std::int32_t invokeHostCall(void* opaque, std::uint64_t service, const char* int
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
         const auto call = decodeHostCall(frame.services, frame.lists, service, interfaceName, signature,
-                                         {arguments, count}, expected);
+                                         {arguments, nativeSize(count)}, expected);
         const auto result = frame.cleanup.scope().invokeSynchronousHost([&] {
             return call.service->invoke(call.signature, call.arguments);
         });
@@ -1603,7 +1607,7 @@ void prepareReceiverRecord(const NativeBytes& arena, ReceiverTextBorrows& borrow
             for (const auto& child : std::span(shape.fields, shape.fieldCount)) {
                 if (child.shape->kind == OwnedKind::Record || child.shape->kind == OwnedKind::Text ||
                     child.shape->kind == OwnedKind::ByteBuffer)
-                    fields.push_back({child.shape, field.offset + child.offsetWords});
+                    fields.push_back({child.shape, nativeOffset(field.offset, child.offsetWords)});
             }
             continue;
         }
@@ -1942,7 +1946,7 @@ namespace {
 
 template<class RetainText>
 void applyByteOperation(NativeLists& lists, ByteOperation operation, const void* receiver, const ByteView* argument,
-                        std::int64_t first, std::int64_t second, void* output, std::size_t protectedBlocks,
+                        std::int64_t first, std::int64_t second, void* output, std::uint64_t protectedBlocks,
                         const RetainText& retain)
 {
     auto& bytes = lists.bytes();
@@ -2245,7 +2249,8 @@ static void executeParallelOwned(
     runNativeParallel(input, frame.budget, cancellation, parallel,
         [&](const HostedValue& element, EvaluationBudget& budget, const CancellationToken& failedSibling) {
             CleanupStack cleanup(budget, cancellation);
-            InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcp(), frame.textStorage.dependencyOwner(),
+            InvocationText textStorage(nullptr, nullptr, &frame.textStorage.tcpService(),
+                frame.textStorage.dependencyOwner(),
                 frame.textStorage.byteGraphBudget());
             NativeLists lists(textStorage.byteGraphBudget());
             NativeReceivers receivers;
@@ -2786,7 +2791,7 @@ struct DependencyFields {
 };
 
 static_assert(sizeof(DependencyFields) == 7 * sizeof(std::uint64_t));
-static_assert(sizeof(pipelang_dependency_request_v1) == 72);
+static_assert(sizeof(pipelang_dependency_request_v1) == abiBytes(72, 56));
 static_assert(sizeof(pipelang_dependency_reply_v1) == 24);
 
 template<class Publish>
@@ -3216,7 +3221,7 @@ extern "C" std::int32_t pipelang_native_v19_process_start(void* opaque, const Te
 
         const auto values = processStrings(frame, *arguments, *textShape);
         const auto childEnvironment = processStrings(frame, *environment, *textShape);
-        const auto result = frame.processes.start(borrowText(executable), values, borrowText(directory),
+        const auto result = frame.processes.get().start(borrowText(executable), values, borrowText(directory),
             childEnvironment, stderrLimit, processCancellation(frame, token));
         storeManagedProcess(frame, result, output);
     });
@@ -3226,7 +3231,7 @@ extern "C" std::int32_t pipelang_native_v19_process_read_ready(void* opaque, std
     std::int64_t maximumBytes, std::int64_t timeout, const CancellationToken* token, void* output) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
-        const auto result = frame.processes.readReady(handle, maximumBytes, timeout, processCancellation(frame, token));
+        const auto result = frame.processes.get().readReady(handle, maximumBytes, timeout, processCancellation(frame, token));
         storeManagedProcess(frame, result, output);
     });
 }
@@ -3235,7 +3240,7 @@ extern "C" std::int32_t pipelang_native_v19_process_stop(void* opaque, std::int6
     std::int64_t grace, std::int64_t reap, void* output) noexcept
 {
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
-        const auto result = frame.processes.stop(handle, grace, reap);
+        const auto result = frame.processes.get().stop(handle, grace, reap);
         storeManagedProcess(frame, result, output, ManagedProcessPublication::Cleanup);
     });
 }
@@ -4156,7 +4161,7 @@ extern "C" std::int32_t pipelang_native_v19_hosted_initialization_call(void* opa
 {
     return withHostedConstruction(opaque, [&](NativeHostedConstruction& construction) {
         const auto call = decodeHostCall(construction.services, construction.lists, service, interfaceName,
-                                         signature, {arguments, count}, expected);
+                                         signature, {arguments, nativeSize(count)}, expected);
         auto& scope = construction.storage.contextScope();
         const auto result = scope.invokeSynchronousHost([&] {
             return call.service->invoke(call.signature, call.arguments);
@@ -4173,6 +4178,6 @@ extern "C" std::int32_t pipelang_native_v19_prepare_host_call(void* opaque, std:
     return invokeOperation(opaque, [&](RuntimeFrame& frame) {
         if (frame.pendingHost)
             throw ExecutionFailure("native host call is already pending");
-        frame.pendingHost.emplace(decodeHostCall(frame.services, frame.lists, service, interfaceName, signature, {arguments, count}, expected));
+        frame.pendingHost.emplace(decodeHostCall(frame.services, frame.lists, service, interfaceName, signature, {arguments, nativeSize(count)}, expected));
     });
 }

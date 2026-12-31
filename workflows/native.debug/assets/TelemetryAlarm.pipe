@@ -1,0 +1,19 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TelemetryAlarm;
+
+public Class Alarm {
+    // 0 is clear, 1 is pending and 2 is active. Two consecutive high
+    // samples activate the alarm. An active alarm has a lower reset point.
+    public static pure int Next(int previous, int sample) {
+        if (previous == 2) {
+            if (sample < 60)
+                return 0;
+            return 2;
+        }
+        if (sample < 80)
+            return 0;
+        if (previous == 1)
+            return 2;
+        return 1;
+    }
+}

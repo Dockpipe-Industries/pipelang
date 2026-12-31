@@ -98,7 +98,7 @@ write_manifest() {
                 "tls_write", "tls_close", "tls_abort", "tls_digest"
             ]
         '
-    )
+    ) | bash workflows/tls.stream/assets/scripts/provider-services.sh
 }
 
 case "$provider" in

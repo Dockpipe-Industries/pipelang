@@ -100,4 +100,34 @@ public Class Batch {
         }
         return true;
     }
+
+    private static bool StopAccepted(ManagedProcessResult result) {
+        return result.outcome == ManagedProcessOutcome.Stopped || result.outcome == ManagedProcessOutcome.ReapDeferred;
+    }
+
+    public static bool DiscardedPredicate(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500); // expect unchecked
+        bool ignored = StopAccepted(stopped);
+        return true;
+    }
+
+    public static bool DiscardedConjunction(string tool, string directory, bool ready) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500); // expect unchecked
+        bool ignored = stopped.outcome == ManagedProcessOutcome.Stopped && ready;
+        return true;
+    }
+
+    public static bool ReturnedPredicate(string tool, string directory) {
+        var child = Process.Start(tool, [], directory, [], 1024, CancellationToken.None);
+        if (child.outcome != ManagedProcessOutcome.Started)
+            return false;
+        var stopped = Process.Stop(child.handle, 0, 500);
+        return StopAccepted(stopped);
+    }
 }

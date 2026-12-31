@@ -1,6 +1,8 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../../support/profiling/CompilerProfile.hpp"
 #include "ApplicationLink.hpp"
+#include "LinuxDeployment.hpp"
+#include "RuntimeArchive.hpp"
 #include "NativeDependencySet.hpp"
 #include "NativeLinkedSignatures.hpp"
 #include "../NativeDependencySignature.hpp"
@@ -31,6 +33,8 @@ struct LinkInputs {
 
 constexpr std::array linuxStartup{"crt1.o", "crti.o", "crtbeginT.o"};
 constexpr std::array linuxLibraries{"libpipelang_native_app_runtime.a", "libstdc++.a", "libgcc.a", "libgcc_eh.a", "libc.a"};
+constexpr std::array i686Libraries{"libpipelang_native_app_runtime.a", "libstdc++.a", "libgcc.a",
+                                    "libgcc_eh.a", "libc.a", "libm.a", "libatomic.a"};
 constexpr std::array linuxTermination{"crtend.o", "crtn.o"};
 constexpr std::array linuxSharedStartup{"crt1.o", "crti.o", "crtbegin.o"};
 constexpr std::array linuxSharedLibraries{"libc.so.6"};
@@ -52,12 +56,13 @@ constexpr auto windowsX64Libraries = windowsLibraries("libclang_rt.builtins-x86_
 constexpr auto windowsArm64Libraries = windowsLibraries("libclang_rt.builtins-aarch64.a");
 constexpr std::array windowsTermination{"crtend.o"};
 constexpr std::array macLibraries{"libpipelang_native_app_runtime.a"};
-
-bool isMacVersion(std::string_view version)
+constexpr std::string_view staticRuntimeName = "libpipelang_native_app_runtime.a";
+void stageRuntime(const fs::path& source, const fs::path& destination, const Target& target)
 {
-    return !version.empty() && version.size() <= 24 &&
-        version.find_first_not_of("0123456789.") == std::string_view::npos &&
-        version.front() != '.' && version.back() != '.' && version.find("..") == std::string_view::npos;
+    constexpr std::size_t maximumArchiveBytes = 64U << 20;
+    const auto bytes = readFile(source, maximumArchiveBytes);
+    runtime_archive::check(bytes, target);
+    atomicWrite(destination, bytes);
 }
 
 LinkInputs inputsFor(const Target& target, bool linuxSharedRuntime)
@@ -70,6 +75,8 @@ LinkInputs inputsFor(const Target& target, bool linuxSharedRuntime)
         return {{}, macLibraries, {}, ""};
     if (linuxSharedRuntime)
         return {linuxSharedStartup, linuxSharedLibraries, linuxTermination, ""};
+    if (target.name == "linux-i686-sse2-hosted")
+        return {linuxStartup, i686Libraries, linuxTermination, ""};
     return {linuxStartup, linuxLibraries, linuxTermination, ""};
 }
 
@@ -189,20 +196,38 @@ bool matchesMachOHeader(std::string_view bytes, const Target& target, std::strin
            bytes.substr(12, 4) == fileType;
 }
 
-bool matchesElfHeader(std::string_view bytes, const Target& target, std::string_view fileType)
+struct LinuxLinkerSettings {
+    const char* machine;
+    const char* interpreter;
+};
+
+LinuxLinkerSettings linuxLinkerSettings(const Target& target)
 {
-    const auto machine = target.architecture == Architecture::Arm64 ?
-        std::string_view("\xb7\x00", 2) : std::string_view("\x3e\x00", 2);
-    return bytes.starts_with("\x7f" "ELF\x02\x01\x01") &&
-           bytes.substr(16, 2) == fileType && bytes.substr(18, 2) == machine;
+    switch (target.architecture) {
+    case Architecture::X86:
+        return {"elf_i386", "/lib/ld-linux.so.2"};
+    case Architecture::X64:
+        return {"elf_x86_64", "/lib64/ld-linux-x86-64.so.2"};
+    case Architecture::Arm64:
+        return {"aarch64linux", "/lib/ld-linux-aarch64.so.1"};
+    case Architecture::RiscV64:
+        return {"elf64lriscv", "/lib/ld-linux-riscv64-lp64d.so.1"};
+    default:
+        throw std::invalid_argument("no Linux linker settings for " + std::string(target.name));
+    }
 }
 
 void checkSharedLibrary(const fs::path& library, const Target& target)
 {
+    if (target.architecture == Architecture::RiscV64) {
+        require(matchesRv64LinuxLinkInput(readFile(library, 64U << 20), target, ElfFileType::Shared),
+                "RV64 Linux shared library ABI mismatch: " + library.filename().string());
+        return;
+    }
     std::array<char, 64> header{};
     std::ifstream stream(library, std::ios::binary);
     require(static_cast<bool>(stream.read(header.data(), header.size())) &&
-                matchesElfHeader(std::string_view(header.data(), header.size()), target, std::string_view("\x03\x00", 2)),
+                matchesElfHeader(std::string_view(header.data(), header.size()), target, ElfFileType::Shared),
             "Linux shared link SDK input is not an ELF64 shared library for " +
                 std::string(target.name) + ": " + library.filename().string());
 }
@@ -234,8 +259,12 @@ void checkExecutable(const fs::path& executable, const Target& target)
         require(matchesMachOHeader(bytes, target, std::string_view("\x02\0\0\0", 4)),
                 "native linker did not produce a Mach-O executable for " + std::string(target.name));
     } else {
-        require(matchesElfHeader(bytes, target, std::string_view("\x02\x00", 2)),
-                "native linker did not produce an ELF64 executable for " + std::string(target.name));
+        if (target.architecture == Architecture::RiscV64)
+            require(matchesRv64LinuxLinkInput(readFile(executable, 64U << 20), target, ElfFileType::Executable),
+                    "RV64 Linux executable ABI mismatch");
+        require(matchesElfHeader(bytes, target, ElfFileType::Executable),
+                "native linker did not produce an ELF" + std::to_string(target.pointerBits()) +
+                " executable for " + std::string(target.name));
     }
 }
 
@@ -321,6 +350,7 @@ void normalizeObjectTime(const fs::path& path)
 
 void publishHostedDependencies(const Target& target, const tools::fs::path& linker,
                                const tools::fs::path& output, std::string_view object,
+                               std::string_view hostSymbol,
                                const std::function<void()>& verifySources,
                                const NativeDependencySet& dependencies,
                                const std::set<std::string>& operations)
@@ -333,14 +363,25 @@ void publishHostedDependencies(const Target& target, const tools::fs::path& link
     dependencies.verifySources(destination);
     const LinkStage stage(destination.parent_path() / (".pipelang-host-" + uniqueName()));
     atomicWrite(stage.path / "receiver.o", object);
-    const auto machine = target.architecture == Architecture::Arm64 ? "aarch64linux" : "elf_x86_64";
-    std::vector<std::string> command{
-        executable.string(), "-m", machine, "-r", "--build-id=none", "-o", "bound.o",
-        "receiver.o", "--start-group"
-    };
+    const bool mac = target.format == ObjectFormat::MachO;
+    const bool arm = target.architecture == Architecture::Arm64;
+    std::vector<std::string> command{executable.string()};
+    if (mac) {
+        // Hosted receivers use the macOS 11 object triples. No executable
+        // SDK is selected here. Darwin ld searches archive inputs repeatedly.
+        command.insert(command.end(), {"-arch", arm ? "arm64" : "x86_64", "-r",
+            "-platform_version", "macos", "11.0", "0.0", "-o", "bound.o", "receiver.o"});
+    } else {
+        require(target.format == ObjectFormat::Elf && target.environment == TargetEnvironment::Linux &&
+                (arm || target.architecture == Architecture::X64 || target.name == "linux-i686-sse2-hosted"),
+                "hosted native dependency binding is unavailable for " + std::string(target.name));
+        command.insert(command.end(), {"-m", linuxLinkerSettings(target).machine,
+            "-r", "--build-id=none", "-o", "bound.o", "receiver.o", "--start-group"});
+    }
     for (const auto& archive : dependencies.stage(stage.path / "dependencies"))
         command.push_back(archive.generic_string());
-    command.push_back("--end-group");
+    if (!mac)
+        command.push_back("--end-group");
     const auto result = [&] {
         const LinkDirectory directory(stage.path);
         const profiling::Span phase(profiling::Phase::Linking);
@@ -353,7 +394,10 @@ void publishHostedDependencies(const Target& target, const tools::fs::path& link
     regularFile(linked);
     const auto bytes = readFile(linked, 64U << 20);
     require(matchesObjectTarget(bytes, target), "hosted dependency link returned an invalid relocatable object");
-    verifyNativeLinkedSignatures(linked, operations);
+    if (mac)
+        verifyMachHostedDependencies(object, bytes, hostSymbol, operations);
+    else
+        verifyNativeLinkedSignatures(object, linked, operations);
     dependencies.verifySources(destination);
     verifySources();
     atomicWrite(destination, bytes);
@@ -361,11 +405,14 @@ void publishHostedDependencies(const Target& target, const tools::fs::path& link
 
 ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std::string digest,
                                  const fs::path& linker, const fs::path& output, const fs::path& symbols,
-                                 MacApplicationTools mac, const fs::path& resourceBudget, bool linuxSharedRuntime)
+                                 MacApplicationTools mac, const fs::path& resourceBudget, bool linuxSharedRuntime,
+                                 const LinuxDeployment* deployment)
     : target_(target), digest_(std::move(digest)), output_(publicationPath(output)), mac_(std::move(mac)),
-      linuxSharedRuntime_(linuxSharedRuntime)
+      linuxSharedRuntime_(linuxSharedRuntime), deployment_(deployment)
 {
     require(!target.runtimeTriple.empty(), "--executable is unavailable for " + std::string(target.name));
+    require(!linuxSharedRuntime_ || target.name != "linux-i686-sse2-hosted",
+            "linux-i686-sse2-hosted requires a static runtime");
     if (linuxSharedRuntime_)
         require(target_.format == ObjectFormat::Elf, "--linux-shared-runtime requires a Linux target");
     if (target_.format == ObjectFormat::Elf)
@@ -383,11 +430,10 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
     if (target_.format == ObjectFormat::MachO) {
         require(mac_.sysroot.is_absolute() && mac_.dsymutil.is_absolute(),
                 "macOS requires absolute --macos-sysroot and --dsymutil paths");
-        require(isMacVersion(mac_.sdkVersion), "macOS requires a numeric --macos-sdk-version such as 15.5");
+        validateMacSdkVersion(mac_.sdkVersion);
         if (mac_.deploymentTarget.empty())
             mac_.deploymentTarget = "11.0";
-        require(isMacVersion(mac_.deploymentTarget),
-                "macOS requires a numeric --macos-deployment-target such as 26.0");
+        target_.selectMacDeployment(mac_.deploymentTarget);
         mac_.sysroot = fs::canonical(mac_.sysroot);
         regularFile(fs::canonical(mac_.sysroot / "usr/lib/libSystem.tbd"));
         regularFile(fs::canonical(mac_.sysroot / "usr/lib/libc++.tbd"));
@@ -426,6 +472,18 @@ ApplicationLink::ApplicationLink(const Target& target, const fs::path& sdk, std:
 ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
 {
     const auto manifest = verifyManifest(sdk_, sdk_ / "link-sdk.json", digest_, ManifestHashing::Parallel);
+    // Bind the marker to the verified inventory, including the final recheck.
+    // A loose file beside an otherwise generic kit cannot opt into a board.
+    std::string marker;
+    for (const auto& file : manifest.at("files"))
+        if (file.at("path") == "pipelang-deployment.json")
+            marker = file.at("sha256").get<std::string>();
+    if (deployment_) {
+        require(target_.name == deployment_->backend && marker == deployment_->manifestEntryDigest(),
+                "link SDK does not match embedded Linux deployment " + std::string(deployment_->id));
+    } else {
+        require(marker.empty(), "board link SDK requires an explicit embedded Linux deployment");
+    }
     SdkDetails details;
     std::set<std::string> files;
     for (const auto& entry : manifest.at("files")) {
@@ -441,7 +499,29 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
             require(files.contains(path), "native link SDK manifest omits " + path);
         }
     }
-    if (target_.format == ObjectFormat::Elf) {
+    if (target_.name == "linux-i686-sse2-hosted") {
+        // Debian startup and support libraries use the Linux ILP32 ABI.
+        // Only the PipeLang runtime itself must carry the SSE2 profile marker.
+        const auto& system = findTarget("linux-i686");
+        for (const auto group : {inputs.startup, inputs.termination}) {
+            for (const auto* name : group)
+                require(matchesObjectTarget(readFile(sdk_ / name, 1U << 20), system),
+                        "i686 Linux startup ABI mismatch: " + std::string(name));
+        }
+        for (const auto* name : inputs.libraries) {
+            if (std::string_view(name) != staticRuntimeName)
+                runtime_archive::check(readFile(sdk_ / name, 64U << 20), system);
+        }
+    } else if (target_.architecture == Architecture::RiscV64) {
+        for (const auto group : {inputs.startup, inputs.termination}) {
+            for (const auto* name : group) {
+                const auto bytes = readFile(sdk_ / name, 1U << 20);
+                const bool assembly = std::string_view(name) == "crti.o" || std::string_view(name) == "crtn.o";
+                require(matchesRv64LinuxLinkInput(bytes, target_, ElfFileType::Relocatable, assembly),
+                        "RV64 Linux startup ABI mismatch: " + std::string(name));
+            }
+        }
+    } else if (target_.format == ObjectFormat::Elf) {
         std::array<char, 64> header{};
         std::ifstream startup(sdk_ / linuxStartup.front(), std::ios::binary);
         require(static_cast<bool>(startup.read(header.data(), header.size())) &&
@@ -465,7 +545,8 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
                     "Linux shared provider SDK requires a regular libc_nonshared.a archive");
         }
     } else
-        details.hasLinuxMath = target_.format == ObjectFormat::Elf && files.contains("libm.a");
+        details.hasLinuxMath = target_.format == ObjectFormat::Elf &&
+            target_.name != "linux-i686-sse2-hosted" && files.contains("libm.a");
     if (target_.format == ObjectFormat::Coff) {
         // Old SDKs remain usable when a program does not need these imports.
         for (const auto* library : {"libws2_32.a", "libntdll.a", "libcrypt32.a", "libbcrypt.a",
@@ -479,7 +560,8 @@ ApplicationLink::SdkDetails ApplicationLink::verifySdk() const
 
 void ApplicationLink::publish(std::string_view object, const std::function<void()>& verifySources,
                               const NativeDependencySet* dependencies,
-                              const std::set<std::string>& operations) const
+                              const std::set<std::string>& operations,
+                              const std::set<std::string>& runtimeImports) const
 {
     if (dependencies) {
         if (linuxSharedRuntime_)
@@ -505,7 +587,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     if (windows) {
         const auto symbolName = symbols_.filename().string();
         const auto machine = target_.architecture == Architecture::Arm64 ? "arm64pe" : "i386pep";
-        command.insert(command.end(), {"-m", machine, "-Bstatic", "--nxcompat", "--dynamicbase", "--no-insert-timestamp",
+        command.insert(command.end(), {"-m", machine, "-Bstatic", "--gc-sections", "--nxcompat", "--dynamicbase", "--no-insert-timestamp",
                                        "--pdb=" + symbolName, "--Xlink=/pdbaltpath:" + symbolName,
                                        "--Xlink=/pdbsourcepath:C:/pipelang-source"});
         // Relative paths keep the PDB independent of the build and SDK locations.
@@ -514,6 +596,10 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             for (const auto* name : group) {
                 const auto from = sdkInputs / name;
                 const auto to = stage.path / "sdk" / name;
+                if (std::string_view(name) == staticRuntimeName) {
+                    stageRuntime(from, to, target_);
+                    continue;
+                }
                 std::error_code error;
                 fs::create_hard_link(from, to, error);
                 if (error)
@@ -527,7 +613,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         fs::create_directory(executable.parent_path());
         fs::create_directory(stage.path / "sdk");
         const auto archive = stage.path / "sdk" / macLibraries.front();
-        fs::copy_file(sdkInputs / macLibraries.front(), archive);
+        stageRuntime(sdkInputs / macLibraries.front(), archive, target_);
         normalizeObjectTime(objectPath);
         normalizeObjectTime(archive);
         sdkInputs = archive.parent_path();
@@ -536,10 +622,8 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
                                        mac_.sdkVersion,
                                        "-syslibroot", mac_.sysroot.string(), "-oso_prefix", stage.path.string() + "/"});
     } else {
-        const auto machine = target_.architecture == Architecture::Arm64 ? "aarch64linux" : "elf_x86_64";
+        const auto [machine, interpreter] = linuxLinkerSettings(target_);
         if (linuxSharedRuntime_) {
-            const auto interpreter = target_.architecture == Architecture::Arm64 ?
-                "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
             fs::copy_file(sdkInputs / linuxSharedRuntimeName, stage.path / linuxSharedRuntimeName);
             command.insert(command.end(), {"-m", machine, "--dynamic-linker", interpreter,
                 "--gc-sections", "--eh-frame-hdr", "--build-id=none", "-z", "noexecstack", "-z", "relro",
@@ -551,7 +635,7 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         }
     }
 
-    const bool mappedSignatures = (windows || mac) && !operations.empty();
+    const bool mappedSignatures = (windows || mac) && (!operations.empty() || !runtimeImports.empty());
     if (mappedSignatures) {
         if (windows)
             command.push_back("--Xlink=/map:dependencies.map");
@@ -562,12 +646,23 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
             if (mac)
                 marker.insert(0, "_");
             command.insert(command.end(), {"-u", marker});
+            // Keep both symbols verified in the COFF map even if LLVM
+            // eliminated the only call to the provider operation.
+            if (windows)
+                command.insert(command.end(), {"-u", nativeOperationSymbol(operation)});
         }
     }
     command.insert(command.end(), {"-o", executableName});
     const auto appendInputs = [&](auto group) {
-        for (const auto* name : group)
-            command.push_back((sdkInputs / name).generic_string());
+        for (const auto* name : group) {
+            if (target_.format == ObjectFormat::Elf && std::string_view(name) == staticRuntimeName) {
+                const auto archive = stage.path / name;
+                stageRuntime(sdkInputs / name, archive, target_);
+                command.push_back(archive.generic_string());
+            } else {
+                command.push_back((sdkInputs / name).generic_string());
+            }
+        }
     };
     appendInputs(inputs.startup);
     if (mac) {
@@ -591,8 +686,11 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
         command.push_back(objectName);
         command.push_back("--start-group");
         if (dependencies) {
-            for (const auto& archive : dependencies->stage(stage.path / "dependencies"))
-                command.push_back(archive.generic_string());
+            for (const auto& archive : dependencies->stage(stage.path / "dependencies")) {
+                // The linker runs inside the stage. Keep its random parent out of CodeView and the PDB.
+                const auto input = windows ? archive.lexically_relative(stage.path) : archive;
+                command.push_back(input.generic_string());
+            }
         }
         if (linuxSharedRuntime_)
             command.insert(command.end(), {"-L", ".", "-l:" + std::string(linuxSharedRuntimeName)});
@@ -650,12 +748,17 @@ void ApplicationLink::publish(std::string_view object, const std::function<void(
     }
     require(result.diagnostic.empty(), "native linker reported a diagnostic: " + result.diagnostic);
     checkExecutable(executable, target_);
-    if (linuxSharedRuntime_)
+    if (linuxSharedRuntime_) {
         verifySharedRuntimeReference(executable, linuxSharedRuntimeName);
+        if (!runtimeImports.empty())
+            verifyLinkedRuntimeImports(executable, runtimeImports, stage.path / linuxSharedRuntimeName);
+    } else if (!mappedSignatures && !runtimeImports.empty()) {
+        verifyLinkedRuntimeImports(executable, runtimeImports);
+    }
     if (mappedSignatures)
-        verifyMappedSignatures(executable, stage.path / "dependencies.map", operations, windows);
+        verifyMappedSignatures(executable, stage.path / "dependencies.map", operations, windows, runtimeImports);
     else if (!operations.empty())
-        verifyNativeLinkedSignatures(executable, operations);
+        verifyNativeLinkedSignatures(object, executable, operations);
     const auto dsym = stage.path / "symbols.dSYM";
     if (mac) {
         const auto symbols = profiling::measure(profiling::Phase::DebugSymbols, [&] {

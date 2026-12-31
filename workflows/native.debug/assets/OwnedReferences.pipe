@@ -1,0 +1,80 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.References;
+
+public source Interface ICounter {
+    pure int Read();
+}
+
+public Class Counter : ICounter {
+    public int value = 0;
+
+    public Counter(int initial) {
+        value = initial;
+    }
+
+    public pure int Read() {
+        return value;
+    }
+}
+
+public Class App {
+    public static Result<int,string> Run(int scenario) {
+        var first = new Counter(3);
+        var second = new Counter(7);
+        var other = new Counter(7);
+        var left = KeyValuePair<Counter,Counter>.Create(first, second);
+        var same = KeyValuePair<Counter,Counter>.Create(first, second);
+        var different = KeyValuePair<Counter,Counter>.Create(first, other);
+        if (scenario == 0) {
+            if (left == same)
+                return Result<int,string>.Success(17);
+            return Result<int,string>.Failure("same pair mismatch");
+        }
+        if (scenario == 1) {
+            if (left == different)
+                return Result<int,string>.Failure("different pair matched");
+            return Result<int,string>.Success(17);
+        }
+        if (scenario == 3) {
+            var queue = Queue<Counter>.Empty();
+            queue.Enqueue(first);
+            queue.Enqueue(second);
+            var a = queue.Dequeue();
+            var b = queue.Dequeue();
+            return Result<int,string>.Success(a.value + 2 * b.value);
+        }
+        if (scenario == 4) {
+            var map = Dictionary<string,Counter>.Empty();
+            map.Set("a", first);
+            map.Set("b", second);
+            return Result<int,string>.Success(map.At("a").value + 2 * map.At("b").value);
+        }
+        if (scenario == 5) {
+            Array<Counter> values = [first, first];
+            values.Set(1, second);
+            return Result<int,string>.Success(values.At(0).value + 2 * values.At(1).value);
+        }
+        if (scenario == 6) {
+            var saved = List<ICounter>.Empty();
+            saved.Add(first);
+            saved.Add(second);
+            var copy = List<ICounter>.Empty();
+            copy.Add(first);
+            copy.Add(second);
+            if (saved == copy)
+                return Result<int,string>.Success(saved.At(0).Read() + 2 * copy.At(1).Read());
+            return Result<int,string>.Failure("interface list mismatch");
+        }
+        if (scenario == 7) {
+            var pairs = List<KeyValuePair<Counter,Counter>>.Empty();
+            pairs.Add(left);
+            var restored = pairs.At(0);
+            if (restored == same)
+                return Result<int,string>.Success(restored.Key.value + 2 * restored.Value.value);
+            return Result<int,string>.Failure("nested pair mismatch");
+        }
+        var items = List<Counter>.Empty();
+        items.Add(second);
+        return Result<int,string>.Success(items.At(0).value + left.Value.value + left.Key.value);
+    }
+}

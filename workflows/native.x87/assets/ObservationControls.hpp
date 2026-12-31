@@ -16,6 +16,10 @@ inline std::uint64_t readControls()
     unsigned short controls;
     asm volatile("fnstcw %0" : "=m"(controls) : : "memory");
     return (std::uint64_t{controls} << 32) | _mm_getcsr();
+#elif defined(__riscv) && __riscv_xlen == 64
+    std::uint64_t controls;
+    asm volatile("frcsr %0" : "=r"(controls) : : "memory");
+    return controls;
 #else
 #error Unsupported observation architecture
 #endif

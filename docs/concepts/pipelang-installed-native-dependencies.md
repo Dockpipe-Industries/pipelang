@@ -153,6 +153,18 @@ archives contribute executable code to the application. These checks establish
 identity and ABI selection at a trusted provider boundary. The provider owns
 the safety of its machine code and its handling of borrowed memory.
 
+Provider archives must use the public dependency ABI. The compiler checks
+each object in the archive, including support objects with no declared
+operations, for references to or definitions of private `pipelang_native_`
+symbols. Use the resource functions in `dependency_resource_v1.h` for
+runtime-managed handles. This check does not infer operating system access
+from arbitrary machine code. Declare required capabilities for each operation.
+
+For a hosted source-library consumer, the compiler verifies the requested
+host entry and checks external references in the generated receiver before
+publishing it or linking provider archives. The host still owns the final
+application link.
+
 The existing [checked synchronous C object profile](pipelang-c-interop.md)
 continues to support its distinct `extern C` grammar and resource scopes.
 

@@ -18,6 +18,28 @@ effect. It can be called from a native entry or a regular effectful method.
 Cancellation may come from the caller's token or the owning invocation. Use
 `CancellationToken.None` when no additional token is needed.
 
+### Declaring child services
+
+When a tool uses services on behalf of the caller, append a nonempty
+array of literal capability names after the cancellation token. Both
+`Process.Run` and `Process.Start` accept this compile-time declaration.
+
+```pipelang
+var response = Process.Run(program, arguments, directory, 16000, 1048576, 64,
+    token, ["network", "filesystem"]);
+```
+
+The caller needs `process` plus every listed service. The compiler
+propagates those requirements to calling package operations. Unknown names,
+duplicates, empty lists and computed names are errors. The array is omitted
+from the runtime call. Existing calls without a list continue to require
+`process` and any effects of their argument expressions.
+
+The compiler cannot inspect arbitrary child programs. Declare the services
+of the selected operation, including services delegated through a launcher.
+The declaration does not sandbox the child or grant it operating system
+permissions. Use an explicit target policy to enforce the service set.
+
 Linux x64 and ARM64 with glibc 2.34 or later, macOS and Windows provide native process execution.
 Other native targets return `Unsupported`. The generated C++ backend rejects
 the operation. Executable selection uses the supplied path directly, including

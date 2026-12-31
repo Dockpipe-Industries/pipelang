@@ -1,5 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "NativeDependencySet.hpp"
+#include "NativeLinkedSignatures.hpp"
+#include "TargetCapabilities.hpp"
 #include "CoffImport.hpp"
 #include "../NativeDependencySignature.hpp"
 
@@ -226,7 +228,12 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
         } else if (darwin || memberName != "//") {
             coffMembers.erase(offset);
             exportMembers.erase(offset);
-            if (!matchesObjectTarget(member, target)) {
+            // Target archives may be built by GCC, which names Zmmul explicitly
+            // even when implied by M. Keep LLVM output validation separate.
+            const bool matches = target.name == "linux-rv64gc-hosted"
+                ? matchesRv64LinuxLinkInput(member, target, ElfFileType::Relocatable)
+                : matchesObjectTarget(member, target);
+            if (!matches) {
                 const auto label = target.format == ObjectFormat::Coff
                     ? coffMemberName(memberName, coffNames) : memberName;
                 throw std::runtime_error("native dependency archive " + name +
@@ -234,6 +241,7 @@ void requireArchiveAdmission(std::string_view archive, const Target& target, con
                     " at offset " + std::to_string(offset) + " (" + std::string(label.substr(0, 128)) +
                     ", " + std::to_string(member.size()) + " bytes)");
             }
+            verifyProviderSymbols(target.format, member, name);
             hasObject = true;
         }
 
@@ -260,7 +268,9 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     const auto source = readFile(manifest_, maximumManifestBytes);
     require(sha256(source) == digest_, "native dependency manifest checksum mismatch");
     const auto descriptor = parseJson(source, maximumManifestBytes);
-    exactObject(descriptor, {"abi", "target", "archives"}, {"nonblocking_operations", "cleanup_operations"}, "native dependency manifest");
+    exactObject(descriptor, {"abi", "target", "archives"},
+                {"nonblocking_operations", "cleanup_operations", "operation_capabilities"},
+                "native dependency manifest");
     require(text(descriptor.at("abi"), "native dependency ABI") == nativeDependencyAbi,
         "native dependency ABI signature mismatch");
     require(text(descriptor.at("target"), "native dependency target") == target.name,
@@ -311,6 +321,38 @@ NativeDependencySet::NativeDependencySet(const Target& target, const tools::fs::
     readClassification("cleanup", cleanup_);
     for (const auto& operation : cleanup_)
         require(!nonblocking_.contains(operation), "conflicting native operation classifications: " + operation);
+
+    // The archive ABI is unchanged. Legacy descriptors may be used by an
+    // unrestricted build, but absence must never mean an empty service set.
+    if (descriptor.contains("operation_capabilities")) {
+        const auto& contracts = descriptor.at("operation_capabilities");
+        require(contracts.is_array() && contracts.size() <= operations_.size(),
+                "invalid native operation capability table");
+        for (const auto& contract : contracts) {
+            exactObject(contract, {"operation", "requires"}, {}, "native operation capability declaration");
+            const auto name = text(contract.at("operation"), "native operation", 64);
+            const auto [entry, inserted] = services_.try_emplace(name);
+            require(operations_.contains(name) && inserted,
+                    "undeclared or duplicate native capability operation: " + name);
+            const auto& requirements = contract.at("requires");
+            require(requirements.is_array(), "expected a capability array for native operation " + name);
+            for (const auto& value : requirements) {
+                const auto service = text(value, "native operation capability", 64);
+                require(service != "native" && TargetCapabilities::known(service),
+                        "invalid additional capability " + service + " for native operation " + name);
+                require(entry->second.insert(service).second,
+                        "duplicate capability " + service + " for native operation " + name);
+            }
+        }
+        for (const auto& name : operations_)
+            require(services_.contains(name), "missing native capability declaration for " + name);
+    }
+}
+
+const NativeDependencySet::Services* NativeDependencySet::servicesFor(const std::string& operation) const
+{
+    const auto entry = services_.find(operation);
+    return entry == services_.end() ? nullptr : &entry->second;
 }
 
 void NativeDependencySet::requireOperations(const std::set<std::string>& operations) const

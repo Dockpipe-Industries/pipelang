@@ -1,0 +1,15 @@
+{
+  "protocol": "pipelang.release-metadata.v1",
+  "package": {
+    "name": "NativeProof.TelemetryAlarm",
+    "version": "0.1.0",
+    "description": "Offline qualification of the telemetry alarm state transition",
+    "authors": ["PipeLang contributors"],
+    "license": "Apache-2.0",
+    "repository": "https://github.com/Dockpipe-Industries/pipelang",
+    "homepage": "https://github.com/Dockpipe-Industries/pipelang",
+    "keywords": ["telemetry"],
+    "readme": "README.md"
+  },
+  "readme_text": "# NativeProof.TelemetryAlarm\n\nLocal qualification fixture for the two-sample alarm.\n"
+}

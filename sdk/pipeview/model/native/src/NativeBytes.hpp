@@ -40,8 +40,9 @@ public:
     bool equal(ByteView left, ByteView right) const;
     ByteView slice(ByteView source, std::int64_t start, std::int64_t count) const;
 
-    std::size_t checkpoint() const noexcept { return blocks_.empty() ? 0 : blocks_.rbegin()->first; }
-    void restore(std::size_t checkpoint) noexcept;
+    // Checkpoints are block identities starting at 2^62, even on 32-bit targets.
+    std::uint64_t checkpoint() const noexcept { return blocks_.empty() ? 0 : blocks_.rbegin()->first; }
+    void restore(std::uint64_t checkpoint) noexcept;
 
     bool needsCollection(std::uint64_t protectedThrough = 0) const noexcept;
     void invalidateRoots() noexcept { collectionRequested_ = true; }
@@ -51,8 +52,8 @@ public:
     void mark(std::span<const std::byte> words) noexcept;
     void reclaim(std::uint64_t protectedThrough = 0) noexcept;
 
-    ByteView append(ByteView receiver, ByteView value, std::size_t protectedBlocks);
-    ByteView add(ByteView receiver, std::uint32_t value, std::size_t protectedBlocks);
+    ByteView append(ByteView receiver, ByteView value, std::uint64_t protectedBlocks);
+    ByteView add(ByteView receiver, std::uint32_t value, std::uint64_t protectedBlocks);
 
 private:
     using Block = std::vector<std::uint8_t>;
@@ -69,7 +70,7 @@ private:
     void reserve(Allocation& allocation, std::size_t size);
     bool underCollectionPressure() const noexcept;
     ByteView extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,
-                    std::size_t protectedBlocks);
+                    std::uint64_t protectedBlocks);
 
     // Use a separate range from ordinary integer counters and native pointers.
     // A recycled view can never refer to a different allocation.

@@ -16,6 +16,10 @@ select_independent_target() {
             target=linux-arm64
             configuration=linux-aarch64
             ;;
+        "Linux riscv64")
+            target=linux-rv64gc-hosted
+            configuration=linux64-riscv64
+            ;;
         *)
             echo "Unsupported disconnected SDK host $host" >&2
             return 1

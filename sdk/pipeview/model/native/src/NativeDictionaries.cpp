@@ -1,4 +1,5 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "NativeSize.hpp"
 #include "NativeDictionaries.hpp"
 
 #include "NativeCollectionKey.hpp"
@@ -42,7 +43,7 @@ struct NativeDictionaryValue {
         if (const auto* local = std::get_if<InlineWords>(&payload)) {
             if (shape->words > local->size())
                 throw model::ExecutionFailure("invalid native Dictionary value");
-            return {local->data(), shape->words};
+            return {local->data(), static_cast<std::size_t>(shape->words)};
         }
         const auto& shared = std::get<SharedWords>(payload);
         if (!shared)
@@ -318,7 +319,7 @@ NativeDictionaryValue NativeDictionaries::capture(NativeLists& lists, const Owne
     NativeLists::ObjectLayout pair{0, 1};
     pair.append(NativeLists::referenceLayout(key));
     pair.append(NativeLists::referenceLayout(mapped));
-    return {&lists, &mapped, NativeDictionaryValue::store({words, mapped.words}),
+    return {&lists, &mapped, NativeDictionaryValue::store({words, nativeSize(mapped.words)}),
             lists.cost(mapped, reinterpret_cast<const std::byte*>(words)), pair.finish().size};
 }
 

@@ -48,10 +48,12 @@ TBD
 done
 
 /bin/bash "$assets/scripts/stage-macos-link-sdk.sh" "$proof/runtime.a" "$sdk_tool" "$proof/sdk"
-arguments=(--target "$target" --executable --llc "$llc" --linker "$linker"
-    --link-sdk "$proof/sdk" --link-sdk-sha256 "$(<"$proof/sdk/link-sdk.sha256")"
-    --macos-sysroot "$proof/sysroot" --macos-sdk-version 13.0 --source "$assets/MachOApplicationLink.pipe"
+common_arguments=(--target "$target" --executable --llc "$llc" --linker "$linker"
+    --macos-sysroot "$proof/sysroot" --source "$assets/MachOApplicationLink.pipe"
     --entry NativeProof.MachOApplicationLink.App.Run)
+sdk_version=13.0
+arguments=("${common_arguments[@]}" --macos-sdk-version "$sdk_version"
+    --link-sdk "$proof/sdk" --link-sdk-sha256 "$(<"$proof/sdk/link-sdk.sha256")")
 dwarf=app.dSYM/Contents/Resources/DWARF/app
 
 for profile in debug release; do
@@ -62,6 +64,10 @@ for profile in debug release; do
     cmp "$proof/$profile/$dwarf" "$proof/repeat/$profile/$dwarf"
     "$llvm/llvm-readobj" --file-headers "$proof/$profile/app" > "$proof/$profile/headers.txt"
     grep -Fx "Format: $format" "$proof/$profile/headers.txt"
+    "$llvm/llvm-readobj" --macho-version-min "$proof/$profile/app" > "$proof/$profile/versions.txt"
+    grep -Fx '  Platform: macos' "$proof/$profile/versions.txt"
+    grep -Fx '  Version: 11.0' "$proof/$profile/versions.txt"
+    grep -Fx "  SDK: $sdk_version" "$proof/$profile/versions.txt"
     "$llvm/llvm-dwarfdump" --debug-line "$proof/$profile/$dwarf" > "$proof/$profile/lines.txt"
     grep -F 'MachOApplicationLink.pipe' "$proof/$profile/lines.txt"
     executable_uuid=$("$llvm/llvm-dwarfdump" --uuid "$proof/$profile/app" | cut -d ' ' -f 2)
@@ -81,6 +87,34 @@ if "$compiler" "${arguments[@]}" --macos-deployment-target 12..0 \
     exit 1
 fi
 grep -F 'macOS requires a numeric --macos-deployment-target' "$proof/deployment/invalid.log"
+if "$compiler" "${common_arguments[@]}" --macos-sdk-version 15.256 \
+    --link-sdk "$proof/sdk" --link-sdk-sha256 "$(<"$proof/sdk/link-sdk.sha256")" \
+    --profile debug --dsymutil "$llvm/dsymutil" --output "$proof/debug/app" 2>"$proof/invalid-sdk.log"; then
+    exit 1
+fi
+grep -F 'numeric --macos-sdk-version' "$proof/invalid-sdk.log"
+cmp "$proof/debug/app" "$proof/repeat/debug/app"
+cmp "$proof/debug/$dwarf" "$proof/repeat/debug/$dwarf"
+
+# An unreferenced object can evade the linker. Give each mixed runtime a
+# fresh manifest so the rejection must come from inspecting the archive.
+for platform in ios16.0-simulator macosx12.1.2; do
+    mixed="$proof/$platform"
+    mkdir "$mixed"
+    printf '%s\n' 'define i32 @unused() { ret i32 42 }' |
+        "$llc" -filetype=obj "-mtriple=$arch-apple-$platform" -o "$mixed/unused.o"
+    "$llvm/llvm-ar" rcs "$mixed/runtime.a" "$proof/fixture.o" "$mixed/unused.o"
+    /bin/bash "$assets/scripts/stage-macos-link-sdk.sh" "$mixed/runtime.a" "$sdk_tool" "$mixed/sdk"
+    if "$compiler" "${common_arguments[@]}" --macos-sdk-version "$sdk_version" \
+        --profile release --dsymutil "$llvm/dsymutil" \
+        --link-sdk "$mixed/sdk" --link-sdk-sha256 "$(<"$mixed/sdk/link-sdk.sha256")" \
+        --output "$proof/debug/app" 2>"$mixed/error"; then
+        exit 1
+    fi
+    grep -F 'runtime member unused.o at offset' "$mixed/error" | grep -F "does not match $target"
+    cmp "$proof/debug/app" "$proof/repeat/debug/app"
+    cmp "$proof/debug/$dwarf" "$proof/repeat/debug/$dwarf"
+done
 
 rm "$proof/debug/$dwarf"
 "$compiler" "${arguments[@]}" --profile debug --dsymutil "$llvm/dsymutil" --output "$proof/debug/app"

@@ -1,0 +1,15 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module NativeProof.TelemetryMonitor;
+import NativeProof.TelemetryAlarm;
+import NativeProof.TelemetryRecorder;
+
+public Class Monitor {
+    public static pure int Observe(int previous, int sample) {
+        return Alarm.Next(previous, sample);
+    }
+
+    public static Result<int,string> Record(int previous, int sample, CancellationToken token) {
+        int state = Monitor.Observe(previous, sample);
+        return Recorder.Save(state, token);
+    }
+}

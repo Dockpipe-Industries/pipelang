@@ -37,5 +37,33 @@
   ],
   "cleanup_operations": [
     "release_tree"
+  ],
+  "operation_capabilities": [
+    {"operation": "archive_program", "requires": ["host"]},
+    {"operation": "copy_exclusive", "requires": ["filesystem"]},
+    {"operation": "current_executable", "requires": ["filesystem", "host"]},
+    {"operation": "environment_value", "requires": ["host"]},
+    {"operation": "executable_target", "requires": ["filesystem", "host"]},
+    {"operation": "host_target", "requires": ["host"]},
+    {"operation": "physical_directory", "requires": ["filesystem"]},
+    {"operation": "physical_files", "requires": ["filesystem"]},
+    {"operation": "physical_measure", "requires": ["filesystem"]},
+    {"operation": "physical_member", "requires": ["filesystem"]},
+    {"operation": "physical_sha256", "requires": ["filesystem"]},
+    {"operation": "physical_stat", "requires": ["filesystem"]},
+    {"operation": "release_directory", "requires": ["filesystem"]},
+    {"operation": "release_tree", "requires": ["filesystem"]},
+    {"operation": "rename_exclusive", "requires": ["filesystem"]},
+    {"operation": "resolve_ipv4", "requires": ["network", "synchronization"]},
+    {"operation": "same_tree", "requires": ["filesystem"]},
+    {"operation": "scratch_tree", "requires": ["filesystem"]},
+    {"operation": "system_root", "requires": ["host"]},
+    {"operation": "temporary_directory", "requires": ["filesystem", "host"]},
+    {"operation": "unique_directory", "requires": ["filesystem"]},
+    {"operation": "unix_seconds", "requires": ["host"]},
+    {"operation": "unlink_regular", "requires": ["filesystem"]},
+    {"operation": "wait_milliseconds", "requires": ["synchronization"]},
+    {"operation": "write_stderr", "requires": ["host"]},
+    {"operation": "write_stdout", "requires": ["host"]}
   ]
 }

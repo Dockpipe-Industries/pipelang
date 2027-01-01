@@ -43,6 +43,11 @@ public:
     std::string library()
     {
         std::string output = "<Library profile=\"pipelang.native-model-view.v1\">\n";
+        if (accept("styles")) {
+            expect("from");
+            output += "    <Styles" + attribute("from", next()) + "/>\n";
+            expect(";");
+        }
         while (accept("style"))
             output += style();
         while (accept("component")) {
@@ -84,7 +89,7 @@ public:
         expect(")");
         output += " profile=\"pipelang.native-model-view.v1\"";
         if (accept("style"))
-            output += attribute("style", next());
+            output += attribute("style", qualified());
         if (accept("theme")) {
             expect("(");
             for (const auto *mode : {"light", "dark"}) {

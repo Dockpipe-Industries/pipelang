@@ -1,9 +1,9 @@
 # Typed PipeView style foundation
 
 The explicitly selected native model-view compiler supports
-`pipelang.native-view-styles.v1`: reusable named styles scoped to one source file
-and selected explicitly by one view. This is an initial typed style capability,
-not CSS/SCSS compatibility or full PV-03 acceptance. It adds no Go implementation.
+`pipelang.native-view-styles.v1`: named styles can be local or imported from a
+typed `.pstyle` source. The native compiler resolves tokens and inheritance
+at build time. There is no runtime stylesheet loader or Sass dependency.
 Legacy view profiles retain their existing grammar and defaults.
 
 ```text
@@ -69,8 +69,61 @@ lexer, transport, view-node and output limits also apply. `PMV2001` diagnostics
 identify the authored property/reference span. Lexer failures keep their existing
 category. Invalid candidates produce no generated success artifact.
 
+## Shared stylesheets
+
+Supply a sheet as source text in the native view compiler request. For
+example, put one or more complete `style` declarations under the key
+`./Theme.pstyle` in the `components` map. Keep base and derived styles together.
+A sheet accepts only style declarations. Imports, view roots and components in a sheet fail
+compilation. Select the supplied `Day` palette explicitly in either syntax.
+
+```text
+use Skin from "./Theme.pstyle";
+view SettingsView(model: Settings) style Skin.Day {
+    Column(id: "profile") {
+        Label(id: "title", text: "Profile settings");
+        Button(id: "save", label: "Save", clicked: model.Save);
+    }
+}
+```
+
+```xml
+<View name="SettingsView" model="Settings" profile="pipelang.native-model-view.v1" style="Skin.Day">
+    <Use alias="Skin" from="./Theme.pstyle"/>
+    <Column id="profile">
+        <Label id="title" text="Profile settings"/>
+        <Button id="save" label="Save" clicked="{model.Save}"/>
+    </Column>
+</View>
+```
+
+A package key starts with the library name, for example
+`PipeKit.Controls/Forms/Filament.pstyle`. The compiler matches keys exactly
+and never opens an import path. Callers must supply each referenced sheet,
+including any forwarded by a library. A missing sheet or an invalid declaration
+in an imported sheet fails compilation, even when that style is unselected.
+
+With `pipelang bindings --project-root`, place the example sheet at
+`src/Theme.pstyle` under the default source root. The SDK maps the `./`
+prefix to the selected source root and tracks local sheets as project
+dependencies. Local sheets alone require no registry, package or lockfile.
+For packaged sheets the SDK verifies each file against the pinned inventory
+before supplying its bytes to the compiler.
+
+For a native, Qt or HTML form, supply all six opaque colors (background, text,
+focus, control, field and border). A single imported palette keeps the same
+colors in both system appearances. For automatic switching replace the style
+selection with `theme(light: Skin.Day, dark: Skin.Night)` or
+`light="Skin.Day" dark="Skin.Night"`. ForgePipe uses a single style.
+
+A component library may forward one sheet from its own package before any
+local styles or components. Use `styles from "PipeKit.Controls/Forms/Filament.pstyle";`
+or `<Styles from="PipeKit.Controls/Forms/Filament.pstyle"/>` inside `Library`.
+The library alias exposes the named styles alongside the components. Duplicate
+names are errors. Conversion preserves the reference and leaves the sheet intact.
+
 Selectors, component parts, nested rules, arbitrary interaction selectors,
-percentage/em units, imports, XML styles, Qt mappings and reload remain planned;
+percentage/em units and reload remain planned;
 unsupported authoring refuses. The settings showcase proves authored style
 changes separately from model/action behavior. Headless draw/layout evidence
 is not visible UI, physical input, GPU, cross-platform or release qualification.

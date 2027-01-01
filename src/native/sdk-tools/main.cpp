@@ -134,8 +134,10 @@ static int runCommand(int argc, char** argv) {
                                     static_cast<int>(!projectRoot.empty());
             require(inputCount == 1, "select exactly one --model, --source-set or --project-root");
             require(!withView || descriptor.empty(), "view bindings do not support source sets");
-            require(!withView || projectRoot.empty() || !sourceLibraries.empty(),
-                    "project view bindings require restored libraries");
+            if (withView && !projectRoot.empty() && sourceLibraries.empty()) {
+                require(!fs::exists(projectRoot / "pipelang.json") && !fs::exists(projectRoot / "pipelang.lock.json"),
+                        "package-managed view bindings require restored libraries");
+            }
             const fs::path view = withView ? arguments.take("--view") : std::string{};
             const auto nameSpace = arguments.take("--namespace");
             const fs::path output = arguments.take("--output-directory");

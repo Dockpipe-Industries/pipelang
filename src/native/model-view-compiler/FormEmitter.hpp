@@ -104,7 +104,7 @@ inline int arrange(FormPlan &plan, const Node &parent, Cell origin)
 
 inline FormPlan layout(const View &view)
 {
-    if (view.style || (view.root.kind != "Column" && view.root.kind != "Row"))
+    if ((view.style && !view.theme) || (view.root.kind != "Column" && view.root.kind != "Row"))
         unsupported();
     FormPlan plan;
     plan.lines = arrange(plan, view.root, {0, 0, 1});

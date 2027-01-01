@@ -23,10 +23,13 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     };
     Json library{{"protocol", "pipelang.native-model-view.v1"}, {"source_kind", "library"},
                  {"source_format", "pview"}, {"convert_to", "pxml"},
-                 {"source", "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
+                 {"source", "styles from \"Fixture.Controls/Forms/Palette.pstyle\";\n"
+                            "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
     const auto convertedLibrary = oracle.invoke(library, true);
     require(convertedLibrary.at("ok") == true, "component XML conversion failed");
     const auto xmlLibrary = convertedLibrary.at("converted_source").template get<std::string>();
+    require(xmlLibrary.find("<Styles from=\"Fixture.Controls/Forms/Palette.pstyle\"/>") != std::string::npos,
+            "converted library lost its forwarded sheet");
     library["source_format"] = "pxml";
     library["convert_to"] = "pview";
     library["source"] = xmlLibrary;
@@ -84,6 +87,44 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     };
     convert(styledXml, "pview", themed);
     convert(styledDeclarative, "pxml", themed);
+
+    // Both surface grammars select the same external, inherited native style.
+    auto external = styledDeclarative;
+    const auto sheet = oracle.source("tests/native-model-views/Theme.pview");
+    external["components"] = {{"./Theme.pstyle", sheet}};
+    external["source_format"] = "pview";
+    external["source"] = std::string("use Skin from \"./Theme.pstyle\";\n") +
+        replace(declarativeRequest.at("source").template get<std::string>(),
+                "FixtureModel) {", "FixtureModel) style Skin.Compact {");
+    auto externalXml = external;
+    externalXml["source_format"] = "pxml";
+    externalXml["source"] = replace(replace(source, "profile=", "style=\"Skin.Compact\" profile="),
+        "    <Column", "    <Use alias=\"Skin\" from=\"./Theme.pstyle\"/>\n    <Column");
+    auto selected = themed;
+    selected["style_descriptor"]["style"] = "Skin.Compact";
+    require(oracle.invoke(external, true) == selected && oracle.invoke(externalXml, true) == selected,
+            "external style changed the native adapter or inspection data");
+    convert(external, "pxml", selected);
+    convert(externalXml, "pview", selected);
+    for (auto request : {external, externalXml}) {
+        request["convert_to"] = request.at("source_format") == "pxml" ? "pview" : "pxml";
+        const auto reject = [&] {
+            const auto response = oracle.invoke(request, true);
+            require(!response.at("ok").template get<bool>() && !response.contains("header") &&
+                    !response.contains("converted_source") && !response.contains("manifest"),
+                    "invalid sheet published compiler output");
+        };
+        request["components"] = Json::object();
+        reject();
+        for (const auto &invalid : std::vector<std::string>{
+                "", "style Other { gap: 1px; }", sheet + "component Bad : Label(value: text);",
+                sheet + "style Bad { gap: 100px; }", sheet + "style Bad { text: 4px; }",
+                sheet + "style A extends B {} style B extends A {}", sheet + sheet,
+                sheet + "use B from \"./Other.pstyle\";", std::string(65537, ' ') + sheet}) {
+            request["components"]["./Theme.pstyle"] = invalid;
+            reject();
+        }
+    }
 
     const auto parity = [&](const std::string &id, const std::string &xmlSource,
                              const std::string &declarativeSource) {

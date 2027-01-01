@@ -36,7 +36,7 @@ cancellation metadata retain the shared checker and generated adapter contracts.
 
 `View` requires `name`, `model` and the exact native `profile`. An optional local
 `style` and an imported pair of `light` and `dark` palettes are mutually
-exclusive. Place imports first, then local styles, then one control root. The external
+exclusive. See [shared stylesheets](pipeview-styles.md#shared-stylesheets) for external `.pstyle` sources and library forwarding. Place imports first, then local styles, then one control root. The external
 model is supplied by the ordinary-model manifest. Model fields and pure scalar
 getters use `{bind model.member}` and `{bind model.Getter()}`; events reference
 typed methods as `{model.Method}`. Application state and logic stay in that model.

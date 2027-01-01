@@ -558,11 +558,20 @@ native::LexResult XmlViewParser::library()
         trivia();
         while (!starts("</")) {
             const auto tag = openingTag();
-            if (tag.name == "Style") {
+            if (tag.name == "Styles") {
+                attributes(tag, {"from"});
+                token("identifier", "styles", tag);
+                token("identifier", "from", tag);
+                const auto &path = required(tag, "from");
+                token("text", path.value, path);
+                token("semicolon", ";", tag);
+                if (!tag.empty)
+                    closingTag(tag);
+            } else if (tag.name == "Style") {
                 style(tag);
             } else {
                 if (tag.name != "Component")
-                    fail("expected Style or Component", tag.start, tag.end);
+                    fail("expected Styles, Style or Component", tag.start, tag.end);
                 token("identifier", "component", tag);
                 identifier(required(tag, "name"));
                 token("colon", ":", tag);
@@ -660,7 +669,10 @@ native::LexResult XmlViewParser::parse()
         token("rparen", ")", view);
         if (const auto *selection = find(view, "style")) {
             token("identifier", "style", *selection);
-            identifier(*selection);
+            if (selection->value.find('.') == std::string::npos)
+                identifier(*selection);
+            else
+                qualified(*selection);
         }
         if (find(view, "light") || find(view, "dark")) {
             const auto &light = required(view, "light");

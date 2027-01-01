@@ -28,7 +28,6 @@ struct FormPlan {
     // Two 184px tracks and a 16px gap, or enough space for the narrowest nested leaf.
     int stackWidth = 384;
     int lines = 0;
-    size_t leaves = 0;
 };
 
 [[noreturn]] inline void unsupported()
@@ -41,14 +40,13 @@ inline int arrange(FormPlan &plan, const Node &parent, Cell origin)
 {
     if (parent.children.empty() || parent.width || parent.height)
         unsupported();
+    // Both parsers bound the entire tree, including nested groups and controls.
     std::vector<Node> siblings;
     for (auto node : parent.children) {
         if (node.kind == "Row" || node.kind == "Column") {
             siblings.push_back(std::move(node));
             continue;
         }
-        if (++plan.leaves > 16)
-            throw std::runtime_error("form exceeds 16 controls");
         if (node.width || node.height || node.sensitive || node.enabledExpression != "true" ||
             node.action.asynchronous || node.action.cancellation ||
             (!node.action.method.empty() && node.action.returnType != "void") ||
@@ -106,7 +104,7 @@ inline int arrange(FormPlan &plan, const Node &parent, Cell origin)
 
 inline FormPlan layout(const View &view)
 {
-    if (view.style || (view.root.kind != "Column" && view.root.kind != "Row"))
+    if ((view.style && !view.theme) || (view.root.kind != "Column" && view.root.kind != "Row"))
         unsupported();
     FormPlan plan;
     plan.lines = arrange(plan, view.root, {0, 0, 1});

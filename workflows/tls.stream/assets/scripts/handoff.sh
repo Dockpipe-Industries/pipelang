@@ -139,7 +139,7 @@ dependency="$proof/provider/native.json"
 jq --arg witness "$(digest "$proof/provider/libwitness.a")" '.archives |=
     [{path: "libwitness.a", sha256: $witness, operations: ["tls_witness_listening", "tls_witness_cancelled_reply",
              "tls_witness_publish_reader", "tls_witness_completed_read", "tls_witness_wait_until", "tls_witness_digest_owners"]}] + .' \
-    "$provider_manifest" > "$dependency"
+    "$provider_manifest" | bash "$assets/scripts/provider-services.sh" "$provider_manifest" > "$dependency"
 async_dependency="$proof/provider/async-native.json"
 jq '.nonblocking_operations += ["tls_witness_listening"]' "$dependency" > "$async_dependency"
 
@@ -173,6 +173,7 @@ compile() {
         --project-root "$project" --project-entry Entry.pipe --source-libraries "$proof/references.json" \
         --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$PIPELANG_TLS_SDK_SHA256" \
         --entry "$entry" --profile release --target "$target" --llc "$PIPELANG_TLS_LLC" \
+        --target-capabilities native,host,network,synchronization,filesystem \
         --linker "$linker" --link-sdk "$proof/link-sdk" --link-sdk-sha256 "$(<"$proof/link-sdk/link-sdk.sha256")" \
         --native-dependencies "$dependencies" --native-dependencies-sha256 "$(digest "$dependencies")" --output "$output"
 }

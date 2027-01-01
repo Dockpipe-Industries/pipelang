@@ -16,6 +16,7 @@
 
 extern "C" {
 pipelang_dependency_function_v1 pipelang_dependency_v1_copy_exclusive;
+pipelang_dependency_function_v1 pipelang_dependency_v1_physical_files;
 pipelang_dependency_function_v1 pipelang_dependency_v1_host_target;
 pipelang_dependency_function_v1 pipelang_dependency_v1_executable_target;
 pipelang_dependency_function_v1 pipelang_dependency_v1_system_root;
@@ -38,14 +39,14 @@ struct Fixture {
     Clock::time_point deadline = Clock::time_point::max();
 
     int64_t call(pipelang_dependency_function_v1* invoke, std::string_view input = {},
-                 int64_t scalar = 0, size_t capacity = 64)
+                 int64_t scalar = 0, size_t capacity = 64, uint64_t extraLength = 0)
     {
         pipelang_dependency_request_v1 request{};
         pipelang_dependency_reply_v1 reply{};
         request.request_size = sizeof(request);
         request.reply_size = sizeof(reply);
         request.bytes = reinterpret_cast<const uint8_t*>(input.data());
-        request.size = input.size();
+        request.size = input.size() + extraLength;
         request.scalar = scalar;
         request.output = output.data();
         request.output_capacity = capacity;
@@ -98,7 +99,22 @@ int main(int, char** argv)
         constexpr auto success = PIPELANG_DEPENDENCY_SUCCESS_V1;
         constexpr auto failure = PIPELANG_DEPENDENCY_FAILURE_V1;
         check(fixture.call(pipelang_dependency_v1_host_target) == success, "host target");
+#if defined(__linux__) && defined(__i686__)
+        constexpr std::string_view expected = "linux-i686";
+        check(std::string_view(reinterpret_cast<const char*>(fixture.output.data()), fixture.output.size())
+                  .starts_with(expected) && fixture.output[expected.size()] == 0, "i686 host target");
+#elif defined(__linux__) && defined(__riscv)
+        constexpr std::string_view expected = "linux-rv64gc-hosted";
+        check(std::string_view(reinterpret_cast<const char*>(fixture.output.data()), fixture.output.size())
+                  .starts_with(expected) && fixture.output[expected.size()] == 0, "RV64 host target");
+#endif
         const auto executable = fs::canonical(argv[0]);
+        const auto empty = fs::absolute("empty");
+        check(fs::create_directory(empty), "fresh directory");
+        check(fixture.call(pipelang_dependency_v1_physical_files, empty.generic_string()) == success,
+              "enumerate empty directory");
+        check(fixture.call(pipelang_dependency_v1_physical_files, empty.generic_string(), 0, 64, 1ULL << 32) == failure,
+              "reject oversized wire path before narrowing");
         check(fixture.call(pipelang_dependency_v1_executable_target, executable.generic_string()) == success,
               "native executable");
 #ifdef __linux__
@@ -110,6 +126,36 @@ int main(int, char** argv)
         file.close();
         check(fixture.call(pipelang_dependency_v1_executable_target, object.generic_string()) == failure,
               "reject ET_REL");
+#if defined(__riscv) || defined(__i686__)
+        const auto rejectHeader = [&](int offset, unsigned char value, const char* message) {
+            fs::copy_file(executable, object, fs::copy_options::overwrite_existing);
+            std::fstream modified(object, std::ios::in | std::ios::out | std::ios::binary);
+            modified.seekp(offset);
+            modified.put(static_cast<char>(value));
+            modified.close();
+            check(modified.good(), "change ELF header");
+            check(fixture.call(pipelang_dependency_v1_executable_target, object.generic_string()) == failure,
+                  message);
+        };
+#ifdef __i686__
+        rejectHeader(4, 2, "reject ELF64");
+        rejectHeader(5, 2, "reject big endian");
+        rejectHeader(18, 62, "reject x64");
+        rejectHeader(18, 40, "reject ARM32");
+        rejectHeader(36, 1, "reject processor flags");
+        rejectHeader(39, 1, "reject high processor flags");
+#else
+        rejectHeader(4, 1, "reject ELF32");
+        rejectHeader(5, 2, "reject big endian");
+        rejectHeader(18, 62, "reject x64");
+        rejectHeader(18, 183, "reject ARM64");
+        rejectHeader(48, 1, "reject soft float");
+        rejectHeader(48, 3, "reject single float");
+        rejectHeader(48, 7, "reject quad float");
+        rejectHeader(48, 13, "reject reduced register ABI");
+        rejectHeader(49, 1, "reject unknown flags");
+#endif
+#endif
 #endif
 #ifdef _WIN32
         check(fixture.call(pipelang_dependency_v1_system_root, {}, 0, 0) == failure, "empty system root buffer");

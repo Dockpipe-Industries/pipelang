@@ -1,0 +1,10 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>One operation in the publisher's own source inventory.</summary>
+public Record PublisherOperation {
+    public string Source;
+    public int Offset;
+    public string Method;
+    public List<string> Requires;
+}

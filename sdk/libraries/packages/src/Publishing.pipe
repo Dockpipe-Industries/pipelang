@@ -86,21 +86,22 @@ public Class Publishing {
         string program,
         string directory,
         CancellationToken token) {
-        if ((args.Count != 12 && args.Count != 14) || args.At(4) == "-" || !Format.Safe(args.At(5)))
+        bool qualified = args.Count == 30 || args.Count == 32 || args.Count == 34 || args.Count == 36;
+        if ((!qualified && args.Count != 12 && args.Count != 14) || args.At(4) == "-" || !Format.Safe(args.At(5)))
             return Result<void,string>.Failure("registry.invalid_request");
 
         string primary = try Option(args, "--primary");
         string mirror = try Option(args, "--mirror");
         string identity = try Option(args, "--identity");
         string mode = "publish";
-        if (args.Count == 14)
+        if (args.Count == 14 || args.Count == 32 || args.Count == 36)
             mode = try Option(args, "--mode");
 
         string admin = args.At(4);
         string registry = args.At(5);
         try OfficialTrust.OperatorWithFiles(admin, registry, provider, program, directory, token);
         Array<string> promote = ["publish", admin, registry, args.At(2), primary, mirror, identity, mode];
-        return Registry.PromoteWithFiles(promote, provider, storage, listing, program, directory, token);
+        return Registry.PromoteWithRequest(promote, args, provider, storage, listing, program, directory, token);
     }
 
     /// <summary>Find an operator option without interpreting its value as a command.</summary>
@@ -128,7 +129,8 @@ public Class Publishing {
         string program,
         string directory,
         CancellationToken token) {
-        if (args.Count != 10 || args.At(0) != "operator" || args.At(1) != "sign" ||
+        bool qualified = args.Count == 28 || args.Count == 32;
+        if ((args.Count != 10 && !qualified) || args.At(0) != "operator" || args.At(1) != "sign" ||
             args.At(4) != "-" || args.At(5) != "-")
             return Result<void,string>.Failure("package.invalid_request");
 
@@ -137,7 +139,14 @@ public Class Publishing {
         string key = try Option(args, "--key");
         string sdk = try files.Digest(args.At(3), token);
         var selection = try ProjectManifest.Read(project, sdk, token);
+        bool required = ProjectManifest.RequiresPublisherImports(selection.Protocol);
+        if (required && !qualified)
+            return Result<void,string>.Failure("package.qualification_required");
+        if (!required && args.Count != 10)
+            return Result<void,string>.Failure("package.invalid_request");
         bool existing = try files.Exists(project, "release", token);
+        if (required && !existing)
+            return Result<void,string>.Failure("package.review_required");
         string reviewed = "";
         if (existing)
             reviewed = try Host.Read(project + "/release", token);
@@ -145,6 +154,8 @@ public Class Publishing {
         if (existing && reviewed != try Host.Read(project + "/release", token))
             return Result<void,string>.Failure("package.release_changed: review the regenerated release before signing");
 
+        if (required)
+            try ReleaseQualification.Replay(args, project, reviewed, files, directory, token);
         return SignWithTool(project, key, program, directory, token);
     }
 
@@ -155,6 +166,18 @@ public Class Publishing {
     public static Result<void,string> Sign(string project,
         string key,
         CancellationToken token) {
+        var lines = Format.Fields(try Host.Read(project + "/release", token), "\n");
+        if (lines.Count != 2 || lines.At(1) != "")
+            return Result<void,string>.Failure("package.invalid_release");
+        var fields = Format.Fields(lines.At(0), " ");
+        if (fields.Count != 6 && fields.Count != 7)
+            return Result<void,string>.Failure("package.invalid_release");
+        if (fields.Count == 7) {
+            var bytes = try ReleaseMetadata.Verify(project + "/release.json", fields.At(0), fields.At(6), token);
+            var contract = try ReleaseMetadata.Decode(bytes, fields.At(0), false, token);
+            if (contract.EffectsText.HasValue)
+                return Result<void,string>.Failure("package.qualification_required");
+        }
         return SignWithTool(project, key, "/usr/bin/openssl", "/", token);
     }
 

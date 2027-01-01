@@ -1,9 +1,14 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "../../support/profiling/CompilerProfile.hpp"
 #include "ScalarFunction.hpp"
+#include "InterruptContract.hpp"
 #include "Target.hpp"
+#include "ScalarImports.hpp"
+#include "TargetDescription.hpp"
+#include "PackageEffects.hpp"
 #include "NativeStaticUnit.hpp"
 #include "ApplicationLink.hpp"
+#include "NativeLinkedSignatures.hpp"
 #include "NativeDependencySet.hpp"
 #include "../NativeDependencySignature.hpp"
 #include "CInteropObject.hpp"
@@ -13,6 +18,7 @@
 #include "../CompositionPlanner.hpp"
 #include "../CompositionFactoryProfile.hpp"
 #include "../../sdk-tools/SourceProject.hpp"
+#include "../../sdk-tools/PackageTargetLock.hpp"
 #include "../../sdk-tools/ResourceBudgetReceipt.hpp"
 #include "../../sdk-tools/source_set.hpp"
 
@@ -24,6 +30,59 @@ namespace {
 
 using namespace pipelang;
 namespace fs = std::filesystem;
+
+// Clang's driver accepts CPU and ABI options in a different spelling
+// from llc. Forward each signed LLVM feature separately to the frontend.
+void appendClangMachineOptions(std::vector<std::string>& arguments, const models::native_ir::Target& target)
+{
+    using models::native_ir::Architecture;
+    if (target.architecture == Architecture::X86) {
+        const auto cpu = target.abi.cpu.empty() ? std::string_view("pentiumpro") : target.abi.cpu;
+        arguments.push_back("-march=" + std::string(cpu));
+    } else if (!target.abi.cpu.empty()) {
+        arguments.push_back("-mcpu=" + std::string(target.abi.cpu));
+    }
+    if (target.architecture == Architecture::Arm32)
+        arguments.push_back("-mfloat-abi=" + std::string(target.abi.floatAbi));
+    if (!target.llvmAbi.empty())
+        arguments.push_back("-mabi=" + std::string(target.llvmAbi));
+
+    auto features = target.llvmFeatures;
+    while (!features.empty()) {
+        const auto end = features.find(',');
+        arguments.insert(arguments.end(), {"-Xclang", "-target-feature", "-Xclang",
+            std::string(features.substr(0, end))});
+        if (end == std::string_view::npos)
+            break;
+        features.remove_prefix(end + 1);
+    }
+}
+
+// Recheck the exact compiler artifact a downstream linker will consume.
+// Object identity does not certify package effects or a final application.
+void checkObjectTarget(tools::Arguments& arguments)
+{
+    const auto name = arguments.take("--target");
+    auto target = models::native_ir::findTarget(name);
+    const fs::path path = arguments.take("--object");
+    const auto digest = arguments.take("--object-sha256");
+    tools::exactHash(digest);
+    const auto linkDigest = arguments.optional("--link-sdk-sha256");
+    const auto sdkVersion = arguments.optional("--macos-sdk-version");
+    if (target.environment == models::native_ir::TargetEnvironment::MacOS && !linkDigest.empty())
+        target.selectMacDeployment(arguments.optional("--macos-deployment-target", "11.0"));
+    const auto selection = models::native_ir::selectCapabilities(target, arguments, linkDigest, sdkVersion);
+    arguments.finish();
+    tools::require(!selection.description.empty(), "object target check requires a pinned target description");
+
+    const auto bytes = tools::readFile(path, 2U << 20);
+    tools::require(tools::sha256(bytes) == digest, "object SHA-256 mismatch");
+    tools::require(models::native_ir::matchesObjectTarget(bytes, target),
+        "relocatable object does not match target " + name + " (" + std::string(target.triple) + ")");
+    if (target.environment == models::native_ir::TargetEnvironment::Freestanding)
+        models::native_ir::validateFreestandingObject(bytes, target);
+    selection.verifyUnchanged();
+}
 
 /// Absence selects the status-only ABI. A reply count requires exactly
 /// one positive integer and an explicit borrowed parent and identifier.
@@ -78,6 +137,14 @@ static int runCommand(int argc, char** argv)
     try {
         profiling::Span startup(profiling::Phase::Startup);
         tools::Arguments arguments(argc, argv);
+        if (arguments.flag("--check-object-target")) {
+            checkObjectTarget(arguments);
+            return 0;
+        }
+        if (arguments.flag("--describe-target")) {
+            std::cout << models::native_ir::describeRequestedTarget(arguments);
+            return 0;
+        }
         const fs::path budgetPath = arguments.optional("--resource-budget");
         const auto budgetScope = tools::selectResourceBudget(budgetPath);
         sourceFile = arguments.optional("--source");
@@ -125,6 +192,7 @@ static int runCommand(int argc, char** argv)
         const bool processEntry = arguments.flag("--process-entry");
         const bool linuxSharedRuntime = arguments.flag("--linux-shared-runtime");
         const bool runtime = arguments.flag("--runtime") || executable;
+        const bool checkedScalar = arguments.flag("--checked-scalar-v1");
         const bool sourceTrace = arguments.flag("--source-trace");
         const fs::path linkSdk = arguments.optional("--link-sdk");
         const auto linkSdkDigest = arguments.optional("--link-sdk-sha256");
@@ -155,9 +223,45 @@ static int runCommand(int argc, char** argv)
                        numericEnvironments.empty() && hostComposition.empty()),
                        "--module-unit or --static-unit requires a native runtime project or its owner contract");
         const auto requestedTarget = arguments.optional("--target", "host");
-        const auto targetName = requestedTarget == "host"
+        const auto* deployment = models::native_ir::linuxDeployment(requestedTarget);
+        tools::require(!deployment || executable, "embedded Linux deployment requires --executable");
+        const auto selectedName = requestedTarget == "host"
             ? std::string(models::native_ir::hostTargetName()) : requestedTarget;
-        const auto& target = models::native_ir::findTarget(targetName);
+        const auto targetName = deployment ? std::string(deployment->backend) : selectedName;
+        auto target = models::native_ir::findTarget(targetName);
+        const auto interruptLimits = arguments.repeated("--interrupt-max-depth");
+        tools::require(!checkedScalar || (!runtime && !owner && !cInterop && hostSymbol.empty() &&
+            numericSymbols.empty() && interruptLimits.empty() && dependencyManifest.empty() && !sourceTrace),
+            "--checked-scalar-v1 requires a scalar object without runtime, interrupts or native services");
+        std::size_t interruptDepth = 0;
+        if (!interruptLimits.empty()) {
+            tools::require(interruptLimits.size() == 1, "duplicate --interrupt-max-depth");
+            const auto& limit = interruptLimits.front();
+            const auto end = limit.data() + limit.size();
+            const auto parsed = std::from_chars(limit.data(), end, interruptDepth);
+            tools::require(parsed.ec == std::errc{} && parsed.ptr == end &&
+                interruptDepth > 0 && interruptDepth <= 64, "--interrupt-max-depth requires 1 through 64");
+            tools::require(target.environment == models::native_ir::TargetEnvironment::Freestanding &&
+                !runtime && !owner && !cInterop && hostSymbol.empty() && numericSymbols.empty() &&
+                dependencyManifest.empty() && !sourceTrace,
+                "--interrupt-max-depth requires a freestanding scalar object without runtime or native services");
+        }
+        if (executable && target.environment == models::native_ir::TargetEnvironment::MacOS) {
+            if (mac.deploymentTarget.empty())
+                mac.deploymentTarget = "11.0";
+            target.selectMacDeployment(mac.deploymentTarget);
+        }
+        const auto selection = models::native_ir::selectCapabilities(target, arguments, linkSdkDigest, mac.sdkVersion,
+                                                                      deployment, !owner && !cInterop);
+        tools::PackageTargetLock packageLock(arguments, projectRoot, selection.descriptionDigest, dependencyDigest);
+        models::native_ir::PackageEffects effects(arguments, !projectRoot.empty() && !owner && !cInterop, packageLock.printing());
+        const auto protectTargetInputs = [&] {
+            packageLock.checkOutput(output, selection.description);
+            packageLock.checkOutput(symbols, selection.description);
+            effects.checkOutput(output);
+            effects.checkOutput(symbols);
+        };
+        protectTargetInputs();
         arguments.finish();
         startup.finish();
 
@@ -194,6 +298,8 @@ static int runCommand(int argc, char** argv)
         }
         tools::require(!linuxSharedRuntime || executable, "--linux-shared-runtime requires --executable");
         const bool hostedDependencies = !hostSymbol.empty() && !dependencyManifest.empty() && !runtime;
+        if (hostedDependencies && target.environment == models::native_ir::TargetEnvironment::MacOS)
+            target.selectMacDeployment("11.0");
         std::optional<models::native_ir::NativeDependencySet> dependencies;
         if (!dependencyManifest.empty() || !dependencyDigest.empty()) {
             tools::require((executable || hostedDependencies) && !dependencyManifest.empty() && !dependencyDigest.empty(),
@@ -203,7 +309,7 @@ static int runCommand(int argc, char** argv)
         std::optional<models::native_ir::ApplicationLink> applicationLink;
         if (executable) {
             applicationLink.emplace(target, linkSdk, linkSdkDigest, linker, output, symbols, std::move(mac), budgetPath,
-                                    linuxSharedRuntime);
+                                    linuxSharedRuntime, deployment);
         } else {
             tools::require(linkSdk.empty() && linkSdkDigest.empty() && (linker.empty() || hostedDependencies) && symbols.empty(),
                 "--link-sdk, --link-sdk-sha256, --linker and --pdb require --executable");
@@ -284,8 +390,15 @@ static int runCommand(int argc, char** argv)
             requirePublicSymbol(hostSymbol, "--host-symbol");
         if (numeric)
             requirePublicSymbol(numericSymbols.front(), "--numeric-symbol");
-        tools::require((!runtime && hostSymbol.empty()) || !target.runtimeTriple.empty(),
-            "the native application runtime is unavailable for " + targetName);
+        const auto requireRuntime = [&] {
+            tools::require(!target.runtimeTriple.empty(),
+                "the native application runtime is unavailable for " + targetName);
+        };
+        // A runtime package can be checked for forbidden services even on a
+        // scalar-only target. Keep other unsupported modes fail-fast.
+        const bool checkPackageFirst = runtime && !sourceLibraries.empty();
+        if (!checkPackageFirst && (runtime || !hostSymbol.empty() || numeric))
+            requireRuntime();
 
         if (!sourceSetPath.empty()) {
             tools::require(hostComposition.empty(), "native hosted composition requires project source");
@@ -304,6 +417,37 @@ static int runCommand(int argc, char** argv)
                                                  projectEntry, sourceLibraries, sourceSdk);
         }
 
+        if (project) {
+            std::string objectMode = "scalar";
+            if (checkedScalar)
+                objectMode = "checked-scalar-v1";
+            else if (runtime)
+                objectMode = "runtime";
+            else if (!hostSymbol.empty())
+                objectMode = "hosted";
+            else if (numeric)
+                objectMode = "numeric";
+
+            const tools::PackageEntryContract contract{
+                .entry = entry,
+                .mode = objectMode,
+                .symbol = numeric ? numericSymbols.front() : hostSymbol,
+                .methods = hostMethods,
+                .modelExports = modelExports,
+                .constructor = hostConstructor,
+                .composition = hostComposition,
+                .snapshot = exposeSnapshot,
+                .multipleTasks = allowMultipleTasks,
+                .objectReferences = exposeObjectReferences,
+                .activeHostFloating = activeHostFloating,
+                .processEntry = processEntry
+            };
+
+            packageLock.admit(*project, sourceLibraries, effects.digest(), effects.printing(),
+                              effects.requiresCoverage(), contract, sourceSdk, linker);
+            protectTargetInputs();
+            effects.admit(*project, packageLock.publisherOperations(), selectedName);
+        }
         const auto& sources = project ? project->modules() : standalone;
         const auto checked = [&] {
             if (sourceSet) {
@@ -393,8 +537,13 @@ static int runCommand(int argc, char** argv)
                 });
             if (runtime)
                 return models::native_ir::lowerRuntimeProgram(checked, entry, processEntry);
-            return models::native_ir::lowerScalarProgram(checked, entry);
+            return models::native_ir::lowerScalarProgram(checked, entry, checkedScalar);
         }();
+        if (interruptDepth)
+            models::native_ir::checkInterruptContract(lowered, target.name, interruptDepth);
+        selection.capabilities.check(lowered, effects, dependencies ? &*dependencies : nullptr);
+        if (checkPackageFirst)
+            requireRuntime();
         const auto operations = models::native_ir::nativeOperations(lowered);
         if (!operations.empty()) {
             tools::require(dependencies.has_value(),
@@ -419,20 +568,63 @@ static int runCommand(int argc, char** argv)
             }
             dependencies->requireNonblocking(nonblocking);
         }
+        const auto verifySources = [&] {
+            protectTargetInputs();
+            selection.verifyUnchanged();
+            effects.verifyUnchanged();
+            tools::verifyResourceBudgetUnchanged();
+            if (project) {
+                project->verifyUnchanged();
+                packageLock.verifyUnchanged();
+            } else if (sourceSet) {
+                sourceSet->verifyUnchanged();
+                verifySourceSetOutputs();
+            } else {
+                tools::require(tools::readFile(sourceFile, 64U << 10) == standalone.front().source,
+                    "native source changed during compilation");
+            }
+        };
+        // Discovery describes a proposed policy. It cannot produce a
+        // checked package object until the caller pins those declarations.
+        if (checkedScalar && effects.printing()) {
+            verifySources();
+            std::cout << effects.output();
+            return 0;
+        }
         const bool debug = profile == "debug";
         const auto llvmIr = models::native_ir::emitLlvmIr(lowered, sources, target, debug, sourceTrace, activeHostFloating);
         std::vector<std::string> codeGenerator;
         if (clang.empty()) {
             codeGenerator = {tools::nativeExecutable(requestedLlc).string(), debug ? "-O0" : "-O2",
                 "-filetype=obj", "-o", "-"};
+            // Preserve the i686 baseline without assuming MMX or SSE support.
+            if (target.architecture == models::native_ir::Architecture::X86 && target.abi.cpu.empty())
+                codeGenerator.push_back("-mcpu=pentiumpro");
+            if (!target.abi.cpu.empty())
+                codeGenerator.push_back("-mcpu=" + std::string(target.abi.cpu));
+            if (target.architecture == models::native_ir::Architecture::Arm32)
+                codeGenerator.push_back("-float-abi=" + std::string(target.abi.floatAbi));
+            if (!target.llvmFeatures.empty())
+                codeGenerator.push_back("-mattr=" + std::string(target.llvmFeatures));
+            if (!target.llvmAbi.empty())
+                codeGenerator.push_back("-target-abi=" + std::string(target.llvmAbi));
         } else {
             // LLVM-MinGW and Xcode ship Clang without a separate llc. Compile
             // only the checked IR. ApplicationLink still owns the final link.
             codeGenerator = {tools::nativeExecutable(clang).string(), "-target", std::string(target.runtimeTriple),
                 "-x", "ir", "-c", debug ? "-O0" : "-O2", "-", "-o", "-"};
+            appendClangMachineOptions(codeGenerator, target);
         }
-        if ((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf)
+        if (((!hostSymbol.empty() || numeric) && target.format == models::native_ir::ObjectFormat::Elf) ||
+            target.environment == models::native_ir::TargetEnvironment::Android)
             codeGenerator.push_back("-relocation-model=pic");
+        // AVR fast allocation spills live checked arithmetic values across blocks.
+        // Allocate registers across the function while retaining -O0 and DWARF.
+        if (checkedScalar && debug && target.architecture == models::native_ir::Architecture::Avr) {
+            if (!clang.empty())
+                codeGenerator.push_back("-mllvm");
+            codeGenerator.push_back("-optimize-regalloc");
+        }
         // GlobalISel drops the locations of async frame slots on AArch64
         // at -O0. Keep debug builds unoptimized and preserve the DWARF
         // locations of both the resumed parameter and its locals.
@@ -451,35 +643,83 @@ static int runCommand(int argc, char** argv)
             // value on each edge of the receiver's control flow.
             codeGenerator.push_back("-optimize-regalloc");
         }
+        // A stable frame base lets i686 describe unwinding without a new
+        // call frame adjustment for every pushed argument in large programs.
+        if (runtime && !debug && !sourceTrace && targetName == "linux-i686-sse2-hosted") {
+            if (clang.empty())
+                codeGenerator.push_back("-frame-pointer=all");
+            else
+                codeGenerator.push_back("-fno-omit-frame-pointer");
+        }
+        // RV64 emits paired relocations for line-table transitions. Retain source
+        // locations but avoid extra line-zero rows for generated release blocks.
+        if (runtime && !debug && !sourceTrace && targetName == "linux-rv64gc-hosted") {
+            if (!clang.empty())
+                codeGenerator.push_back("-mllvm");
+            codeGenerator.push_back("-use-unknown-locations=Disable");
+        }
         const auto object = profiling::measure(profiling::Phase::ObjectEmission, [&] {
             return tools::process(codeGenerator, llvmIr, std::chrono::seconds(30), 2U << 20);
         });
 
         tools::require(object.exit == 0, "LLVM object emission failed for " + targetName + ": " + object.diagnostic);
         tools::require(object.diagnostic.empty(), "LLVM reported an object emission diagnostic: " + object.diagnostic);
-        tools::require(models::native_ir::matchesObjectTarget(object.output, target),
-            "LLVM did not produce a relocatable object for " + targetName);
-        const auto verifySources = [&] {
-            tools::verifyResourceBudgetUnchanged();
-            if (project) {
-                project->verifyUnchanged();
-            } else if (sourceSet) {
-                sourceSet->verifyUnchanged();
-                verifySourceSetOutputs();
-            } else {
-                tools::require(tools::readFile(sourceFile, 64U << 10) == standalone.front().source,
-                    "native source changed during compilation");
+        if (!models::native_ir::matchesObjectTarget(object.output, target)) {
+            auto message = "LLVM did not produce a relocatable object for " + targetName;
+            if (target.environment == models::native_ir::TargetEnvironment::FreeBSD ||
+                (target.architecture == models::native_ir::Architecture::X86 &&
+                 target.environment == models::native_ir::TargetEnvironment::Freestanding))
+                message += ". Expected ELF object tagged " + std::string(target.triple);
+            if (target.environment == models::native_ir::TargetEnvironment::Android)
+                message += ". Expected an Android ELF object tagged " + std::string(target.triple);
+            if (target.environment == models::native_ir::TargetEnvironment::IOS ||
+                target.environment == models::native_ir::TargetEnvironment::IOSSimulator)
+                message += ". Expected LC_BUILD_VERSION for " + std::string(target.triple);
+            if (target.format == models::native_ir::ObjectFormat::Wasm)
+                message += ". Expected a tagged wasm32 scalar object without host imports";
+            if (target.architecture == models::native_ir::Architecture::Avr)
+                message += ". Expected ELF32 for " + std::string(target.abi.cpu) +
+                    " with " + std::string(target.abi.isa) + " architecture flags";
+            if (target.architecture == models::native_ir::Architecture::Arm32) {
+                if (target.environment == models::native_ir::TargetEnvironment::Freestanding)
+                    message += ". Expected ELF32 EABI5 Thumb for " + std::string(target.abi.cpu) +
+                        " with " + std::string(target.abi.floatAbi) + " float ABI";
+                else
+                    message += ". Expected ELF32 EABI5 Cortex-A7 with VFPv4, 8-byte alignment and AAPCS VFP arguments";
             }
-        };
+            if (!target.riscvArch.empty())
+                message += ". Expected ELF" + std::to_string(target.pointerBits()) + ", ABI " +
+                           std::string(target.llvmAbi) + ", 16-byte stack alignment and ISA " +
+                           std::string(target.riscvArch);
+            if (!target.abi.soc.empty())
+                message += ", chip marker " + std::string(target.abi.soc);
+            throw std::runtime_error(message);
+        }
+        if (target.environment == models::native_ir::TargetEnvironment::Freestanding)
+            models::native_ir::validateFreestandingObject(object.output, target);
+        else if (numeric && !sourceLibraries.empty())
+            models::native_ir::verifyNumericPackageImports(target, object.output, numericSymbols.front());
+        else if (!runtime && !numeric && hostSymbol.empty() && !sourceLibraries.empty() && operations.empty())
+            models::native_ir::ScalarImports::validate(object.output, target);
+        std::set<std::string> runtimeImports;
+        if ((runtime || !hostSymbol.empty()) && !sourceLibraries.empty() &&
+            target.format != models::native_ir::ObjectFormat::Wasm)
+            runtimeImports = models::native_ir::verifyPackageImports(
+                target.format, object.output, llvmIr, operations, selectedName, hostSymbol);
+
+        if (applicationLink || hostedDependencies)
+            packageLock.verifyLinker();
         if (applicationLink) {
-            applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr, operations);
+            applicationLink->publish(object.output, verifySources, dependencies ? &*dependencies : nullptr,
+                                     operations, runtimeImports);
         } else if (hostedDependencies) {
-            models::native_ir::publishHostedDependencies(target, linker, output, object.output,
+            models::native_ir::publishHostedDependencies(target, linker, output, object.output, hostSymbol,
                 verifySources, *dependencies, operations);
         } else {
             verifySources();
-            tools::atomicWrite(output, object.output);
+            tools::atomicWrite(fs::absolute(output), object.output);
         }
+        std::cout << packageLock.output() << effects.output();
         return 0;
     } catch (const models::Diagnostic& error) {
         const auto& sources = project ? project->modules() : standalone;

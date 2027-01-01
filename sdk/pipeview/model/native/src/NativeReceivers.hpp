@@ -163,7 +163,7 @@ public:
             words + receiverHeaderWords > maximumWords - usedWords_)
             return nullptr;
 
-        const auto size = words + receiverHeaderWords;
+        const auto size = static_cast<std::size_t>(words) + receiverHeaderWords;
         try {
             auto storage = std::make_unique<std::uint64_t[]>(size);
             storage[receiverSizeWord] = words;

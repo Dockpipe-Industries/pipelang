@@ -301,10 +301,21 @@ std::optional<ResolvedStyle> selection(const StyleSet &styles,
     const auto &name = current(tokens, index);
     if (name.kind != "identifier")
         fail(name, "expected style name after style selection");
-    const auto found = styles.find(name.literal);
-    if (found == styles.end())
-        fail(name, "unknown selected style: " + name.literal);
+    auto selected = name.literal;
     ++index;
-    return found->second;
+    if (current(tokens, index).kind == "dot") {
+        ++index;
+        const auto &member = current(tokens, index);
+        if (member.kind != "identifier")
+            fail(member, "expected imported style name");
+        selected += "." + member.literal;
+        ++index;
+    }
+    const auto found = styles.find(selected);
+    if (found == styles.end())
+        fail(name, "unknown selected style: " + selected);
+    auto resolved = found->second;
+    resolved.name = selected;
+    return resolved;
 }
 }

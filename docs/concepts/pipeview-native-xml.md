@@ -36,7 +36,7 @@ cancellation metadata retain the shared checker and generated adapter contracts.
 
 `View` requires `name`, `model` and the exact native `profile`. An optional local
 `style` and an imported pair of `light` and `dark` palettes are mutually
-exclusive. Place imports first, then local styles, then one control root. The external
+exclusive. See [shared stylesheets](pipeview-styles.md#shared-stylesheets) for external `.pstyle` sources and library forwarding. Place imports first, then local styles, then one control root. The external
 model is supplied by the ordinary-model manifest. Model fields and pure scalar
 getters use `{bind model.member}` and `{bind model.Getter()}`; events reference
 typed methods as `{model.Method}`. Application state and logic stay in that model.
@@ -86,8 +86,8 @@ the tallest branch of a Row. Tab order follows the authored leaves in
 depth-first order. IDs are unique across the form, so links and status
 references can cross group boundaries.
 
-The shared form profile allows 16 leaf declarations and follows the
-parser's eight-level depth limit. A primitive TextField takes its label
+The shared form profile uses the parser's 128-node budget for containers
+and leaves combined, with at most eight levels. A primitive TextField takes its label
 from the previous sibling in the same Column. A packaged Field carries
 its caption and can go directly inside a Row. Form controls use automatic
 sizes. Explicit dimensions, empty groups and row splits leaving less than

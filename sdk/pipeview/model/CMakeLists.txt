@@ -52,7 +52,7 @@ set_target_properties(pipelang_model_runtime PROPERTIES EXPORT_NAME ModelRuntime
 target_compile_features(pipelang_model_runtime INTERFACE cxx_std_20)
 target_link_libraries(pipelang_model_runtime INTERFACE Threads::Threads)
 if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
-    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64)$") OR
+    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64|riscv64)$") OR
      (WIN32 AND MINGW AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|aarch64|arm64|ARM64)$") OR
      (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND
       (CMAKE_OSX_ARCHITECTURES MATCHES "^(arm64|x86_64)$" OR
@@ -74,13 +74,19 @@ if(PIPELANG_BUILD_NATIVE_OBJECT_PROOF AND
         $<IF:$<BOOL:${WIN32}>,native/src/NativeWorkspaceWindows.cpp,native/src/NativeWorkspace.cpp>
         $<TARGET_OBJECTS:pipelang_json_objects>)
     target_link_libraries(pipelang_native_app_runtime PRIVATE PipeLang::ModelRuntime)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # The shipped Linux application profile admits Process calls.
+        # The shared variant uses these same objects.
+        target_compile_definitions(pipelang_native_app_runtime PRIVATE PIPELANG_REQUIRE_LINUX_PROCESS)
+    endif()
     if(WIN32)
         target_link_libraries(pipelang_native_app_runtime PRIVATE ws2_32 advapi32 bcrypt ntdll)
     endif()
     target_include_directories(pipelang_native_app_runtime PRIVATE "${PIPELANG_MODEL_SOURCE_ROOT}/modules/json/include")
     set_target_properties(pipelang_native_app_runtime PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(pipelang_native_app_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR (WIN32 AND MINGW)) AND
+       CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
         target_compile_options(pipelang_native_app_runtime PRIVATE -ffunction-sections -fdata-sections)
     elseif(APPLE)
         target_compile_options(pipelang_native_app_entry PRIVATE -mmacosx-version-min=11.0)
@@ -157,6 +163,8 @@ if(TARGET pipelang_native_app_runtime)
         set(sdk_architecture arm64)
     elseif(sdk_processor MATCHES "^(x86_64|AMD64)$")
         set(sdk_architecture x64)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND sdk_processor STREQUAL "riscv64")
+        set(sdk_architecture rv64gc-hosted)
     else()
         message(FATAL_ERROR "Unsupported SDK architecture: ${sdk_processor}")
     endif()
@@ -273,9 +281,15 @@ configure_file(cmake/InstallModelManifest.cmake.in
     "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake" @ONLY)
 install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallModelManifest.cmake")
 
-# Bootstrap the self-hosted client against the installed SDK, then seal the
-# inventory again so consumers verify the actual packaged binary as well.
+# Cross qualification needs the target archive without executing target tools during install.
+set(build_package_provider OFF)
 if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND NOT CMAKE_CROSSCOMPILING)
+    set(build_package_provider ON)
+elseif(TARGET pipelang-objectc AND CMAKE_CROSSCOMPILING AND
+       CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+    set(build_package_provider ON)
+endif()
+if(build_package_provider)
     add_library(pipelang_platform STATIC
         "${PIPELANG_MODEL_SOURCE_ROOT}/modules/platform/native-binding/Platform.cpp"
         $<TARGET_OBJECTS:pipelang_toolchain_sha256>)
@@ -291,6 +305,14 @@ if(TARGET pipelang-objectc AND TARGET pipelang_native_app_runtime AND NOT CMAKE_
         target_compile_options(pipelang_platform PRIVATE -ffunction-sections -fdata-sections)
     endif()
 
+    if(CMAKE_CROSSCOMPILING)
+        set_target_properties(pipelang_platform PROPERTIES EXCLUDE_FROM_ALL TRUE)
+    endif()
+endif()
+
+# Bootstrap the self-hosted client against the installed SDK, then seal the
+# inventory again so consumers verify the actual packaged binary as well.
+if(build_package_provider AND NOT CMAKE_CROSSCOMPILING)
     configure_file(cmake/InstallPackageClient.cmake.in
         "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake" @ONLY)
     install(SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/InstallPackageClient.cmake")

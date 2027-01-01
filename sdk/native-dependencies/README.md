@@ -11,6 +11,13 @@ The named imported target carries the library artifact and declared system links
 consumers link it using normal `target_link_libraries`. A build target always
 rechecks inputs, including when the language's incremental compiler reuses work.
 
+The source-build profiles require a Linux x86-64 GNU consumer as well as
+a Linux x86-64 build host. Before creating a request, the resolver checks
+the consumer OS and processor. It rejects conflicting pointer widths,
+byte orders and explicit C or C++ compiler targets when CMake supplies
+them. An implicit compiler target still requires independent ABI and
+sysroot verification.
+
 Common required arguments: absolute SOURCE_DIRECTORY, MANIFEST/MANIFEST_SHA256,
 LOCK_FILE/LOCK_SHA256, TOOLCHAIN_FILE/TOOLCHAIN_SHA256, and LIBRARY_NAME.
 Rust also requires PACKAGE and a separately prepared CACHE_DIRECTORY; DEFAULT_FEATURES
@@ -30,6 +37,31 @@ rustc; Go requires go and cc; CSharp requires dotnet and ilc; CMake requires
 cmake, cc, cxx and make. Extra declared tools are also verified. Tool executable,
 manifest and lock digests are checked before and after each build; expected version
 outputs must match. Build receipts identify the inputs and output digest.
+
+Before writing a receipt, the runner checks for little-endian x86-64 ELF
+headers. The NativeAOT profile requires an ELF shared object with a
+terminated dynamic table inside a loadable file range. An interpreter
+segment or position-independent executable flag fails this check.
+Static library profiles require
+a regular GNU archive with at least one relocatable object. Every member
+other than the archive indexes and long-name table must pass the header
+check. Thin archives and standalone bitcode members are outside this
+profile. Header checks alone cannot establish linkability or libc ABI.
+
+Each resolver-managed build directory is scoped to a request digest.
+The digest covers the declared dependency arguments, selected consumer
+target and compiler settings, and the resolver modules. Use the imported
+target or `<name>_ARTIFACT` to locate the library. The latest build receipt
+remains at `native-dependencies/<name>/build-receipt.json` and records
+`request_sha256`. The generated build and test commands also pin the
+complete request file before the runner reads it. Reconfigure after
+updating resolver modules. The runner checks the selected modules and
+request again after execution. A build clears the previous receipt
+using its configured directory before reading the request, even if
+the request file has changed or disappeared. Tests preserve the receipt.
+Consume a receipt only after the corresponding build succeeds.
+The digest does not cover arbitrary changes inside a source tree, sysroot
+or external cache. The native build system still tracks file changes.
 
 Rust uses frozen/offline Cargo with one worker and explicit compiler paths. Go
 uses readonly modules, no proxy/sum service/toolchain download, local Go, explicit

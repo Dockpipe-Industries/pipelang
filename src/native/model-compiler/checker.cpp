@@ -3,6 +3,7 @@
 #include "../../../sdk/pipeview/model/native/src/NativeTcpCall.hpp"
 #include "NativeDependencySignature.hpp"
 #include "ResourceBudget.hpp"
+#include "ServiceCapability.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1609,6 +1610,28 @@ private:
         for (std::size_t index = 0; index < parameters.size(); ++index)
             sameExpression(node->children[index + 1], parameters[index].type);
     }
+    void processArguments(const Expr& node, std::vector<Field> parameters) {
+        // The optional final list describes services used by the child.
+        // Never evaluate a runtime expression as a capability declaration.
+        if (node->children.size() == parameters.size() + 2) {
+            const auto& services = node->children.back();
+            if (services->kind != "collection_literal" || services->children.empty())
+                fail("child capabilities require a nonempty array literal", services->offset);
+            ServiceSelection seen{};
+            for (const auto& service : services->children) {
+                if (service->kind != "text")
+                    fail("child capability must be a string literal", service->offset);
+                const auto index = serviceIndex(service->text);
+                if (index == serviceNames.size())
+                    fail("unknown child capability " + service->text, service->offset);
+                if (seen[index])
+                    fail("duplicate child capability " + service->text, service->offset);
+                seen[index] = true;
+            }
+            parameters.push_back({Type{"Array", {stringType}}, "childCapabilities", true, services->offset});
+        }
+        arguments(node, parameters);
+    }
     bool floatingEnvironmentReceiver(const Expr& receiver) {
         return receiver->kind == "name" && receiver->text == "FloatingEnvironment" &&
             !locals_.contains(receiver->text) && !field(*owner_, receiver->text) && !declaration(receiver->text);
@@ -1941,7 +1964,7 @@ private:
             if (operation == "Run") {
                 if (!processResult_)
                     fail("Process.Run requires the PipeLang.Processes SDK source library", node->offset);
-                arguments(node, {{stringType, "executable", true, node->offset},
+                processArguments(node, {{stringType, "executable", true, node->offset},
                     {strings, "arguments", true, node->offset}, {stringType, "workingDirectory", true, node->offset},
                     {integerType, "timeoutMilliseconds", true, node->offset}, {integerType, "stdoutLimit", true, node->offset},
                     {integerType, "stderrLimit", true, node->offset}, {cancellationType, "cancellation", true, node->offset}});
@@ -1954,7 +1977,7 @@ private:
             if (!managedProcessResult_)
                 fail(qualified + " requires the managed PipeLang.Processes SDK source library", node->offset);
             if (operation == "Start") {
-                arguments(node, {{stringType, "executable", true, node->offset},
+                processArguments(node, {{stringType, "executable", true, node->offset},
                     {strings, "arguments", true, node->offset}, {stringType, "workingDirectory", true, node->offset},
                     {strings, "environment", true, node->offset}, {integerType, "stderrLimit", true, node->offset},
                     {cancellationType, "cancellation", true, node->offset}});

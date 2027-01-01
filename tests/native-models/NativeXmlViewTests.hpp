@@ -23,10 +23,13 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     };
     Json library{{"protocol", "pipelang.native-model-view.v1"}, {"source_kind", "library"},
                  {"source_format", "pview"}, {"convert_to", "pxml"},
-                 {"source", "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
+                 {"source", "styles from \"Fixture.Controls/Forms/Palette.pstyle\";\n"
+                            "component Field : TextField(label: title, value: text, changed: edit, maxLength: 40);"}};
     const auto convertedLibrary = oracle.invoke(library, true);
     require(convertedLibrary.at("ok") == true, "component XML conversion failed");
     const auto xmlLibrary = convertedLibrary.at("converted_source").template get<std::string>();
+    require(xmlLibrary.find("<Styles from=\"Fixture.Controls/Forms/Palette.pstyle\"/>") != std::string::npos,
+            "converted library lost its forwarded sheet");
     library["source_format"] = "pxml";
     library["convert_to"] = "pview";
     library["source"] = xmlLibrary;
@@ -84,6 +87,44 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     };
     convert(styledXml, "pview", themed);
     convert(styledDeclarative, "pxml", themed);
+
+    // Both surface grammars select the same external, inherited native style.
+    auto external = styledDeclarative;
+    const auto sheet = oracle.source("tests/native-model-views/Theme.pview");
+    external["components"] = {{"./Theme.pstyle", sheet}};
+    external["source_format"] = "pview";
+    external["source"] = std::string("use Skin from \"./Theme.pstyle\";\n") +
+        replace(declarativeRequest.at("source").template get<std::string>(),
+                "FixtureModel) {", "FixtureModel) style Skin.Compact {");
+    auto externalXml = external;
+    externalXml["source_format"] = "pxml";
+    externalXml["source"] = replace(replace(source, "profile=", "style=\"Skin.Compact\" profile="),
+        "    <Column", "    <Use alias=\"Skin\" from=\"./Theme.pstyle\"/>\n    <Column");
+    auto selected = themed;
+    selected["style_descriptor"]["style"] = "Skin.Compact";
+    require(oracle.invoke(external, true) == selected && oracle.invoke(externalXml, true) == selected,
+            "external style changed the native adapter or inspection data");
+    convert(external, "pxml", selected);
+    convert(externalXml, "pview", selected);
+    for (auto request : {external, externalXml}) {
+        request["convert_to"] = request.at("source_format") == "pxml" ? "pview" : "pxml";
+        const auto reject = [&] {
+            const auto response = oracle.invoke(request, true);
+            require(!response.at("ok").template get<bool>() && !response.contains("header") &&
+                    !response.contains("converted_source") && !response.contains("manifest"),
+                    "invalid sheet published compiler output");
+        };
+        request["components"] = Json::object();
+        reject();
+        for (const auto &invalid : std::vector<std::string>{
+                "", "style Other { gap: 1px; }", sheet + "component Bad : Label(value: text);",
+                sheet + "style Bad { gap: 100px; }", sheet + "style Bad { text: 4px; }",
+                sheet + "style A extends B {} style B extends A {}", sheet + sheet,
+                sheet + "use B from \"./Other.pstyle\";", std::string(65537, ' ') + sheet}) {
+            request["components"]["./Theme.pstyle"] = invalid;
+            reject();
+        }
+    }
 
     const auto parity = [&](const std::string &id, const std::string &xmlSource,
                              const std::string &declarativeSource) {
@@ -166,6 +207,95 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     refusal("declaration-order", "<?xml version='1.0' standalone='yes' encoding='UTF-8'?>" + source,
         "encoding must precede standalone");
     refusal("source-size", std::string(65537, ' '), "invalid string member");
+
+    // Every backend shares the same tree budget. A root Column leaves 127 slots.
+    const auto formModel = oracle.admitted("WideFormModel", {
+        {"protocol", "pipelang.native-model.v1"}, {"namespace", "pipelang_models"},
+        {"source", "public Class WideForm { public int Hits = 0; public void Hit() { Hits = Hits + 1; } }"}});
+    for (const std::string backend : {"native", "html", "qt"}) {
+        auto form = declarativeRequest;
+        form["model_manifest"] = formModel.at("manifest");
+        form["backend"] = backend;
+        std::string buttons;
+        std::string tags;
+        for (int count = 1; count <= 128; ++count) {
+            const auto id = "item" + std::to_string(count);
+            buttons += "Button(id: \"" + id + "\", label: \"Hit\", clicked: model.Hit);";
+            tags += "<Button id=\"" + id + "\" label=\"Hit\" clicked=\"{model.Hit}\"/>";
+            if (count != 16 && count != 17 && count != 25 && count != 127 && count != 128)
+                continue;
+            const auto name = "WideForm-" + backend + "-" + std::to_string(count);
+            form["source_format"] = "pview";
+            form["source"] = "view Large(model: WideForm) { Column(id: \"root\") {" + buttons + "} }";
+            auto markup = form;
+            markup["source_format"] = "pxml";
+            markup["source"] = "<View name=\"Large\" model=\"WideForm\" profile=\"pipelang.native-model-view.v1\">"
+                "<Column id=\"root\">" + tags + "</Column></View>";
+            if (count == 128) {
+                oracle.refused(name, form, true, "node or depth capacity");
+                oracle.refused(name + "-xml", markup, true, "node or depth capacity");
+            } else {
+                const auto compiled = oracle.admitted(name, form, true);
+                require(compiled == oracle.admitted(name + "-xml", markup, true),
+                    "wide form output differs between PView and XML");
+            }
+        }
+    }
+
+    // A single imported form palette must supply both appearances. Exercise
+    // the actual emitters so a successful syntax conversion alone cannot pass.
+    const std::string palettePath = "Fixture.Controls/Forms/Palette.pstyle";
+    const std::string controlsPath = "Fixture.Controls/Forms/Controls.pxml";
+    const std::string colors = R"(style Day {
+        background: "#123456ff";
+        text: "#abcdefff";
+        focus: "#778899ff";
+        control: "#112233ff";
+        field: "#445566ff";
+        border: "#987654ff";
+    })";
+    for (const std::string backend : {"native", "qt", "html"}) {
+        auto form = declarativeRequest;
+        form["model_manifest"] = formModel.at("manifest");
+        form["backend"] = backend;
+        form["source_format"] = "pview";
+        form["components"] = {{palettePath, colors}};
+        form["source"] = R"(use Skin from "Fixture.Controls/Forms/Palette.pstyle";
+view PaletteView(model: WideForm) style Skin.Day {
+    Column(id: "profile") {
+        Label(id: "title", text: "Profile settings");
+        Button(id: "hit", label: "Hit", clicked: model.Hit);
+    }
+})";
+        const auto direct = oracle.admitted("DirectPalette-" + backend, form, true);
+        const auto header = direct.at("header").template get<std::string>();
+        if (backend == "html") {
+            const auto markup = direct.at("pipe_source").template get<std::string>();
+            require(markup.find("--light-background:#123456") != std::string::npos &&
+                    markup.find("--dark-background:#123456") != std::string::npos,
+                    "HTML lost the imported fixed palette");
+        } else {
+            const std::string background = backend == "native"
+                ? "0x12 / 255.0, 0x34 / 255.0, 0x56 / 255.0" : "background:#123456";
+            require(header.find(background) != std::string::npos &&
+                    header.find(background) != header.rfind(background),
+                    backend + " lost the imported background in one appearance");
+        }
+        convert(form, "pxml", direct);
+
+        form["components"][controlsPath] = xmlLibrary;
+        form["source_format"] = "pxml";
+        form["source"] = R"(<View name="PaletteView" model="WideForm" profile="pipelang.native-model-view.v1" style="Skin.Day">
+    <Use alias="Skin" from="Fixture.Controls/Forms/Controls.pxml"/>
+    <Column id="profile">
+        <Label id="title" text="Profile settings"/>
+        <Button id="hit" label="Hit" clicked="{model.Hit}"/>
+    </Column>
+</View>)";
+        require(oracle.admitted("ForwardedPalette-" + backend, form, true) == direct,
+                backend + " changed the forwarded form palette");
+        convert(form, "pview", direct);
+    }
 
     const std::string prefix = "<View name=\"FixtureView\" model=\"FixtureModel\" profile=\"pipelang.native-model-view.v1\">";
     std::string wide = prefix + "<Column id=\"root\">";

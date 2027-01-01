@@ -139,6 +139,10 @@ function(pipelang_add_desktop_form target)
     if(NOT form_BACKEND MATCHES "^(native|qt)$")
         message(FATAL_ERROR "Select BACKEND native or qt")
     endif()
+    _pipelang_check_model_tools(CLI MODELC VIEWC)
+    if(form_BACKEND STREQUAL "native")
+        _pipelang_check_model_tools(OBJECTC)
+    endif()
     if(NOT PIPEVIEW_EXPORT_ONLY AND form_BACKEND STREQUAL "qt")
         find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
     elseif(NOT PIPEVIEW_EXPORT_ONLY)
@@ -172,7 +176,7 @@ function(pipelang_add_desktop_form target)
 
     # A warm build must still verify the lock and every cached declaration.
     add_custom_target("${target}-bindings"
-        COMMAND "${PipeLangModel_SDK_PREFIX}/bin/pipelang" bindings
+        COMMAND "${PipeLangModel_CLI}" bindings
             --project-root "${project}" --entry "${model}" --offline --cache "${form_CACHE}"
             --sdk-prefix "${PipeLangModel_SDK_PREFIX}" --sdk-manifest "${PipeLangModel_MANIFEST}"
             --sdk-manifest-sha256 "${PipeLangModel_MANIFEST_SHA256}"

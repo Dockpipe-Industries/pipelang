@@ -5,6 +5,14 @@ file(SHA256 "${runtime}/${archive}" digest)
 set(dependencies [=[{
     "abi": "pipelang.native-dependency.v1",
     "target": "@sdk_native_target@",
+    "operation_capabilities": [
+        {"operation": "sha256_hash", "requires": []},
+        {"operation": "sha256_begin", "requires": ["synchronization"]},
+        {"operation": "sha256_update", "requires": ["synchronization"]},
+        {"operation": "sha256_finish", "requires": ["synchronization"]},
+        {"operation": "sha256_abort", "requires": ["synchronization"]},
+        {"operation": "digest_equal_256", "requires": []}
+    ],
     "archives": [{
         "path": "libpipelang_sdk_crypto.a",
         "operations": ["sha256_hash", "sha256_begin", "sha256_update", "sha256_finish", "sha256_abort", "digest_equal_256"]

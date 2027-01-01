@@ -98,7 +98,7 @@ ByteView NativeBytes::slice(ByteView source, std::int64_t start, std::int64_t co
     return {source.block, source.offset + static_cast<std::uint64_t>(start), bytes.size()};
 }
 
-void NativeBytes::restore(std::size_t checkpoint) noexcept
+void NativeBytes::restore(std::uint64_t checkpoint) noexcept
 {
     auto first = blocks_.upper_bound(checkpoint);
     while (first != blocks_.end()) {
@@ -178,12 +178,12 @@ void NativeBytes::reclaim(std::uint64_t protectedThrough) noexcept
     lastCollectionProtection_ = protectedThrough;
 }
 
-ByteView NativeBytes::append(ByteView receiver, ByteView value, std::size_t protectedBlocks)
+ByteView NativeBytes::append(ByteView receiver, ByteView value, std::uint64_t protectedBlocks)
 {
     return extend(receiver, view(value), value, protectedBlocks);
 }
 
-ByteView NativeBytes::add(ByteView receiver, std::uint32_t value, std::size_t protectedBlocks)
+ByteView NativeBytes::add(ByteView receiver, std::uint32_t value, std::uint64_t protectedBlocks)
 {
     const auto byte = model::byte_buffer::byte(value);
     return extend(receiver, std::span(&byte, 1), {}, protectedBlocks);
@@ -221,7 +221,7 @@ void NativeBytes::reserve(Allocation& allocation, std::size_t size)
 }
 
 ByteView NativeBytes::extend(ByteView receiver, std::span<const std::uint8_t> suffix, ByteView alias,
-                             std::size_t protectedBlocks)
+                             std::uint64_t protectedBlocks)
 {
     const auto prefix = view(receiver);
     model::byte_buffer::admitAppend(prefix.size(), suffix.size());

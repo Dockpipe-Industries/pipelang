@@ -1,0 +1,11 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module Consumer;
+
+import Other;
+
+public Class Program {
+    /// <summary>Check the transitive version through the project's direct dependency.</summary>
+    public static int Run() {
+        return OtherApi.DependencyVersion() - 1;
+    }
+}

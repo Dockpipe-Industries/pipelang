@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../CheckedProgram.hpp"
+#include "../ServiceCapability.hpp"
 #include "ValueLayout.hpp"
 #include "native_app_abi.hpp"
 #include "NativeTcpCall.hpp"
@@ -231,6 +232,7 @@ struct ProcessCall {
     ProcessOperation operation;
     NativeType resultType;
     std::vector<Operand> arguments;
+    ServiceSelection childCapabilities{};
 };
 
 struct TcpCall {
@@ -638,7 +640,7 @@ struct Block {
     std::size_t faultTarget = 0;
 };
 
-enum class FunctionMode { Scalar, Contextual, Continuation, Construction, InvocationConstruction };
+enum class FunctionMode { Scalar, Contextual, Continuation, Construction, InvocationConstruction, CheckedScalar };
 
 inline bool usesInvocationRuntime(FunctionMode mode)
 {
@@ -918,7 +920,7 @@ inline RuntimeScratch runtimeScratch(const ScalarFunction& function, std::span<c
     return scratch;
 }
 
-ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view entry);
+ScalarProgram lowerScalarProgram(const CheckedProgram& checked, std::string_view entry, bool checkedScalar);
 ScalarProgram lowerRuntimeProgram(const CheckedProgram& checked, std::string_view entry,
     bool processEntry = false);
 ScalarProgram lowerNumericProgram(const CheckedProgram& checked, std::string_view entry, std::string symbol);

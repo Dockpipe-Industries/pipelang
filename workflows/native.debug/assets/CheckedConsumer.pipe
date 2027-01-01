@@ -1,0 +1,13 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module CheckedConsumer;
+import NativeProof.TelemetryMonitor;
+
+public Class Decoder {
+    public static pure int Next(int previous, int sample) {
+        return Monitor.Observe(previous, sample);
+    }
+
+    public static pure int Adjust(int previous, int sample) {
+        return sample + Monitor.Observe(previous, sample);
+    }
+}

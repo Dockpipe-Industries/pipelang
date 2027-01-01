@@ -25,12 +25,35 @@ public Class PackageClient {
         IProjectFiles files,
         bool localOnly,
         CancellationToken token) {
+        return RunAndReport(args, network, files, localOnly, new SilentLocalReporter(), token);
+    }
+
+    /// <summary>Run a command and report the local selections used for its receipt.</summary>
+    public static Result<void,string> RunAndReport(Array<string> args,
+        IRegistryTransport network,
+        IProjectFiles files,
+        bool localOnly,
+        ILocalReporter reporter,
+        CancellationToken token) {
+        if (!localOnly && args.Count > 0 && args.At(0) == "operator")
+            return Publishing.Run(args, network, token);
+        return RunProject(args, network, files, new SystemSourceListing(), localOnly, reporter, token);
+    }
+
+    /// <summary>Handle project operations after the native host has dispatched operator requests.</summary>
+    public static Result<void,string> RunProject(Array<string> args,
+        IRegistryTransport network,
+        IProjectFiles files,
+        ISourceListing listing,
+        bool localOnly,
+        ILocalReporter reporter,
+        CancellationToken token) {
         if (localOnly && args.Count > 0 && args.At(0) != "init" && args.At(0) != "update" &&
             args.At(0) != "install" && args.At(0) != "bind-host")
             return Result<void,string>.Failure("package.unsupported_host_operation");
 
         if (args.Count > 0 && args.At(0) == "operator")
-            return Publishing.Run(args, network, token);
+            return Result<void,string>.Failure("package.invalid_request");
         bool local = args.Count == 10 && args.At(0) == "install" &&
             string.StartsWith(args.At(9), "pending.") && Format.Safe(args.At(9));
         if (!local && args.Count != 8 && !(args.Count == 9 && args.At(0) == "install") &&
@@ -55,10 +78,10 @@ public Class PackageClient {
         }
 
         if (operation == "describe")
-            return ProjectAuthoring.Describe(project, token);
+            return ProjectAuthoring.DescribeWithFiles(project, listing, files, token);
 
         if (operation == "bind-host")
-            return ProjectAuthoring.BindHostWithFiles(project, sdk, files, token);
+            return ProjectAuthoring.BindSelectedHost(project, sdk, args.At(2), files, token);
 
         string sourceSdk = sdk;
         if (operation == "install" || operation == "add") {
@@ -74,11 +97,12 @@ public Class PackageClient {
             return PackageSelection.AddWithFiles(args, sdk, sourceSdk, network, files, token);
 
         var selection = try ProjectManifest.Read(project, sourceSdk, token);
+        try SdkAdmission.Verify(args.At(2), sdk, selection, files, token);
         if (localOnly && selection.Dependencies.Count != 0)
             return Result<void,string>.Failure("package.registry_unsupported_on_host");
 
         if (operation == "pack")
-            return Pack(project, selection, args.At(7), token);
+            return PackWithFiles(project, selection, args.At(7), listing, files, token);
         if (operation == "update")
             return UpdateWithFiles(project, selection, origin, false, network, files, token);
         if (operation != "install")
@@ -99,6 +123,8 @@ public Class PackageClient {
 
         string pinned = try LockedWithFiles(project, selection, files, token);
         var store = new Cache(cache + "/" + selection.Registry, origin, network);
+        if (ProjectManifest.RequiresPublisherImports(selection.Protocol))
+            store.RequirePublisherImports();
         if (args.Count == 9 || local) {
             if (!string.StartsWith(args.At(8), "/proc/") && !(local && args.At(8) == cache))
                 return Result<void,string>.Failure("package.invalid_location");
@@ -108,7 +134,7 @@ public Class PackageClient {
             string leased = args.At(8) + "/" + selection.Registry;
             if (local) {
                 string destination = project + "/.pipelang/local/" + args.At(9);
-                return store.InstallLocalWithFiles(leased, pinned, project, destination, references, sdk, files, token);
+                return store.InstallLocalAndReport(leased, pinned, project, destination, references, sdk, files, reporter, token);
             }
 
             return store.InstallLeased(leased, pinned, project, references, token);
@@ -217,7 +243,7 @@ public Class PackageClient {
         string pinned = try ProjectLock.Read(project, token);
         string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, pinned);
-        string expected = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
+        string expected = try resolver.ResolveProject(selection, token);
         if (expected != pinned)
             return Result<string,string>.Failure("package.stale_lock");
         return Result<string,string>.Success(pinned);
@@ -297,7 +323,7 @@ public Class PackageClient {
         CancellationToken token) {
         string configuration = try ProjectManifest.Configuration(selection);
         var resolver = new Resolver(configuration, releases);
-        string graph = try resolver.Resolve(selection.Registry, selection.SdkSha256, token);
+        string graph = try resolver.ResolveProject(selection, token);
         if (try files.Exists(project, "pipelang.lock.json", token)) {
             string previous = try ProjectLock.Read(project, token);
             try Resolver.CheckUpdate(previous, graph, token);

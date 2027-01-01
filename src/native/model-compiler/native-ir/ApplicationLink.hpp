@@ -7,9 +7,11 @@
 namespace pipelang::models::native_ir {
 
 class NativeDependencySet;
+struct LinuxDeployment;
 
 void publishHostedDependencies(const Target& target, const tools::fs::path& linker,
                                const tools::fs::path& output, std::string_view object,
+                               std::string_view hostSymbol,
                                const std::function<void()>& verifySources,
                                const NativeDependencySet& dependencies,
                                const std::set<std::string>& operations);
@@ -25,10 +27,12 @@ class ApplicationLink {
 public:
     ApplicationLink(const Target& target, const tools::fs::path& sdk, std::string digest,
                     const tools::fs::path& linker, const tools::fs::path& output, const tools::fs::path& symbols,
-                    MacApplicationTools mac, const tools::fs::path& resourceBudget, bool linuxSharedRuntime);
+                    MacApplicationTools mac, const tools::fs::path& resourceBudget, bool linuxSharedRuntime,
+                    const LinuxDeployment* deployment);
     void publish(std::string_view object, const std::function<void()>& verifySources,
                  const NativeDependencySet* dependencies,
-                 const std::set<std::string>& operations) const;
+                 const std::set<std::string>& operations,
+                 const std::set<std::string>& runtimeImports) const;
 
 private:
     struct SdkDetails {
@@ -48,6 +52,7 @@ private:
     tools::fs::path symbols_;
     MacApplicationTools mac_;
     bool linuxSharedRuntime_;
+    const LinuxDeployment* deployment_;
     SdkDetails sdkDetails_;
 };
 

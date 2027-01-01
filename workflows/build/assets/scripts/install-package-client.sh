@@ -6,6 +6,7 @@ sdk=$2
 case "$(uname -m)" in
     x86_64) target=linux-x64 ;;
     aarch64) target=linux-arm64 ;;
+    riscv64) target=linux-rv64gc-hosted ;;
     *) echo 'Unsupported Linux package client architecture' >&2; exit 1 ;;
 esac
 model="$sdk/share/pipelang-model"
@@ -28,6 +29,19 @@ jq --arg target "$target" --arg digest "$(sha256sum < "$stage/libpipelang_platfo
 manifest="$model/sdk-manifest.json"
 digest=$(sha256sum "$manifest" | cut -d' ' -f1)
 project="$repo/tooling/packages/client"
+link_digest=$(<"$stage/link/link-sdk.sha256")
+capabilities=$(<"$repo/tooling/packages/client-capabilities.txt")
+"$runtime/pipelang-objectc" --describe-target --target "$target" \
+    --target-capabilities "$capabilities" --link-sdk-sha256 "$link_digest" \
+    > "$stage/package-client-target.json"
+target_digest=$(sha256sum < "$stage/package-client-target.json" | cut -d' ' -f1)
+# Https.Fetch delegates to curl. Process.Run exposes only the process
+# requirement to the compiler, so check the transfer before linking.
+if ! jq -e '.runtime.allowed_capabilities | arrays | index("network") != null' \
+    "$stage/package-client-target.json" > /dev/null; then
+    echo "target $target lacks capability network required by PackageTool.Https.Fetch via curl" >&2
+    exit 1
+fi
 jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}, {sdk_library: "PipeLang.Applications"}]
     | .libraries[].sdk_manifest_sha256 = $digest' \
     "$repo/tooling/packages/libraries.json" > "$stage/libraries.json"
@@ -39,7 +53,8 @@ jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}, {s
     --native-dependencies-sha256 "$(sha256sum < "$stage/platform.json" | cut -d' ' -f1)" \
     --sdk-prefix "$sdk" --sdk-manifest "$manifest" --sdk-manifest-sha256 "$digest" \
     --target "$target" --profile release --llc "$(command -v llc)" --linker /usr/bin/ld \
-    --link-sdk "$stage/link" --link-sdk-sha256 "$(cat "$stage/link/link-sdk.sha256")" \
+    --link-sdk "$stage/link" --link-sdk-sha256 "$link_digest" \
+    --target-description "$stage/package-client-target.json" --target-description-sha256 "$target_digest" \
     --output "$stage/pipelang-packages"
 install -m 0755 "$stage/pipelang-packages" "$runtime/pipelang-packages"
-install -m 0644 "$stage/libpipelang_platform.a" "$stage/platform.json" "$runtime/"
+install -m 0644 "$stage/libpipelang_platform.a" "$stage/platform.json" "$stage/package-client-target.json" "$runtime/"

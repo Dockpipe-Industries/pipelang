@@ -18,6 +18,7 @@ archiver=${PIPELANG_TRANSFER_AR:-/usr/bin/ar}
 case "$("$cxx" -dumpmachine)" in
     x86_64-*linux*) target=linux-x64 ;;
     aarch64-*linux*) target=linux-arm64 ;;
+    riscv64-*linux-gnu) target=linux-rv64gc-hosted ;;
     arm64-apple-darwin*) target=macos-arm64 ;;
     x86_64-apple-darwin*) target=macos-x64 ;;
     x86_64-*mingw*|x86_64-*windows-gnu*) target=windows-x64 ;;
@@ -73,7 +74,7 @@ jq --arg mac "$(digest "$provider/libOpenSsl.a")" \
             operations: ["create_output", "write_output", "finish_output",
                 "read_range", "exclusive_lock", "file_present", "sync_replacement", "release_lock", "utc_basic"]}
     ] + .archives
-' "$manifest" > "$provider/transfer-native.json"
+' "$manifest" | bash workflows/tls.stream/assets/scripts/provider-services.sh "$manifest" > "$provider/transfer-native.json"
 # Grant environment access and signing only to explicitly selected release tools.
 if [[ ${PIPELANG_TRANSFER_RELEASE_TOOLS:-0} == 1 ]]; then
     build_archive modules/crypto-stream/native-binding/Signing.cpp Signing
@@ -84,7 +85,8 @@ if [[ ${PIPELANG_TRANSFER_RELEASE_TOOLS:-0} == 1 ]]; then
             {path: "libSigning.a", sha256: $signing,
                 operations: ["p256_open_env", "p256_sign_sha256"]}
         ] + .archives
-    ' "$provider/transfer-native.json" > "$provider/release-native.json"
+    ' "$provider/transfer-native.json" |
+        bash workflows/tls.stream/assets/scripts/provider-services.sh "$provider/transfer-native.json" > "$provider/release-native.json"
     mv "$provider/release-native.json" "$provider/transfer-native.json"
 fi
 printf '%s  %s\n' "$(digest "$provider/transfer-native.json")" "$provider/transfer-native.json"

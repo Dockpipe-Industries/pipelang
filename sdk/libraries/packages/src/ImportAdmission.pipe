@@ -1,0 +1,119 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+import PipeLang.Json;
+
+public Class ImportAdmission {
+    /// <summary>Check package imports before exposing an unsigned release or local snapshot.</summary>
+    public static Result<void,string> CheckAuthor(string directory,
+        string identity,
+        string dependencies,
+        List<LibrarySource> sources,
+        PackageManifest manifest,
+        IProjectFiles files,
+        CancellationToken token) {
+        var libraries = List<string>.Empty();
+        if (manifest.SdkImports.HasValue)
+            libraries = manifest.SdkImports.Value.Libraries;
+        var headers = try Inspect(directory, identity, dependencies, sources, files, token);
+        return Check(headers, libraries, manifest.Dependencies.Count == 0, token);
+    }
+
+    private static Result<List<PackageHeader>,string> Inspect(string directory,
+        string owner,
+        string dependencies,
+        List<LibrarySource> sources,
+        IProjectFiles files,
+        CancellationToken token) {
+        var headers = List<PackageHeader>.Empty();
+        foreach (LibrarySource source in sources) {
+            if (token.IsCancellationRequested)
+                return Result<List<PackageHeader>,string>.Cancelled("package.cancelled");
+            if (!Format.Source(source.Path))
+                return Result<List<PackageHeader>,string>.Failure("package.unsafe_inventory");
+            if (string.Utf8Slice(source.Path, string.Utf8Length(source.Path) - 5, 5) != ".pipe")
+                continue;
+
+            string path = directory + "/src/" + source.Path;
+            var bytes = try File.ReadBytes(path, 1048576, token);
+            if (try files.Digest(path, token) != source.Sha256)
+                return Result<List<PackageHeader>,string>.Failure("package.changed_source " + source.Path);
+            var header = try SourceImports.Read(bytes.DecodeUtf8(), source.Path, owner, dependencies, token);
+            headers.Add(header);
+        }
+        return Result<List<PackageHeader>,string>.Success(headers);
+    }
+
+    public static Result<List<PackageHeader>,string> Restored(string directory,
+        string digest,
+        string owner,
+        string dependencies,
+        IProjectFiles files,
+        CancellationToken token) {
+        string path = directory + "/library.json";
+        var bytes = try File.ReadBytes(path, 65536, token);
+        if (try files.Digest(path, token) != digest)
+            return Result<List<PackageHeader>,string>.Failure("package.corrupt_descriptor " + owner);
+        var limits = new JsonReadLimits { inputBytes = 65536 };
+        var library = try LibraryDescriptorJsonCodec.DecodeOwned(bytes, limits, true, token);
+        if (library.Protocol != "pipelang.source-library.v1" ||
+            library.Name + "@" + library.Version != owner || library.SourceRoot != "src")
+            return Result<List<PackageHeader>,string>.Failure("package.corrupt_descriptor " + owner);
+        return Inspect(directory, owner, dependencies, library.Sources, files, token);
+    }
+
+    // A publisher may not have the dependencies installed. At restore
+    // the complete module-to-release mapping is available, including
+    // packages whose module names differ from their package names.
+    public static Result<void,string> Check(List<PackageHeader> headers,
+        List<string> libraries,
+        bool complete,
+        CancellationToken token) {
+        string owners = "\n";
+        foreach (PackageHeader header in headers) {
+            if (Selected(libraries, header.Name))
+                return Result<void,string>.Failure("package.ambiguous_module " + header.Name);
+            string existing = Lookup(owners, header.Name);
+            if (existing == "")
+                owners = owners + header.Name + " " + header.Owner + "\n";
+            else if (existing != header.Owner)
+                return Result<void,string>.Failure("package.ambiguous_module " + header.Name);
+        }
+
+        foreach (PackageHeader source in headers) {
+            if (token.IsCancellationRequested)
+                return Result<void,string>.Cancelled("package.cancelled");
+            foreach (string name in source.Imports) {
+                string owner = Lookup(owners, name);
+                string origin = source.Owner + " " + source.Path + " -> ";
+                if (owner != "") {
+                    if (owner != source.Owner && string.Utf8IndexOf("," + source.Dependencies + ",", "," + owner + ",", 0) < 0)
+                        return Result<void,string>.Failure("package.undeclared_dependency " + origin + owner);
+                } else if (string.StartsWith(name, "PipeLang.")) {
+                    if (!Selected(libraries, name))
+                        return Result<void,string>.Failure("package.undeclared_sdk_import " + origin + name);
+                } else if (complete) {
+                    return Result<void,string>.Failure("package.unresolved_import " + origin + name);
+                }
+            }
+        }
+        return Result<void,string>.Success();
+    }
+
+    private static string Lookup(string owners, string name) {
+        int index = string.Utf8IndexOf(owners, "\n" + name + " ", 0);
+        if (index < 0)
+            return "";
+        int start = index + string.Utf8Length(name) + 2;
+        int end = string.Utf8IndexOf(owners, "\n", start);
+        return string.Utf8Slice(owners, start, end - start);
+    }
+
+    public static bool Selected(List<string> libraries, string name) {
+        foreach (string selected in libraries) {
+            if (selected == name)
+                return true;
+        }
+        return false;
+    }
+}

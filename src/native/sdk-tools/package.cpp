@@ -92,6 +92,10 @@ std::string nativeTarget() {
     return "linux/amd64";
 #elif defined(__linux__) && defined(__aarch64__)
     return "linux/arm64";
+#elif defined(__linux__) && defined(__riscv) && __riscv_xlen == 64 && defined(__riscv_float_abi_double) && \
+      defined(__riscv_mul) && defined(__riscv_atomic) && defined(__riscv_compressed) && __riscv_flen >= 64 && \
+      __SIZEOF_POINTER__ == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return "linux/riscv64";
 #elif defined(__APPLE__) && defined(__x86_64__)
     return "darwin/amd64";
 #elif defined(__APPLE__) && defined(__aarch64__)

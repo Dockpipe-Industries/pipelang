@@ -42,6 +42,7 @@ public Class PackageSelection {
         bool existing = try files.Exists(project, "pipelang.json", token);
         if (existing) {
             var previous = try ProjectManifest.Read(project, sourceSdk, token);
+            try SdkAdmission.Verify(args.At(2), sdk, previous, files, token);
             if (registry != "-" && registry != previous.Registry)
                 return Result<void,string>.Failure("package.wrong_registry");
 
@@ -95,7 +96,7 @@ public Class PackageSelection {
         var complete = try resolver.Discover(selection, publisher, token);
         try PackageClient.SaveWithFiles(project, complete, releases, true, files, token);
         if (bindHost)
-            return ProjectAuthoring.BindHostWithFiles(project, sdk, files, token);
+            return ProjectAuthoring.BindSelectedHost(project, sdk, args.At(2), files, token);
 
         return Result<void,string>.Success();
     }

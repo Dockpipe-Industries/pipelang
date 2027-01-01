@@ -45,7 +45,9 @@ std::vector<fs::path> discover(const fs::path& sourceRoot, std::size_t& entryCou
                 "project directory_depth resource budget exceeded; configure directory_depth");
         const auto path = iterator->path();
         require(!symbolicPath(path), "project discovery refuses symbolic or reparse entries");
-        if (path.extension() != ".pipe" && !(includeViews && (path.extension() == ".pview" || path.extension() == ".pxml")))
+        const auto extension = path.extension();
+        const bool component = includeViews && (extension == ".pview" || extension == ".pxml");
+        if (extension != ".pipe" && extension != ".pstyle" && !component)
             continue;
         admitPath(path, false);
         portablePath(path.lexically_relative(sourceRoot).generic_string());
@@ -146,7 +148,8 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
         const auto relative = path.lexically_relative(directory).generic_string();
         const auto identity = sourceLibraries.empty() ? relative : "project/" + relative;
         sources.push_back({path, identity, {}, {}});
-        result.authoredSources_.emplace(identity, AuthoredProjectSource{path});
+        if (path.extension() == ".pipe")
+            result.authoredSources_.emplace(identity, AuthoredProjectSource{path});
     }
     if (!sourceLibraries.empty()) {
         const auto referenceBytes = metadata(sourceLibraries, indexedBytes);
@@ -238,7 +241,8 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
                 const auto relative = text(record.at("path"), "source library source path", 4096);
                 portablePath(relative);
                 const auto extension = fs::path(relative).extension();
-                require(extension == ".pipe" || extension == ".pview" || extension == ".pxml", "source library inventory requires .pipe, .pview or .pxml paths");
+                require(extension == ".pipe" || extension == ".pview" || extension == ".pxml" || extension == ".pstyle",
+                        "source library inventory requires .pipe, .pview, .pxml or .pstyle paths");
                 require(previous.empty() || previous < relative, "source library inventory must have unique sorted paths");
                 previous = relative;
                 require(foldedPaths.insert(foldedName(relative)).second, "source library case-folded source path collision");
@@ -283,9 +287,15 @@ SourceProject SourceProject::load(const fs::path& projectRoot, const fs::path& s
         indexedBytes += bytes.size();
         require(source.expectedHash.empty() || sha256(bytes) == source.expectedHash,
                 "source library source SHA256 mismatch: " + path.generic_string());
-        if (path.extension() == ".pview" || path.extension() == ".pxml") {
-            result.index_.push_back({{"path", source.identity}, {"bytes", bytes.size()}, {"sha256", source.expectedHash}});
-            result.packagedViews_[source.identity.substr(std::string_view("libraries/").size())] = std::move(bytes);
+        if (path.extension() == ".pview" || path.extension() == ".pxml" || path.extension() == ".pstyle") {
+            const bool local = source.expectedHash.empty();
+            const auto digest = local ? sha256(bytes) : source.expectedHash;
+            result.index_.push_back({{"path", source.identity}, {"bytes", bytes.size()}, {"sha256", digest}});
+            // A local sheet uses ./ relative to the source root. An import is
+            // always a key in this bounded index, never a filesystem lookup.
+            const auto key = local ? "./" + path.lexically_relative(directory).generic_string()
+                                   : source.identity.substr(std::string_view("libraries/").size());
+            require(result.packagedViews_.emplace(key, std::move(bytes)).second, "duplicate view asset: " + key);
             continue;
         }
         models::Program header;

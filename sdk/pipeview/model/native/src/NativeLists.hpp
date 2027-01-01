@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "NativeSize.hpp"
 
 #include "native_app_abi.hpp"
 #include "NativeArrays.hpp"
@@ -31,7 +32,7 @@ public:
         NativeArrays::Checkpoint arrays;
         NativeDictionaries::Checkpoint dictionaries;
         NativeSets::Checkpoint sets;
-        std::size_t byteBlocks;
+        std::uint64_t byteBlocks;
         std::size_t listBlocks;
         std::size_t listBytes;
         std::size_t capabilities;
@@ -189,12 +190,13 @@ public:
         if (count < 0 || count > static_cast<std::int64_t>(model::maximumListElements))
             throw model::ExecutionFailure("array size outside admitted range");
         const auto* words = static_cast<const std::uint64_t*>(values);
+        const auto wordCount = nativeExtent(count, element.words);
         auto total = NativeArrays::empty();
         for (std::size_t index = 0; index < static_cast<std::size_t>(count); ++index) {
             total = model::collections_detail::appendOwnership(total,
                 arrayItemCost(element, words + index * element.words));
         }
-        return arrays_.import(element, {words, static_cast<std::size_t>(count) * element.words},
+        return arrays_.import(element, {words, wordCount},
                               static_cast<std::size_t>(count), total);
     }
 
@@ -254,7 +256,7 @@ public:
         const auto* owned = block(list, shape);
         if (!owned)
             return {};
-        return {owned->bytes.data(), list.count * shape.words * sizeof(std::uint64_t)};
+        return {owned->bytes.data(), nativeExtent(nativeExtent(list.count, shape.words), sizeof(std::uint64_t))};
     }
 
     SequenceView appendSequence(SequenceView view, const OwnedShape& shape, const void* value,
@@ -461,7 +463,7 @@ private:
         // The supported standard libraries place the optional flag after
         // its value. Verify representative alignments at compile time.
         static_assert(sizeof(std::optional<bool>) == 2);
-        static_assert(sizeof(std::optional<std::int64_t>) == sizeof(std::int64_t) * 2);
+        static_assert(sizeof(std::optional<std::int64_t>) == sizeof(std::int64_t) + alignof(std::int64_t));
         static_assert(sizeof(std::optional<std::string>) == sizeof(std::string) + alignof(std::string));
         auto value = referenceLayout(shape);
         value.size += value.alignment;
@@ -556,7 +558,7 @@ private:
             const auto opaque = load<ResultInterfaceHeader>(value);
             if (opaque.identity == 0)
                 throw model::ExecutionFailure("result interface is empty");
-            return {opaque.ownedBytes, opaque.ownedElements};
+            return {nativeSize(opaque.ownedBytes), nativeSize(opaque.ownedElements)};
         }
 
         model::ListOwnership result{referenceLayout(shape).size, 0};

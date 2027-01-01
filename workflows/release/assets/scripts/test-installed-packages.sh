@@ -11,6 +11,7 @@ llc=${6:-/usr/bin/llc}
 case "$(uname -m)" in
     x86_64) target=linux-x64 ;;
     aarch64) target=linux-arm64 ;;
+    riscv64) target=linux-rv64gc-hosted ;;
     *) echo 'Unsupported Linux package client architecture' >&2; exit 1 ;;
 esac
 model="$sdk/share/pipelang-model"
@@ -27,10 +28,19 @@ jq --arg digest "$digest" '.libraries += [{sdk_library: "PipeLang.Packages"}] | 
     "$repo/tooling/packages/libraries.json" > "$root/libraries.json"
 native=(--llc "$llc" --linker /usr/bin/ld --link-sdk "$root/link"
     --link-sdk-sha256 "$(cat "$root/link/link-sdk.sha256")" --target "$target" --profile release)
+operator_options=()
+if [[ $target == linux-rv64gc-hosted ]]; then
+    operator_options=(--target-capabilities filesystem,host,process)
+fi
 "$sdk/bin/pipelang" build --project-root "$repo/tooling/packages" --project-entry Entry.pipe --resource-budget "$repo/tooling/packages/compiler-budget.json" \
     --entry Packages.App.Run --source-libraries "$root/libraries.json" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest" \
-    "${native[@]}" --output "$root/operator"
+    "${native[@]}" "${operator_options[@]}" --output "$root/operator"
+# RV64 starts with no implicit services. The application and local restore
+# probes additionally reach provider, network and synchronization operations.
+if [[ $target == linux-rv64gc-hosted ]]; then
+    native+=(--target-capabilities filesystem,host,native,network,process,synchronization)
+fi
 "$root/operator" rehearse "$root/registry" "$root/operator" "$model/sdk-manifest.json"
 "$root/operator" test-consumer "$root/operator" "$root/registry" "$sdk" "$root/link" \
     "$llc" "$repo/workflows/packages/assets/consumer/Consumer.pipe" "$target"
@@ -145,7 +155,7 @@ pipelang package install --cache "$root/new-cache" --origin "$origin"
 
 # Resolve a direct dependency whose imported library is only present transitively.
 printf '%s' team > "$registry/admin/Other.owner"
-cp "$repo/workflows/release/assets/packages/Other.pipe" "$registry/source/src/Api.pipe"
+cp "$repo/workflows/release/assets/packages/TransitiveOther.pipe" "$registry/source/src/Api.pipe"
 "$root/operator" pack "$registry/source" Other@1.0.0 team "$digest" Example@1.0.1
 openssl dgst -sha256 -sign "$registry/admin/publisher.key" \
     -out "$registry/source/release.sig" "$registry/source/release"
@@ -160,6 +170,12 @@ pipelang package install --origin "$origin" --cache "$root/transitive-cache"
 grep -Fxq downloads=2 .pipelang/install.receipt
 jq -e --arg digest "$digest" '.libraries[0] == {sdk_library: "PipeLang.Json", sdk_manifest_sha256: $digest}
     and (.libraries | length) == 3' .pipelang/references.json
+# The original consumer imports Example directly, but only Other is declared.
+reject "${build[@]}" --offline --cache "$root/transitive-cache" --output "$root/undeclared" \
+    --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest"
+grep -Fq "undeclared package import project -> Example@1.0.1" "$root/rejected.log"
+test ! -e "$root/undeclared"
+cp "$repo/workflows/release/assets/packages/TransitiveConsumer.pipe" src/Consumer.pipe
 "${build[@]}" --offline --cache "$root/transitive-cache" --output "$root/transitive" \
     --sdk-prefix "$sdk" --sdk-manifest "$model/sdk-manifest.json" --sdk-manifest-sha256 "$digest"
 "$root/transitive"
@@ -181,6 +197,10 @@ mkdir "$root/new-library"
     reject pipelang "${init[@]}"
     cmp pipelang.json "$root/initial-manifest"
     cp "$repo/workflows/packages/assets/consumer/Consumer.pipe" src/
+    pipelang package install --offline
+    reject pipelang package pack --publisher team
+    grep -Fq "package.unresolved_import NewLibrary@0.1.0 Consumer.pipe -> Example" "$root/rejected.log"
+    cp "$repo/workflows/release/assets/packages/Other.pipe" src/Consumer.pipe
     pipelang package install --offline
     pipelang package pack --publisher team
     test ! -e release.sig
@@ -288,7 +308,7 @@ mkdir -p "$root/variations/indexes" "$root/selection"
 # Packing creates no signature and needs no publisher credentials.
 mkdir -p "$root/author/src"
 cd "$root/author"
-cp "$registry/source/src/Api.pipe" src/
+cp "$repo/workflows/release/assets/packages/Other.pipe" src/Api.pipe
 # Exercise multiple TLS writes for a single source object.
 printf "%70000s\n" "" >> src/Api.pipe
 printf 'Package documentation.\n' > README.md

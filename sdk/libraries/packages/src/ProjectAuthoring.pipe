@@ -124,12 +124,23 @@ public Class ProjectAuthoring {
         string sdk,
         IProjectFiles files,
         CancellationToken token) {
+        return BindSelectedHost(project, sdk, "", files, token);
+    }
+
+    /// <summary>Validate SDK imports before writing a binding for an installed client.</summary>
+    public static Result<void,string> BindSelectedHost(string project,
+        string sdk,
+        string sdkPath,
+        IProjectFiles files,
+        CancellationToken token) {
         string manifest = try files.Digest(project + "/pipelang.json", token);
         string lockDigest = try files.Digest(project + "/pipelang.lock.json", token);
         string graph = try ProjectLock.Read(project, token);
         var document = try ProjectLock.FromGraph(graph, token);
         var selection = try ProjectManifest.Read(project, document.SdkSha256, token);
         string checked = try PackageClient.LockedWithFiles(project, selection, files, token);
+        if (sdkPath != "")
+            try SdkAdmission.Verify(sdkPath, sdk, selection, files, token);
 
         var binding = InstallHost("pipelang.packages.host.v1", sdk, document.SdkSha256, manifest, lockDigest);
         var encoded = try InstallHostJsonCodec.EncodeOwned(binding, 4095, false, token);

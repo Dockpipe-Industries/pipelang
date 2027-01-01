@@ -9,6 +9,7 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/PipeLangNativeDepe
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/PipeLangNativeDependenciesConfig.cmake"
     "${CMAKE_CURRENT_BINARY_DIR}/PipeLangNativeDependenciesConfigVersion.cmake"
     cmake/NativeDependency.cmake cmake/RunDependency.cmake cmake/VerifyInputs.cmake
+    cmake/VerifyArtifact.cmake
     cmake/Rust.cmake cmake/Go.cmake cmake/CSharp.cmake cmake/CMake.cmake
     DESTINATION lib/cmake/PipeLangNativeDependencies)
 install(FILES README.md DESTINATION share/pipelang-native-dependencies)

@@ -115,6 +115,7 @@ public:
         const auto tokens = libraryTokens(text(request, "source"), format);
         const Json emptyModel = Json::object();
         Parser parser(tokens, emptyModel);
+        parser.sheetReference();
         styles::parse(parser.tokens_, parser.index_);
         parser.definitions("Library");
         const auto converted = target == "pxml" ? conversion::XmlWriter(tokens).library()
@@ -133,7 +134,8 @@ public:
     View parse(std::string nameSpace, std::string modelHeader, const Json &request)
     {
         imports(request);
-        const auto styleDeclarations = styles::parse(tokens_, index_);
+        auto styleDeclarations = styles::parse(tokens_, index_);
+        styleDeclarations.merge(importedStyles_);
         word("view");
         View view;
         view.name = identifier();
@@ -154,11 +156,13 @@ public:
         if (peek().literal == "theme") {
             if (view.style)
                 fail("a form theme cannot be combined with a local style");
+            if (request.value("backend", "forgepipe") == "forgepipe")
+                fail("ForgePipe requires a single style instead of a form theme");
             word("theme");
             take("lparen");
-            auto light = palette("light");
+            auto light = palette("light", styleDeclarations);
             take("comma");
-            auto dark = palette("dark");
+            auto dark = palette("dark", styleDeclarations);
             take("rparen");
             view.theme = FormTheme{std::move(light), std::move(dark)};
         }
@@ -170,6 +174,13 @@ public:
             fail("view model must resolve a public model class");
         take("lbrace");
         view.root = element(1);
+        // A single imported form palette is fixed across system light/dark
+        // changes. ForgePipe retains its richer typed metrics and colors.
+        if (view.style && view.style->name.find('.') != std::string::npos &&
+            request.value("backend", "forgepipe") != "forgepipe") {
+            checkPalette(*view.style);
+            view.theme = FormTheme{*view.style, *view.style};
+        }
         if (view.theme && view.root.kind != "Column" && view.root.kind != "Row")
             fail("a form theme requires a Column or Row");
         take("rbrace");
@@ -323,17 +334,24 @@ private:
     std::set<std::string> aliases_;
     styles::StyleSet importedStyles_;
 
-    styles::ResolvedStyle palette(const std::string &mode)
+    styles::ResolvedStyle palette(const std::string &mode, const styles::StyleSet &available)
     {
         word(mode);
         take("colon");
         const auto alias = identifier();
         take("dot");
         const auto name = alias + "." + identifier();
-        const auto found = importedStyles_.find(name);
-        if (found == importedStyles_.end())
+        const auto found = available.find(name);
+        if (found == available.end())
             fail("unknown imported form palette: " + name);
-        const auto &properties = found->second.properties;
+        checkPalette(found->second);
+        return found->second;
+    }
+
+    /// Reject a form palette unless it provides exactly the six opaque color roles.
+    void checkPalette(const styles::ResolvedStyle &style) const
+    {
+        const auto &properties = style.properties;
         if (properties.size() != 6)
             fail("form palette requires exactly background, text, focus, control, field and border");
         for (const auto *role : {"background", "text", "focus", "control", "field", "border"}) {
@@ -342,7 +360,6 @@ private:
                 entry->second.color.find_first_not_of("fF", 7) != std::string::npos)
                 fail(std::string("expected an opaque form color for ") + role);
         }
-        return found->second;
     }
 
     void definitions(const std::string &alias)
@@ -402,29 +419,96 @@ private:
         }
     }
 
+    /// Consume an optional forwarding declaration and return its path token.
+    /// Leave the cursor unchanged when absent. Malformed declarations abort parsing.
+    /// Conversion preserves this reference without opening an external file.
+    std::optional<Token> sheetReference()
+    {
+        if (peek().literal != "styles")
+            return std::nullopt;
+        word("styles");
+        word("from");
+        auto path = take("text");
+        take("semicolon");
+        if (!path.literal.ends_with(".pstyle"))
+            throw Failure{"expected a .pstyle sheet", path.start, path.end};
+        return path;
+    }
+
+    /// Resolve a nonempty set of styles from the supplied asset at the exact path key.
+    /// Missing assets, invalid tokens and invalid declarations abort compilation.
+    /// Sheets cannot import other assets or declare components. No files are opened.
+    static styles::StyleSet sheet(const Json &request, const Token &path)
+    {
+        const auto &assets = request.at("components");
+        if (!assets.contains(path.literal))
+            throw Failure{"missing verified style sheet: " + path.literal, path.start, path.end};
+        const auto source = text(assets, path.literal.c_str());
+        const auto input = pipelang::native::lex(source);
+        if (input.failure)
+            throw Failure{path.literal + ": " + input.failure->message, input.failure->start,
+                          input.failure->end, input.failure->code};
+        std::size_t cursor = 0;
+        try {
+            auto result = styles::parse(input.tokens, cursor);
+            const auto &next = input.tokens.at(cursor);
+            if (result.empty() || next.kind != "eof")
+                throw styles::Failure{"expected only style declarations", next.start, next.end};
+            return result;
+        } catch (const styles::Failure &error) {
+            throw styles::Failure{path.literal + ": " + error.message, error.start, error.end};
+        }
+    }
+
+    /// Move the supplied styles into the import table under the library alias.
+    /// The capacity check fails before insertion. A duplicate name can fail after
+    /// earlier insertions, so discard the parser on failure instead of retrying.
+    void expose(const std::string &alias, styles::StyleSet palettes)
+    {
+        if (importedStyles_.size() + palettes.size() > 32)
+            fail("imported style limit exceeded");
+        for (auto &[name, style] : palettes) {
+            const auto qualified = alias + "." + name;
+            if (!importedStyles_.emplace(qualified, std::move(style)).second)
+                fail("duplicate imported style: " + qualified);
+        }
+    }
+
+    /// Consume leading imports and populate the alias, style and component tables.
+    /// Invalid or missing assets and duplicate or excessive imports abort parsing.
+    /// The tables may be partially populated on failure.
     void imports(const Json &request)
     {
         while (peek().literal == "use") {
             word("use");
             const auto alias = identifier();
             word("from");
-            const auto path = take("text").literal;
+            const auto asset = take("text");
+            const auto &path = asset.literal;
             take("semicolon");
             if (!aliases_.insert(alias).second || aliases_.size() > 32)
                 fail("duplicate component alias or import limit exceeded");
             if (!request.contains("components") || !request.at("components").is_object() ||
                 !request.at("components").contains(path))
                 fail("missing verified component library: " + path);
+            if (path.ends_with(".pstyle")) {
+                expose(alias, sheet(request, asset));
+                continue;
+            }
+            if (request.value("backend", "forgepipe") == "forgepipe")
+                fail("packaged components require a native, Qt or HTML view");
             const auto extension = path.rfind('.');
             if (extension == std::string::npos)
                 fail("component library requires an explicit format");
             Parser declarations(libraryTokens(text(request.at("components"), path.c_str()),
                 path.substr(extension + 1)), manifest_);
-            auto palettes = styles::parse(declarations.tokens_, declarations.index_);
-            if (importedStyles_.size() + palettes.size() > 32)
-                fail("imported style limit exceeded");
-            for (auto &[name, style] : palettes)
-                importedStyles_.emplace(alias + "." + name, std::move(style));
+            if (const auto reference = declarations.sheetReference()) {
+                const auto owner = path.substr(0, path.find('/'));
+                if (!reference->literal.starts_with(owner + "/"))
+                    fail("a library can forward only its own style sheet");
+                expose(alias, sheet(request, *reference));
+            }
+            expose(alias, styles::parse(declarations.tokens_, declarations.index_));
             declarations.definitions(alias);
             components_.merge(declarations.components_);
             if (components_.size() > 128)
@@ -756,8 +840,6 @@ Json compile(const Json &request)
             throw Failure{lexed.failure->message, lexed.failure->start, lexed.failure->end};
         }
         Parser parser(lexed.tokens, request.at("model_manifest"));
-        if (request.contains("components") && backend == "forgepipe")
-            throw std::runtime_error("packaged components require a native, Qt or HTML view");
         const auto view = parser.parse(nameSpace, header, request);
         const auto adapter = backend == "forgepipe" ? emit(view) : emitButton(view, backend, request.at("model_manifest"));
         Json response = {{"protocol", "pipelang.native-model-view.v1"}, {"ok", true}, {"header", adapter},

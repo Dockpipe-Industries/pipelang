@@ -42,6 +42,7 @@ binding=$(sha256sum < "$proof/provider/libcomparison.a" | cut -d' ' -f1)
 jq -n --arg target "$target" --arg binding "$binding" --arg crypto "$expected" '{
     abi: "pipelang.native-dependency.v1",
     target: $target,
+    operation_capabilities: [{operation: "digest_equal_256", requires: []}],
     archives: [
         {path: "libcomparison.a", sha256: $binding, operations: ["digest_equal_256"]},
         {path: "libcrypto.a", sha256: $crypto, operations: []}

@@ -359,9 +359,7 @@ model::Result<HostedComposition> HostedComposition::bind(const HostedModel& desc
     std::span<const HostedConstructorArgument> modelArguments, std::span<const Input> singletonInputs)
 {
     using Outcome = model::Result<HostedComposition>;
-    constexpr auto capabilities = hostedModelGraphCapabilities | hostedModelMultipleTasksCapability |
-        hostedModelObjectReferencesCapability;
-    const auto version = descriptor.version & ~capabilities;
+    const auto version = hostedModelBaseVersion(descriptor.version);
     if (version != hostedModelWithCompositionPlanAbiVersion && version != hostedModelWithCompositionMethodsAbiVersion &&
         version != hostedModelWithCompositionOperationsAbiVersion && version != hostedModelWithFactoryVariantsAbiVersion)
         return Outcome::Failure("native hosted object has no checked composition plan");

@@ -58,7 +58,7 @@ if [[ -n "$linker_bin" || -n "$qemu_arm64" ]]; then
             exit 1
         fi
     done
-    for executable in "$linker_bin/ld.lld" "$linker_bin/lld-link" "$linker_bin/ld64.lld" "$qemu_arm64"; do
+    for executable in "$linker_bin/ld.lld" "$linker_bin/lld-link" "$linker_bin/ld64.lld" "$linker_bin/wasm-ld" "$qemu_arm64"; do
         test -x "$executable"
     done
 fi
@@ -110,7 +110,29 @@ llvm_bin=$(dirname "$PIPELANG_NATIVE_DEBUG_LLC")
 sha256sum "$compiler" "$source_path" "$PIPELANG_NATIVE_DEBUG_LLC" "$PIPELANG_NATIVE_DEBUG_GDB" \
     "$llvm_bin/llvm-readobj" "$llvm_bin/llvm-dwarfdump" \
     "$assets/entry.s" /usr/bin/as /usr/bin/ld > "$proof/inputs.sha256"
+sha256sum "$assets/scripts/verify-process-capabilities.sh" >> "$proof/inputs.sha256"
+sha256sum "$assets/scripts/verify-child-capabilities.sh" >> "$proof/inputs.sha256"
+sha256sum "$assets/scripts/verify-child-desktops.sh" >> "$proof/inputs.sha256"
+sha256sum "$assets/scripts/check-freestanding-object.sh" >> "$proof/inputs.sha256"
+sha256sum "$assets/scripts/"build-esp-{rv32,scalar}.sh "$llvm_bin/llvm-objcopy" >> "$proof/inputs.sha256"
+sha256sum "$assets/scripts/build-linux-i686.sh" "$assets/scripts/run-linux-i686.sh" >> "$proof/inputs.sha256"
+sha256sum "$assets/SharedSemantics.pipe" "$assets/scripts/"{audit,build,check,verify}-shared-semantics.sh \
+    "$assets/scripts/check-native-layout.sh" "$llvm_bin/llvm-nm" >> "$proof/inputs.sha256"
 if [[ -n "$linker_bin" ]]; then
+    sha256sum "$assets/scripts/build-wasm.sh" "$assets/wasm-browser.ll" "$assets/wasm-wasi.ll" \
+        "$assets/../../check/assets/scripts/qualification-wasm.awk" "$linker_bin/wasm-ld" >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/build-mobile.sh" "$assets/scripts/run-mobile-cpu.sh" \
+        "$assets/mobile-abi.ll" "$assets/linux-x64-entry.s" "$llvm_bin/llvm-symbolizer" >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/"{build,run}-rv64-bare.sh "$assets/rv64-virt-trap.s" \
+        "$assets/rv32-virt-vendor.ld" "$assets/telemetry-samples.s" >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/build-x86-platforms.sh" "$assets/scripts/run-i586-pc.sh" \
+        "$assets/scripts/check-i586-pc.awk" "$assets/i586-pc."{s,ld} "$assets/freebsd-x64-entry.s" >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/"{build,run}-avr.sh "$assets/scripts/"{verify,test}-avr-trace.sh \
+        "$assets/avr-telemetry."{s,ld} >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/"{build,run}-cortex-m.sh "$assets/cortex-m-timer.s" \
+        "$assets/cortex-m-timer.ld" >> "$proof/inputs.sha256"
+    sha256sum "$assets/scripts/"{build,run}-linux-armv7.sh "$assets/linux-armv7-entry.s" \
+        "$assets/linux-armv7-vfp.ll" "$assets/telemetry-samples.s" >> "$proof/inputs.sha256"
     sha256sum "$linker_bin/ld.lld" "$linker_bin/lld-link" "$linker_bin/ld64.lld" "$qemu_arm64" \
         "$llvm_bin/llvm-dlltool" "$llvm_bin/llvm-mc" "$llvm_bin/llvm-pdbutil" \
         "$llvm_bin/llvm-ar" "$llvm_bin/dsymutil" \
@@ -148,6 +170,14 @@ unit stage-runtime-sdk /bin/bash "$assets/scripts/stage-runtime-sdk.sh" \
     "$compiler" "$build/libpipelang_native_app_runtime.a" "$proof/runtime-sdk" \
     "$build/native-app-runtime-compiler" "$build/sdk-tools/pipelang-sdk-tool"
 unit stage-process-source-sdk /bin/bash "$assets/scripts/stage-process-source-sdk.sh" "$build" "$proof/process-source-sdk"
+unit process-capabilities /bin/bash "$assets/scripts/verify-process-capabilities.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/process-source-sdk" \
+    "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")" \
+    "$proof/process-capabilities"
+unit child-capabilities /bin/bash "$assets/scripts/verify-child-desktops.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/process-source-sdk" \
+    "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")" \
+    "$proof/child-capabilities"
 unit native-external-process /bin/bash "$assets/scripts/verify-external-process.sh" \
     "$build" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/external-process" "$proof/process-source-sdk" \
     "$(<"$proof/process-source-sdk/manifest.path")" "$(<"$proof/process-source-sdk/manifest.sha256")"
@@ -197,6 +227,17 @@ process_arguments_source="$assets/ProcessArguments.pipe"
 process_arguments_entry=NativeProof.ProcessArguments.App.Run
 unit native-process-arguments /bin/bash "$assets/scripts/verify-process-arguments.sh" \
     "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" "$PIPELANG_NATIVE_DEBUG_GDB" "$proof/process-arguments"
+unit esp-rv32-objects /bin/bash "$assets/scripts/build-esp-rv32.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/esp-rv32"
+unit linux-i686-object /bin/bash "$assets/scripts/build-linux-i686.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$source_path" "$proof/linux-i686" \
+    "$(<"$build/native-app-runtime-compiler")" /usr/bin/ld
+unit freestanding-object /bin/bash "$assets/scripts/check-freestanding-object.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$source_path" "$proof/freestanding-object"
+unit shared-semantics-objects /bin/bash "$assets/scripts/audit-shared-semantics.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$proof/shared-semantics-objects"
+unit shared-semantics /bin/bash "$assets/scripts/verify-shared-semantics.sh" \
+    "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" /usr/bin/ld "$proof/runtime-sdk" linux-x64 "$proof/shared-semantics"
 unit uint32-values /bin/bash "$assets/scripts/verify-uint32.sh" \
     "$proof/runtime-sdk" "$build/model-compiler/pipelang-modelc" "$build/native-app-runtime-compiler" \
     "$PIPELANG_NATIVE_DEBUG_LLC" "$PWD/sdk/pipeview/model/native/include" "$proof/uint32-values"
@@ -694,6 +735,9 @@ grep -F 'SuspendingCollections.pipe:12' "$proof/units/suspending-debugger.output
 grep -Fx '$1 = false' "$proof/units/suspending-debugger.output"
 grep -F 'exited normally' "$proof/units/suspending-debugger.output"
 if [[ -n "$linux_arm64_sdk" ]]; then
+    unit shared-semantics-linux-arm64 /bin/bash "$assets/scripts/verify-shared-semantics.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/ld.lld" "$linux_arm64_sdk" \
+        linux-arm64 "$proof/shared-semantics-linux-arm64" "$qemu_arm64"
     unit linux-arm64-runtime-app /bin/bash "$assets/scripts/verify-linux-arm64-app.sh" \
         "$compiler" "$linux_arm64_sdk" "$proof/runtime-sdk" "$PIPELANG_NATIVE_DEBUG_LLC" \
         "$linker_bin/ld.lld" "$qemu_arm64" "$suspending_source" "$proof/linux-arm64-runtime"
@@ -1133,6 +1177,9 @@ if [[ -n "$windows_tools" ]]; then
     unit stage-windows-runtime-sdk /bin/bash "$assets/scripts/stage-windows-sdk.sh" \
         "$compiler" "$windows_tools" "$PWD" "$proof/windows-runtime/sdk" "$build/sdk-tools/pipelang-sdk-tool"
     windows_app="$proof/windows-runtime/standalone/collections-async.exe"
+    unit shared-semantics-windows-x64 /bin/bash "$assets/scripts/build-shared-semantics.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$windows_tools/bin/ld.lld" "$proof/windows-runtime/sdk" \
+        windows-x64 "$proof/shared-semantics-windows-x64" "$(<"$proof/windows-runtime/sdk/link-sdk.sha256")"
     unit build-windows-runtime-app /usr/bin/strace -qq -f -e trace=execve,execveat \
         -o "$proof/windows-runtime/build.exec" /bin/bash "$assets/scripts/build-windows-app.sh" \
         "$proof/windows-runtime/sdk" "$windows_tools" "$PIPELANG_NATIVE_DEBUG_LLC" \
@@ -1252,12 +1299,29 @@ if [[ -n "$windows_tools" ]]; then
     unit stage-windows-arm64-sdk /bin/bash "$assets/scripts/stage-windows-sdk.sh" \
         "$compiler" "$windows_tools" "$PWD" "$proof/windows-arm64-runtime/sdk" \
         "$build/sdk-tools/pipelang-sdk-tool" aarch64
+    unit shared-semantics-windows-arm64 /bin/bash "$assets/scripts/build-shared-semantics.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$windows_tools/bin/ld.lld" "$proof/windows-arm64-runtime/sdk" \
+        windows-arm64 "$proof/shared-semantics-windows-arm64" "$(<"$proof/windows-arm64-runtime/sdk/link-sdk.sha256")"
     unit build-windows-arm64-runtime-app /bin/bash "$assets/scripts/verify-windows-arm64-app.sh" \
         "$proof/windows-arm64-runtime/sdk" "$proof/windows-runtime/sdk" "$windows_tools" \
         "$PIPELANG_NATIVE_DEBUG_LLC" "$suspending_source" "$proof/windows-arm64-runtime"
 fi
 unit cross-object-matrix /bin/bash "$assets/scripts/cross-objects.sh" "$compiler" "$proof" "$PIPELANG_NATIVE_DEBUG_LLC"
 if [[ -n "$linker_bin" ]]; then
+    unit rv64-freestanding /bin/bash "$assets/scripts/build-rv64-bare.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/ld.lld" "$proof/rv64-freestanding"
+    unit x86-platform-objects /bin/bash "$assets/scripts/build-x86-platforms.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/ld.lld" "$proof/x86-platforms"
+    unit mobile-objects /bin/bash "$assets/scripts/build-mobile.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin" "$proof/mobile"
+    unit wasm-objects /bin/bash "$assets/scripts/build-wasm.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/wasm-ld" "$proof/wasm"
+    unit avr-objects /bin/bash "$assets/scripts/build-avr.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/ld.lld" "$proof/avr"
+    unit cortex-m-objects /bin/bash "$assets/scripts/build-cortex-m.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin/ld.lld" "$proof/cortex-m"
+    unit linux-armv7-object /bin/bash "$assets/scripts/build-linux-armv7.sh" \
+        "$compiler" "$PIPELANG_NATIVE_DEBUG_LLC" "$source_path" "$proof/linux-armv7" "$linker_bin/ld.lld"
     unit cross-link-matrix /bin/bash "$assets/scripts/link-targets.sh" \
         "$proof" "$PIPELANG_NATIVE_DEBUG_LLC" "$linker_bin" "$qemu_arm64"
     unit macos-application-link /bin/bash "$assets/scripts/verify-macos-application-link.sh" \

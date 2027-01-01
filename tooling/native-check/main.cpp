@@ -53,13 +53,24 @@ void pins(const fs::path& root, const fs::path& dockpipe) {
     require(version.output == expected + '\n' && lock.at("dockpipe").at("version") == expected, "DockPipe executable/config/lock versions disagree");
     require(config.at("schema") == 1 && lock.at("schema") == 1 && !config.contains("min_dockpipe_version"), "unadmitted toolchain configuration");
     const auto& artifacts = lock.at("dockpipe").at("artifacts");
-    const std::set<std::string> targets{
+    std::set<std::string> targets{
         "linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64"
     };
+    // A RISC-V coordinator supplements all existing desktop pins.
+    if (artifacts.contains("linux/riscv64"))
+        targets.insert("linux/riscv64");
     require(artifacts.is_object() && artifacts.size() == targets.size(), "DockPipe lock target count differs");
+    for (const auto& target : targets)
+        require(artifacts.contains(target), "missing DockPipe lock target " + target);
     for (const auto field : {"executable_sha256", "sha256", "url"}) {
         require(artifacts.at("windows/arm64").at(field) != artifacts.at("windows/amd64").at(field),
                 "Windows ARM64 cannot reuse the x64 coordinator");
+        if (artifacts.contains("linux/riscv64")) {
+            for (const auto peer : {"linux/amd64", "linux/arm64"}) {
+                require(artifacts.at("linux/riscv64").at(field) != artifacts.at(peer).at(field),
+                        std::string("Linux RISC-V cannot reuse the ") + peer + " coordinator");
+            }
+        }
     }
     const auto release = text(lock.at("dockpipe").at("release"), "locked release");
     for (const auto& target : targets) {

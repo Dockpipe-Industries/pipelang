@@ -16,8 +16,8 @@ Check its digest independently when reviewing the pin. Pinning does not
 sign a release or attest to the contents of a package lock.
 
 Run ordinary `pipelang build`, `pipelang bindings` or `pipelang package`
-commands from that root. Build and bindings also prefer an explicit
-`--project-root` with its own pin. There is no walk into parent directories.
+commands from that root. Build and bindings use an explicit
+`--project-root` exclusively when supplied, even if it has no pin. There is no walk into parent directories.
 Projects without a pin continue to use the invoked SDK. To obtain the
 verified installation directory for other tools or CI, run:
 

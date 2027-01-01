@@ -28,6 +28,11 @@ void checkHex(const std::string& value, std::size_t length)
         "invalid SDK revision or SHA-256");
 }
 
+fs::path argumentPath(const std::string& value)
+{
+    return fs::path(std::u8string(value.begin(), value.end()));
+}
+
 fs::path systemTool(const std::string& name)
 {
 #ifdef _WIN32
@@ -44,7 +49,7 @@ fs::path cacheDirectory(const std::string& revision)
 {
     checkHex(revision, 40);
     const char* configured = std::getenv("PIPELANG_SDK_CACHE");
-    const auto root = configured ? fs::u8path(configured) : defaultCache().parent_path() / "sdk";
+    const auto root = configured ? argumentPath(configured) : defaultCache().parent_path() / "sdk";
     require(root.is_absolute(), "PIPELANG_SDK_CACHE must be absolute");
     const auto directory = root / revision;
     fs::create_directories(directory);
@@ -134,7 +139,7 @@ fs::path resolve(const std::string& revision,
             fetch(revision, asset, archive, archiveLimit);
         }
         regularFile(archive);
-        require(fs::file_size(archive) <= archiveLimit && fileHash(archive) == record.at("sha256"),
+        require(fs::file_size(archive) <= archiveLimit && fileHash(archive) == record.at("sha256").get<std::string>(),
             "SDK archive checksum mismatch");
         require(!std::getenv("TAR_OPTIONS"), "unset TAR_OPTIONS before installing an SDK");
         checked({packagePath(systemTool("tar")), "-xzf", packagePath(archive), "-C", packagePath(scratch),
@@ -156,7 +161,7 @@ fs::path prepare(const fs::path& pin, const std::string& update)
     if (update.empty()) {
         const auto config = parseJson(readFile(pin, 4096), 4096);
         exactObject(config, {"schema", "revision", "release_sha256"}, {}, "SDK pin");
-        require(config.at("schema") == pinSchema, "unsupported SDK pin schema");
+        require(text(config.at("schema"), "schema", 64) == pinSchema, "unsupported SDK pin schema");
         revision = text(config.at("revision"), "revision", 40);
         digest = text(config.at("release_sha256"), "release digest", 64);
         checkHex(digest, 64);
@@ -209,11 +214,8 @@ std::optional<int> dispatchSdk(int argc, char** argv)
     if (command != "package" && argc > 2) {
         Arguments arguments(argc, argv, 2);
         const auto project = arguments.optional("--project-root");
-        if (!project.empty()) {
-            const auto local = fs::absolute(fs::u8path(project)) / pinName;
-            if (fs::exists(fs::symlink_status(local)))
-                pin = local;
-        }
+        if (!project.empty())
+            pin = fs::absolute(argumentPath(project)) / pinName;
     }
     if (!fs::exists(fs::symlink_status(pin)))
         return std::nullopt;

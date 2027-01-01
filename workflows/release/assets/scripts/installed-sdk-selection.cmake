@@ -5,7 +5,12 @@ cmake_minimum_required(VERSION 3.21.1)
 function(exercise_sdk_selection)
     set(root "${work}/selection")
     set(revision 0123456789abcdef0123456789abcdef01234567)
-    set(cache "${root}/cache/${revision}")
+    set(cache_root "${root}/cache")
+    if(CMAKE_HOST_WIN32)
+        # Read a Unicode environment value even with a legacy system code page.
+        set(cache_root "${root}/SDK José")
+    endif()
+    set(cache "${cache_root}/${revision}")
     set(asset "pipelang-sdk-${installed_target}.tar.gz")
     set(pin "${root}/pipelang.sdk.json")
     set(index "${cache}/sdk-release.json")
@@ -19,7 +24,7 @@ function(exercise_sdk_selection)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cfz "${cache}/${asset}" sdk
         WORKING_DIRECTORY "${root}" COMMAND_ERROR_IS_FATAL ANY)
     file(SHA256 "${cache}/${asset}" archive)
-    set(command "${CMAKE_COMMAND}" -E env "PIPELANG_SDK_CACHE=${root}/cache" PIPELANG_OFFLINE=1 "${cli}")
+    set(command "${CMAKE_COMMAND}" -E env "PIPELANG_SDK_CACHE=${cache_root}" PIPELANG_OFFLINE=1 "${cli}")
 
     function(write_inventory target)
         set(json [=[{"schema":"pipelang.dev-sdk.v1","source_commit":"@revision@","sdk":{
@@ -47,6 +52,11 @@ function(exercise_sdk_selection)
     reject_sdk("inventory checksum mismatch")
     # An unpinned sibling project must ignore this deliberately broken pin.
     file(MAKE_DIRECTORY "${root}/other")
+    execute_process(COMMAND ${command} package describe --project-root "${root}"
+        WORKING_DIRECTORY "${root}/other" RESULT_VARIABLE status ERROR_VARIABLE error TIMEOUT 30)
+    if(status STREQUAL "0" OR NOT error MATCHES "inventory checksum mismatch")
+        message(FATAL_ERROR "Package command ignored an explicit project pin: ${error}")
+    endif()
     execute_process(COMMAND ${command} build --project-root "${root}/other" --backend test-invalid
         WORKING_DIRECTORY "${root}" RESULT_VARIABLE status ERROR_VARIABLE diagnostic TIMEOUT 30)
     if(status STREQUAL "0" OR NOT diagnostic MATCHES "unsupported executable build backend")

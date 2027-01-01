@@ -48,8 +48,12 @@ fs::path systemTool(const std::string& name)
 fs::path cacheDirectory(const std::string& revision)
 {
     checkHex(revision, 40);
+#ifdef _WIN32
+    const auto* configured = _wgetenv(L"PIPELANG_SDK_CACHE");
+#else
     const char* configured = std::getenv("PIPELANG_SDK_CACHE");
-    const auto root = configured ? argumentPath(configured) : defaultCache().parent_path() / "sdk";
+#endif
+    const auto root = configured ? fs::path(configured) : defaultCache().parent_path() / "sdk";
     require(root.is_absolute(), "PIPELANG_SDK_CACHE must be absolute");
     const auto directory = root / revision;
     fs::create_directories(directory);
@@ -211,8 +215,8 @@ std::optional<int> dispatchSdk(int argc, char** argv)
     }
     if (command != "build" && command != "bindings" && command != "package")
         return std::nullopt;
-    if (command != "package" && argc > 2) {
-        Arguments arguments(argc, argv, 2);
+    if (argc > 2) {
+        Arguments arguments(argc, argv, command == "package" ? 3 : 2);
         const auto project = arguments.optional("--project-root");
         if (!project.empty())
             pin = fs::absolute(argumentPath(project)) / pinName;

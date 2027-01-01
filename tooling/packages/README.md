@@ -566,7 +566,7 @@ signed HTTPS installation, mirror restrictions and warm offline recovery.
 
 ## Locked PipeView components
 
-Package inventories can contain nested .pview and .pxml declarations alongside .pipe
+Package inventories can contain nested .pview, .pxml and .pstyle declarations alongside .pipe
 sources. All use the same path, digest, signature and offline cache checks.
 A view import uses the exact library name and a descriptor-relative source
 path, for example `use Kit from "PipeKit.Controls/Forms/Controls.pview";`.

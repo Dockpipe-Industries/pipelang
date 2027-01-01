@@ -102,9 +102,12 @@ public Class Format {
         int suffix = 5;
         string extension = string.Utf8Slice(path, length - 5, 5);
         if (extension != ".pipe" && extension != ".pxml") {
-            if (length <= 6 || string.Utf8Slice(path, length - 6, 6) != ".pview")
+            if (length > 6 && string.Utf8Slice(path, length - 6, 6) == ".pview")
+                suffix = 6;
+            else if (length > 7 && string.Utf8Slice(path, length - 7, 7) == ".pstyle")
+                suffix = 7;
+            else
                 return false;
-            suffix = 6;
         }
 
         string stem = string.Utf8Slice(path, 0, length - suffix);

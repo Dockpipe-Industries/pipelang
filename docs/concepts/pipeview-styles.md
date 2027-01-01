@@ -103,6 +103,13 @@ and never opens an import path. Callers must supply each referenced sheet,
 including any forwarded by a library. A missing sheet or an invalid declaration
 in an imported sheet fails compilation, even when that style is unselected.
 
+With `pipelang bindings --project-root`, place the example sheet at
+`src/Theme.pstyle` under the default source root. The SDK maps the `./`
+prefix to the selected source root and tracks local sheets as project
+dependencies. Local sheets alone require no registry, package or lockfile.
+For packaged sheets the SDK verifies each file against the pinned inventory
+before supplying its bytes to the compiler.
+
 For a native, Qt or HTML form, supply all six opaque colors (background, text,
 focus, control, field and border). A single imported palette keeps the same
 colors in both system appearances. For automatic switching replace the style

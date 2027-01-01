@@ -242,6 +242,61 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
         }
     }
 
+    // A single imported form palette must supply both appearances. Exercise
+    // the actual emitters so a successful syntax conversion alone cannot pass.
+    const std::string palettePath = "Fixture.Controls/Forms/Palette.pstyle";
+    const std::string controlsPath = "Fixture.Controls/Forms/Controls.pxml";
+    const std::string colors = R"(style Day {
+        background: "#123456ff";
+        text: "#abcdefff";
+        focus: "#778899ff";
+        control: "#112233ff";
+        field: "#445566ff";
+        border: "#987654ff";
+    })";
+    for (const std::string backend : {"native", "qt", "html"}) {
+        auto form = declarativeRequest;
+        form["model_manifest"] = formModel.at("manifest");
+        form["backend"] = backend;
+        form["source_format"] = "pview";
+        form["components"] = {{palettePath, colors}};
+        form["source"] = R"(use Skin from "Fixture.Controls/Forms/Palette.pstyle";
+view PaletteView(model: WideForm) style Skin.Day {
+    Column(id: "profile") {
+        Label(id: "title", text: "Profile settings");
+        Button(id: "hit", label: "Hit", clicked: model.Hit);
+    }
+})";
+        const auto direct = oracle.admitted("DirectPalette-" + backend, form, true);
+        const auto header = direct.at("header").template get<std::string>();
+        if (backend == "html") {
+            const auto markup = direct.at("pipe_source").template get<std::string>();
+            require(markup.find("--light-background:#123456") != std::string::npos &&
+                    markup.find("--dark-background:#123456") != std::string::npos,
+                    "HTML lost the imported fixed palette");
+        } else {
+            const std::string background = backend == "native"
+                ? "0x12 / 255.0, 0x34 / 255.0, 0x56 / 255.0" : "background:#123456";
+            require(header.find(background) != std::string::npos &&
+                    header.find(background) != header.rfind(background),
+                    backend + " lost the imported background in one appearance");
+        }
+        convert(form, "pxml", direct);
+
+        form["components"][controlsPath] = xmlLibrary;
+        form["source_format"] = "pxml";
+        form["source"] = R"(<View name="PaletteView" model="WideForm" profile="pipelang.native-model-view.v1" style="Skin.Day">
+    <Use alias="Skin" from="Fixture.Controls/Forms/Controls.pxml"/>
+    <Column id="profile">
+        <Label id="title" text="Profile settings"/>
+        <Button id="hit" label="Hit" clicked="{model.Hit}"/>
+    </Column>
+</View>)";
+        require(oracle.admitted("ForwardedPalette-" + backend, form, true) == direct,
+                backend + " changed the forwarded form palette");
+        convert(form, "pview", direct);
+    }
+
     const std::string prefix = "<View name=\"FixtureView\" model=\"FixtureModel\" profile=\"pipelang.native-model-view.v1\">";
     std::string wide = prefix + "<Column id=\"root\">";
     for (int index = 0; index < 128; ++index)

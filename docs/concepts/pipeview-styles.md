@@ -71,12 +71,11 @@ category. Invalid candidates produce no generated success artifact.
 
 ## Shared stylesheets
 
-Move one or more complete `style` declarations into a sheet such as
-`src/Theme.pstyle`. Keep the base and derived styles together. A sheet accepts
-only style declarations. Imports, view roots and components in a sheet fail
-compilation. Use `pipelang bindings --project-root` with a project entry
-and a view. A local sheet alone requires no package, registry or lockfile.
-For example, given a `Day` palette in `src/Theme.pstyle`, select it explicitly.
+Supply a sheet as source text in the native view compiler request. For
+example, put one or more complete `style` declarations under the key
+`./Theme.pstyle` in the `components` map. Keep base and derived styles together.
+A sheet accepts only style declarations. Imports, view roots and components in a sheet fail
+compilation. Select the supplied `Day` palette explicitly in either syntax.
 
 ```text
 use Skin from "./Theme.pstyle";
@@ -98,11 +97,11 @@ view SettingsView(model: Settings) style Skin.Day {
 </View>
 ```
 
-The `./` prefix refers to the project source root. Package paths use a library
-name, for example `PipeKit.Controls/Forms/Filament.pstyle`. Both resolve by
-exact key in the compiler's supplied `components` map. The SDK includes sheets
-in project dependencies and checks package files against the pinned inventory.
-Missing or invalid sheets fail the build even if a broken style is unselected.
+A package key starts with the library name, for example
+`PipeKit.Controls/Forms/Filament.pstyle`. The compiler matches keys exactly
+and never opens an import path. Callers must supply each referenced sheet,
+including any forwarded by a library. A missing sheet or an invalid declaration
+in an imported sheet fails compilation, even when that style is unselected.
 
 For a native, Qt or HTML form, supply all six opaque colors (background, text,
 focus, control, field and border). A single imported palette keeps the same

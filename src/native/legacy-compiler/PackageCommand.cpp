@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "PackageCommand.hpp"
+#include "CliStorage.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,13 +20,13 @@
 namespace pipelang::cli {
 using namespace tools;
 
-namespace {
 std::string packagePath(const fs::path& path)
 {
     const auto bytes = path.generic_u8string();
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
+namespace {
 // Existing ancestors can have multiple spellings on case-insensitive hosts.
 // Resolve identity before allowing an origin to contain private registry data.
 bool containsDirectory(const fs::path& parent, fs::path child)
@@ -58,6 +59,8 @@ void physicalDirectory(const fs::path& directory)
             "package directory is a reparse point: " + path.string());
 #endif
     }
+}
+
 }
 
 fs::path privateDirectory(const fs::path& parent, const std::string& prefix)
@@ -96,6 +99,7 @@ fs::path defaultCache()
 #endif
 }
 
+namespace {
 // Allow a bounded multi-library graph without changing ordinary application limits.
 ProcessResult runPackageEngine(std::vector<std::string> command)
 {

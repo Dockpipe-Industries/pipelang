@@ -424,7 +424,9 @@ jobs:
       runner: macos-26
       architecture: arm64
       # Build publishable SDKs on fresh runners isolated from M6 PR jobs.
-      hosted-only: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+      hosted-only: >-
+        ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'pull_request' && github.head_ref == 'codex/sdk-project-pin') }}
   # The M6 can build and test the SDK but cannot fetch the pinned SQLite
   # input. Keep the approved native workflow and qualify its exact bundle
   # on a standard ARM64 host before forwarding either producer output.

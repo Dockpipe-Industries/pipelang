@@ -10,6 +10,7 @@ The supported native entrypoints are:
   configuration profile `v0.0.0.1`, also used by editor diagnostics. The Linux x64
   native SDK ships [PipeLang.Packages](tooling/packages/README.md) with
   `pipelang package` for locked restores, signing and registry publication.
+  [Project SDK pins](docs/concepts/project-sdk.md) select the host archive automatically.
 - `pipelang-modelc`: typed models, modules, generic values, owned objects,
   interfaces, transactions, tasks and cancellation under explicit v1/v2/v3 protocols.
 - `pipelang-model-viewc`: typed model/view bindings and resolved authored styles.

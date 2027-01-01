@@ -348,6 +348,7 @@ private:
         return found->second;
     }
 
+    /// Reject a form palette unless it provides exactly the six opaque color roles.
     void checkPalette(const styles::ResolvedStyle &style) const
     {
         const auto &properties = style.properties;
@@ -418,8 +419,9 @@ private:
         }
     }
 
-    // Libraries may forward one sheet under their existing public alias.
-    // Conversion preserves the declaration without opening any external file.
+    /// Consume an optional forwarding declaration and return its path token.
+    /// Leave the cursor unchanged when absent. Malformed declarations abort parsing.
+    /// Conversion preserves this reference without opening an external file.
     std::optional<Token> sheetReference()
     {
         if (peek().literal != "styles")
@@ -433,8 +435,9 @@ private:
         return path;
     }
 
-    // Resolve only supplied assets. A sheet is a leaf, so imports cannot
-    // recurse, change the ambient filesystem or inject component declarations.
+    /// Resolve a nonempty set of styles from the supplied asset at the exact path key.
+    /// Missing assets, invalid tokens and invalid declarations abort compilation.
+    /// Sheets cannot import other assets or declare components. No files are opened.
     static styles::StyleSet sheet(const Json &request, const Token &path)
     {
         const auto &assets = request.at("components");
@@ -457,6 +460,9 @@ private:
         }
     }
 
+    /// Move the supplied styles into the import table under the library alias.
+    /// The capacity check fails before insertion. A duplicate name can fail after
+    /// earlier insertions, so discard the parser on failure instead of retrying.
     void expose(const std::string &alias, styles::StyleSet palettes)
     {
         if (importedStyles_.size() + palettes.size() > 32)
@@ -468,6 +474,9 @@ private:
         }
     }
 
+    /// Consume leading imports and populate the alias, style and component tables.
+    /// Invalid or missing assets and duplicate or excessive imports abort parsing.
+    /// The tables may be partially populated on failure.
     void imports(const Json &request)
     {
         while (peek().literal == "use") {

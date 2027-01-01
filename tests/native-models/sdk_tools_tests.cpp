@@ -763,7 +763,8 @@ void installedSdk(const fs::path& source, const fs::path& prefix, const fs::path
     fs::create_directories(components / "src/forms");
     fs::copy_file(source / "examples/pipeview-settings/Settings.pipe", settings / "src/Settings.pipe");
     const auto controls = components / "src/forms/Fields.pview";
-    atomicWrite(controls, R"(style Day {
+    const auto sheet = components / "src/forms/Colors.pstyle";
+    atomicWrite(sheet, R"(style Day {
     background: "#eeeeeeff";
     text: "#010203ff";
     focus: "#123456ff";
@@ -778,12 +779,16 @@ style Night extends Day {
 style Transparent extends Day {
     override background: "#11111180";
 }
+)");
+    atomicWrite(controls, R"(styles from "Fixture.Controls/forms/Colors.pstyle";
 component Field : TextField(label: caption, value: text, changed: edit, maxLength: 33);
 component Jump : Link(label: caption, target: destination);
 )");
     const Json descriptor{
         {"protocol", "pipelang.source-library.v1"}, {"name", "Fixture.Controls"}, {"version", "1.0.0"},
-        {"source_root", "src"}, {"sources", Json::array({{{"path", "forms/Fields.pview"}, {"sha256", fileHash(controls)}}})}};
+        {"source_root", "src"}, {"sources", Json::array({
+            {{"path", "forms/Colors.pstyle"}, {"sha256", fileHash(sheet)}},
+            {{"path", "forms/Fields.pview"}, {"sha256", fileHash(controls)}}})}};
     atomicWrite(components / "library.json", canonical(descriptor));
     const auto references = settings / "references.json";
     const Json library{{"root", components.generic_string()}, {"descriptor", "library.json"},
@@ -865,6 +870,17 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     }
 
     const auto originalForm = readFile(form, 1U << 20);
+    atomicWrite(settings / "src/Local.pstyle", readFile(sheet, 65536));
+    auto localForm = "use Local from \"./Local.pstyle\";\n" + originalForm;
+    localForm.replace(localForm.find("Kit.Day"), 7, "Local.Day");
+    localForm.replace(localForm.find("Kit.Night"), 9, "Local.Night");
+    atomicWrite(form, localForm);
+    resolveForm("native", output / "settings-local");
+    require(readFile(output / "settings-local/ModelView.hpp", 1U << 20) ==
+            readFile(output / "settings-native/ModelView.hpp", 1U << 20),
+            "project and package styles must produce identical native headers");
+    atomicWrite(form, originalForm);
+
     const auto rejectEdit = [&](const std::string& before, const std::string& after, const std::string& contract) {
         auto invalid = originalForm;
         invalid.replace(invalid.find(before), before.size(), after);
@@ -885,6 +901,12 @@ view SettingsView(model: Settings) theme(light: Kit.Day, dark: Kit.Night) {
     rejectEdit("Kit.Day", "Kit.Missing", "unknown form palette");
     rejectEdit("Kit.Night", "Kit.Transparent", "unsupported alpha in form palette");
     atomicWrite(form, originalForm);
+
+    const auto colors = readFile(sheet, 65536);
+    atomicWrite(sheet, colors + "\n");
+    refuse([&] { resolveForm("native", output / "tampered-sheet"); },
+           "changed packaged sheet", "source library source SHA256 mismatch");
+    atomicWrite(sheet, colors);
 
     atomicWrite(controls, "component Changed : Label(value: message);");
     refuse([&] { resolveForm("html", output / "tampered-view"); },

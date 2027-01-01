@@ -10,6 +10,12 @@ forms=$3
 out=$PWD
 compiler="$SDK/bin/pipelang-model-viewc"
 
+# Earlier package versions keep their palettes inline.
+sheet=/dev/null
+if [[ -f "$forms/Filament.pstyle" ]]; then
+    sheet="$forms/Filament.pstyle"
+fi
+
 # Convert the restored libraries independently of any application model.
 for format in pview pxml; do
     other=pxml
@@ -62,11 +68,12 @@ for backend in native qt html; do
         fi
         jq -n --rawfile source "$source_root/Settings.$format" --arg backend "$backend" \
             --arg format "$format" --arg target "$other" --slurpfile model "$directory/model.json" \
-            --rawfile controls "$forms/Controls.$other" '{
+            --rawfile controls "$forms/Controls.$other" --rawfile filament "$sheet" '{
                 protocol: "pipelang.native-model-view.v1", source: $source, source_format: $format,
                 convert_to: $target, backend: $backend, namespace: "settings_app",
                 model_header: "Model.hpp", model_manifest: $model[0],
-                components: {("PipeKit.Controls/Forms/Controls." + $target): $controls}
+                components: ({("PipeKit.Controls/Forms/Controls." + $target): $controls}
+                    + (if $filament == "" then {} else {"PipeKit.Controls/Forms/Filament.pstyle": $filament} end))
             }' > "$directory/request.json"
         "$compiler" < "$directory/request.json" > "$directory/result.json"
         jq -ej 'select(.ok) | .converted_source' "$directory/result.json" > "$directory/Settings.$other"
@@ -80,7 +87,7 @@ for backend in native qt html; do
         # Substitute the converted component library into the original
         # request. Import paths and package identities must stay intact.
         jq --rawfile converted "$out/Controls.$other" \
-            'del(.convert_to) | .components[] = $converted' "$directory/request.json" | \
+            '.components["PipeKit.Controls/Forms/Controls." + .convert_to] = $converted | del(.convert_to)' "$directory/request.json" | \
             "$compiler" | jq -S . | cmp "$directory/expected.json" -
 
         # A misspelled action, unknown theme and missing dependency must all

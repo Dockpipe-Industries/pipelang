@@ -7,6 +7,7 @@
 #include <iostream>
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
+#include "NavigationKey.h"
 #ifdef PIPEVIEW_DESKTOP_AUTOMATION
 #include "MatrixDriver.h"
 #endif
@@ -98,11 +99,9 @@ int desktop(const std::string& config, const std::string& widget) {
             } else if (event.type == SDL_TEXTINPUT) {
                 scene->input(event.text.text);
             } else if (event.type == SDL_KEYDOWN) {
-                const auto key = event.key.keysym.sym;
+                const auto key = pipeview::navigation::translate(event.key.keysym.sym, event.key.keysym.mod);
                 if (key == SDLK_UP || key == SDLK_DOWN)
                     scene->scroll(key == SDLK_UP ? -1 : 1);
-                else if (key == SDLK_TAB && (event.key.keysym.mod & KMOD_SHIFT))
-                    scene->key(-9);
                 else
                     scene->key(key);
             }
@@ -133,7 +132,7 @@ int desktop(const std::string& config, const std::string& widget) {
             report.input(event.text.text);
             break;
         case SDL_KEYDOWN:
-            report.key(event.key.keysym.sym);
+            report.key(pipeview::navigation::translate(event.key.keysym.sym, event.key.keysym.mod));
             break;
         default:
             continue;

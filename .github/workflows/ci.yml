@@ -427,6 +427,7 @@ jobs:
       # Qualify the stylesheet stack, SDK selection and native entries without using the shared portability runner.
       hosted-only: >-
         ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'pull_request' && github.head_ref == 'codex/pipeview-reverse-tab') ||
         (github.event_name == 'pull_request' &&
         contains(fromJSON('["codex/pstyle-compiler","codex/pstyle-forms","codex/pstyle-sdk","codex/sdk-project-pin","codex/native-direct-values"]'), github.head_ref)) }}
   # The M6 can build and test the SDK but cannot fetch the pinned SQLite

@@ -3,19 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <unordered_map>
 #define STB_TRUETYPE_IMPLEMENTATION
-#include <stb_truetype.h>
-
-extern const unsigned char face0[], face1[], face2[];
+#include "PixelFonts.h"
 
 namespace {
-struct Glyph {
-    int x, y, w, h;
-    double advance;
-    std::vector<unsigned char> mask;
-};
-
 int codepoint(const std::string& text, size_t& offset) {
     unsigned char first = text[offset++];
     if (first < 128)
@@ -31,43 +22,6 @@ int codepoint(const std::string& text, size_t& offset) {
     return value;
 }
 }
-
-struct Pixels::Fonts {
-    stbtt_fontinfo faces[3]{};
-    std::vector<const Glyph*> run;
-    const std::string* input = nullptr;
-    size_t offset = 0;
-    int face = 0;
-    int size = 0;
-    std::unordered_map<std::uint64_t, Glyph> cache;
-
-    Fonts() {
-        if (!stbtt_InitFont(&faces[0], face0, 0) || !stbtt_InitFont(&faces[1], face1, 0) ||
-            !stbtt_InitFont(&faces[2], face2, 0))
-            throw std::runtime_error("Cannot initialize desktop fonts");
-    }
-
-    const Glyph& get(int face, int size, int code) {
-        const auto key = (std::uint64_t(face) << 40) | (std::uint64_t(size) << 24) | unsigned(code);
-        if (auto it = cache.find(key); it != cache.end())
-            return it->second;
-        auto& glyph = cache[key];
-        auto& font = faces[face];
-        const float scale = stbtt_ScaleForMappingEmToPixels(&font, float(size));
-        int advance, bearing;
-        stbtt_GetCodepointHMetrics(&font, code, &advance, &bearing);
-        glyph.advance = advance * scale;
-        unsigned char* mask = stbtt_GetCodepointBitmap(&font, scale, scale, code, &glyph.w, &glyph.h,
-                                                        &glyph.x, &glyph.y);
-        if (mask) {
-            glyph.mask.assign(mask, mask + glyph.w * glyph.h);
-            stbtt_FreeBitmap(mask, nullptr);
-        } else {
-            glyph.w = 0;
-        }
-        return glyph;
-    }
-};
 
 Pixels::Pixels() : fonts(std::make_unique<Fonts>()) {}
 Pixels::~Pixels() = default;
@@ -207,10 +161,14 @@ int PVGlyph(Pixels* buffer, int index, int pen, int baseline, int ink) {
 }
 
 void PVStore(Pixels* buffer, int x, int y, int count, int color) {
-    if (x < 0 || unsigned(y) >= unsigned(buffer->height) || count < 1 || count > buffer->width - x)
+    if (unsigned(y) >= unsigned(buffer->height) || count < 1)
         return;
-    auto* destination = buffer->pixels.data() + size_t(y) * buffer->width + x;
-    std::fill_n(destination, count, 0xff000000 | unsigned(color));
+    const int first = std::max(0, x);
+    const auto end = std::min<std::int64_t>(buffer->width, std::int64_t{x} + count);
+    if (first >= end)
+        return;
+    auto* destination = buffer->pixels.data() + size_t(y) * buffer->width + first;
+    std::fill_n(destination, end - first, 0xff000000 | unsigned(color));
 }
 
 int PVBand(Pixels* buffer, int x, int y, int width, int height, double radius, int snap,

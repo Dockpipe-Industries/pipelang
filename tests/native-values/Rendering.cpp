@@ -1,0 +1,61 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+#include "Collection.h"
+#include "Screen.h"
+#include <nlohmann/json.hpp>
+#include <climits>
+#include <stdexcept>
+
+namespace {
+void require(bool condition, const char* reason) {
+    if (!condition)
+        throw std::runtime_error(reason);
+}
+
+void verifySpans(unsigned long owner) {
+    Pixels surface;
+    surface.begin(owner, 4, 2, 1);
+    PVStore(&surface, -2, 0, 4, 1);
+    PVStore(&surface, 2, 0, INT_MAX, 2);
+    require(surface.pixels == std::vector<Ink>{
+        0xff000001, 0xff000001, 0xff000002, 0xff000002, 0, 0, 0, 0
+    }, "partial stores must clip to one row");
+
+    const auto before = surface.pixels;
+    require(PVBand(&surface, 0, 0, 4, 2, 0, 0, 1, 2, 3, 4, 1, 0, 0, 4, 2) == 0,
+        "zero snap must succeed");
+    require(surface.pixels == before, "zero snap must preserve pixels");
+
+    require(pv_Span(owner, &surface, -1, 1, 512, 0, 0, 512, 0, 0xffffff, 1) == 0,
+        "gradient span failed");
+    for (int i = 4; i < 8; ++i)
+        require(surface.pixels[i] >> 24 == 255, "clipped gradient lost a pixel");
+}
+
+int verifyRendering() {
+    Screen screen("project");
+    const auto& fields = projection().fields;
+    nlohmann::json report = {
+        {"schema", 1}, {fields[0], "First"}, {fields[1], nlohmann::json::array()},
+        {"heading", "Original"}, {"emptyCaption", "Empty"}
+    };
+    screen.load(report.dump());
+    const auto before = screen.summary();
+    require(before == "Original\nEmpty", "missing initial report");
+    report[fields[0]] = "Second";
+    report["heading"] = "Changed";
+    report["emptyCaption"] = 3;
+    bool rejected = false;
+    try {
+        screen.load(report.dump());
+    } catch (const nlohmann::json::type_error&) {
+        rejected = true;
+    }
+    require(rejected && screen.summary() == before, "invalid report changed the screen");
+    verifySpans(screen.paint(800, 600, 1).owner);
+    return 0;
+}
+}
+
+int main() {
+    return runPipeView(verifyRendering);
+}

@@ -16,7 +16,7 @@ public Class Band {
     public static cint Draw(Ptr<Pixels> pixels, cint x, cint y, cint width, cint height,
         float radius, cint snap, cint northwest, cint northeast, cint southwest, cint southeast,
         float opacity, cint left, cint top, cint right, cint bottom) {
-        if (width < 1 || height < 1)
+        if (snap < 1 || width < 1 || height < 1)
             return 0;
         float r = radius;
         if (r > toFloat(width) * 0.5)

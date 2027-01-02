@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "document_null_policy.hpp"
 #include <algorithm>
 #include <climits>
 #include <deque>
@@ -18,7 +19,7 @@ class JsonDocument {
     using Json = nlohmann::json;
 
 public:
-    enum class NullPolicy { Preserve, AsMissing };
+    using NullPolicy = DocumentNullPolicy;
 
     explicit JsonDocument(NullPolicy policy = NullPolicy::Preserve) : policy_(policy) {}
 

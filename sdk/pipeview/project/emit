@@ -58,7 +58,7 @@ for control in "${controls[@]}"; do
 done
 native="$kit/model/native"
 cp -R "$native/application" "$native/collections" "$out/"
-cp "$native/forms"/{Pixels.h,PixelStorage.h,PixelStorage.cpp} "$out/export/"
+cp "$native/forms"/{Pixels.h,PixelStorage.h,PixelStorage.cpp,PixelFonts.h,Glyph.h,Rect.h} "$out/export/"
 for unit in Band Blend Composite Fill Glyph Line Span Stroke Text; do
     compile_entry "$native/forms/$unit.pipe" "PipeView.NativeForms.$unit.Draw" "pv_$unit" "$unit"
 done

@@ -28,11 +28,20 @@ unsigned long owner() {
 #endif
 }
 
+// Stop during parsing, before any deeply nested value enters the session arena.
+bool checkDepth(int depth, Json::parse_event_t event, Json&) {
+    const bool container = event == Json::parse_event_t::object_start ||
+                           event == Json::parse_event_t::array_start;
+    if (container && depth >= 64)
+        throw std::length_error("Application JSON exceeds 64 levels");
+    return true;
+}
+
 Json readFile(const fs::path& path) {
     if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024 * 1024)
         throw std::runtime_error("Expected a regular JSON file up to 32 MiB");
     std::ifstream input(path, std::ios::binary);
-    return Json::parse(input);
+    return Json::parse(input, checkDepth);
 }
 }
 
@@ -154,12 +163,12 @@ std::pair<int, std::string> native_app::invoke(const std::string& path, const st
         Json session = Json::object();
         serve(route, page, [&](const std::string& request) -> std::string {
             if (route.streaming)
-                return dispatch(file, configData, session, request).dump();
+                return dispatch(file, configData, session, request, allowProcess).dump();
             if (request.empty() || readFile(file) != configData)
                 throw std::runtime_error("Invalid request or changed configuration");
             Document event;
             event.directory = file.parent_path();
-            event.mayExecute = true;
+            event.mayExecute = allowProcess;
             int model = event.put(configData);
             const int operation = event.put(route.action);
             const int selection = event.put(request);
@@ -180,6 +189,6 @@ std::pair<int, std::string> native_app::invoke(const std::string& path, const st
 native_app::Session native_app::openSession(const std::string& path) {
     const auto file = fs::absolute(fs::u8path(path));
     return [file, config = readFile(file), session = Json::object()](const std::string& request) mutable {
-        return dispatch(file, config, session, request).dump();
+        return dispatch(file, config, session, request, true).dump();
     };
 }

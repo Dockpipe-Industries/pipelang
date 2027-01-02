@@ -1,3 +1,4 @@
+#include "Target.h"
 #include "Scene.h"
 #include "Canvas.h"
 #include "SessionForms.h"
@@ -12,11 +13,6 @@ extern "C" unsigned long FormOwner();
 using Value = nlohmann::json;
 
 namespace {
-struct Target {
-    Rect bounds;
-    int id;
-};
-
 std::string folded(std::string text) {
     for (char& ch : text)
         if (ch >= 'A' && ch <= 'Z')

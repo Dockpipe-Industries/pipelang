@@ -85,14 +85,26 @@ int AppElapsed(Document* doc) {
     return doc->put(duration_cast<milliseconds>(steady_clock::now() - doc->start).count());
 }
 
-static Json dispatch(const fs::path& file, const Json& config, Json& session, const std::string& line) {
-    auto request = Json::parse(line, nullptr, false);
+static Json dispatch(const fs::path& file,
+    const Json& config,
+    Json& session,
+    const std::string& line,
+    bool allowProcess) {
+    if (line.size() > 1024 * 1024)
+        return {{"error", "Request exceeds 1 MiB"}};
+    Json request;
+    try {
+        request = Json::parse(line, checkDepth, false);
+    } catch (const std::length_error& error) {
+        return {{"error", error.what()}};
+    }
+
     if (!request.is_object())
         return {{"error", "Expected a JSON object"}};
     Document doc;
     doc.directory = file.parent_path();
     doc.file = file;
-    doc.mayExecute = true;
+    doc.mayExecute = allowProcess;
     doc.remaining = 16;
     int root = doc.put(config);
     int input = doc.put(std::move(request));
@@ -119,7 +131,7 @@ static int runSession(const fs::path& file, const Json& config) {
                 return 2;
             line += c;
         }
-        std::cout << dispatch(file, config, session, line) << std::endl;
+        std::cout << dispatch(file, config, session, line, true) << std::endl;
     }
     return 0;
 }

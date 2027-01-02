@@ -57,21 +57,15 @@ The document's null policy applies to a successfully parsed JSON null.
 
 ## Isolated Linux x64 reproduction
 
-From a source archive set BUILD to the configured model build, SDK to
-the relocated SDK with the candidate compiler and header, and OUT to
-a fresh scratch directory.
+From the repository root, export absolute paths for `PIPELANG_VALUES_BUILD`
+(a configured CMake model build with SDK tool tests enabled) and
+`PIPELANG_VALUES_SDK` (the matching relocated SDK). Set `DOCKPIPE_BIN` to
+the pinned DockPipe executable. The host needs Bash, CMake and a C++20 compiler.
 
 ```sh
-cmake --build "$BUILD" --target pipelang-sdk-tool-tests -j2
-"$BUILD/sdk-tools/pipelang-sdk-tool-tests" --native-value-contracts
-"$SDK/share/pipelang-model/native-application/pipelang-objectc" \
-    --source tests/native-values/Probe.pipe --entry Test.NativeValues.Probe.Run \
-    --target linux-x64 --c-interop-emit-cxx --c-interop-symbol probe_values \
-    --profile release --output "$OUT/generated.cpp"
-c++ -std=c++20 -DPIPELANG_C_INTEROP_ULONG_OWNER -I"$SDK/include" \
-    -Isrc/native/third_party "$OUT/generated.cpp" tests/native-values/Probe.cpp -o "$OUT/probe"
-"$OUT/probe"
+"$DOCKPIPE_BIN" --workflow-file workflows/native.values/config.yml
 ```
 
-The probe is a direct interop entry, independent of the selectable model
-fixture inventory. Full six-target compiler acceptance remains open.
+The workflow runs the refusal tests, emits the direct interop probe, compiles
+it against the SDK headers and runs it in a temporary directory. The probe
+is independent of the selectable model fixture inventory.

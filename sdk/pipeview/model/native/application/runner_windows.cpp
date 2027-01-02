@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <system_error>
 
 namespace native_app {
@@ -132,8 +133,18 @@ Completion execute(const fs::path& root, const Request& request) {
             break;
         }
     }
+    // Kill-on-close requests termination. Confirm the child has actually
+    // exited before draining the final bytes and reporting a timeout.
     job.reset();
+    if (expired) {
+        const auto stopped = WaitForSingleObject(process.get(), 5000);
+        if (stopped == WAIT_FAILED)
+            fail("Wait for timed-out child");
+        if (stopped != WAIT_OBJECT_0)
+            throw std::runtime_error("Timed-out child did not terminate");
+    }
     drain(reader, log, truncated);
+
     if (truncated)
         log += "\n[output truncated]";
     DWORD code = 0;

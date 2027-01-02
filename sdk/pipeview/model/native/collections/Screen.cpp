@@ -1,3 +1,5 @@
+#include "Observation.h"
+#include "Hit.h"
 #include "Screen.h"
 #include "Collection.h"
 #include "Canvas.h"
@@ -53,40 +55,6 @@ const Collection& projection() {
 }
 
 namespace {
-std::string folded(std::string text) {
-    for (char& c : text)
-        if (c >= 'A' && c <= 'Z')
-            c += 'a' - 'A';
-    return text;
-}
-
-struct Observation {
-    std::string target, test, outcome, detail, proof, searchable;
-    int status = 0;
-
-    explicit Observation(const nlohmann::json& row)
-        : target(row.at(projection().fields[2])), test(row.at(projection().fields[3])), outcome(row.at(projection().fields[4])),
-          detail(row.value(projection().fields[5], "")) {
-        for (int i = 1; i < 6; ++i)
-            if (outcome == projection().states[i])
-                status = i;
-        if (row.contains(projection().fields[6])) {
-            for (const auto& part : row.at(projection().fields[6])) {
-                if (!proof.empty())
-                    proof += "\n\n";
-                proof += part.at(projection().fields[7]).get<std::string>() + "\n" + part.at(projection().fields[8]).get<std::string>();
-            }
-        }
-        searchable = folded(target + " " + test + " " + outcome + " " + detail + " " + proof);
-    }
-};
-
-struct Hit {
-    Rect bounds;
-    int control;
-    int observation = -1;
-};
-
 void checked(const pipelang::model::Result<void, std::string>& result) {
     if (!result.is_success())
         throw std::runtime_error("PipeView state transition failed");
@@ -346,14 +314,19 @@ void Screen::load(const std::string& report) {
         if (item.status)
             ++counts[item.status];
     }
+    const auto title = data.at(projection().fields[0]).get<std::string>();
+    auto heading = data.value("heading", std::string{});
+    auto emptyCaption = data.value("emptyCaption", std::string{});
+
     auto& model = frame->form.model;
-    checked(model.Show(data.at(projection().fields[0]).get<std::string>(), "", ""));
+    checked(model.Show(title, "", ""));
+
     checked(model.Complete());
     frame->observations = std::move(rows);
     frame->totals = counts;
-    frame->heading = data.value("heading", "");
+    frame->heading = std::move(heading);
     frame->card = !frame->heading.empty();
-    frame->emptyCaption = data.value("emptyCaption", "");
+    frame->emptyCaption = std::move(emptyCaption);
     frame->error.clear();
     frame->select(-1);
     frame->filter();

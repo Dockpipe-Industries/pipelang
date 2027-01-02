@@ -355,9 +355,10 @@ private:
     void checkPalette(const styles::ResolvedStyle &style) const
     {
         const auto &properties = style.properties;
-        if (properties.size() != 6)
+        if (properties.size() != std::size(styles::paletteBindings))
             fail("form palette requires exactly background, text, focus, control, field and border");
-        for (const auto *role : {"background", "text", "focus", "control", "field", "border"}) {
+        for (const auto &binding : styles::paletteBindings) {
+            const auto *role = binding.name;
             const auto entry = properties.find(role);
             if (entry == properties.end() || entry->second.kind != styles::ValueKind::Color ||
                 entry->second.color.find_first_not_of("fF", 7) != std::string::npos)

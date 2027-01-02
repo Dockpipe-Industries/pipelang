@@ -13,6 +13,8 @@ inline std::string qtStyle(const styles::ResolvedStyle &style)
     const auto text = color("text");
     const auto accent = color("focus");
     const auto border = color("border");
+    const auto actionFill = color(styles::binding(style.actionFill).name);
+    const auto actionText = color(styles::binding(style.actionText).name);
     return "QWidget[pipeForm=true] { background:" + background + "; }"
         "QLabel, QCheckBox { color:" + text + "; }"
         "QLineEdit { color:" + text + "; background:" + color("field") + "; border:1px solid " + border + "; padding:5px; }"
@@ -20,7 +22,7 @@ inline std::string qtStyle(const styles::ResolvedStyle &style)
         "QCheckBox::indicator { width:18px; height:18px; border:2px solid " + border + "; background:" + background + "; }"
         "QCheckBox::indicator:checked { background:" + accent + "; }"
         "QCheckBox:focus { color:" + accent + "; text-decoration:underline; }"
-        "QPushButton { background:" + color(style.actionFill.c_str()) + "; color:" + color(style.actionText.c_str()) + "; border:0; font-weight:bold; }"
+        "QPushButton { background:" + actionFill + "; color:" + actionText + "; border:0; font-weight:bold; }"
         "QPushButton[secondary=true] { background:" + color("control") + "; color:" + text + "; }"
         "QPushButton[jump=true] { background:" + background + "; color:" + accent + "; text-decoration:underline; }"
         "QPushButton:focus { border:3px solid " + text + "; }"

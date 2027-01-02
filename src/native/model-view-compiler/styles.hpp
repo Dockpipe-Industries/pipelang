@@ -6,6 +6,26 @@
 #include <string>
 
 namespace pipelang::model_view::styles {
+enum class PaletteRole { Background, Text, Focus, Control, Field, Border };
+
+struct PaletteBinding {
+    PaletteRole role;
+    const char *name;
+    const char *cssAlias;
+    const char *systemColor;
+};
+
+inline constexpr PaletteBinding paletteBindings[] = {
+    {PaletteRole::Background, "background", "paper", "Canvas"},
+    {PaletteRole::Text, "text", "ink", "CanvasText"},
+    {PaletteRole::Focus, "focus", "accent", "Highlight"},
+    {PaletteRole::Control, "control", "soft", "ButtonFace"},
+    {PaletteRole::Field, "field", "field", "Field"},
+    {PaletteRole::Border, "border", "edge", "ButtonText"}
+};
+
+const PaletteBinding &binding(PaletteRole role);
+
 enum class ValueKind { Length, Color };
 struct Value {
     ValueKind kind = ValueKind::Length;
@@ -15,8 +35,8 @@ struct Value {
 struct ResolvedStyle {
     std::string name;
     std::map<std::string, Value> properties;
-    std::string actionFill = "focus";
-    std::string actionText = "background";
+    PaletteRole actionFill = PaletteRole::Focus;
+    PaletteRole actionText = PaletteRole::Background;
     std::string htmlRules;
 };
 struct Failure {

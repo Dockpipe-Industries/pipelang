@@ -3,9 +3,20 @@
 #include <charconv>
 #include <cmath>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 
 namespace pipelang::model_view::styles {
+const PaletteBinding &binding(PaletteRole role)
+{
+    for (const auto &entry : paletteBindings) {
+        if (entry.role == role)
+            return entry;
+    }
+
+    throw std::logic_error("invalid palette role");
+}
+
 namespace {
 using Token = native::Token;
 using Names = std::map<std::string, std::string>;
@@ -21,10 +32,6 @@ const Names selectors = {
 const Names states = {
     {"hover", ":hover"}, {"pressed", ":active"}, {"focusVisible", ":focus-visible"},
     {"disabled", ":disabled"}, {"checked", ":checked"}
-};
-const Names roles = {
-    {"background", "paper"}, {"text", "ink"}, {"focus", "accent"},
-    {"control", "soft"}, {"field", "field"}, {"border", "edge"}
 };
 const Names sizes = {
     {"gap", "gap"}, {"padding", "padding"}, {"paddingInline", "padding-inline"},
@@ -47,6 +54,16 @@ const std::map<std::string, Names> keywords = {
 [[noreturn]] void reject(const Token &where, const std::string &message)
 {
     throw Failure{message, where.start, where.end};
+}
+
+const PaletteBinding &parseRole(const Token &name)
+{
+    for (const auto &entry : paletteBindings) {
+        if (entry.name == name.literal)
+            return entry;
+    }
+
+    reject(name, "unknown form palette role: " + name.literal);
 }
 
 std::string lookup(const Names &names, const Token &name)
@@ -84,13 +101,12 @@ public:
                 reject(name, "unknown shared action role");
 
             take("colon");
-            const auto role = take("identifier");
-            lookup(roles, role);
+            const auto role = parseRole(take("identifier")).role;
             take("semicolon");
             if (name.literal == "actionFill")
-                fill_ = role.literal;
+                fill_ = role;
             else
-                text_ = role.literal;
+                text_ = role;
         }
         take("rbrace");
 
@@ -104,8 +120,8 @@ public:
 private:
     const std::vector<Token> &tokens_;
     std::size_t &index_;
-    std::string fill_ = "focus";
-    std::string text_ = "background";
+    PaletteRole fill_ = PaletteRole::Focus;
+    PaletteRole text_ = PaletteRole::Background;
     std::string css_;
     Names mixins_;
     std::size_t expanded_ = 0;
@@ -160,7 +176,7 @@ private:
         if (name.literal == "actionFill" || name.literal == "actionText")
             return "var(--" + name.literal + ")";
 
-        return "var(--" + lookup(roles, name) + ")";
+        return std::string("var(--") + parseRole(name).cssAlias + ")";
     }
 
     std::string declaration(const Token &property)

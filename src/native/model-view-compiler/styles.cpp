@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -44,7 +45,10 @@ bool word(const Token &token, const std::string &literal)
 {
     return token.kind == "identifier" && token.literal == literal;
 }
+enum class LengthFunction { Add, Subtract, Minimum, Maximum };
+
 struct Expression {
+    std::optional<LengthFunction> function;
     Token location;
     std::string reference;
     Value value;
@@ -108,24 +112,38 @@ private:
         ++index_;
         return token;
     }
+    LengthFunction lengthFunction(const Token &name)
+    {
+        if (name.literal == "add")
+            return LengthFunction::Add;
+        if (name.literal == "subtract")
+            return LengthFunction::Subtract;
+        if (name.literal == "min")
+            return LengthFunction::Minimum;
+        if (name.literal == "max")
+            return LengthFunction::Maximum;
+
+        fail(name, "unknown style function");
+    }
+
     Expression expression(std::size_t depth = 0)
     {
         Expression result;
         result.location = peek();
         if (peek().kind == "identifier") {
-            result.reference = take("identifier").literal;
+            const auto name = take("identifier");
             if (sheet_ && peek().kind == "lparen") {
                 if (depth >= 8)
                     fail(peek(), "style function depth limit is 8");
-                if (result.reference != "add" && result.reference != "subtract" &&
-                    result.reference != "min" && result.reference != "max")
-                    fail(result.location, "unknown style function");
+                result.function = lengthFunction(result.location);
 
                 take("lparen");
                 result.operands.push_back(expression(depth + 1));
                 take("comma");
                 result.operands.push_back(expression(depth + 1));
                 take("rparen");
+            } else {
+                result.reference = name.literal;
             }
         } else if (peek().kind == "integer" || peek().kind == "float") {
             const auto number = peek();
@@ -278,10 +296,11 @@ private:
                             std::set<std::string> &visiting, std::size_t depth)
     {
         work(expression.location);
-        if (expression.reference.empty())
-            return expression.value;
-        if (expression.operands.empty())
+        if (!expression.function) {
+            if (expression.reference.empty())
+                return expression.value;
             return resolveToken(expression.reference, style, visiting, depth + 1, expression.location);
+        }
 
         const auto left = resolveExpression(expression.operands.front(), style, visiting, depth);
         const auto right = resolveExpression(expression.operands.back(), style, visiting, depth);
@@ -289,14 +308,20 @@ private:
             fail(expression.location, "style functions require two lengths");
 
         Value result;
-        if (expression.reference == "add")
+        switch (*expression.function) {
+        case LengthFunction::Add:
             result.length = left.length + right.length;
-        else if (expression.reference == "subtract")
+            break;
+        case LengthFunction::Subtract:
             result.length = left.length - right.length;
-        else if (expression.reference == "min")
+            break;
+        case LengthFunction::Minimum:
             result.length = std::min(left.length, right.length);
-        else
+            break;
+        case LengthFunction::Maximum:
             result.length = std::max(left.length, right.length);
+            break;
+        }
 
         if (!std::isfinite(result.length) || result.length < 0)
             fail(expression.location, "style function result must be finite and nonnegative");

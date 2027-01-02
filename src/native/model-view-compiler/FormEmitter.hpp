@@ -129,9 +129,11 @@ inline std::string nativePalette(const styles::ResolvedStyle &style)
 {
     std::ostringstream out;
     out << "PipeViewPalette{\n";
-    // Primary actions use the focus color with background text, as in HTML.
-    for (const auto *role : {"background", "text", style.actionFill.c_str(), style.actionText.c_str(), "control", "field", "border", "focus"}) {
-        const auto &rgb = style.properties.at(role).color;
+    // Field order follows the stable PipeViewPalette ABI.
+    using styles::PaletteRole;
+    for (const auto role : {PaletteRole::Background, PaletteRole::Text, style.actionFill, style.actionText,
+                            PaletteRole::Control, PaletteRole::Field, PaletteRole::Border, PaletteRole::Focus}) {
+        const auto &rgb = style.properties.at(styles::binding(role).name).color;
         out << "    {0x" << rgb.substr(1, 2) << " / 255.0, 0x" << rgb.substr(3, 2)
             << " / 255.0, 0x" << rgb.substr(5, 2) << " / 255.0},\n";
     }
@@ -151,24 +153,16 @@ inline std::string cssPalette(const FormTheme &theme)
 
 inline std::string appearance(const styles::ResolvedStyle &style, const std::string &mode)
 {
-    const auto variable = [&](const std::string &alias, const std::string &role) {
-        static const std::map<std::string, std::string> fallback = {
-            {"background", "Canvas"}, {"text", "CanvasText"}, {"focus", "Highlight"},
-            {"control", "ButtonFace"}, {"field", "Field"}, {"border", "ButtonText"}
-        };
-
-        return "--" + alias + ":var(--" + mode + "-" + role + ", " + fallback.at(role) + ");";
+    const auto variable = [&](const std::string &alias, const styles::PaletteBinding &entry) {
+        return "--" + alias + ":var(--" + mode + "-" + entry.name + ", " + entry.systemColor + ");";
     };
 
     std::string rule = ":root{color-scheme:" + mode + ";";
-    rule += variable("paper", "background");
-    rule += variable("ink", "text");
-    rule += variable("accent", "focus");
-    rule += variable("soft", "control");
-    rule += variable("field", "field");
-    rule += variable("edge", "border");
-    rule += variable("actionFill", style.actionFill);
-    rule += variable("actionText", style.actionText);
+    for (const auto &entry : styles::paletteBindings)
+        rule += variable(entry.cssAlias, entry);
+
+    rule += variable("actionFill", styles::binding(style.actionFill));
+    rule += variable("actionText", styles::binding(style.actionText));
     return rule + "}";
 }
 

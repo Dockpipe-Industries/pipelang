@@ -1,6 +1,7 @@
 #include "Observation.h"
 #include "Hit.h"
 #include "Screen.h"
+#include "NavigationKey.h"
 #include "Collection.h"
 #include "Canvas.h"
 #include "Frame.h"
@@ -408,7 +409,8 @@ void Screen::key(int code) {
     case SDLK_RIGHT: code = 39; break;
     case SDLK_DOWN: code = 40; break;
     case 8:
-    case 9:
+    case pipeview::navigation::forwardTab:
+    case pipeview::navigation::reverseTab:
     case 13:
     case 27:
         break;

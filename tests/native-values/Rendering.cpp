@@ -1,6 +1,7 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "Collection.h"
 #include "Screen.h"
+#include "NavigationKey.h"
 #include <nlohmann/json.hpp>
 #include <climits>
 #include <stdexcept>
@@ -31,7 +32,42 @@ void verifySpans(unsigned long owner) {
         require(surface.pixels[i] >> 24 == 255, "clipped gradient lost a pixel");
 }
 
+void verifyReportNavigation() {
+    using namespace pipeview::navigation;
+    static_assert(translate(SDLK_TAB, KMOD_NONE) == 9);
+    static_assert(translate(SDLK_TAB, KMOD_LSHIFT) == -9);
+    static_assert(translate(SDLK_TAB, KMOD_RSHIFT) == -9);
+    static_assert(translate(SDLK_RETURN, KMOD_SHIFT) == SDLK_RETURN);
+
+    Screen report("project");
+    const auto& fields = projection().fields;
+    const nlohmann::json data = {
+        {"schema", 1}, {fields[0], "Navigation"}, {fields[1], nlohmann::json::array()}
+    };
+    report.load(data.dump());
+
+    const auto paint = [&] { return report.paint(1200, 800, 1).pixels; };
+    const auto initial = paint();
+    report.key(translate(SDLK_TAB, KMOD_NONE));
+    const auto first = paint();
+    require(first != initial, "Tab must focus the first control");
+
+    report.key(translate(SDLK_TAB, KMOD_LSHIFT));
+    const auto last = paint();
+    require(last != first && last != initial, "Shift+Tab must wrap to the last control");
+
+    // Embedded hosts pass signed navigation codes directly.
+    report.key(9);
+    require(paint() == first, "forward wrap did not restore first focus");
+    report.key(9);
+    require(paint() != first, "Tab did not advance focus");
+    report.key(-9);
+    require(paint() == first, "embedded reverse Tab did not restore first focus");
+}
+
 int verifyRendering() {
+    verifyReportNavigation();
+
     Screen screen("project");
     const auto& fields = projection().fields;
     nlohmann::json report = {

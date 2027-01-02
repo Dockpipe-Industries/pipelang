@@ -1,0 +1,95 @@
+# Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.21.1)
+# Qualify the exact relocated SDK, without downloading an older toolchain or
+# assuming that this host has an archive in the latest development release.
+function(exercise_sdk_selection)
+    set(root "${work}/selection")
+    set(revision 0123456789abcdef0123456789abcdef01234567)
+    set(cache_root "${root}/cache")
+    if(CMAKE_HOST_WIN32)
+        # Read a Unicode environment value even with a legacy system code page.
+        set(cache_root "${root}/SDK José")
+    endif()
+    set(cache "${cache_root}/${revision}")
+    set(asset "pipelang-sdk-${installed_target}.tar.gz")
+    set(pin "${root}/pipelang.sdk.json")
+    set(index "${cache}/sdk-release.json")
+    file(MAKE_DIRECTORY "${cache}" "${root}/sdk")
+    file(COPY "${sdk}/" DESTINATION "${root}/sdk")
+    # A different valid manifest digest proves the package command reached
+    # the selected SDK, even when both executables were built from this commit.
+    set(selected_manifest "${root}/sdk/share/pipelang-model/sdk-manifest.json")
+    file(APPEND "${selected_manifest}" "\n")
+    file(SHA256 "${selected_manifest}" selected_digest)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cfz "${cache}/${asset}" sdk
+        WORKING_DIRECTORY "${root}" COMMAND_ERROR_IS_FATAL ANY)
+    file(SHA256 "${cache}/${asset}" archive)
+    set(command "${CMAKE_COMMAND}" -E env "PIPELANG_SDK_CACHE=${cache_root}" PIPELANG_OFFLINE=1 "${cli}")
+
+    function(write_inventory target)
+        set(json [=[{"schema":"pipelang.dev-sdk.v1","source_commit":"@revision@","sdk":{
+            "@target@":{"asset":"pipelang-sdk-@target@.tar.gz","sha256":"@archive@","manifest_sha256":"@selected_digest@"}}}]=])
+        string(CONFIGURE "${json}" json @ONLY)
+        file(WRITE "${index}" "${json}")
+        file(SHA256 "${index}" digest)
+        set(config [=[{"schema":"pipelang.sdk-pin.v1","revision":"@revision@","release_sha256":"@digest@"}]=])
+        string(CONFIGURE "${config}" config @ONLY)
+        file(WRITE "${pin}" "${config}")
+    endfunction()
+
+    function(reject_sdk diagnostic)
+        execute_process(COMMAND ${command} sdk resolve WORKING_DIRECTORY "${root}"
+            RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 120)
+        if(status STREQUAL "0" OR NOT "${error}${output}" MATCHES "${diagnostic}")
+            message(FATAL_ERROR "Expected ${diagnostic}, received ${status}: ${error}${output}")
+        endif()
+    endfunction()
+
+    write_inventory(absent)
+    reject_sdk("cannot select a qualified SDK")
+    write_inventory("${installed_target}")
+    file(APPEND "${index}" " ")
+    reject_sdk("inventory checksum mismatch")
+    # An unpinned sibling project must ignore this deliberately broken pin.
+    file(MAKE_DIRECTORY "${root}/other")
+    execute_process(COMMAND ${command} package describe --project-root "${root}"
+        WORKING_DIRECTORY "${root}/other" RESULT_VARIABLE status ERROR_VARIABLE error TIMEOUT 30)
+    if(status STREQUAL "0" OR NOT error MATCHES "inventory checksum mismatch")
+        message(FATAL_ERROR "Package command ignored an explicit project pin: ${error}")
+    endif()
+    execute_process(COMMAND ${command} build --project-root "${root}/other" --backend test-invalid
+        WORKING_DIRECTORY "${root}" RESULT_VARIABLE status ERROR_VARIABLE diagnostic TIMEOUT 30)
+    if(status STREQUAL "0" OR NOT diagnostic MATCHES "unsupported executable build backend")
+        message(FATAL_ERROR "An explicit unpinned project inherited a pin: ${diagnostic}")
+    endif()
+    write_inventory("${installed_target}")
+    file(RENAME "${cache}/${asset}" "${root}/original")
+    reject_sdk("offline SDK cache miss")
+    file(WRITE "${cache}/${asset}" "corrupt")
+    reject_sdk("archive checksum mismatch")
+    file(RENAME "${root}/original" "${cache}/${asset}")
+    file(SHA256 "${pin}" original)
+    execute_process(COMMAND ${command} sdk resolve WORKING_DIRECTORY "${root}"
+        OUTPUT_FILE "${root}/resolved.txt" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 120)
+    # Avoid decoding the CLI UTF-8 protocol using the Windows console code page.
+    file(READ "${root}/resolved.txt" prefix)
+    string(STRIP "${prefix}" prefix)
+    file(REAL_PATH "${cache}/${selected_digest}" installed)
+    if(NOT prefix STREQUAL installed)
+        message(FATAL_ERROR "Wrong SDK directory ${prefix}, expected ${installed}")
+    endif()
+    file(REMOVE "${cache}/${asset}")
+    execute_process(COMMAND ${command} package capabilities WORKING_DIRECTORY "${root}"
+        OUTPUT_VARIABLE report COMMAND_ERROR_IS_FATAL ANY TIMEOUT 120)
+    string(JSON platform GET "${report}" target)
+    string(JSON digest GET "${report}" sdk_sha256)
+    file(SHA256 "${pin}" current)
+    if(NOT platform STREQUAL installed_target OR NOT digest STREQUAL selected_digest OR NOT original STREQUAL current)
+        message(FATAL_ERROR "Unexpected SDK dispatch or changed pin: ${report}")
+    endif()
+    file(APPEND "${installed}/bin/pipelang-modelc${suffix}" "corrupt")
+    reject_sdk("SDK verification failed")
+    file(REMOVE_RECURSE "${root}")
+    message(STATUS "Verified offline SDK selection and integrity on ${installed_target} (${expected})")
+endfunction()
+exercise_sdk_selection()

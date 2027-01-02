@@ -22,6 +22,9 @@ public Class App {
             return Result<void,string>.Failure("package.host_unavailable");
 
         string target = host.Value.bytes.DecodeUtf8();
+        if (args.Count >= 1 && args.At(0) == "sdk-select")
+            return SdkSelection.Report(args, target, token);
+
         if (args.Count == 2 && args.At(0) == "capabilities")
             return Capabilities.Report(target, args.At(1), token);
 

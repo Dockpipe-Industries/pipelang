@@ -2,6 +2,7 @@
 #include "../support/profiling/CompilerProfile.hpp"
 #include "legacy.hpp"
 #include "PackageCommand.hpp"
+#include "SdkCommand.hpp"
 
 #include <iostream>
 #include <iterator>
@@ -54,6 +55,8 @@ int runInstalledTool(int argc, char** argv, bool bindings)
 static int runCommand(int argc, char** argv) {
     try {
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
+        if (const auto selected = pipelang::cli::dispatchSdk(argc, argv))
+            return *selected;
         if (argc >= 2 && std::string_view(argv[1]) == "package")
             return pipelang::cli::PackageSession{}.command(argc, argv);
         if (argc >= 2 && std::string_view(argv[1]) == "build")
@@ -68,7 +71,8 @@ static int runCommand(int argc, char** argv) {
         const auto status = pipelang::legacy::command({argv + 1, argv + argc}, std::cin, std::cout);
 #ifdef PIPELANG_NATIVE_BUILD_COMMAND
         if (argc == 1 || (argc == 2 && std::string_view(argv[1]) == "--help"))
-            std::cout << "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
+            std::cout << "pipelang sdk pin <dev-commit> | sdk resolve\n"
+                         "pipelang build [--backend native] --source FILE --entry METHOD --output FILE [options]\n"
                          "  Build a machine-code executable. Use pipelang-modelc for C++ model generation.\n"
                          "  --checked-scalar-v1 emits a checked scalar object with a status byte and result pointer.\n"
                          "  Restored checked packages need pinned effects or publisher declarations.\n"

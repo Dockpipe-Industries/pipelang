@@ -1,0 +1,37 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PackageTool;
+
+import PipeLang.Native;
+import PipeLang.Packages;
+
+/// <summary>Bind the decoded release inventory to the native platform provider.</summary>
+public Class SdkSelection {
+    /// <summary>Return the selected inventory key without consulting the environment or network.</summary>
+    public static Result<void,string> Report(Array<string> args, string host, CancellationToken token) {
+        if (args.Count < 4)
+            return Result<void,string>.Failure("sdk.invalid_inventory");
+
+        try SdkRelease.Validate(args.At(1), args.At(2), args.At(3));
+        bool selected = false;
+        for (int index = 4; index < args.Count; index = index + 4) {
+            if (index + 3 >= args.Count)
+                return Result<void,string>.Failure("sdk.invalid_inventory");
+
+            bool matches = try SdkRelease.Matches(host, args.At(index), args.At(index + 1),
+                args.At(index + 2), args.At(index + 3));
+            if (matches)
+                selected = true;
+        }
+        if (!selected)
+            return Result<void,string>.Failure("sdk.missing_target ${host}");
+
+        var packet = NativePacket(0, ByteBuffer.FromUtf8(host));
+        var written = Native.Call("write_stdout", packet, 0, token);
+        if (written.IsCancelled)
+            return Result<void,string>.Cancelled("sdk.cancelled");
+        if (!written.IsSuccess)
+            return Result<void,string>.Failure("sdk.report_failed");
+
+        return Result<void,string>.Success();
+    }
+}

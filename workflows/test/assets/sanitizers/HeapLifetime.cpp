@@ -50,7 +50,11 @@ public:
     }
 
     void* allocate() {
-        return zone ? malloc_zone_malloc(zone, 32) : nullptr;
+        // Intel macOS can retain a freed tiny block in its magazine and
+        // still count it in blocks_in_use. Use one large, untouched mapping
+        // so zone statistics account for the free immediately.
+        constexpr size_t allocationBytes = 16 * 1024 * 1024;
+        return zone ? malloc_zone_malloc(zone, allocationBytes) : nullptr;
     }
 
     bool release(void* allocation) {

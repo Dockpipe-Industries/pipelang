@@ -70,7 +70,10 @@ function(exercise_sdk_selection)
     file(RENAME "${root}/original" "${cache}/${asset}")
     file(SHA256 "${pin}" original)
     execute_process(COMMAND ${command} sdk resolve WORKING_DIRECTORY "${root}"
-        OUTPUT_VARIABLE prefix OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY TIMEOUT 120)
+        OUTPUT_FILE "${root}/resolved.txt" COMMAND_ERROR_IS_FATAL ANY TIMEOUT 120)
+    # Avoid decoding the CLI UTF-8 protocol using the Windows console code page.
+    file(READ "${root}/resolved.txt" prefix)
+    string(STRIP "${prefix}" prefix)
     file(REAL_PATH "${cache}/${selected_digest}" installed)
     if(NOT prefix STREQUAL installed)
         message(FATAL_ERROR "Wrong SDK directory ${prefix}, expected ${installed}")

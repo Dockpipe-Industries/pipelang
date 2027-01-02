@@ -610,6 +610,11 @@ constexpr bool isCodegenHelper(ObjectFormat format, std::string_view target, std
         if (target == "windows-arm64" && name == "__chkstk")
             return true;
     }
+    // On Intel Darwin, LLVM also emits ___bzero. Mach-O import decoding
+    // has already removed the single ABI prefix underscore.
+    if (format == ObjectFormat::MachO && target == "macos-x64" && name == "__bzero")
+        return true;
+
     // LLVM lowers zero fills and repeated 16-byte patterns to libSystem calls on Darwin.
     if (format == ObjectFormat::MachO && (name == "bzero" || name == "memset_pattern16"))
         return true;
@@ -619,6 +624,11 @@ constexpr bool isCodegenHelper(ObjectFormat format, std::string_view target, std
            name == "memset" || name == "__divdi3" || name == "__udivdi3" ||
            name == "__moddi3" || name == "__umoddi3";
 }
+
+static_assert(isCodegenHelper(ObjectFormat::MachO, "macos-x64", "__bzero"));
+static_assert(!isCodegenHelper(ObjectFormat::MachO, "macos-arm64", "__bzero"));
+static_assert(!isCodegenHelper(ObjectFormat::Elf, "linux-x64", "__bzero"));
+static_assert(!isCodegenHelper(ObjectFormat::MachO, "macos-x64", "__bzero_extra"));
 
 }
 

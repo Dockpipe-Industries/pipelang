@@ -23,6 +23,34 @@ public Class Probe {
         cint actual = doc.IntegerField(row, "first");
         if (first != actual)
             return 2;
+        cint bytes = doc.Literal("ab:cd");
+        cint colon = doc.FindAny(bytes, 0, ":");
+        if (colon != 2)
+            return 4;
+        cint value = doc.ByteAt(bytes, colon);
+        if (value != 58)
+            return 5;
+        cint token = doc.Slice(bytes, 0, colon);
+        doc.AppendText(token, "/");
+        doc.AppendRange(token, bytes, 3, 5);
+        cint matched = doc.Matches(token, "ab/cd");
+        if (matched != 1)
+            return 6;
+        cint malformed = doc.Parse(bytes);
+        if (malformed != 0)
+            return 7;
+        cint json = doc.Literal("[42]");
+        cint parsed = doc.Parse(json);
+        cint item = doc.Item(parsed, 0);
+        cint number = doc.Integer(item);
+        if (number != 42)
+            return 8;
+        if (outcome == 9)
+            doc.AppendRange(bytes, bytes, 0, 1);
+        if (outcome == 10)
+            doc.AppendRange(token, bytes, 3, 2);
+        if (outcome == 11)
+            doc.AppendRange(token, bytes, 0, 6);
         if (outcome == 3)
             doc.RemoveAt(rows, 1);
         return outcome;

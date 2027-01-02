@@ -1,0 +1,55 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeView.NativeForms;
+
+extern C {
+    include "Pixels.h";
+    opaque Pixels;
+    cint PVRound(float value);
+    float PVAdvance(Ptr<Pixels> pixels, cint index);
+    cint PVGlyph(Ptr<Pixels> pixels, cint index, cint pen, cint baseline, cint ink);
+}
+
+public Class Text {
+    /// <summary>Measure a run, fit an ellipsis at a glyph boundary, align and paint it.</summary>
+    public static cint Draw(Ptr<Pixels> pixels, float x, float y, float width, float size, cint ink, cint center) {
+        float length = 0.0;
+        cint count = 0;
+        cint more = 0;
+        float advance = PVAdvance(pixels, count);
+        while (advance >= 0.0 && length + advance <= width) {
+            length = length + advance;
+            count = count + 1;
+            advance = PVAdvance(pixels, count);
+        }
+        if (advance >= 0.0) {
+            float dots = PVAdvance(pixels, -1);
+            while (count > 0 && length + dots > width) {
+                count = count + -1;
+                float removed = PVAdvance(pixels, count);
+                length = length - removed;
+            }
+            if (length + dots <= width) {
+                length = length + dots;
+                more = 1;
+            }
+        }
+        float cursor = x;
+        if (center != 0)
+            cursor = cursor + (width - length) * 0.5;
+        cint baseline = PVRound(y + size * 0.91);
+        cint index = 0;
+        while (index < count + more) {
+            cint glyph = index;
+            if (index == count)
+                glyph = -1;
+            cint pen = PVRound(cursor);
+            cint status = PVGlyph(pixels, glyph, pen, baseline, ink);
+            if (status != 0)
+                return status;
+            float step = PVAdvance(pixels, glyph);
+            cursor = cursor + step;
+            index = index + 1;
+        }
+        return 0;
+    }
+}

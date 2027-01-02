@@ -143,7 +143,9 @@ private:
                 fields(type, "");
                 continue;
             }
-            require(field.type == Type{"Array", {Type{"int", {}}}} && init->children.size() == 3 &&
+            const Type integer{"int", {}};
+            const Type integerArray{"Array", {integer}};
+            require(field.type == integerArray && init->children.size() == 3 &&
                 init->resolution == "collection_construct" && init->children.at(1)->kind == "integer" &&
                 init->children.at(2)->kind == "integer" && init->children.at(2)->text == "0",
                 "owner arrays require a constant extent and zero initializer");

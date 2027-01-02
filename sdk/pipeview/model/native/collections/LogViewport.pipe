@@ -1,0 +1,81 @@
+module PipeView.Collections;
+
+extern C {
+    include "LogBuffer.h";
+    opaque LogBuffer;
+    cint KitFloorRatio(cint value, cint pitch);
+    cint PVDifference(cint first, cint second);
+    cint PVScale(cint value, cint factor, cint divisor);
+    cint PVCompare(Ptr<LogBuffer> log);
+    cint PVRowKind(Ptr<LogBuffer> log, cint index);
+    void PVLogOffset(Ptr<LogBuffer> log, cint offset);
+    void PVLogLine(Ptr<LogBuffer> log, cint row, cint y, cint pitch, cint color, CString prefix);
+}
+
+/// <summary>Project visible evidence or changed lines into a clipped PipeKit log.</summary>
+public Class LogViewport {
+    public static cint Draw(Ptr<LogBuffer> log, cint before, cint after, cint compare, cint pixels,
+                            cint height, cint position, cint trailing) {
+        if (before < 0 || after < 0 || height < 0)
+            return 2;
+        cint rows = after;
+        cint offset = position;
+        cint pitch = 18;
+        cint top = 0;
+        cint first = 0;
+        cint bottom = height + -17;
+        if (compare != 0) {
+            rows = -1;
+            if (before + after <= 2048)
+                rows = PVCompare(log);
+            if (rows <= 0) {
+                PVLogOffset(log, 0);
+                if (height >= pitch) {
+                    if (rows == 0)
+                        PVLogLine(log, -1, 0, pitch, 0, "No changes");
+                    else
+                        PVLogLine(log, -1, 0, pitch, 0, "Comparison too large. Open output.");
+                }
+                return 0;
+            }
+        }
+        if (pixels == 1) {
+            pitch = 17;
+            bottom = height;
+            cint content = PVScale(rows + trailing, pitch, 1);
+            cint maximum = PVDifference(content + 32, height);
+            if (offset > maximum)
+                offset = maximum;
+            if (offset < 0)
+                offset = 0;
+            if (offset > 16)
+                first = KitFloorRatio(offset + -17, pitch);
+            cint start = PVScale(first, pitch, 1);
+            top = PVDifference(start + 16, offset);
+        } else {
+            cint visible = KitFloorRatio(height, pitch);
+            cint maximum = PVDifference(rows, visible);
+            if (offset > maximum)
+                offset = maximum;
+            if (offset < 0)
+                offset = 0;
+            first = offset;
+        }
+        PVLogOffset(log, offset);
+        cint index = first;
+        while (index < rows && top < bottom) {
+            cint kind = 0;
+            if (compare != 0)
+                kind = PVRowKind(log, index);
+            if (kind == 1)
+                PVLogLine(log, index, top, pitch, 16745861, "- ");
+            else if (kind == 2)
+                PVLogLine(log, index, top, pitch, 5692340, "+ ");
+            else
+                PVLogLine(log, index, top, pitch, 0, "");
+            index = index + 1;
+            top = top + pitch;
+        }
+        return 0;
+    }
+}

@@ -34,9 +34,11 @@
                 {"Values", "i"}, {"Keys", "i"}, {"Clone", "i"}, {"Contains", "is"},
                 {"StartsWith", "is"}, {"Join", "isi"}, {"Decimal", "i"}, {"CountText", "i"},
                 {"Size", "i"}, {"Find", "ii"}, {"ItemOrMissing", "ii"}, {"FieldItem", "isi"},
-            {"Append", "!ii"}, {"RemoveAt", "!ii"}, {"Number", "i"}, {"FormatInteger", "i"},
-            {"IntegerField", "is"}, {"SetInteger", "!isi"},
-            {"SetField", "!isi"}, {"Assign", "!iii"}, {"Replace", "!iii"}, {"Push", "!is"}
+                {"Parse", "i"}, {"FindAny", "iis"}, {"ByteAt", "ii"}, {"Slice", "iii"},
+                {"AppendRange", "!iiii"}, {"AppendText", "!is"},
+                {"Append", "!ii"}, {"RemoveAt", "!ii"}, {"Number", "i"}, {"FormatInteger", "i"},
+                {"IntegerField", "is"}, {"SetInteger", "!isi"},
+                {"SetField", "!isi"}, {"Assign", "!iii"}, {"Replace", "!iii"}, {"Push", "!is"}
             };
             const auto found = signatures.find(member);
             if (found == signatures.end())

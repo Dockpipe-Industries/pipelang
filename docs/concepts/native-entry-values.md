@@ -43,6 +43,18 @@ at -1. RemoveAt rejects invalid positions. Integer reads a nonnegative cint.
 ByteLength rejects non-text and embedded NUL. Use the generated native
 entry only with trusted source and a matching compiler and runtime.
 
+## Document text operations
+
+The direct profile can scan byte strings with FindAny and ByteAt. FindAny
+starts at the supplied offset, includes that position and returns -1 when
+no byte from the literal set occurs. ByteAt returns an unsigned byte.
+Slice and AppendRange take a half-open byte range. Choose UTF-8 boundaries
+in the calling code. AppendText accepts a literal. AppendRange reads from
+a distinct source index. The maximum slice, append result and Parse input
+size is 1 MiB. A bad range, aliased append or oversized result fails the
+entry. Parse decodes JSON and returns zero for malformed or non-text input.
+The document's null policy applies to a successfully parsed JSON null.
+
 ## Isolated Linux x64 reproduction
 
 From a source archive set BUILD to the configured model build, SDK to

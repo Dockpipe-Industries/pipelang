@@ -41,6 +41,9 @@ int main()
     run({1, 0}, 0, 0);
     run({1, 0}, 1, 1);
     run({1, 0}, 3, -2);
+    run({1, 0}, 9, -2);
+    run({1, 0}, 10, -2);
+    run({1, 0}, 11, -2);
     run({1}, 0, -2);
     run({1, -1}, 0, -2);
     run({1, 2}, 0, -2);
@@ -71,4 +74,15 @@ int main()
     check(probe_values(owner, &field, &field, &positions, &data, 0) == -2);
     check(probe_values(owner, nullptr, &field, &positions, &data, 0) == -2);
     check(field == "x");
+
+    const int full = data.put(large);
+    bool overflow = false;
+    try {
+        data.AppendText(full, "!");
+    } catch (const std::length_error&) {
+        overflow = true;
+    }
+    check(overflow && data.ByteLength(full) == 1048576);
+    check(data.FindAny(full, 1048576, "x") == -1);
+    check(data.ByteAt(data.put(std::string("\xc3\xa9")), 0) == 195);
 }

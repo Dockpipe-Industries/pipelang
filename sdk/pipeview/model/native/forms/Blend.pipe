@@ -1,0 +1,30 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeView.NativeForms;
+
+extern C {
+    include "Pixels.h";
+    cint PVTruncate(float value);
+    float PVByte(cint value, cint shift);
+}
+
+public Class Blend {
+    /// <summary>Interpolate RGB channels in fixed point. An alpha of 256 is opaque.</summary>
+    public static cint Draw(cint a, cint b, cint alpha) {
+        if (alpha >= 256)
+            return b;
+        if (alpha <= 0)
+            return a;
+        float inverse = 256.0 - toFloat(alpha);
+        float redA = PVByte(a, 16);
+        float redB = PVByte(b, 16);
+        cint red = PVTruncate((redA * inverse + redB * toFloat(alpha)) * 0.00390625);
+        float greenA = PVByte(a, 8);
+        float greenB = PVByte(b, 8);
+        cint green = PVTruncate((greenA * inverse + greenB * toFloat(alpha)) * 0.00390625);
+        float blueA = PVByte(a, 0);
+        float blueB = PVByte(b, 0);
+        cint blue = PVTruncate((blueA * inverse + blueB * toFloat(alpha)) * 0.00390625);
+        cint rgb = PVTruncate(toFloat(red) * 65536.0 + toFloat(green) * 256.0 + toFloat(blue));
+        return rgb;
+    }
+}

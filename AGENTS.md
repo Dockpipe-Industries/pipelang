@@ -110,6 +110,12 @@ propagation, cleanup, bounded concurrency and result ordering coherently.
 Use descriptive names, ordinary formatting, clear failure propagation and bounded
 resources. Do not introduce engine implementation code or sibling checkout paths.
 
+Author shared PipeView presentation in verified .pstyle files. Reuse named
+tokens, base styles and explicit overrides in .pview and .pxml. Keep browser
+rules in the HTML section and emit platform code through the owning renderer.
+Do not duplicate shared palettes or hand-assemble styles in application code.
+Verify matching generated output and accessible focus before changing defaults.
+
 Preserve blank lines between logical sections. Do not compress or remove spacing that aids readability.
 
 Route tasks through `docs/agents/index.yaml`. Read focused architecture,

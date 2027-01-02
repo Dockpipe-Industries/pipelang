@@ -164,6 +164,9 @@ public:
             take("comma");
             auto dark = palette("dark", styleDeclarations);
             take("rparen");
+            if (light.htmlRules != dark.htmlRules || light.actionFill != dark.actionFill ||
+                light.actionText != dark.actionText)
+                fail("both appearances must share the same form rules");
             view.theme = FormTheme{std::move(light), std::move(dark)};
         }
         for (const auto &item : manifest_.at("classes")) {
@@ -450,7 +453,7 @@ private:
                           input.failure->end, input.failure->code};
         std::size_t cursor = 0;
         try {
-            auto result = styles::parse(input.tokens, cursor);
+            auto result = styles::parseSheet(input.tokens, cursor);
             const auto &next = input.tokens.at(cursor);
             if (result.empty() || next.kind != "eof")
                 throw styles::Failure{"expected only style declarations", next.start, next.end};

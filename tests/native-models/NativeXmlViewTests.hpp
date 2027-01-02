@@ -104,6 +104,12 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
     selected["style_descriptor"]["style"] = "Skin.Compact";
     require(oracle.invoke(external, true) == selected && oracle.invoke(externalXml, true) == selected,
             "external style changed the native adapter or inspection data");
+    for (auto calculated : {external, externalXml}) {
+        calculated["components"]["./Theme.pstyle"] = replace(sheet, "padding: inset;",
+            "padding: min(32px, max(1px, subtract(add(inset, 2px), 2px)));");
+        require(oracle.invoke(calculated, true) == selected,
+                "length calculation lost the inherited token override");
+    }
     convert(external, "pxml", selected);
     convert(externalXml, "pview", selected);
     for (auto request : {external, externalXml}) {
@@ -118,6 +124,11 @@ void nativeXmlViewTests(Oracle &oracle, const tools::Json &declarativeRequest,
         reject();
         for (const auto &invalid : std::vector<std::string>{
                 "", "style Other { gap: 1px; }", sheet + "component Bad : Label(value: text);",
+                sheet + "style Bad { gap: subtract(2px, 4px); }",
+                sheet + "style Bad { gap: add(4px, 64px); }",
+                sheet + "style Bad { gap: min(2px, \"#ffffffff\"); }",
+                sheet + "style Bad { gap: add(2px, missing); }",
+                sheet + "style Bad { gap: max(2px, add(1px, 100px)); }",
                 sheet + "style Bad { gap: 100px; }", sheet + "style Bad { text: 4px; }",
                 sheet + "style A extends B {} style B extends A {}", sheet + sheet,
                 sheet + "use B from \"./Other.pstyle\";", std::string(65537, ' ') + sheet}) {
@@ -269,6 +280,61 @@ view PaletteView(model: WideForm) style Skin.Day {
 })";
         const auto direct = oracle.admitted("DirectPalette-" + backend, form, true);
         const auto header = direct.at("header").template get<std::string>();
+        const auto rules = R"(
+formRules {
+    actionFill: border;
+    actionText: text;
+
+    html {
+        mixin target { minHeight: 2.75rem; }
+        Button {
+            include target;
+            background: actionFill;
+            text: actionText;
+            state hover { background: control; }
+            state pressed { background: field; }
+        }
+        Control { state focusVisible { outline: 3px focus; } }
+        when forcedColors { Button { borderColor: buttonText; } }
+        when maxWidth 36rem { Form { gap: 4px; } }
+    }
+})";
+        auto withRules = form;
+        withRules["components"][palettePath] = colors + rules;
+        const auto styled = oracle.admitted("FormRules-" + backend, withRules, true);
+        convert(withRules, "pxml", styled);
+
+        if (backend == "html") {
+            const auto markup = styled.at("pipe_source").template get<std::string>();
+            for (const auto *expected : {"SystemStyles()", "LightStyles()", "DarkStyles()",
+                    "--actionFill:var(--light-border", "--actionText:var(--dark-text",
+                    "min-block-size:2.75rem", "button:hover", "button:active",
+                    ":focus-visible", "forced-colors:active", "@media(max-width:36rem)"})
+                require(markup.find(expected) != std::string::npos,
+                        std::string("missing generated form rule: ") + expected);
+        } else {
+            const auto output = styled.at("header").template get<std::string>();
+            const std::string fill = backend == "native"
+                ? "0x98 / 255.0, 0x76 / 255.0, 0x54 / 255.0" : "QPushButton { background:#987654";
+            require(output != header && output.find(fill) != std::string::npos,
+                    backend + " ignored the shared action palette");
+        }
+
+        for (const std::string invalid : {
+                "actionFill: unsafe;", "actionText: focus; actionText: field;",
+                "html { Script { text: text; } }", "html { Button { text: url; } }",
+                "html { Button { include missing; } }", "html { Button { width: 9999px; } }",
+                "html { when maxWidth 12em { Form { gap: 1px; } } }",
+                "html { Button { state unknown { text: focus; } } }",
+                "html { Button { state hover { state pressed {} } } }",
+                "html { mixin a { include a; } }"}) {
+            withRules["components"][palettePath] = colors + "formRules {" + invalid + "}";
+            const auto failure = oracle.invoke(withRules, true);
+            require(!failure.at("ok").template get<bool>() && !failure.contains("pipe_source") &&
+                    !failure.contains("header") && !failure.contains("manifest"),
+                    "invalid form rules produced output");
+        }
+
         if (backend == "html") {
             const auto markup = direct.at("pipe_source").template get<std::string>();
             require(markup.find("--light-background:#123456") != std::string::npos &&

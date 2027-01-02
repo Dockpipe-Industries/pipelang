@@ -1,5 +1,6 @@
 // Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
 #include "styles.hpp"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <set>
@@ -47,6 +48,7 @@ struct Expression {
     Token location;
     std::string reference;
     Value value;
+    std::vector<Expression> operands;
 };
 struct Declaration {
     Token name;
@@ -66,8 +68,8 @@ struct EffectiveStyle {
 };
 class Parser {
 public:
-    Parser(const std::vector<Token> &tokens, std::size_t &index)
-        : tokens_(tokens), index_(index) {}
+    Parser(const std::vector<Token> &tokens, std::size_t &index, bool sheet = false)
+        : tokens_(tokens), index_(index), sheet_(sheet) {}
 
     std::map<std::string, Style> parseDeclarations()
     {
@@ -95,22 +97,36 @@ public:
 private:
     const std::vector<Token> &tokens_;
     std::size_t &index_;
+    bool sheet_;
 
     const Token &peek() const { return current(tokens_, index_); }
     Token take(const std::string &kind)
     {
         const auto token = peek();
         if (token.kind != kind)
-            fail(token, "expected " + kind + " in style declaration; selectors, parts, states and nesting are unsupported");
+            fail(token, "expected " + kind + " in style declaration; unsupported member or missing delimiter");
         ++index_;
         return token;
     }
-    Expression expression()
+    Expression expression(std::size_t depth = 0)
     {
         Expression result;
         result.location = peek();
         if (peek().kind == "identifier") {
             result.reference = take("identifier").literal;
+            if (sheet_ && peek().kind == "lparen") {
+                if (depth >= 8)
+                    fail(peek(), "style function depth limit is 8");
+                if (result.reference != "add" && result.reference != "subtract" &&
+                    result.reference != "min" && result.reference != "max")
+                    fail(result.location, "unknown style function");
+
+                take("lparen");
+                result.operands.push_back(expression(depth + 1));
+                take("comma");
+                result.operands.push_back(expression(depth + 1));
+                take("rparen");
+            }
         } else if (peek().kind == "integer" || peek().kind == "float") {
             const auto number = peek();
             ++index_;
@@ -264,7 +280,27 @@ private:
         work(expression.location);
         if (expression.reference.empty())
             return expression.value;
-        return resolveToken(expression.reference, style, visiting, depth + 1, expression.location);
+        if (expression.operands.empty())
+            return resolveToken(expression.reference, style, visiting, depth + 1, expression.location);
+
+        const auto left = resolveExpression(expression.operands.front(), style, visiting, depth);
+        const auto right = resolveExpression(expression.operands.back(), style, visiting, depth);
+        if (left.kind != ValueKind::Length || right.kind != ValueKind::Length)
+            fail(expression.location, "style functions require two lengths");
+
+        Value result;
+        if (expression.reference == "add")
+            result.length = left.length + right.length;
+        else if (expression.reference == "subtract")
+            result.length = left.length - right.length;
+        else if (expression.reference == "min")
+            result.length = std::min(left.length, right.length);
+        else
+            result.length = std::max(left.length, right.length);
+
+        if (!std::isfinite(result.length) || result.length < 0)
+            fail(expression.location, "style function result must be finite and nonnegative");
+        return result;
     }
     Value resolveToken(const std::string &name, const EffectiveStyle &style,
                        std::set<std::string> &visiting, std::size_t depth, const Token &location)
@@ -289,6 +325,14 @@ StyleSet parse(const std::vector<native::Token> &tokens, std::size_t &index)
 {
     const auto declarations = Parser(tokens, index).parseDeclarations();
     return Resolver(declarations).resolveAll();
+}
+
+StyleSet parseSheet(const std::vector<native::Token> &tokens, std::size_t &index)
+{
+    const auto declarations = Parser(tokens, index, true).parseDeclarations();
+    auto result = Resolver(declarations).resolveAll();
+    applyFormRules(result, tokens, index);
+    return result;
 }
 
 std::optional<ResolvedStyle> selection(const StyleSet &styles,

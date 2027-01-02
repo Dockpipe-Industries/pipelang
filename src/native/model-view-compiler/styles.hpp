@@ -15,6 +15,9 @@ struct Value {
 struct ResolvedStyle {
     std::string name;
     std::map<std::string, Value> properties;
+    std::string actionFill = "focus";
+    std::string actionText = "background";
+    std::string htmlRules;
 };
 struct Failure {
     std::string message;
@@ -22,8 +25,10 @@ struct Failure {
     std::size_t end;
 };
 using StyleSet = std::map<std::string, ResolvedStyle>;
+void applyFormRules(StyleSet &styles, const std::vector<native::Token> &tokens, std::size_t &index);
 // Consume and validate every leading declaration, including unselected styles.
 StyleSet parse(const std::vector<native::Token> &tokens, std::size_t &index);
+StyleSet parseSheet(const std::vector<native::Token> &tokens, std::size_t &index);
 // Consume an optional `style Name` after the view model parameter list.
 std::optional<ResolvedStyle> selection(const StyleSet &styles,
                                      const std::vector<native::Token> &tokens,

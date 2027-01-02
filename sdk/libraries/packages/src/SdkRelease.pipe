@@ -1,0 +1,26 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeLang.Packages;
+
+/// <summary>Admit a development SDK release and select only the executing host's archive.</summary>
+public Class SdkRelease {
+    /// <summary>Check the release identity before admitting a host record.</summary>
+    public static Result<void,string> Validate(string revision, string schema, string source) {
+        if (schema != "pipelang.dev-sdk.v1" || !Format.LowerHex(revision, 40) || source != revision)
+            return Result<void,string>.Failure("sdk.release_mismatch");
+
+        return Result<void,string>.Success();
+    }
+
+    /// <summary>Validate both integrity anchors and the fixed release asset name.</summary>
+    public static Result<bool,string> Matches(string host,
+        string platform,
+        string asset,
+        string archiveHash,
+        string manifestHash) {
+        if (!Format.Hash(archiveHash) || !Format.Hash(manifestHash) ||
+            asset != "pipelang-sdk-${platform}.tar.gz")
+            return Result<bool,string>.Failure("sdk.invalid_archive");
+
+        return Result<bool,string>.Success(host == platform);
+    }
+}

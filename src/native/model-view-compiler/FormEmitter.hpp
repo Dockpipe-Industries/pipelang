@@ -129,9 +129,11 @@ inline std::string nativePalette(const styles::ResolvedStyle &style)
 {
     std::ostringstream out;
     out << "PipeViewPalette{\n";
-    // Primary actions use the focus color with background text, as in HTML.
-    for (const auto *role : {"background", "text", "focus", "background", "control", "field", "border", "focus"}) {
-        const auto &rgb = style.properties.at(role).color;
+    // Field order follows the stable PipeViewPalette ABI.
+    using styles::PaletteRole;
+    for (const auto role : {PaletteRole::Background, PaletteRole::Text, style.actionFill, style.actionText,
+                            PaletteRole::Control, PaletteRole::Field, PaletteRole::Border, PaletteRole::Focus}) {
+        const auto &rgb = style.properties.at(styles::binding(role).name).color;
         out << "    {0x" << rgb.substr(1, 2) << " / 255.0, 0x" << rgb.substr(3, 2)
             << " / 255.0, 0x" << rgb.substr(5, 2) << " / 255.0},\n";
     }
@@ -147,6 +149,46 @@ inline std::string cssPalette(const FormTheme &theme)
             result += std::string("--") + mode + "-" + role + ":" + value.color.substr(0, 7) + ";";
     }
     return result + "}";
+}
+
+inline std::string appearance(const styles::ResolvedStyle &style, const std::string &mode)
+{
+    const auto variable = [&](const std::string &alias, const styles::PaletteBinding &entry) {
+        return "--" + alias + ":var(--" + mode + "-" + entry.name + ", " + entry.systemColor + ");";
+    };
+
+    std::string rule = ":root{color-scheme:" + mode + ";";
+    for (const auto &entry : styles::paletteBindings)
+        rule += variable(entry.cssAlias, entry);
+
+    rule += variable("actionFill", styles::binding(style.actionFill));
+    rule += variable("actionText", styles::binding(style.actionText));
+    return rule + "}";
+}
+
+// Keep palette variables separate so a host can supply its own colors or
+// use browser system colors when rendering a form without the palette.
+inline void emitFormStyles(std::ostream &out, const FormTheme &theme, Literal literal)
+{
+    const auto &rules = theme.light.htmlRules;
+    if (rules.empty())
+        return;
+
+    const auto light = appearance(theme.light, "light");
+    const auto dark = appearance(theme.dark, "dark");
+    const auto automatic = light + "@media(prefers-color-scheme:dark){" + dark + "}";
+
+    out << "    // Begin generated form styles.\n"
+        << "    private static pure string ControlRules() => " << literal(rules) << ";\n\n";
+
+    const auto method = [&](const char *name, const std::string &preference) {
+        out << "    /// <summary>Compiled form rules for " << name << ".</summary>\n"
+            << "    public static pure string " << name << "() => " << literal(preference) << " + ControlRules();\n\n";
+    };
+    method("SystemStyles", automatic);
+    method("LightStyles", light);
+    method("DarkStyles", dark);
+    out << "    // End generated form styles.\n\n";
 }
 
 inline std::string header(const View &view, Literal quote, bool native)
@@ -553,6 +595,7 @@ inline std::string html(const View &view, Literal literal, Literal escape)
     if (view.theme) {
         out << "    /// <summary>CSS variables for the imported light and dark palettes.</summary>\n"
             << "    public static pure string Palette() => " << literal(cssPalette(*view.theme)) << ";\n\n";
+        emitFormStyles(out, *view.theme, literal);
     }
     const std::string css =
         ".pv-form{container-type:inline-size;min-width:0;}"

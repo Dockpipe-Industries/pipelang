@@ -164,6 +164,9 @@ public:
             take("comma");
             auto dark = palette("dark", styleDeclarations);
             take("rparen");
+            if (light.htmlRules != dark.htmlRules || light.actionFill != dark.actionFill ||
+                light.actionText != dark.actionText)
+                fail("both appearances must share the same form rules");
             view.theme = FormTheme{std::move(light), std::move(dark)};
         }
         for (const auto &item : manifest_.at("classes")) {
@@ -352,9 +355,10 @@ private:
     void checkPalette(const styles::ResolvedStyle &style) const
     {
         const auto &properties = style.properties;
-        if (properties.size() != 6)
+        if (properties.size() != std::size(styles::paletteBindings))
             fail("form palette requires exactly background, text, focus, control, field and border");
-        for (const auto *role : {"background", "text", "focus", "control", "field", "border"}) {
+        for (const auto &binding : styles::paletteBindings) {
+            const auto *role = binding.name;
             const auto entry = properties.find(role);
             if (entry == properties.end() || entry->second.kind != styles::ValueKind::Color ||
                 entry->second.color.find_first_not_of("fF", 7) != std::string::npos)
@@ -450,7 +454,7 @@ private:
                           input.failure->end, input.failure->code};
         std::size_t cursor = 0;
         try {
-            auto result = styles::parse(input.tokens, cursor);
+            auto result = styles::parseSheet(input.tokens, cursor);
             const auto &next = input.tokens.at(cursor);
             if (result.empty() || next.kind != "eof")
                 throw styles::Failure{"expected only style declarations", next.start, next.end};

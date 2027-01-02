@@ -110,6 +110,12 @@ propagation, cleanup, bounded concurrency and result ordering coherently.
 Use descriptive names, ordinary formatting, clear failure propagation and bounded
 resources. Do not introduce engine implementation code or sibling checkout paths.
 
+Author shared PipeView presentation in verified .pstyle files. Reuse named
+tokens, base styles and explicit overrides in .pview and .pxml. Keep browser
+rules in the HTML section and emit platform code through the owning renderer.
+Do not duplicate shared palettes or hand-assemble styles in application code.
+Verify matching generated output and accessible focus before changing defaults.
+
 Preserve blank lines between logical sections. Do not compress or remove spacing that aids readability.
 
 Route tasks through `docs/agents/index.yaml`. Read focused architecture,
@@ -229,3 +235,22 @@ manual qualification. Preserve the independent nightly Intel regression.
 Keep producer, provider, archive and aggregate checks aligned with the
 selected targets. Only dev pushes may publish the five-target dev SDK.
 See [native validation](docs/agents/core/validation.md).
+
+## Typed domain values
+
+When a property, parameter or result has a closed set of valid values, model
+that set in its type. Use an enum, tagged union or validated value object.
+A string or integer plus named constants still admits invalid values. Name
+quantities and limits with typed constants and units.
+
+Define each concept once at the lowest layer that owns its meaning and
+serves its consumers. Look for the existing platform, SDK or package type
+before adding another. Keep application choices out of the language core.
+Distinguish a requested policy from its resolved state.
+
+Parse external spellings and numeric codes at the configuration, CLI, JSON,
+storage or ABI boundary. Preserve the wire format, reject unknown values
+deliberately and handle typed cases exhaustively. Keep extensible identifiers
+open. Test round trips, unknown input and cancellation where applicable.
+Apply this rule to authored source, tests, examples and generators. Review
+ownership and semantics even when automated checks pass.

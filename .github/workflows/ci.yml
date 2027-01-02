@@ -428,7 +428,7 @@ jobs:
       hosted-only: >-
         ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
         (github.event_name == 'pull_request' &&
-        contains(fromJSON('["codex/pstyle-compiler","codex/pstyle-sdk","codex/sdk-project-pin","codex/native-direct-values"]'), github.head_ref)) }}
+        contains(fromJSON('["codex/pstyle-compiler","codex/pstyle-forms","codex/pstyle-sdk","codex/sdk-project-pin","codex/native-direct-values"]'), github.head_ref)) }}
   # The M6 can build and test the SDK but cannot fetch the pinned SQLite
   # input. Keep the approved native workflow and qualify its exact bundle
   # on a standard ARM64 host before forwarding either producer output.

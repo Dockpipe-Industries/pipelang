@@ -29,7 +29,7 @@ Declarations precede the view. Style and token references may point forward.
 Tokens have exactly `length` or `color` type; values are literals or token names.
 Lengths use nonnegative finite decimal literals with logical `px` units; colors
 use quoted exact `#RRGGBBAA` values. Units may be separated by whitespace.
-No arithmetic, model binding, implicit unit conversion or string-to-color
+Outside sheet length functions, no arithmetic, model binding, implicit unit conversion or string-to-color
 coercion occurs. Standalone tokens are finite; property bounds apply on use.
 
 Inheritance resolves base members, then local members. Replacing an inherited
@@ -74,7 +74,7 @@ category. Invalid candidates produce no generated success artifact.
 Supply a sheet as source text in the native view compiler request. For
 example, put one or more complete `style` declarations under the key
 `./Theme.pstyle` in the `components` map. Keep base and derived styles together.
-A sheet accepts only style declarations. Imports, view roots and components in a sheet fail
+A sheet accepts styles and one trailing form rules block. Imports, view roots and components in a sheet fail
 compilation. Select the supplied `Day` palette explicitly in either syntax.
 
 ```text
@@ -122,11 +122,88 @@ or `<Styles from="PipeKit.Controls/Forms/Filament.pstyle"/>` inside `Library`.
 The library alias exposes the named styles alongside the components. Duplicate
 names are errors. Conversion preserves the reference and leaves the sheet intact.
 
-Selectors, component parts, nested rules, arbitrary interaction selectors,
-percentage/em units and reload remain planned;
-unsupported authoring refuses. The settings showcase proves authored style
-changes separately from model/action behavior. Headless draw/layout evidence
-is not visible UI, physical input, GPU, cross-platform or release qualification.
+## Shared rules for forms
+
+A sheet can end with one optional `formRules` block. Its rules apply to
+all palettes in that sheet. A theme pair must agree on the rules. Selecting
+an unrelated sheet introduces no global cascade. Existing form adapters
+without rules keep their original output.
+
+```text
+formRules {
+    actionFill: focus;
+    actionText: background;
+
+    html {
+        mixin touchTarget {
+            minHeight: 2.75rem;
+        }
+
+        Button {
+            include touchTarget;
+            background: actionFill;
+            text: actionText;
+
+            state pressed {
+                background: border;
+            }
+        }
+
+        when maxWidth 36rem {
+            Form { gap: 4px; }
+        }
+
+        when forcedColors {
+            Button { borderColor: buttonText; }
+        }
+    }
+}
+```
+
+The shared action roles select any of the six palette colors above. The
+defaults are focus and background. Native maps these to accent and onAccent,
+Qt maps them to the primary button, and HTML exposes both names as colors.
+The native palette ABI is unchanged. ForgePipe continues to use its single
+style. The HTML block describes browser behavior only.
+
+For HTML, insert the generated adapter's `Layout()`, `Palette()` and one of
+`SystemStyles()`, `LightStyles()` or `DarkStyles()` in that order inside
+the document style element. The last three methods are generated only for
+nonempty HTML rules. They use browser system color fallbacks. No client-side
+script, file lookup or runtime stylesheet interpreter is required.
+
+- Select Page, Form, FormChild, Input, TextField, Toggle, ToggleLabel, Button,
+  Secondary, Link, Output or Control (universal). Rules target the document.
+  Within a selector, use one level of `state` with hover, pressed, focusVisible,
+  checked or disabled. Normal browser matching and specificity apply.
+- Define up to 32 named declaration mixins before use. Include them with
+  `include name;`. Includes expand in order. A later declaration can refine
+  a mixin. Direct duplicate properties in one block are rejected.
+- Use `when forcedColors` or `when maxWidth 36rem` at the outer HTML level.
+  Conditions cannot nest. The compiler charges intermediate expansions and
+  output against a combined 16,384-byte budget.
+- Lengths for gap, padding, paddingInline, paddingBlock, minWidth, minHeight,
+  width, height, outlineOffset, radius and fontSize are decimals from 0 through
+  4096 in px or rem. Colors for text, background, accent, borderColor and
+  outlineColor accept a palette role, actionFill, actionText, highlight,
+  buttonText or transparent. Border and outline take a width followed by
+  a color and generate a solid stroke.
+- The remaining properties are layout (grid), wrap (anywhere), align
+  (middle or center), font (system or inherit) and weight (normal or semibold).
+  Raw selectors, URLs, arbitrary CSS values and free-form expressions are
+  rejected, including when generating a native adapter.
+
+### Length functions
+
+Within a sheet's typed style declarations, `add`, `subtract`, `min` and `max`
+take two logical pixel lengths. For example, `padding: min(32px, add(inset, 4px));`
+uses the effective child value of inset. Each intermediate result must be
+finite and nonnegative. Function nesting is limited to eight levels and
+operands count toward the existing resolution budget. Inline views keep
+their original syntax. The sheet stays intact during view conversion.
+
+Arbitrary selectors, user-defined functions, percentage units and live reload
+remain outside this profile. Browser rules do not change native input behavior.
 
 The optional [resolved authored style descriptor](pipeview-style-inspection.md)
 provides typed metadata for build tooling and automation. Its explicit selection

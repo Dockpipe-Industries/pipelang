@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Bootstrap a trusted PipeView project on the Linux x64 export host.
+set -euo pipefail
+kit=$(dirname "$(dirname "$(realpath "$0")")")
+source=$(realpath "$1")
+mkdir "$2"
+out=$(realpath "$2")
+compiler="$kit/sdk/share/pipelang-model/native-application/pipelang-objectc"
+manifest="$kit/sdk/share/pipelang-model/sdk-manifest.json"
+digest=$(jq -er .sdk_sha256 "$source/pipelang.json")
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+echo "$digest  $manifest" | sha256sum -c -
+jq -e --arg sha "$digest" '.sdk_sha256 == $sha' "$source/pipelang.lock.json" >/dev/null
+for entry in Build.Plan Package.Stage; do
+    unit=${entry%.*}
+    module=$(awk '/^module / { sub(/;$/, "", $2); print $2; exit }' "$source/$unit.pipe")
+    [[ "$module" =~ ^[A-Za-z][A-Za-z0-9_.]*$ ]]
+    "$compiler" --source "$source/$unit.pipe" --entry "$module.$entry" --target linux-x64 \
+        --c-interop-emit-cxx --c-interop-symbol "project_$unit" --profile release --output "$out/$unit.cpp"
+done
+c++ -std=c++20 -O1 -DPIPELANG_C_INTEROP_ULONG_OWNER -I"$kit/sdk/include" \
+    -I"$kit/include" -I"$kit/hash" "$kit/project/Project.cpp" "$out/Build.cpp" \
+    "$out/Package.cpp" "$kit/libpipelang_toolchain_sha256.a" -o "$out/pl-project"
+"$out/pl-project" > "$out/plan.json"

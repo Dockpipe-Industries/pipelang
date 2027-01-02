@@ -1,0 +1,46 @@
+module PipeView.Collections;
+
+extern C {
+    include "Frame.h";
+    opaque Frame;
+    cint PVMatchesFilter(Ptr<Frame> frame, cint index);
+    cint PVMatchesQuery(Ptr<Frame> frame, cint index);
+    cint PVPriority(Ptr<Frame> frame, cint index);
+    cint PVIntern(Ptr<Frame> frame, cint axis, cint index);
+    void PVAppend(Ptr<Frame> frame, cint index, cint row, cint column);
+    void PVCandidate(Ptr<Frame> frame, cint index, cint pinned);
+}
+
+public Class Selection {
+    /// <summary>Index one bounded batch in arrival order. Keep the selection if still visible, then prefer priority.</summary>
+    public static cint Reduce(Ptr<Frame> frame, cint start, cint end, cint selected, cint previous, cint pinned) {
+        if (start < 0 || end < start || end > start + 256)
+            return 2;
+        cint best = previous;
+        cint keep = pinned;
+        cint rank = -1;
+        if (best >= 0)
+            rank = PVPriority(frame, best);
+        cint i = start;
+        while (i < end) {
+            cint matches = PVMatchesFilter(frame, i);
+            if (matches == 1)
+                matches = PVMatchesQuery(frame, i);
+            if (matches == 1) {
+                cint row = PVIntern(frame, 0, i);
+                cint column = PVIntern(frame, 1, i);
+                PVAppend(frame, i, row, column);
+                cint weight = PVPriority(frame, i);
+                if (best < 0 || weight > rank) {
+                    best = i;
+                    rank = weight;
+                }
+                if (i == selected)
+                    keep = 1;
+            }
+            i = i + 1;
+        }
+        PVCandidate(frame, best, keep);
+        return 0;
+    }
+}

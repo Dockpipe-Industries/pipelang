@@ -1,0 +1,47 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeView.NativeForms;
+
+extern C {
+    include "Pixels.h";
+    opaque Pixels;
+    cint PVTruncate(float value);
+    cint PVCeil(float value);
+    cint PVLine(Ptr<Pixels> pixels, float x, float y, float right, float bottom, float weight,
+        cint color, float scale, cint row, cint start, cint end);
+}
+
+public Class Stroke {
+    /// <summary>Bound the affected rectangle and submit horizontal strips.</summary>
+    public static cint Draw(Ptr<Pixels> pixels, float x, float y, float right, float bottom,
+        float weight, cint color, float scale) {
+        float low = x;
+        float high = right;
+        if (x > right) {
+            low = right;
+            high = x;
+        }
+        float top = y;
+        float last = bottom;
+        if (y > bottom) {
+            top = bottom;
+            last = y;
+        }
+        cint left = PVTruncate((low - weight) * scale);
+        cint limit = PVCeil((high + weight) * scale);
+        cint row = PVTruncate((top - weight) * scale);
+        while (toFloat(row) < (last + weight) * scale) {
+            cint start = left;
+            while (start < limit) {
+                cint end = start + 2048;
+                if (end > limit)
+                    end = limit;
+                cint result = PVLine(pixels, x, y, right, bottom, weight, color, scale, row, start, end);
+                if (result != 0)
+                    return result;
+                start = end;
+            }
+            row = row + 1;
+        }
+        return 0;
+    }
+}

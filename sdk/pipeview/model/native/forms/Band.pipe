@@ -1,0 +1,70 @@
+// Copyright PipeLang contributors. SPDX-License-Identifier: Apache-2.0
+module PipeView.NativeForms;
+
+extern C {
+    include "Pixels.h";
+    opaque Pixels;
+    cint PVQuotient(cint value, cint divisor);
+    cint PVTruncate(float value);
+    float PVRoot(float value);
+    cint PVMix(Ptr<Pixels> pixels, cint a, cint b, cint alpha);
+    cint PVSpan(Ptr<Pixels> pixels, cint x, cint y, cint width, float edge, cint first, cint end, cint a, cint b, float opacity);
+}
+
+public Class Band {
+    /// <summary>Draw a rounded solid or four-corner gradient in device pixels. Snap panel insets to logical pixels.</summary>
+    public static cint Draw(Ptr<Pixels> pixels, cint x, cint y, cint width, cint height,
+        float radius, cint snap, cint northwest, cint northeast, cint southwest, cint southeast,
+        float opacity, cint left, cint top, cint right, cint bottom) {
+        if (snap < 1 || width < 1 || height < 1)
+            return 0;
+        float r = radius;
+        if (r > toFloat(width) * 0.5)
+            r = toFloat(width) * 0.5;
+        if (r > toFloat(height) * 0.5)
+            r = toFloat(height) * 0.5;
+        cint row = 0;
+        if (top > y)
+            row = PVTruncate(toFloat(top) - toFloat(y));
+        while (row < height && y + row < bottom) {
+            cint line = PVQuotient(row, snap);
+            cint sample = PVTruncate(toFloat(line) * toFloat(snap));
+            float distance = toFloat(sample) + toFloat(snap) * 0.5;
+            if (distance > toFloat(height) * 0.5)
+                distance = toFloat(height) - distance;
+            float edge = 0.0;
+            if (distance < r) {
+                float delta = r - distance;
+                float inset = PVRoot(r * r - delta * delta);
+                edge = r - inset;
+                if (northwest != southwest && northwest == northeast) {
+                    cint twice = PVTruncate(edge * 2.0);
+                    cint logical = PVQuotient(twice + snap, snap + snap);
+                    edge = toFloat(logical) * toFloat(snap);
+                }
+            }
+            cint scaled = PVTruncate(256.0 * toFloat(sample));
+            cint alpha = PVQuotient(scaled, height);
+            cint a = PVMix(pixels, northwest, southwest, alpha);
+            cint b = PVMix(pixels, northeast, southeast, alpha);
+            cint first = PVTruncate(edge);
+            if (x + first < left)
+                first = PVTruncate(toFloat(left) - toFloat(x));
+            cint cut = PVTruncate(edge);
+            cint last = PVTruncate(toFloat(width) - toFloat(cut));
+            if (x + last > right)
+                last = PVTruncate(toFloat(right) - toFloat(x));
+            while (first < last) {
+                cint end = first + 4096;
+                if (end > last)
+                    end = last;
+                cint status = PVSpan(pixels, x, y + row, width, edge, first, end, a, b, opacity);
+                if (status != 0)
+                    return 2;
+                first = end;
+            }
+            row = row + 1;
+        }
+        return 0;
+    }
+}

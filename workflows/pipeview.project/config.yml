@@ -1,0 +1,10 @@
+name: pipelang-pipeview-project
+description: Export a trusted native PipeView project and build the staged Linux package.
+platforms: [deb]
+vault: none
+docker_preflight: false
+steps:
+  - id: develop
+    kind: host
+    cwd: repo
+    cmd: /bin/bash workflows/pipeview.project/assets/scripts/develop.sh
